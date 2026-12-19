@@ -195,13 +195,78 @@ pub fn adapter_up(name: &str) -> Option<std::net::IpAddr> {
 }
 
 /// The public IP address websites (and torrent peers) see, via Cloudflare's trace endpoint.
-pub async fn public_ip(app: &App) -> Value {
-    match app.http.get("https://cloudflare.com/cdn-cgi/trace").send().await {
+/// With `via` set, the request is sent from that local address (e.g. the VPN adapter's).
+pub async fn public_ip_via(via: Option<std::net::IpAddr>) -> Value {
+    let client = match reqwest::Client::builder().local_address(via).timeout(Duration::from_secs(10)).build() {
+        Ok(c) => c,
+        Err(e) => return json!({ "error": e.to_string() }),
+    };
+    match client.get("https://cloudflare.com/cdn-cgi/trace").send().await {
         Ok(r) => {
             let t = r.text().await.unwrap_or_default();
             let get = |k: &str| t.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).unwrap_or("").to_string();
             json!({ "ip": get("ip"), "country": get("loc"), "warp": get("warp") })
         }
         Err(e) => json!({ "error": e.to_string() }),
+    }
+}
+
+pub fn home_ip(app: &App) -> String {
+    std::fs::read_to_string(app.data.join("home_ip.txt")).unwrap_or_default().trim().to_string()
+}
+
+/// Remember the real (non-VPN) address, seen while the VPN is off, to detect leaks later.
+pub async fn record_home_ip(app: &App) {
+    if let Some(ip) = public_ip_via(None).await["ip"].as_str().filter(|i| !i.is_empty()) {
+        let _ = std::fs::write(app.data.join("home_ip.txt"), ip);
+    }
+}
+
+/// Leak test: what address do torrent peers see, and is it different from your real one?
+pub async fn leak_test(app: &App) -> Value {
+    let s = app.settings();
+    let default = public_ip_via(None).await;
+    let vpn_ip = if s.killswitch { adapter_up(&s.vpn_adapter) } else { None };
+    let via_vpn = match vpn_ip { Some(ip) => public_ip_via(Some(ip)).await, None => Value::Null };
+    let home = home_ip(app);
+    let torrent_ip = if vpn_ip.is_some() { via_vpn["ip"].as_str().unwrap_or("") } else { default["ip"].as_str().unwrap_or("") }.to_string();
+    let verdict = if !s.killswitch {
+        "unprotected"
+    } else if vpn_ip.is_none() {
+        "vpn_down"
+    } else if torrent_ip.is_empty() {
+        "unknown"
+    } else if !home.is_empty() && torrent_ip == home {
+        "leak"
+    } else if home.is_empty() {
+        "unverified"
+    } else {
+        "protected"
+    };
+    json!({ "default": default, "vpn": via_vpn, "home_ip": home, "torrent_ip": torrent_ip, "verdict": verdict })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const RISKY: &str = "exe bat scr lnk";
+
+    #[test]
+    fn classifies_files() {
+        assert_eq!(classify("Lecture 1.mp4", RISKY).0, "video");
+        assert_eq!(classify("ep.MP3", RISKY).0, "audio");
+        assert_eq!(classify("subs.srt", RISKY).0, "subtitle");
+        assert_eq!(classify("Setup.exe", RISKY).0, "risky");
+        assert_eq!(classify("movie.mp4.scr", RISKY).0, "risky");
+        assert_eq!(classify("movie.mp4.zip", RISKY).0, "risky", "disguised as video");
+        assert_eq!(classify("notes.pdf", RISKY).0, "other");
+    }
+
+    #[test]
+    fn flags_fake_torrents() {
+        let fake = vec![("Movie.2024.1080p.exe".to_string(), 3_000_000u64, "risky")];
+        assert!(torrent_warnings("Movie 2024 1080p", &fake).iter().any(|w| w.contains("fake")));
+        let ok = vec![("Lecture 1.mp4".to_string(), 300_000_000u64, "video")];
+        assert!(torrent_warnings("Physics course", &ok).is_empty());
     }
 }

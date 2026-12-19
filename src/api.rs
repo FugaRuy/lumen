@@ -1,8 +1,8 @@
 //! HTTP API and file serving for the web interface.
-use crate::{db::{Entry, ItemQuery, Settings}, jobs, protect, torrent, ytdlp, App};
+use crate::{auth::{self, Local}, db::{Entry, ItemQuery, Settings}, jobs, protect, tools, torrent, ytdlp, App};
 use axum::{
     body::Body,
-    extract::{Path, Query, Request, State},
+    extract::{Extension, Path, Query, Request, State},
     http::{header, HeaderValue, StatusCode},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
@@ -66,6 +66,15 @@ pub fn router(app: App) -> Router {
         .route("/torrent/{hash}/{idx}", get(torrent_stream))
         .route("/media/{id}", get(media))
         .route("/media/{id}/sub/{n}", get(subtitle))
+        .route("/api/whoami", get(whoami))
+        .route("/api/pair", post(pair))
+        .route("/api/pair/start", post(pair_start))
+        .route("/api/devices", get(devices))
+        .route("/api/devices/{id}", axum::routing::delete(device_remove))
+        .route("/api/tools/ytdlp/latest", get(ytdlp_latest))
+        .route("/api/tools/ytdlp/update", post(ytdlp_update))
+        .route("/api/tools/ytdlp/builtin", post(ytdlp_builtin))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), auth::guard))
         .with_state(app)
 }
 
@@ -87,9 +96,22 @@ async fn get_settings(State(app): State<App>) -> R {
     Ok(Json(serde_json::to_value(app.settings())?))
 }
 
-async fn save_settings(State(app): State<App>, Json(mut s): Json<Settings>) -> R {
+async fn save_settings(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(mut s): Json<Settings>) -> R {
+    let cur = app.settings();
+    if !local {
+        // From a phone, only everyday preferences can change. Folders, presets (raw yt-dlp
+        // options), phone access and all protection settings can only be changed on the PC.
+        let keep = cur.clone();
+        s = Settings {
+            default_preset: s.default_preset, subtitles: s.subtitles, sub_langs: s.sub_langs,
+            sponsorblock: s.sponsorblock, sb_categories: s.sb_categories, embed_meta: s.embed_meta,
+            concurrency: s.concurrency, cache_on_play: s.cache_on_play, check_hours: s.check_hours,
+            autoplay_next: s.autoplay_next, seed_mode: s.seed_mode, seed_ratio: s.seed_ratio,
+            ..keep
+        };
+    }
     if s.media_dir.trim().is_empty() {
-        s.media_dir = app.settings().media_dir;
+        s.media_dir = cur.media_dir.clone();
     }
     std::fs::create_dir_all(&s.media_dir).map_err(|e| anyhow::anyhow!("Can't use that download folder: {e}"))?;
     if s.presets.is_empty() {
@@ -97,7 +119,16 @@ async fn save_settings(State(app): State<App>, Json(mut s): Json<Settings>) -> R
     }
     app.db.save_settings(&s)?;
     *app.settings.write().unwrap() = s.clone();
-    Ok(Json(serde_json::to_value(s)?))
+    let net_changed = cur.killswitch != s.killswitch || cur.vpn_adapter != s.vpn_adapter || cur.proxy_url != s.proxy_url
+        || cur.blocklist_url != s.blocklist_url || cur.upnp != s.upnp || cur.peer_limit != s.peer_limit
+        || cur.dl_limit_kb != s.dl_limit_kb || cur.ul_limit_kb != s.ul_limit_kb || cur.torrent_dir != s.torrent_dir;
+    if net_changed {
+        // Apply right away: the engine restarts with the new protection settings.
+        tokio::spawn(torrent::start(app.clone()));
+    }
+    let mut v = serde_json::to_value(s)?;
+    v["restarted_torrents"] = json!(net_changed);
+    Ok(Json(v))
 }
 
 async fn list_items(State(app): State<App>, Query(q): Query<ItemQuery>) -> R {
@@ -451,7 +482,7 @@ async fn torrent_remove(State(app): State<App>, Path(hash): Path<String>, Query(
 }
 
 async fn net_ip(State(app): State<App>) -> R {
-    Ok(Json(protect::public_ip(&app).await))
+    Ok(Json(protect::leak_test(&app).await))
 }
 
 /// Writes the harmless EICAR test string to prove the virus scanner and quarantine work.
@@ -505,7 +536,7 @@ async fn torrent_stream(State(app): State<App>, Path((hash, idx)): Path<(String,
     if app.torrents.blocked.load(std::sync::atomic::Ordering::Relaxed) {
         return (StatusCode::FORBIDDEN, "Kill switch: VPN not connected").into_response();
     }
-    let Some(sess) = app.torrents.session.get().cloned() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+    let Some(sess) = torrent::current(&app) else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
     let Ok(id) = <librqbit::dht::Id20 as std::str::FromStr>::from_str(&hash) else { return StatusCode::BAD_REQUEST.into_response() };
     let Some(h) = sess.get(librqbit::api::TorrentIdOrHash::Hash(id)) else { return StatusCode::NOT_FOUND.into_response() };
     let name = h.with_metadata(|m| m.file_infos.get(idx).map(|f| f.relative_filename.to_string_lossy().to_string())).ok().flatten().unwrap_or_default();
@@ -549,4 +580,98 @@ async fn torrent_stream(State(app): State<App>, Path((hash, idx)): Path<(String,
         if let Ok(v) = HeaderValue::from_str(&format!("bytes {from}-{end}/{len}")) { hd.insert(header::CONTENT_RANGE, v); }
     }
     res
+}
+
+// ---------------- pairing, devices, tools ----------------
+
+fn pc_only(local: bool) -> Result<(), ApiErr> {
+    if local { Ok(()) } else { Err(anyhow::anyhow!("This can only be done on the PC itself").into()) }
+}
+
+async fn whoami(State(app): State<App>, Extension(Local(local)): Extension<Local>, req: Request) -> R {
+    let paired = app.auth.valid(&auth::cookie_token(&req));
+    Ok(Json(json!({ "local": local, "paired": local || paired, "lan": app.settings().allow_lan })))
+}
+
+async fn pair_start(State(app): State<App>, Extension(Local(local)): Extension<Local>) -> R {
+    pc_only(local)?;
+    let code = app.auth.new_code();
+    protect::log(&app, "info", "Pairing code created on the PC");
+    Ok(Json(json!({ "code": code, "seconds": 300, "url": app.lan_url() })))
+}
+
+#[derive(Deserialize)]
+struct PairB { code: String }
+
+async fn pair(State(app): State<App>, req: Request) -> Response {
+    let ua = req.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let body = axum::body::to_bytes(req.into_body(), 4096).await.unwrap_or_default();
+    let Ok(b) = serde_json::from_slice::<PairB>(&body) else { return (StatusCode::BAD_REQUEST, Json(json!({"error":"Enter the code"}))).into_response() };
+    match app.auth.redeem(&b.code) {
+        Ok(token) => {
+            let name = auth::device_name(&ua);
+            app.db.device_add(&auth::hash(&token), &name);
+            protect::log(&app, "info", &format!("New device paired: {name}"));
+            let mut res = Json(json!({ "ok": true, "name": name })).into_response();
+            if let Ok(v) = HeaderValue::from_str(&auth::set_cookie(&token)) {
+                res.headers_mut().insert(header::SET_COOKIE, v);
+            }
+            res
+        }
+        Err(msg) => {
+            protect::log(&app, "warning", &format!("Failed pairing attempt: {msg}"));
+            (StatusCode::FORBIDDEN, Json(json!({ "error": msg }))).into_response()
+        }
+    }
+}
+
+async fn devices(State(app): State<App>, Extension(Local(local)): Extension<Local>) -> R {
+    pc_only(local)?;
+    let code = app.auth.code_status().map(|(c, left)| json!({ "code": c, "seconds": left }));
+    Ok(Json(json!({ "devices": app.db.devices(), "code": code, "url": app.lan_url() })))
+}
+
+async fn device_remove(State(app): State<App>, Extension(Local(local)): Extension<Local>, Path(id): Path<i64>) -> R {
+    pc_only(local)?;
+    if let Some(h) = app.db.device_remove(id) {
+        app.auth.revoke(&h);
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn ytdlp_latest(State(app): State<App>) -> R {
+    let r = app.http.get("https://github.com/yt-dlp/yt-dlp/releases/latest").send().await?;
+    let tag = r.url().path_segments().and_then(|mut p| p.next_back()).unwrap_or("").to_string();
+    let current = tools::version(&app.tools.ytdlp(), "--version").await;
+    Ok(Json(json!({ "latest": tag, "current": current, "updated_copy": app.tools.ytdlp_loose.exists(),
+                    "builtin": tools::version(&app.tools.ytdlp_builtin, "--version").await })))
+}
+
+async fn ytdlp_update(State(app): State<App>, Extension(Local(local)): Extension<Local>) -> R {
+    pc_only(local)?;
+    let v = tools::update_ytdlp(&app.http, &app.tools).await?;
+    protect::log(&app, "info", &format!("yt-dlp updated to {v} (checksum verified)"));
+    refresh_versions(app.clone()).await;
+    Ok(Json(json!({ "version": v })))
+}
+
+async fn ytdlp_builtin(State(app): State<App>, Extension(Local(local)): Extension<Local>) -> R {
+    pc_only(local)?;
+    tools::use_builtin_ytdlp(&app.tools)?;
+    protect::log(&app, "info", "Switched back to the built-in yt-dlp");
+    refresh_versions(app.clone()).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn refresh_versions(app: App) {
+    let ff = match &app.tools.ffmpeg_dir {
+        Some(d) => d.join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" }),
+        None => std::path::PathBuf::from("ffmpeg"),
+    };
+    let v = json!({
+        "yt-dlp": tools::version(&app.tools.ytdlp(), "--version").await,
+        "gallery-dl": tools::version(&app.tools.gallerydl, "--version").await,
+        "ffmpeg": tools::version(&ff, "-version").await,
+    });
+    *app.versions.lock().unwrap() = v;
 }

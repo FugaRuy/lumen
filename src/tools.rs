@@ -10,7 +10,9 @@ const EXE: &str = if cfg!(windows) { ".exe" } else { "" };
 
 #[derive(Clone, Debug)]
 pub struct Tools {
-    pub ytdlp: PathBuf,
+    /// Built-in (or PATH) yt-dlp. A newer copy saved by the updater in data/tools wins, see `ytdlp()`.
+    pub ytdlp_builtin: PathBuf,
+    pub ytdlp_loose: PathBuf,
     pub gallerydl: PathBuf,
     pub ffmpeg_dir: Option<PathBuf>,
     pub bundled: Vec<String>,
@@ -57,9 +59,9 @@ pub fn prepare(data: &Path) -> Tools {
         }
     }
 
-    // Order: bundled copy → loose copy in data/tools → whatever is on PATH.
+    // Order: a loose copy you (or the updater) put in data/tools → bundled copy → PATH.
     let find = |name: &str| -> PathBuf {
-        for p in [dir.join(format!("{name}{EXE}")), root.join(format!("{name}{EXE}"))] {
+        for p in [root.join(format!("{name}{EXE}")), dir.join(format!("{name}{EXE}"))] {
             if p.exists() {
                 return p;
             }
@@ -67,11 +69,23 @@ pub fn prepare(data: &Path) -> Tools {
         PathBuf::from(format!("{name}{EXE}"))
     };
     let ffmpeg = find("ffmpeg");
+    let ytdlp_builtin = {
+        let p = dir.join(format!("yt-dlp{EXE}"));
+        if p.exists() { p } else { PathBuf::from(format!("yt-dlp{EXE}")) }
+    };
     Tools {
-        ytdlp: find("yt-dlp"),
+        ytdlp_builtin,
+        ytdlp_loose: root.join(format!("yt-dlp{EXE}")),
         gallerydl: find("gallery-dl"),
         ffmpeg_dir: if ffmpeg.is_absolute() { ffmpeg.parent().map(Path::to_path_buf) } else { None },
         bundled,
+    }
+}
+
+impl Tools {
+    /// The yt-dlp to use right now: an updated copy if one was installed, else the built-in one.
+    pub fn ytdlp(&self) -> PathBuf {
+        if self.ytdlp_loose.exists() { self.ytdlp_loose.clone() } else { self.ytdlp_builtin.clone() }
     }
 }
 
@@ -140,4 +154,76 @@ pub fn safe_name(s: &str) -> String {
     let t = cleaned.trim().trim_matches('.').trim();
     let t: String = t.chars().take(80).collect();
     if t.is_empty() { "Other".into() } else { t }
+}
+
+/// Download the newest yt-dlp release, verify it against the official SHA2-256SUMS,
+/// and install it next to the built-in copy (which stays as the fallback).
+pub async fn update_ytdlp(http: &reqwest::Client, tools: &Tools) -> anyhow::Result<String> {
+    use sha2::{Digest, Sha256};
+    let asset = if cfg!(windows) { "yt-dlp.exe" } else if cfg!(target_os = "macos") { "yt-dlp_macos" } else { "yt-dlp_linux" };
+    let latest = http.get("https://github.com/yt-dlp/yt-dlp/releases/latest").send().await?;
+    let tag = latest.url().path_segments().and_then(|mut p| p.next_back()).unwrap_or("").to_string();
+    if tag.is_empty() || tag == "latest" {
+        anyhow::bail!("Couldn't find the latest yt-dlp version");
+    }
+    let base = format!("https://github.com/yt-dlp/yt-dlp/releases/download/{tag}");
+    let sums = http.get(format!("{base}/SHA2-256SUMS")).send().await?.error_for_status()?.text().await?;
+    let expected = sums.lines()
+        .find_map(|l| l.split_once(char::is_whitespace).filter(|(_, n)| n.trim() == asset).map(|(h, _)| h.to_lowercase()))
+        .ok_or_else(|| anyhow::anyhow!("No checksum published for {asset}"))?;
+    let bytes = http.get(format!("{base}/{asset}")).timeout(std::time::Duration::from_secs(600))
+        .send().await?.error_for_status()?.bytes().await?;
+    let got = crate::auth::hex(&Sha256::digest(&bytes));
+    if got != expected {
+        anyhow::bail!("Checksum mismatch — download rejected (expected {expected}, got {got})");
+    }
+    let target = &tools.ytdlp_loose;
+    let dir = target.parent().unwrap();
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!("yt-dlp-new{EXE}"));
+    std::fs::write(&tmp, &bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+    }
+    let v = version(&tmp, "--version").await;
+    if v == "not found" {
+        let _ = std::fs::remove_file(&tmp);
+        anyhow::bail!("The new yt-dlp didn't run, so it wasn't installed");
+    }
+    let old = dir.join(format!("yt-dlp-previous{EXE}"));
+    if target.exists() {
+        let _ = std::fs::remove_file(&old);
+        std::fs::rename(target, &old)?;
+    }
+    std::fs::rename(&tmp, target)?;
+    Ok(v)
+}
+
+/// Go back to the version built into Lumen.
+pub fn use_builtin_ytdlp(tools: &Tools) -> anyhow::Result<()> {
+    if tools.ytdlp_loose.exists() {
+        std::fs::remove_file(&tools.ytdlp_loose)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_args_handles_quotes() {
+        assert_eq!(split_args(r#"-f "bv*+ba/b" -S res:720"#), vec!["-f", "bv*+ba/b", "-S", "res:720"]);
+        assert_eq!(split_args("  "), Vec::<String>::new());
+        assert_eq!(split_args("--x ''"), vec!["--x", ""]);
+    }
+
+    #[test]
+    fn safe_names() {
+        assert_eq!(safe_name("a/b:c?"), "a_b_c_");
+        assert_eq!(safe_name("..."), "Other");
+        assert_eq!(safe_name(" Course "), "Course");
+    }
 }

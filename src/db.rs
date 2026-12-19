@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS items(
   preset TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS items_source ON items(source_id);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS devices(
+  id INTEGER PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, name TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL DEFAULT 0, last_seen INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS torrents(
   hash TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', source_id INTEGER, folder TEXT NOT NULL DEFAULT '',
   files TEXT NOT NULL DEFAULT '[]', added_at INTEGER NOT NULL DEFAULT 0, auto_paused INTEGER NOT NULL DEFAULT 0);
@@ -72,6 +75,7 @@ pub struct Settings {
     pub proxy_url: String,
     pub blocklist_url: String,
     pub upnp: bool,
+    pub allow_lan: bool,
 }
 
 impl Default for Settings {
@@ -114,6 +118,7 @@ impl Default for Settings {
             proxy_url: String::new(),
             blocklist_url: String::new(),
             upnp: false,
+            allow_lan: false,
         }
     }
 }
@@ -459,5 +464,34 @@ impl Db {
 
     pub fn delete_torrent(&self, hash: &str) {
         let _ = self.c().execute("DELETE FROM torrents WHERE hash=?1", params![hash]);
+    }
+}
+
+impl Db {
+    pub fn device_add(&self, token_hash: &str, name: &str) {
+        let _ = self.c().execute("INSERT INTO devices(token_hash,name,created,last_seen) VALUES(?1,?2,?3,?3)", params![token_hash, name, now()]);
+    }
+    pub fn device_hashes(&self) -> Vec<String> {
+        let c = self.c();
+        let Ok(mut st) = c.prepare("SELECT token_hash FROM devices") else { return vec![] };
+        st.query_map([], |r| r.get(0)).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+    pub fn devices(&self) -> Value {
+        let c = self.c();
+        let Ok(mut st) = c.prepare("SELECT id,name,created,last_seen FROM devices ORDER BY last_seen DESC") else { return Value::Array(vec![]) };
+        let v: Vec<Value> = st.query_map([], |r| Ok(serde_json::json!({
+            "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "created": r.get::<_, i64>(2)?, "last_seen": r.get::<_, i64>(3)?,
+        }))).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default();
+        Value::Array(v)
+    }
+    pub fn device_seen(&self, token_hash: &str) {
+        let _ = self.c().execute("UPDATE devices SET last_seen=?2 WHERE token_hash=?1 AND last_seen < ?2 - 60", params![token_hash, now()]);
+    }
+    /// Removes a paired device and returns its token hash so the session can be revoked.
+    pub fn device_remove(&self, id: i64) -> Option<String> {
+        let c = self.c();
+        let h: Option<String> = c.query_row("SELECT token_hash FROM devices WHERE id=?1", params![id], |r| r.get(0)).ok();
+        let _ = c.execute("DELETE FROM devices WHERE id=?1", params![id]);
+        h
     }
 }

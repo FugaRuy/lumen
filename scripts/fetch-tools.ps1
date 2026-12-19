@@ -12,7 +12,8 @@ foreach ($t in $lock.windows) {
   $file = Join-Path $cache $t.name
   if (-not (Test-Path $file)) {
     Write-Host "Downloading $($t.name) $($t.version)..."
-    Invoke-WebRequest -Uri $t.url -OutFile $file -UseBasicParsing
+    & curl.exe -L --fail --retry 4 --retry-all-errors --silent --show-error -o $file $t.url
+    if ($LASTEXITCODE -ne 0) { if (Test-Path $file) { Remove-Item $file -Force }; throw "Download failed: $($t.url)" }
   }
   $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
   if ($t.sha256) {

@@ -14,13 +14,14 @@ use std::{
     num::NonZeroU32,
     path::{Path, PathBuf},
     str::FromStr,
-    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, OnceLock},
+    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex},
     time::Duration,
 };
 
 #[derive(Default)]
 pub struct Torrents {
-    pub session: OnceLock<Arc<Session>>,
+    pub session: std::sync::RwLock<Option<Arc<Session>>>,
+    starting: tokio::sync::Mutex<()>,
     pub start_error: Mutex<Option<String>>,
     /// .torrent data from "inspect", kept until the user confirms which files to download.
     pending: Mutex<HashMap<String, (bytes::Bytes, String, Vec<(usize, String, u64)>)>>,
@@ -30,7 +31,7 @@ pub struct Torrents {
 }
 
 fn session(app: &App) -> Result<Arc<Session>> {
-    app.torrents.session.get().cloned().ok_or_else(|| {
+    current(app).ok_or_else(|| {
         anyhow!(app.torrents.start_error.lock().unwrap().clone().unwrap_or_else(|| "Torrent engine is starting…".into()))
     })
 }
@@ -53,19 +54,39 @@ fn kill_switch_blocks(app: &App) -> Option<String> {
     }
 }
 
+/// Start (or restart) the torrent engine.
+///
+/// With the kill switch on, the engine only ever starts *pinned to the VPN adapter*: every socket
+/// (peers, DHT, trackers, incoming) is bound to it, so if the VPN is down nothing can leak — the
+/// engine simply waits. There is no unprotected fallback.
 pub async fn start(app: App) {
+    let _lock = app.torrents.starting.lock().await;
+    let old = app.torrents.session.write().unwrap().take();
+    if let Some(old) = old {
+        old.stop().await;
+    }
+    *app.torrents.bound_to.lock().unwrap() = None;
     let s = app.settings();
     let dir = torrent_dir(&app);
     let _ = std::fs::create_dir_all(&dir);
+    let proxy = Some(s.proxy_url.trim().to_string()).filter(|p| !p.is_empty());
+
+    if s.killswitch && protect::adapter_up(&s.vpn_adapter).is_none() {
+        *app.torrents.start_error.lock().unwrap() = Some(format!(
+            "Waiting for your VPN{} to connect — torrents stay off until then.",
+            if s.vpn_adapter.is_empty() { String::new() } else { format!(" ({})", s.vpn_adapter) }
+        ));
+        app.torrents.blocked.store(true, Ordering::Relaxed);
+        return; // sync_loop starts us once the VPN is up
+    }
     let vpn_ip = if s.killswitch { protect::adapter_up(&s.vpn_adapter) } else { None };
 
-    let build = |bind_device: bool, v4: bool| {
-        let mut listen = ListenerOptions { enable_upnp_port_forwarding: s.upnp, ..Default::default() };
+    let build = |v4: bool| {
+        let mut listen = ListenerOptions { enable_upnp_port_forwarding: s.upnp && proxy.is_none(), ..Default::default() };
         if v4 {
             listen.listen_addr = SocketAddr::from(([0, 0, 0, 0], 0));
             listen.ipv4_only = true;
         }
-        // With the kill switch on, only accept incoming peers on the VPN's address.
         if let Some(ip) = vpn_ip {
             listen.listen_addr = SocketAddr::new(ip, 0);
             listen.ipv4_only = true;
@@ -73,13 +94,13 @@ pub async fn start(app: App) {
         SessionOptions {
             fastresume: true,
             persistence: Some(SessionPersistenceConfig::Json { folder: Some(app.data.join("torrents")) }),
-            listen: Some(listen),
-            connect: Some(ConnectionOptions {
-                proxy_url: Some(s.proxy_url.trim().to_string()).filter(|p| !p.is_empty()),
-                ..Default::default()
-            }),
-            // macOS/Linux can pin all torrent traffic to the VPN adapter itself.
-            bind_device_name: (bind_device && s.killswitch && !s.vpn_adapter.is_empty() && !cfg!(windows)).then(|| s.vpn_adapter.clone()),
+            // Proxy mode: only what can go through the proxy is allowed — no DHT, no local
+            // discovery, no incoming connections.
+            listen: if proxy.is_some() { None } else { Some(listen) },
+            dht: if proxy.is_some() { None } else { Some(Default::default()) },
+            disable_local_service_discovery: proxy.is_some() || s.killswitch,
+            connect: Some(ConnectionOptions { proxy_url: proxy.clone(), ..Default::default() }),
+            bind_device_name: s.killswitch.then(|| s.vpn_adapter.clone()),
             ratelimits: LimitsConfig {
                 upload_bps: NonZeroU32::new(s.ul_limit_kb.saturating_mul(1024)),
                 download_bps: NonZeroU32::new(s.dl_limit_kb.saturating_mul(1024)),
@@ -91,25 +112,33 @@ pub async fn start(app: App) {
         }
     };
 
-    // Try the strictest setup first, then fall back: binding to the VPN device can need extra
-    // permissions (the polling kill switch still protects), and some PCs have IPv6 turned off.
-    let mut res = Session::new_with_opts(dir.clone(), build(true, false)).await;
-    for (bind, v4) in [(true, true), (false, false), (false, true)] {
-        if res.is_ok() { break; }
-        res = Session::new_with_opts(dir.clone(), build(bind, v4)).await;
+    // IPv6 first, then IPv4-only for PCs with IPv6 turned off. Both keep the VPN binding.
+    let mut res = Session::new_with_opts(dir.clone(), build(false)).await;
+    if res.is_err() {
+        res = Session::new_with_opts(dir.clone(), build(true)).await;
     }
     match res {
         Ok(sess) => {
             *app.torrents.bound_to.lock().unwrap() = vpn_ip.map(|ip| format!("{} ({ip})", s.vpn_adapter));
-            let _ = app.torrents.session.set(sess);
-            println!("  Torrent engine ready");
+            *app.torrents.session.write().unwrap() = Some(sess);
+            *app.torrents.start_error.lock().unwrap() = None;
+            app.torrents.blocked.store(false, Ordering::Relaxed);
+            println!("  Torrent engine ready{}", if vpn_ip.is_some() { " (pinned to VPN)" } else { "" });
         }
         Err(e) => {
-            let msg = format!("Torrent engine failed to start: {e:#}");
+            let msg = if s.killswitch {
+                format!("Couldn't pin torrents to {} — they stay off to protect you ({e:#})", s.vpn_adapter)
+            } else {
+                format!("Torrent engine failed to start: {e:#}")
+            };
             eprintln!("  {msg}");
             *app.torrents.start_error.lock().unwrap() = Some(msg);
         }
     }
+}
+
+pub fn current(app: &App) -> Option<Arc<Session>> {
+    app.torrents.session.read().unwrap().clone()
 }
 
 fn parse_hash(h: &str) -> Result<Id20> {
@@ -304,7 +333,7 @@ fn natural_key(s: &str) -> Vec<(String, u64)> {
 
 pub fn list(app: &App) -> Value {
     let rows = app.db.torrents();
-    let sess = app.torrents.session.get().cloned();
+    let sess = current(app);
     let list: Vec<Value> = rows.iter().map(|t| {
         let mut v = json!({ "hash": t.hash, "name": t.name, "source_id": t.source_id, "folder": t.folder,
                             "files": t.files.len(), "added_at": t.added_at, "auto_paused": t.auto_paused });
@@ -362,11 +391,36 @@ pub async fn remove(app: &App, hash: &str, delete_files: bool) -> Result<()> {
 /// Every 2 seconds: kill switch, finished files → library (after a virus scan), seeding rules.
 pub async fn sync_loop(app: App) {
     let mut last_blocked: Option<bool> = None;
+    let mut last_try = std::time::Instant::now() - Duration::from_secs(60);
     let mut scanning: std::collections::HashSet<i64> = Default::default();
     let mut cleaned: std::collections::HashSet<String> = Default::default();
     loop {
         tokio::time::sleep(Duration::from_secs(2)).await;
-        let Some(sess) = app.torrents.session.get().cloned() else { continue };
+        // Kill switch: (re)start the engine pinned to the VPN when it (re)appears. The adapter
+        // can come back with a new identity, so a fresh start is safer than just resuming.
+        let ks = app.settings();
+        if ks.killswitch {
+            let up = protect::adapter_up(&ks.vpn_adapter).is_some();
+            let reconnected = last_blocked == Some(true);
+            if up && (reconnected || (current(&app).is_none() && last_try.elapsed() > Duration::from_secs(15))) {
+                last_try = std::time::Instant::now();
+                start(app.clone()).await;
+                if current(&app).is_some() {
+                    protect::log(&app, "info", "VPN connected: torrent engine started, pinned to the VPN");
+                    last_blocked = Some(false);
+                }
+            }
+        }
+        let Some(sess) = current(&app) else {
+            app.torrents.blocked.store(ks.killswitch, Ordering::Relaxed);
+            if ks.killswitch && last_blocked != Some(true) {
+                protect::log(&app, "warning", "VPN not connected: torrents are off");
+                last_blocked = Some(true);
+                let a = app.clone();
+                tokio::spawn(async move { protect::record_home_ip(&a).await });
+            }
+            continue;
+        };
         let s = app.settings();
         let rows = app.db.torrents();
 
@@ -376,6 +430,8 @@ pub async fn sync_loop(app: App) {
         if last_blocked != Some(blocked) {
             if blocked && s.killswitch {
                 protect::log(&app, "warning", "VPN not connected: all torrents paused by the kill switch");
+                let a = app.clone();
+                tokio::spawn(async move { protect::record_home_ip(&a).await });
             } else if last_blocked == Some(true) {
                 protect::log(&app, "info", "VPN connected again: torrents resumed");
             }
@@ -458,7 +514,7 @@ fn find_subs(video: &Path) -> Value {
 pub fn status(app: &App) -> Value {
     let s = app.settings();
     json!({
-        "engine": app.torrents.session.get().is_some(),
+        "engine": current(app).is_some(),
         "engine_error": app.torrents.start_error.lock().unwrap().clone(),
         "killswitch": s.killswitch,
         "vpn_adapter": s.vpn_adapter,
@@ -472,4 +528,23 @@ pub fn status(app: &App) -> Value {
         "log": protect::read_log(app, 40),
         "dir": torrent_dir(app).to_string_lossy(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn natural_sort() {
+        let mut v = vec!["Lecture 10.mp4", "Lecture 2.mp4", "Lecture 1.mp4"];
+        v.sort_by_key(|s| natural_key(s));
+        assert_eq!(v, ["Lecture 1.mp4", "Lecture 2.mp4", "Lecture 10.mp4"]);
+    }
+
+    #[test]
+    fn episode_parsing() {
+        assert_eq!(episode_numbers("Show.S02E05.1080p.mkv"), (Some(2), Some(5)));
+        assert_eq!(episode_numbers("Lecture 3.mp4"), (None, None));
+        assert_eq!(nice_title("folder/My_Talk.Part.1.mp4"), "My Talk Part 1");
+    }
 }

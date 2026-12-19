@@ -19,7 +19,7 @@ pub struct Probe {
 const AUDIO_EXT: [&str; 8] = ["mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "oga"];
 
 async fn run_json(app: &App, args: &[String]) -> Result<Value> {
-    let mut c = cmd(&app.tools.ytdlp);
+    let mut c = cmd(&app.tools.ytdlp());
     c.args(["--no-warnings", "--ignore-config", "--no-check-formats"]);
     if let Some(ff) = &app.tools.ffmpeg_dir {
         c.arg("--ffmpeg-location").arg(ff);
@@ -184,7 +184,7 @@ pub async fn resolve(app: &App, url: &str, audio: bool) -> Result<String> {
         return Ok(url.to_string());
     }
     let fmt = if audio { "ba[acodec^=mp4a]/ba/b" } else { "b[vcodec!=none][acodec!=none][ext=mp4]/b[vcodec!=none][acodec!=none]/b" };
-    let mut c = cmd(&app.tools.ytdlp);
+    let mut c = cmd(&app.tools.ytdlp());
     c.args(["--no-warnings", "--ignore-config", "--no-playlist", "-g", "-f", fmt, url]);
     let out = tokio::time::timeout(Duration::from_secs(90), c.output())
         .await
