@@ -11,7 +11,7 @@
       "name": "gallery-dl.exe",
       "version": "1.32.22",
       "url": "https://codeberg.org/mikf/gallery-dl/releases/download/v1.32.22/gallery-dl.exe",
-      "sha256": ""
+      "sha256": "93b935caee40296ce1d0a0498bd8cd711d9da77502e7c213bef2db6e1a9655b7"
     },
     {
       "name": "ffmpeg-8.0.1-full_build-shared.zip",
