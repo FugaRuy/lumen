@@ -1,0 +1,25 @@
+{
+  "_comment": "Exact tool versions packed into Lumen.exe. Every download is checked against its SHA-256 before use; a mismatch stops the build. To upgrade a tool, change url + sha256 here.",
+  "windows": [
+    {
+      "name": "yt-dlp.exe",
+      "version": "2026.12.12",
+      "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe",
+      "sha256": "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6"
+    },
+    {
+      "name": "gallery-dl.exe",
+      "version": "1.32.22",
+      "url": "https://github.com/mikf/gallery-dl/releases/download/v1.32.22/gallery-dl.exe",
+      "sha256": ""
+    },
+    {
+      "name": "ffmpeg-8.0.1-full_build-shared.zip",
+      "version": "8.0.1",
+      "url": "https://github.com/GyanD/codexffmpeg/releases/download/8.0.1/ffmpeg-8.0.1-full_build-shared.zip",
+      "sha256": "e4a40b46e3a3f3e5f2ed28352bd1fd6c733ae3808a8743682ef7f0d4e20c7d51",
+      "extract": "bin",
+      "skip": ["ffplay.exe"]
+    }
+  ]
+}

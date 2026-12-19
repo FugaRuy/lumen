@@ -1,0 +1,402 @@
+//! Download queue: runs yt-dlp / gallery-dl, tracks progress, and checks followed sources.
+use crate::{db::now, tools::{cmd, safe_name, split_args}, ytdlp, App};
+use anyhow::{anyhow, bail, Result};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::{collections::HashMap, path::{Path, PathBuf}, process::Stdio, sync::{atomic::{AtomicU64, Ordering}, Mutex}, time::Duration};
+use tokio::{io::{AsyncBufReadExt, BufReader}, sync::oneshot};
+
+#[derive(Clone, Serialize, Default)]
+pub struct Job {
+    pub id: u64,
+    pub item_id: Option<i64>,
+    pub kind: String, // download | gallery
+    pub url: String,
+    pub preset: String,
+    pub title: String,
+    pub status: String, // queued | running | done | error | cancelled
+    pub progress: f32,
+    pub speed: String,
+    pub eta: String,
+    pub stage: String,
+    pub error: String,
+    pub created: i64,
+    pub finished: i64,
+}
+
+#[derive(Default)]
+pub struct Jobs {
+    list: Mutex<Vec<Job>>,
+    cancels: Mutex<HashMap<u64, oneshot::Sender<()>>>,
+    next: AtomicU64,
+}
+
+impl Jobs {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Job>> {
+        self.list.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn add(&self, mut j: Job) -> u64 {
+        j.id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
+        j.created = now();
+        j.status = "queued".into();
+        let id = j.id;
+        let mut l = self.lock();
+        l.push(j);
+        // Keep the 300 most recent finished jobs as history.
+        let finished = l.iter().filter(|j| j.finished > 0).count();
+        if finished > 300 {
+            let mut drop = finished - 300;
+            l.retain(|j| if j.finished > 0 && drop > 0 { drop -= 1; false } else { true });
+        }
+        id
+    }
+
+    pub fn snapshot(&self) -> Vec<Job> {
+        self.lock().clone()
+    }
+
+    pub fn get(&self, id: u64) -> Option<Job> {
+        self.lock().iter().find(|j| j.id == id).cloned()
+    }
+
+    pub fn update(&self, id: u64, f: impl FnOnce(&mut Job)) {
+        if let Some(j) = self.lock().iter_mut().find(|j| j.id == id) {
+            f(j);
+        }
+    }
+
+    pub fn active_for(&self, item: i64) -> bool {
+        self.lock().iter().any(|j| j.item_id == Some(item) && (j.status == "queued" || j.status == "running"))
+    }
+
+    pub fn cancel(&self, id: u64) -> Option<i64> {
+        let tx = self.cancels.lock().unwrap().remove(&id);
+        let mut item = None;
+        self.update(id, |j| {
+            item = j.item_id;
+            if j.status == "queued" || j.status == "running" {
+                j.status = "cancelled".into();
+                j.finished = now();
+            }
+        });
+        if let Some(tx) = tx {
+            let _ = tx.send(());
+        }
+        item
+    }
+
+    pub fn clear_finished(&self) {
+        self.lock().retain(|j| j.finished == 0);
+    }
+}
+
+pub fn enqueue_download(app: &App, item_id: i64, preset: &str) -> Option<u64> {
+    if app.jobs.active_for(item_id) {
+        return None;
+    }
+    let it = app.db.item(item_id)?;
+    if it.url.starts_with("torrent:") {
+        return None; // handled by the torrent engine
+    }
+    if it.status == "done" && Path::new(&it.file).exists() {
+        return None;
+    }
+    let preset = if preset.is_empty() { app.settings().default_preset } else { preset.to_string() };
+    app.db.set_status(item_id, "queued", Some(&preset), "");
+    Some(app.jobs.add(Job {
+        item_id: Some(item_id), kind: "download".into(), url: it.url, preset, title: it.title, ..Default::default()
+    }))
+}
+
+pub fn enqueue_gallery(app: &App, url: &str) -> u64 {
+    app.jobs.add(Job { kind: "gallery".into(), url: url.into(), title: url.into(), ..Default::default() })
+}
+
+/// Re-queue anything that was queued or downloading when the app last closed.
+pub fn resume(app: &App) {
+    for it in app.db.pending().into_iter().filter(|i| !i.url.starts_with("torrent:")) {
+        app.db.set_status(it.id, "remote", None, "");
+        enqueue_download(app, it.id, &it.preset);
+    }
+}
+
+pub async fn dispatcher(app: App) {
+    loop {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let limit = app.settings().concurrency.clamp(1, 8) as usize;
+        let start: Vec<u64> = {
+            let mut l = app.jobs.lock();
+            let running = l.iter().filter(|j| j.status == "running").count();
+            let mut ids = vec![];
+            for j in l.iter_mut().filter(|j| j.status == "queued") {
+                if running + ids.len() >= limit {
+                    break;
+                }
+                j.status = "running".into();
+                ids.push(j.id);
+            }
+            ids
+        };
+        for id in start {
+            tokio::spawn(run(app.clone(), id));
+        }
+    }
+}
+
+async fn run(app: App, id: u64) {
+    let Some(job) = app.jobs.get(id) else { return };
+    let (tx, rx) = oneshot::channel();
+    app.jobs.cancels.lock().unwrap().insert(id, tx);
+    let res = match job.kind.as_str() {
+        "gallery" => run_gallery(&app, &job, rx).await,
+        _ => run_download(&app, &job, rx).await,
+    };
+    app.jobs.cancels.lock().unwrap().remove(&id);
+    let cancelled = app.jobs.get(id).map_or(false, |j| j.status == "cancelled");
+    match res {
+        Ok(()) if !cancelled => app.jobs.update(id, |j| {
+            j.status = "done".into();
+            j.progress = 100.0;
+            j.finished = now();
+            j.speed.clear();
+            j.eta.clear();
+        }),
+        Ok(()) => {}
+        Err(e) => {
+            let msg = e.to_string();
+            if let Some(item) = job.item_id {
+                if cancelled {
+                    app.db.set_status(item, "remote", None, "");
+                } else {
+                    app.db.set_status(item, "error", None, &msg);
+                }
+            }
+            if !cancelled {
+                app.jobs.update(id, |j| {
+                    j.status = "error".into();
+                    j.error = msg;
+                    j.finished = now();
+                });
+            }
+        }
+    }
+}
+
+/// Spawn a tool, feed every output line to `on_line`, and stop early if cancelled.
+async fn run_tool(mut c: tokio::process::Command, mut cancel: oneshot::Receiver<()>, mut on_line: impl FnMut(&str)) -> Result<(bool, Vec<String>)> {
+    c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = c.spawn().map_err(|e| anyhow!("Could not start the download tool: {e}"))?;
+    let (ltx, mut lrx) = tokio::sync::mpsc::unbounded_channel::<(bool, String)>();
+    if let Some(out) = child.stdout.take() {
+        let t = ltx.clone();
+        tokio::spawn(async move {
+            let mut r = BufReader::new(out).lines();
+            while let Ok(Some(l)) = r.next_line().await { let _ = t.send((false, l)); }
+        });
+    }
+    if let Some(err) = child.stderr.take() {
+        let t = ltx.clone();
+        tokio::spawn(async move {
+            let mut r = BufReader::new(err).lines();
+            while let Ok(Some(l)) = r.next_line().await { let _ = t.send((true, l)); }
+        });
+    }
+    drop(ltx);
+    let mut errors = vec![];
+    let status = loop {
+        tokio::select! {
+            line = lrx.recv() => match line {
+                Some((is_err, l)) => {
+                    if is_err && l.contains("ERROR") { errors.push(l.replace("ERROR: ", "")); }
+                    on_line(&l);
+                }
+                None => break child.wait().await?,
+            },
+            _ = &mut cancel => {
+                let _ = child.kill().await;
+                bail!("Cancelled");
+            }
+        }
+    };
+    Ok((status.success(), errors))
+}
+
+async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<()> {
+    let item_id = job.item_id.ok_or_else(|| anyhow!("missing item"))?;
+    let item = app.db.item(item_id).ok_or_else(|| anyhow!("Item was removed"))?;
+    let s = app.settings();
+    let preset = s.preset(&job.preset);
+    app.db.set_status(item_id, "downloading", None, "");
+
+    let group = if item.source_title.is_empty() { item.uploader.clone() } else { item.source_title.clone() };
+    let outdir = PathBuf::from(&s.media_dir).join(safe_name(&group));
+    std::fs::create_dir_all(&outdir).ok();
+
+    let build = |subs: bool| {
+        let mut a: Vec<String> = [
+            "--ignore-config", "--newline", "--no-colors", "--no-playlist", "--windows-filenames", "--no-mtime",
+            "--no-simulate", "--progress", "--continue",
+            "--progress-template", "download:LUMENPROG %(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
+            "--print", "after_move:LUMENFILE %(filepath)s",
+            "-o", "%(title).120B [%(id)s].%(ext)s",
+        ].iter().map(|x| x.to_string()).collect();
+        a.push("-P".into());
+        a.push(outdir.to_string_lossy().into());
+        if let Some(ff) = &app.tools.ffmpeg_dir {
+            a.push("--ffmpeg-location".into());
+            a.push(ff.to_string_lossy().into());
+        }
+        a.extend(split_args(&preset.args));
+        if subs && s.subtitles && !preset.audio {
+            a.extend(["--write-subs", "--write-auto-subs", "--sub-langs", &s.sub_langs, "--convert-subs", "vtt"].map(String::from));
+        }
+        if s.sponsorblock && !s.sb_categories.trim().is_empty() && app.tools.ffmpeg_dir.is_some() {
+            a.extend(["--sponsorblock-remove".to_string(), s.sb_categories.trim().to_string()]);
+        }
+        if s.embed_meta {
+            a.extend(["--embed-metadata", "--embed-chapters"].map(String::from));
+        }
+        if !s.rate_limit.trim().is_empty() {
+            a.extend(["-r".to_string(), s.rate_limit.trim().to_string()]);
+        }
+        a.push("--".into());
+        a.push(item.url.clone());
+        a
+    };
+
+    let id = job.id;
+    let mut attempt_subs = true;
+    let mut cancel = Some(cancel);
+    loop {
+        let mut c = cmd(&app.tools.ytdlp);
+        c.args(build(attempt_subs));
+        let mut file: Option<String> = None;
+        let mut parts = 0u32;
+        let (ok, errors) = run_tool(c, cancel.take().unwrap(), |l| {
+            if let Some(rest) = l.strip_prefix("LUMENPROG ") {
+                let mut it = rest.split('|');
+                let pct = it.next().unwrap_or("").trim().trim_end_matches('%').trim().parse::<f32>().unwrap_or(0.0);
+                let speed = it.next().unwrap_or("").trim().to_string();
+                let eta = it.next().unwrap_or("").trim().to_string();
+                if pct < 1.0 && parts == 0 { parts = 1; }
+                app.jobs.update(id, |j| {
+                    if pct + 5.0 < j.progress { parts += 1; }
+                    j.progress = pct;
+                    j.speed = speed;
+                    j.eta = eta;
+                    j.stage = if parts > 1 { format!("part {parts}") } else { "downloading".into() };
+                });
+            } else if let Some(f) = l.strip_prefix("LUMENFILE ") {
+                file = Some(f.trim().to_string());
+            } else if l.contains("[Merger]") || l.contains("[ExtractAudio]") || l.contains("[ModifyChapters]") || l.contains("[SponsorBlock]") {
+                app.jobs.update(id, |j| { j.stage = "processing".into(); j.progress = 100.0; });
+            }
+        }).await?;
+
+        if ok {
+            let file = file.filter(|f| Path::new(f).exists()).ok_or_else(|| anyhow!("Downloaded, but couldn't find the file"))?;
+            if let Err(msg) = crate::protect::check_file(app, Path::new(&file), false).await {
+                bail!("{msg}");
+            }
+            let subs = find_subs(Path::new(&file));
+            app.db.set_done(item_id, &file, &subs, preset.audio);
+            return Ok(());
+        }
+        let msg = errors.last().cloned().unwrap_or_else(|| "Download failed".into());
+        // Subtitle hiccups (often rate limits) shouldn't cost you the video: retry once without them.
+        if attempt_subs && s.subtitles && msg.to_lowercase().contains("subtitle") {
+            attempt_subs = false;
+            let (tx, rx) = oneshot::channel();
+            app.jobs.cancels.lock().unwrap().insert(id, tx);
+            cancel = Some(rx);
+            continue;
+        }
+        bail!("{}", msg.chars().take(400).collect::<String>());
+    }
+}
+
+fn find_subs(file: &Path) -> Value {
+    let (Some(dir), Some(stem)) = (file.parent(), file.file_stem().map(|s| s.to_string_lossy().to_string())) else {
+        return json!([]);
+    };
+    let mut out = vec![];
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with(&format!("{stem}.")) && name.ends_with(".vtt") {
+                let lang = name[stem.len() + 1..name.len() - 4].to_string();
+                out.push(json!({ "lang": lang, "path": e.path().to_string_lossy() }));
+            }
+        }
+    }
+    out.sort_by_key(|v| v["lang"].as_str().map(|l| (l.contains("orig") || l.len() > 5, l.to_string())));
+    Value::Array(out)
+}
+
+async fn run_gallery(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<()> {
+    let s = app.settings();
+    let dest = PathBuf::from(&s.media_dir).join("Gallery");
+    std::fs::create_dir_all(&dest).ok();
+    let mut c = cmd(&app.tools.gallerydl);
+    c.arg("-d").arg(&dest);
+    if let Some(ff) = &app.tools.ffmpeg_dir {
+        c.arg("-o").arg(format!("downloader.ytdl.cmdline-args=[\"--ffmpeg-location\",{:?}]", ff.to_string_lossy()));
+    }
+    c.arg("--").arg(&job.url);
+    let id = job.id;
+    let mut count = 0;
+    let (ok, errors) = run_tool(c, cancel, |l| {
+        let t = l.trim();
+        if !t.is_empty() && !t.starts_with('[') && (t.contains('/') || t.contains('\\')) {
+            count += 1;
+            app.jobs.update(id, |j| { j.stage = format!("{count} files saved"); j.progress = 50.0; });
+        }
+    }).await?;
+    if !ok && count == 0 {
+        bail!("{}", errors.last().cloned().unwrap_or_else(|| "gallery-dl failed".into()));
+    }
+    if crate::protect::check_file(app, &dest, false).await.is_err() {
+        bail!("A threat was found in the gallery folder and was quarantined — see Torrents → Protection log");
+    }
+    app.jobs.update(id, |j| j.stage = format!("{count} files saved to {}", dest.display()));
+    Ok(())
+}
+
+/// Every few minutes, check followed sources that are due and pull in new uploads/episodes.
+pub async fn follow_loop(app: App) {
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    loop {
+        let hours = app.settings().check_hours.max(1) as i64;
+        for src in app.db.sources().unwrap_or_default() {
+            if src.follow && now() - src.last_checked >= hours * 3600 {
+                if let Err(e) = check_source(&app, src.id).await {
+                    eprintln!("check {}: {e}", src.title);
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(300)).await;
+    }
+}
+
+pub async fn check_source(app: &App, source_id: i64) -> Result<usize> {
+    let src = app.db.source(source_id).ok_or_else(|| anyhow!("unknown source"))?;
+    if src.url.starts_with("lumen:") {
+        return Ok(0);
+    }
+    let probe = ytdlp::probe(app, &src.url, Some(30)).await;
+    app.db.touch_source(source_id);
+    let probe = probe?;
+    let mut new_ids = vec![];
+    for e in probe.entries.iter().filter(|e| !app.db.has_url(&e.url)) {
+        if let Ok((id, true)) = app.db.insert_item(source_id, e) {
+            new_ids.push((id, e.audio));
+        }
+    }
+    let n = new_ids.len();
+    for (id, audio) in new_ids.into_iter().take(src.auto_max.max(0) as usize) {
+        let preset = if !src.preset.is_empty() { src.preset.clone() } else if audio { "audio".into() } else { String::new() };
+        enqueue_download(app, id, &preset);
+    }
+    Ok(n)
+}

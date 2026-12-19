@@ -1,0 +1,96 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release
+
+  windows:
+    name: Lumen.exe (Windows)
+    runs-on: windows-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - name: Cache tool downloads
+        uses: actions/cache@v4
+        with:
+          path: .tool-cache
+          key: tools-${{ hashFiles('tools.lock.json') }}
+
+      - name: Fetch pinned tools (checksum-verified)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-tools.ps1
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Smoke test on real Windows
+        shell: pwsh
+        run: |
+          $env:LUMEN_NO_BROWSER = "1"
+          $env:LUMEN_DATA = "$env:RUNNER_TEMP\lumen-data"
+          $p = Start-Process -FilePath target\release\lumen.exe -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+          $info = $null
+          for ($i = 0; $i -lt 60 -and -not $info; $i++) {
+            Start-Sleep 2
+            try { $info = Invoke-RestMethod http://127.0.0.1:8686/api/info } catch {}
+          }
+          Get-Content out.txt, err.txt
+          if (-not $info) { throw "Lumen did not start" }
+          Start-Sleep 5
+          $info = Invoke-RestMethod http://127.0.0.1:8686/api/info
+          $info.tools | Format-List
+          foreach ($t in "yt-dlp", "gallery-dl", "ffmpeg") {
+            if ($info.tools.$t -eq "not found" -or -not $info.tools.$t) { throw "$t is not working" }
+          }
+          $ts = Invoke-RestMethod http://127.0.0.1:8686/api/torrents/status
+          if (-not $ts.engine) { throw "Torrent engine failed: $($ts.engine_error)" }
+          "Defender available: $($ts.scanner_ok)"
+          $scan = Invoke-RestMethod -Method Post http://127.0.0.1:8686/api/scan/test
+          "Virus scanner test: $($scan.result) - $($scan.msg)"
+          try {
+            $probe = Invoke-RestMethod -Method Post -ContentType application/json -Body '{"url":"https://www.youtube.com/watch?v=jNQXAC9IVRw"}' http://127.0.0.1:8686/api/probe
+            "YouTube lookup OK: $($probe.title)"
+          } catch { "::warning::YouTube lookup failed from GitHub's servers (often blocked): $_" }
+          Stop-Process -Id $p.Id -Force
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\lumen.exe dist\Lumen.exe
+          "Size: {0:N0} MB" -f ((Get-Item dist\Lumen.exe).Length / 1MB)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lumen-windows
+          path: dist/Lumen.exe
+          retention-days: 7
+
+      - name: Publish to the "latest" release
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --cleanup-tag --yes 2>$null; $global:LASTEXITCODE = 0
+          gh release create latest dist/Lumen.exe --prerelease --target $env:GITHUB_SHA `
+            --title "Latest build" `
+            --notes "Built automatically from commit $env:GITHUB_SHA. Download Lumen.exe below."

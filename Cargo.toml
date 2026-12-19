@@ -1,0 +1,42 @@
+[package]
+name = "lumen"
+version = "0.1.0"
+edition = "2021"
+description = "Personal learning-video hub: library, player, cache and yt-dlp / gallery-dl downloads"
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+axum = "0.8"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+zstd = "0.13"
+open = "5"
+anyhow = "1"
+librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
+tokio-util = { version = "0.7", features = ["io"] }
+if-addrs = "0.16.0"
+base64 = "0.23.1"
+bytes = "1.12.2"
+sha2 = "0.11.3"
+getrandom = "0.3"
+
+[patch.crates-io]
+# Small fix so torrents also work on PCs with IPv6 turned off.
+librqbit-tracker-comms = { path = "patches/librqbit-tracker-comms" }
+# Adds Windows support for pinning torrent traffic to the VPN adapter (real kill switch).
+librqbit-dualstack-sockets = { path = "patches/librqbit-dualstack-sockets" }
+# Pins HTTP tracker traffic to the VPN on Windows too.
+librqbit = { path = "patches/librqbit" }
+
+[build-dependencies]
+zstd = "0.13"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+panic = "abort"

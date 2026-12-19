@@ -1,0 +1,230 @@
+//! Looking things up with yt-dlp: playlists/channels/feeds, direct stream URLs, podcast search.
+use crate::{db::Entry, tools::cmd, App};
+use anyhow::{anyhow, bail, Result};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::time::Duration;
+
+#[derive(Serialize, Debug)]
+pub struct Probe {
+    pub url: String,
+    pub title: String,
+    pub kind: String, // single | playlist | feed
+    pub uploader: String,
+    pub source_url: String,
+    pub thumb: String,
+    pub entries: Vec<Entry>,
+}
+
+const AUDIO_EXT: [&str; 8] = ["mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "oga"];
+
+async fn run_json(app: &App, args: &[String]) -> Result<Value> {
+    let mut c = cmd(&app.tools.ytdlp);
+    c.args(["--no-warnings", "--ignore-config", "--no-check-formats"]);
+    if let Some(ff) = &app.tools.ffmpeg_dir {
+        c.arg("--ffmpeg-location").arg(ff);
+    }
+    c.args(args);
+    let out = tokio::time::timeout(Duration::from_secs(240), c.output())
+        .await
+        .map_err(|_| anyhow!("Timed out looking this up"))??;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let line = stdout.lines().rev().find(|l| l.trim_start().starts_with('{'));
+    match line {
+        Some(l) => Ok(serde_json::from_str(l)?),
+        None => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            let msg = err.lines().filter(|l| l.contains("ERROR")).last().unwrap_or(err.trim());
+            bail!("{}", msg.replace("ERROR: ", "").chars().take(400).collect::<String>())
+        }
+    }
+}
+
+fn s(v: &Value, k: &str) -> String {
+    v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn best_thumb(v: &Value) -> String {
+    if let Some(t) = v.get("thumbnail").and_then(Value::as_str) {
+        return t.to_string();
+    }
+    let Some(list) = v.get("thumbnails").and_then(Value::as_array) else { return String::new() };
+    // Prefer a mid-sized thumbnail: big enough for cards, small enough to load fast on a phone.
+    let mut best: Option<(&Value, i64)> = None;
+    for t in list {
+        let w = t.get("width").and_then(Value::as_i64).unwrap_or(0);
+        let score = if w == 0 { 1 } else if w <= 720 { w } else { 720 - (w - 720) / 4 };
+        if best.map_or(true, |(_, b)| score >= b) {
+            best = Some((t, score));
+        }
+    }
+    best.map(|(t, _)| s(t, "url")).unwrap_or_default()
+}
+
+fn entry_from(v: &Value, i: usize) -> Option<Entry> {
+    // Flat entries point at their page via "url"; full entries carry "webpage_url".
+    let mut url = if s(v, "_type") == "url" { s(v, "url") } else { s(v, "webpage_url") };
+    if url.is_empty() {
+        url = s(v, "url");
+    }
+    if !url.starts_with("http") {
+        let id = s(v, "id");
+        if s(v, "ie_key") == "Youtube" && !id.is_empty() {
+            url = format!("https://www.youtube.com/watch?v={id}");
+        } else {
+            return None;
+        }
+    }
+    let ext = s(v, "ext");
+    let lower = url.to_lowercase();
+    let path_ext = lower.split(['?', '#']).next().unwrap_or("").rsplit('.').next().unwrap_or("").to_string();
+    let audio = s(v, "vcodec") == "none"
+        || AUDIO_EXT.contains(&ext.as_str())
+        || AUDIO_EXT.contains(&path_ext.as_str());
+    let title = s(v, "title");
+    Some(Entry {
+        title: if title.is_empty() { format!("Episode {}", i + 1) } else { title },
+        uploader: { let u = s(v, "uploader"); if u.is_empty() { s(v, "channel") } else { u } },
+        duration: v.get("duration").and_then(Value::as_f64),
+        thumb: best_thumb(v),
+        season: v.get("season_number").and_then(Value::as_i64),
+        episode: v.get("episode_number").and_then(Value::as_i64),
+        idx: v.get("playlist_index").and_then(Value::as_i64).unwrap_or(i as i64 + 1),
+        audio,
+        url,
+    })
+}
+
+fn entries_dup_page(entry: &str, page: &str) -> bool {
+    entry.trim_end_matches('/') == page.trim_end_matches('/')
+}
+
+fn is_channel(url: &str) -> bool {
+    ["/@", "/channel/", "/c/", "/user/"].iter().any(|p| url.contains(p))
+}
+
+pub async fn probe(app: &App, url: &str, limit: Option<u32>) -> Result<Probe> {
+    let mut url = url.trim().to_string();
+    for _ in 0..2 {
+        let mut args = vec!["-J".to_string(), "--flat-playlist".to_string()];
+        if let Some(n) = limit {
+            args.push("-I".into());
+            args.push(format!("1:{n}"));
+        }
+        args.push(url.clone());
+        let v = run_json(app, &args).await?;
+
+        if s(&v, "_type") == "playlist" {
+            let raw = v.get("entries").and_then(Value::as_array).cloned().unwrap_or_default();
+            // A YouTube channel's front page lists its tabs; jump into the Videos tab.
+            let tabs = !raw.is_empty() && raw.iter().all(|e| s(e, "ie_key") == "YoutubeTab" || s(e, "_type") == "playlist");
+            if tabs {
+                let pick = raw.iter().map(|e| s(e, "url")).find(|u| u.ends_with("/videos"))
+                    .or_else(|| raw.first().map(|e| s(e, "url")))
+                    .filter(|u| u.starts_with("http"));
+                if let Some(u) = pick {
+                    url = u;
+                    continue;
+                }
+            }
+            let mut entries: Vec<Entry> = raw.iter().enumerate().filter_map(|(i, e)| entry_from(e, i)).collect();
+            // Several videos embedded in one page share its URL; use each one's own media link instead.
+            let mut seen = std::collections::HashSet::new();
+            for (e, r) in entries.iter_mut().zip(raw.iter()) {
+                if !seen.insert(e.url.clone()) {
+                    let direct = s(r, "url");
+                    if direct.starts_with("http") && seen.insert(direct.clone()) { e.url = direct; }
+                }
+            }
+            if let (Some(first), Some(r0)) = (entries.first_mut(), raw.first()) {
+                let direct = s(r0, "url");
+                if entries_dup_page(&first.url, &url) && direct.starts_with("http") { first.url = direct; }
+            }
+            let lower = url.to_lowercase();
+            let all_audio = !entries.is_empty() && entries.iter().all(|e| e.audio);
+            let feed = is_channel(&url) || lower.contains("rss") || lower.contains("feed") || lower.ends_with(".xml")
+                || (s(&v, "extractor_key") == "Generic" && all_audio);
+            let mut title = s(&v, "title");
+            for suffix in [" - Videos", " - Home"] {
+                if let Some(t) = title.strip_suffix(suffix) { title = t.to_string(); }
+            }
+            return Ok(Probe {
+                title: if title.is_empty() { url.clone() } else { title },
+                kind: if feed { "feed".into() } else { "playlist".into() },
+                uploader: { let u = s(&v, "uploader"); if u.is_empty() { s(&v, "channel") } else { u } },
+                source_url: url.clone(),
+                thumb: best_thumb(&v),
+                url,
+                entries,
+            });
+        }
+
+        // A single video or episode: group it under its channel when we know one.
+        let e = entry_from(&v, 0).ok_or_else(|| anyhow!("Nothing playable found at that link"))?;
+        let chan_url = [s(&v, "channel_url"), s(&v, "uploader_url")].into_iter().find(|u| u.starts_with("http"));
+        let uploader = e.uploader.clone();
+        return Ok(Probe {
+            title: e.title.clone(),
+            kind: "single".into(),
+            source_url: chan_url.unwrap_or_else(|| "lumen:singles".into()),
+            uploader: if uploader.is_empty() { "Singles".into() } else { uploader },
+            thumb: e.thumb.clone(),
+            url,
+            entries: vec![e],
+        });
+    }
+    bail!("Could not read that channel")
+}
+
+/// A direct, browser-playable stream URL (single file with audio+video, or audio only).
+pub async fn resolve(app: &App, url: &str, audio: bool) -> Result<String> {
+    let lower = url.to_lowercase();
+    let path = lower.split('?').next().unwrap_or("");
+    if [".mp3", ".m4a", ".mp4", ".webm", ".aac", ".ogg", ".opus", ".m3u8"].iter().any(|e| path.ends_with(e)) {
+        return Ok(url.to_string());
+    }
+    let fmt = if audio { "ba[acodec^=mp4a]/ba/b" } else { "b[vcodec!=none][acodec!=none][ext=mp4]/b[vcodec!=none][acodec!=none]/b" };
+    let mut c = cmd(&app.tools.ytdlp);
+    c.args(["--no-warnings", "--ignore-config", "--no-playlist", "-g", "-f", fmt, url]);
+    let out = tokio::time::timeout(Duration::from_secs(90), c.output())
+        .await
+        .map_err(|_| anyhow!("Timed out getting the stream"))??;
+    let text = String::from_utf8_lossy(&out.stdout);
+    match text.lines().find(|l| l.starts_with("http")) {
+        Some(u) => Ok(u.trim().to_string()),
+        None => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            bail!("{}", err.lines().filter(|l| l.contains("ERROR")).last().unwrap_or("Could not stream this").replace("ERROR: ", ""))
+        }
+    }
+}
+
+/// Find free RSS feeds for a podcast by name, or by a Spotify show link (Spotify itself can't be downloaded).
+pub async fn podcast_search(app: &App, q: &str) -> Result<Value> {
+    let mut term = q.trim().to_string();
+    let mut note = String::new();
+    if term.contains("spotify.com") {
+        let v: Value = app.http.get("https://open.spotify.com/oembed").query(&[("url", term.as_str())])
+            .send().await?.json().await?;
+        term = s(&v, "title");
+        if term.is_empty() {
+            bail!("Couldn't read that Spotify link. Try typing the show's name instead.");
+        }
+        note = format!("Spotify can't be downloaded, so here are free feeds for \"{term}\".");
+    }
+    let v: Value = app.http.get("https://itunes.apple.com/search")
+        .query(&[("media", "podcast"), ("entity", "podcast"), ("limit", "15"), ("term", term.as_str())])
+        .send().await?.json().await?;
+    let results: Vec<Value> = v.get("results").and_then(Value::as_array).cloned().unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.get("feedUrl").is_some())
+        .map(|r| json!({
+            "name": s(&r, "collectionName"),
+            "author": s(&r, "artistName"),
+            "feed": s(&r, "feedUrl"),
+            "art": s(&r, "artworkUrl600"),
+            "episodes": r.get("trackCount"),
+        }))
+        .collect();
+    Ok(json!({ "term": term, "note": note, "results": results }))
+}

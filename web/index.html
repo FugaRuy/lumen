@@ -1,0 +1,864 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0d1015">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.svg">
+<title>Lumen</title>
+<style>
+:root{--bg:#0d1015;--p1:#151a21;--p2:#1c222b;--p3:#252c37;--line:#2a323e;--tx:#e8eaed;--mu:#8b95a3;--ac:#f5b041;--ac2:#ffcf7a;--ok:#4cc38a;--er:#f06a6a;--r:12px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:inherit;text-decoration:none}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:var(--p2);padding:8px 14px;border-radius:9px;transition:background .15s}
+button:hover{background:var(--p3)}
+button.pri{background:var(--ac);color:#1a1300;font-weight:600}
+button.pri:hover{background:var(--ac2)}
+button.ghost{background:transparent;border:1px solid var(--line)}
+button.sm{padding:5px 10px;font-size:13px}
+button.icon{width:36px;height:36px;padding:0;display:inline-grid;place-items:center;border-radius:50%}
+button:disabled{opacity:.45;cursor:default}
+input,select{background:var(--p1);border:1px solid var(--line);border-radius:9px;padding:8px 11px;outline:none;min-width:0}
+input:focus,select:focus{border-color:var(--ac)}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--ac);padding:0}
+header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;padding:10px 20px;background:rgba(13,16,21,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.logo{display:flex;align-items:center;gap:8px;font-weight:700;font-size:18px;letter-spacing:.3px}
+.logo img{width:28px;height:28px}
+#search{flex:1;max-width:460px}
+nav.top{display:flex;gap:4px;margin-left:auto}
+nav a{padding:7px 12px;border-radius:9px;color:var(--mu);display:flex;align-items:center;gap:6px;position:relative}
+nav a.on{color:var(--tx);background:var(--p2)}
+.badge{background:var(--ac);color:#1a1300;border-radius:10px;font-size:11px;font-weight:700;padding:0 6px;min-width:18px;text-align:center}
+nav.bottom{display:none}
+main{padding:18px 20px 90px;max-width:1500px;margin:0 auto}
+h1{font-size:24px;margin:4px 0 14px}
+h2{font-size:17px;margin:24px 0 10px;display:flex;align-items:center;gap:10px}
+h2 .more{margin-left:auto;font-size:13px;color:var(--mu);font-weight:400}
+.mu{color:var(--mu)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.grow{flex:1}
+.strip{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(220px,250px);gap:14px;overflow-x:auto;padding-bottom:8px;scroll-snap-type:x mandatory}
+.strip>*{scroll-snap-align:start}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px}
+.card{cursor:pointer;border-radius:var(--r);position:relative}
+.thumb{aspect-ratio:16/9;border-radius:var(--r);background:var(--p2) center/cover no-repeat;position:relative;overflow:hidden}
+.thumb .ph{position:absolute;inset:0;display:grid;place-items:center;font-size:34px;color:var(--p3)}
+.card:hover .thumb{outline:2px solid var(--ac);outline-offset:-2px}
+.dur{position:absolute;right:6px;bottom:8px;background:rgba(0,0,0,.78);font-size:12px;padding:1px 6px;border-radius:5px}
+.tag{position:absolute;left:6px;top:6px;font-size:11px;font-weight:600;padding:2px 7px;border-radius:6px;background:rgba(0,0,0,.75)}
+.tag.ok{color:var(--ok)}.tag.dl{color:var(--ac)}.tag.er{color:var(--er)}.tag.wa{color:var(--mu)}
+.bar{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(255,255,255,.18)}
+.bar i{display:block;height:100%;background:var(--ac)}
+.meta{padding:8px 2px 0;display:flex;gap:6px}
+.meta .t{font-weight:600;font-size:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.meta .s{font-size:12.5px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta .txt{flex:1;min-width:0}
+.dots{background:transparent;padding:2px 6px;color:var(--mu);font-size:18px;line-height:1;height:28px}
+.card.watched .thumb{opacity:.55}
+.src{background:var(--p1);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;cursor:pointer}
+.src:hover{border-color:var(--ac)}
+.src .thumb{border-radius:0}
+.src .b{padding:10px 12px}
+.prog{height:5px;border-radius:3px;background:var(--p3);overflow:hidden;margin-top:6px}
+.prog i{display:block;height:100%;background:var(--ok)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{padding:6px 12px;border-radius:20px;background:var(--p1);border:1px solid var(--line);color:var(--mu);font-size:13.5px;cursor:pointer;user-select:none}
+.chip.on{background:var(--ac);color:#1a1300;border-color:var(--ac);font-weight:600}
+.panel{background:var(--p1);border:1px solid var(--line);border-radius:var(--r);padding:16px}
+.list{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.li{display:flex;align-items:center;gap:12px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--p1)}
+.li:last-child{border-bottom:0}
+.li:hover{background:var(--p2)}
+.li .n{width:34px;text-align:right;color:var(--mu);font-size:13px;flex:none}
+.li .th{width:112px;aspect-ratio:16/9;border-radius:7px;background:var(--p2) center/cover;flex:none;position:relative;overflow:hidden;cursor:pointer}
+.li .tt{flex:1;min-width:0;cursor:pointer}
+.li .tt b{font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.li .tt span{font-size:12.5px;color:var(--mu)}
+.li.watched .tt b{color:var(--mu)}
+.st{font-size:12px;padding:2px 8px;border-radius:6px;background:var(--p2);white-space:nowrap}
+.st.done{color:var(--ok)}.st.downloading,.st.queued{color:var(--ac)}.st.error{color:var(--er)}
+.season{padding:8px 12px;background:var(--p2);font-weight:600;font-size:13px;color:var(--mu);border-bottom:1px solid var(--line)}
+.toolbar{position:sticky;top:57px;z-index:10;background:var(--bg);padding:10px 0;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.job{padding:12px 14px;border-bottom:1px solid var(--line);background:var(--p1)}
+.job:last-child{border-bottom:0}
+.job .pb{height:6px;background:var(--p3);border-radius:3px;overflow:hidden;margin-top:8px}
+.job .pb i{display:block;height:100%;background:var(--ac);transition:width .4s}
+.job.done .pb i{background:var(--ok)}
+.job.error .pb i{background:var(--er)}
+.field{display:flex;flex-direction:column;gap:5px;margin-bottom:14px}
+.field label{font-size:13px;color:var(--mu)}
+.field .hint{font-size:12px;color:var(--mu)}
+.toggle{display:flex;align-items:center;gap:10px;margin-bottom:12px;cursor:pointer}
+.toggle input{flex:none}
+.big{font-size:20px;font-weight:700;color:var(--ac);word-break:break-all}
+.empty{padding:50px 20px;text-align:center;color:var(--mu)}
+.empty b{display:block;color:var(--tx);font-size:17px;margin-bottom:6px}
+.hero{display:flex;gap:18px;align-items:flex-start;margin-bottom:6px}
+.hero .thumb{width:260px;flex:none}
+.err{color:var(--er)}
+.spin{width:18px;height:18px;border:2px solid var(--p3);border-top-color:var(--ac);border-radius:50%;animation:sp 0.8s linear infinite;display:inline-block;vertical-align:middle}
+@keyframes sp{to{transform:rotate(360deg)}}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(30px);opacity:0;background:var(--p3);padding:10px 16px;border-radius:10px;z-index:100;transition:.25s;pointer-events:none;max-width:90vw;box-shadow:0 8px 30px rgba(0,0,0,.4)}
+#toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+.menu{position:fixed;z-index:60;background:var(--p2);border:1px solid var(--line);border-radius:10px;padding:5px;min-width:200px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.menu button{display:block;width:100%;text-align:left;background:transparent;border-radius:7px}
+.menu button:hover{background:var(--p3)}
+.menu button.danger{color:var(--er)}
+/* player */
+#player{position:fixed;inset:0;z-index:50;background:#000;display:flex;flex-direction:column}
+#player.hidden{display:none}
+.ptop{display:flex;align-items:center;gap:12px;padding:10px 14px;background:linear-gradient(#000c,#0000);position:absolute;top:0;left:0;right:0;z-index:2;transition:opacity .3s}
+.ptitle{font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pmode{font-size:12px;padding:3px 8px;border-radius:6px;background:rgba(255,255,255,.12);white-space:nowrap}
+.pmode.off{color:var(--ok)}
+.pstage{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;position:relative}
+#pv{width:100%;height:100%;background:#000}
+#pv.audio{object-fit:contain}
+.pbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:#0d1015;border-top:1px solid var(--line)}
+.pbar .sp{display:flex;gap:3px;background:var(--p1);border-radius:9px;padding:3px}
+.pbar .sp button{padding:4px 8px;font-size:13px;background:transparent}
+.pbar .sp button.on{background:var(--ac);color:#1a1300;font-weight:700}
+.pload{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+.pload .spin{width:42px;height:42px;border-width:3px}
+.shield{display:flex;gap:14px;align-items:center;padding:14px 16px;border-radius:var(--r);border:1px solid var(--line);background:var(--p1);flex-wrap:wrap}
+.shield .dot{width:12px;height:12px;border-radius:50%;flex:none}
+.shield.ok{border-color:#2c5f47;background:#12221b}.shield.ok .dot{background:var(--ok)}
+.shield.bad{border-color:#6b2c2c;background:#241415}.shield.bad .dot{background:var(--er)}
+.shield.off .dot{background:var(--mu)}
+.warn{padding:10px 12px;border-radius:9px;background:#2a2112;border:1px solid #5c4519;color:#f5d08a;margin-top:8px;font-size:14px}
+.warn.red{background:#241415;border-color:#6b2c2c;color:#ffb3b3}
+.li.risky{opacity:.75}.li.risky .tt b{color:var(--er)}
+.kind{font-size:11px;padding:1px 7px;border-radius:5px;background:var(--p3);color:var(--mu);white-space:nowrap}
+.kind.video,.kind.audio{color:var(--ok)}.kind.risky{color:var(--er);background:#3a1c1e}
+.log{font-size:12.5px;max-height:220px;overflow:auto;display:grid;gap:4px}
+.log .threat,.log .blocked{color:var(--er)}.log .warning{color:var(--ac)}
+@media (max-width:760px){
+  header{padding:8px 12px;gap:10px}
+  .logo span{display:none}
+  nav.top{display:none}
+  #search{max-width:none}
+  nav.bottom{display:flex;position:fixed;bottom:0;left:0;right:0;z-index:30;background:rgba(13,16,21,.96);backdrop-filter:blur(10px);border-top:1px solid var(--line);padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
+  nav.bottom a{flex:1;flex-direction:column;gap:1px;font-size:11px;padding:6px 2px;justify-content:center}
+  nav.bottom a .ic{font-size:19px;line-height:1}
+  nav.bottom .badge{position:absolute;top:2px;right:calc(50% - 22px)}
+  main{padding:12px 12px 90px}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(155px,1fr));gap:12px}
+  .strip{grid-auto-columns:minmax(170px,190px)}
+  .li .th{width:84px}
+  .li .n{display:none}
+  .hero{flex-direction:column}
+  .hero .thumb{width:100%}
+  .toolbar{top:53px}
+  .pbar .hide-m{display:none}
+  .job .row>b{flex-basis:100%}
+}
+</style>
+</head>
+<body>
+<header>
+  <a class="logo" href="#/"><img src="/icon.svg" alt=""><span>Lumen</span></a>
+  <input id="search" type="search" placeholder="Search your library…" autocomplete="off">
+  <nav class="top" id="navTop"></nav>
+</header>
+<main id="view"></main>
+<nav class="bottom" id="navBottom"></nav>
+
+<div id="player" class="hidden">
+  <div class="ptop" id="ptop">
+    <button class="icon" id="pclose" title="Close (Esc)">✕</button>
+    <div class="ptitle" id="ptitle"></div>
+    <span class="pmode" id="pmode"></span>
+  </div>
+  <div class="pstage">
+    <video id="pv" playsinline controls preload="auto"></video>
+    <div class="pload" id="pload"><span class="spin"></span></div>
+  </div>
+  <div class="pbar">
+    <button class="sm" id="pback" title="Back 10s (←)">⟲ 10</button>
+    <button class="sm" id="pfwd" title="Forward 30s (→)">30 ⟳</button>
+    <div class="sp" id="pspeed"></div>
+    <select id="psubs" class="sm" title="Subtitles"></select>
+    <span class="grow"></span>
+    <button class="sm hide-m" id="psave">⬇ Save offline</button>
+    <button class="sm" id="pwatched">✓ Watched</button>
+    <button class="sm pri" id="pnext">Next ▶</button>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const view = $("#view");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const cssUrl = u => u ? `url("${String(u).replace(/["\\\n]/g, "")}")` : "none";
+
+async function api(path, opt = {}) {
+  const o = { ...opt, headers: { "Content-Type": "application/json" } };
+  if (o.body && typeof o.body !== "string") o.body = JSON.stringify(o.body);
+  const r = await fetch(path, o);
+  const t = await r.text();
+  let j; try { j = t ? JSON.parse(t) : {}; } catch { j = { error: t }; }
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+const post = (p, body) => api(p, { method: "POST", body: body || {} });
+
+function toast(msg, ms = 2600) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("on");
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), ms);
+}
+function fmtDur(s) {
+  if (!s || s < 0) return "";
+  s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0");
+}
+function fmtBytes(b) { if (!b) return "0 MB"; const u = ["B","KB","MB","GB","TB"]; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++; } return b.toFixed(i > 2 ? 1 : 0) + " " + u[i]; }
+function ago(t) { if (!t) return "never"; const d = Date.now() / 1000 - t; if (d < 90) return "just now"; if (d < 3600) return Math.round(d / 60) + " min ago"; if (d < 86400) return Math.round(d / 3600) + " h ago"; return Math.round(d / 86400) + " days ago"; }
+
+// ---------- state & cache (instant back-navigation, refresh in background) ----------
+const S = { settings: null, info: null, cache: new Map(), jobsActive: 0 };
+async function cached(key, url) {
+  const fresh = api(url).then(v => { S.cache.set(key, v); return v; });
+  return S.cache.has(key) ? { now: S.cache.get(key), fresh } : { now: await fresh, fresh: null };
+}
+async function loadSettings() { S.settings = await api("/api/settings"); return S.settings; }
+const presetOptions = (sel, extra = "") => (S.settings?.presets || []).map(p => `<option value="${esc(p.id)}" ${p.id === sel ? "selected" : ""}>${esc(p.name)}</option>`).join("") + extra;
+
+// ---------- navigation ----------
+const NAV = [["#/", "⌂", "Home"], ["#/library", "▦", "Library"], ["#/add", "+", "Add"], ["#/torrents", "⇅", "Torrents"], ["#/downloads", "⬇", "Downloads"], ["#/settings", "⚙", "Settings"]];
+function drawNav() {
+  const route = location.hash.split("?")[0] || "#/";
+  const html = NAV.map(([h, ic, n]) => {
+    const on = route === h || (h === "#/library" && route.startsWith("#/source")) ? "on" : "";
+    const b = h === "#/downloads" && S.jobsActive ? `<span class="badge">${S.jobsActive}</span>` : "";
+    return `<a href="${h}" class="${on}"><span class="ic">${ic}</span><span>${n}</span>${b}</a>`;
+  }).join("");
+  $("#navTop").innerHTML = html; $("#navBottom").innerHTML = html;
+}
+function params() { return new URLSearchParams(location.hash.split("?")[1] || ""); }
+let renderToken = 0, pollTimer = null;
+async function route() {
+  if (!$("#player").classList.contains("hidden")) hidePlayer(false);
+  const tok = ++renderToken; clearInterval(pollTimer); closeMenu(); drawNav();
+  const r = location.hash.split("?")[0] || "#/";
+  try {
+    if (!S.settings) await loadSettings();
+    if (r === "#/" ) await home(tok);
+    else if (r === "#/library") await library(tok);
+    else if (r.startsWith("#/source/")) await sourcePage(tok, +r.split("/")[2]);
+    else if (r === "#/add") await addPage(tok);
+    else if (r === "#/downloads") await downloads(tok);
+    else if (r === "#/torrents") await torrentsPage(tok);
+    else if (r === "#/settings") await settingsPage(tok);
+    else location.hash = "#/";
+  } catch (e) { if (tok === renderToken) view.innerHTML = `<div class="empty"><b>Something went wrong</b>${esc(e.message)}</div>`; }
+}
+addEventListener("hashchange", route);
+const live = tok => tok === renderToken;
+
+// ---------- cards ----------
+function statusTag(it) {
+  if (it.status === "done") return `<span class="tag ok">⬇ Offline</span>`;
+  if (it.status === "downloading" || it.status === "queued") return `<span class="tag dl">${it.status === "queued" ? "Queued" : "Saving…"}</span>`;
+  if (it.status === "error") return `<span class="tag er">Failed</span>`;
+  if (it.watched) return `<span class="tag wa">✓ Watched</span>`;
+  return "";
+}
+function card(it) {
+  const pct = it.duration ? Math.min(100, it.position / it.duration * 100) : 0;
+  return `<div class="card ${it.watched ? "watched" : ""}" data-id="${it.id}">
+    <div class="thumb" style="background-image:${cssUrl(it.thumb)}">${it.thumb ? "" : `<div class="ph">${it.is_audio ? "♪" : "▶"}</div>`}
+      ${statusTag(it)}${it.duration ? `<span class="dur">${fmtDur(it.duration)}</span>` : ""}
+      ${pct > 1 && !it.watched ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}</div>
+    <div class="meta"><div class="txt"><div class="t">${esc(it.title)}</div><div class="s">${esc(it.source_title || it.uploader)}</div></div>
+      <button class="dots" data-menu="${it.id}" title="More">⋯</button></div></div>`;
+}
+function srcCard(s) {
+  const pct = s.total ? s.watched / s.total * 100 : 0;
+  return `<div class="src" data-src="${s.id}"><div class="thumb" style="background-image:${cssUrl(s.thumb)}">${s.thumb ? "" : `<div class="ph">▦</div>`}${s.follow ? `<span class="tag dl">Following</span>` : ""}</div>
+    <div class="b"><div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.title)}</div>
+    <div class="mu" style="font-size:12.5px">${s.watched}/${s.total} watched · ${s.downloaded} offline</div><div class="prog"><i style="width:${pct}%"></i></div></div></div>`;
+}
+const ITEMS = new Map();
+function remember(list) { list.forEach(i => ITEMS.set(i.id, i)); return list; }
+view.addEventListener("click", e => {
+  const m = e.target.closest("[data-menu]"); if (m) { e.stopPropagation(); itemMenu(+m.dataset.menu, m); return; }
+  const c = e.target.closest(".card[data-id]"); if (c) { play(+c.dataset.id); return; }
+  const s = e.target.closest("[data-src]"); if (s) { location.hash = "#/source/" + s.dataset.src; }
+});
+
+// ---------- item menu ----------
+function closeMenu() { $(".menu")?.remove(); }
+document.addEventListener("click", e => { if (!e.target.closest(".menu")) closeMenu(); });
+function itemMenu(id, anchor) {
+  closeMenu(); const it = ITEMS.get(id); if (!it) return;
+  const m = document.createElement("div"); m.className = "menu";
+  const opts = [["▶ Play", () => play(id)]];
+  if (it.status !== "done") opts.push(["⬇ Download (" + (S.settings.presets.find(p => p.id === S.settings.default_preset)?.name || "default") + ")", async () => { await post(`/api/items/${id}/download`); toast("Added to downloads"); refreshSoon(); }]);
+  if (it.status !== "done") opts.push(["♪ Download audio only", async () => { await post(`/api/items/${id}/download`, { preset: "audio" }); toast("Added to downloads"); refreshSoon(); }]);
+  opts.push([it.watched ? "↺ Mark unwatched" : "✓ Mark watched", async () => { await post("/api/items/bulk", { ids: [id], action: it.watched ? "unwatched" : "watched" }); refreshSoon(); }]);
+  if (it.source_id) opts.push(["▦ Open " + (it.source_title || "source"), () => location.hash = "#/source/" + it.source_id]);
+  if (it.status === "done") opts.push(["📱 Save to this device", () => { location.href = `/media/${id}?dl=1`; }]);
+  opts.push(["🔗 Open original page", () => open(it.url, "_blank")]);
+  if (it.status === "done") opts.push(["🗑 Delete downloaded file", async () => { await post(`/api/items/${id}/remove-file`); toast("File deleted"); refreshSoon(); }, true]);
+  opts.push(["✕ Remove from library", async () => { if (confirm("Remove this from your library" + (it.status === "done" ? " and delete its file?" : "?"))) { await api(`/api/items/${id}`, { method: "DELETE" }); refreshSoon(); } }, true]);
+  opts.forEach(([label, fn, danger]) => { const b = document.createElement("button"); b.textContent = label; if (danger) b.className = "danger"; b.onclick = async () => { closeMenu(); try { await fn(); } catch (e) { toast(e.message); } }; m.append(b); });
+  document.body.append(m);
+  const r = anchor.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + "px";
+  m.style.top = (r.bottom + h + 8 > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + "px";
+}
+function refreshSoon() { S.cache.clear(); setTimeout(route, 150); }
+
+// ---------- home ----------
+async function home(tok) {
+  const [cont, recent, srcs] = await Promise.all([
+    cached("h-cont", "/api/items?status=progress&sort=played&limit=20"),
+    cached("h-new", "/api/items?sort=added&limit=24"),
+    cached("h-src", "/api/sources"),
+  ]);
+  const draw = (c, n, s) => {
+    if (!live(tok)) return;
+    remember(c); remember(n);
+    if (!n.length && !s.length) {
+      view.innerHTML = `<div class="empty"><b>Your library is empty</b>Add a YouTube channel, playlist, course, podcast feed or any video link to get started.<br><br><a href="#/add"><button class="pri">+ Add something</button></a></div>`;
+      return;
+    }
+    view.innerHTML =
+      (c.length ? `<h2>Continue watching</h2><div class="strip">${c.map(card).join("")}</div>` : "") +
+      `<h2>Recently added <a class="more" href="#/library">See all →</a></h2><div class="strip">${n.map(card).join("")}</div>` +
+      (s.length ? `<h2>Your channels, courses & podcasts</h2><div class="grid">${s.map(srcCard).join("")}</div>` : "");
+  };
+  draw(cont.now, recent.now, srcs.now);
+  if (cont.fresh) Promise.all([cont.fresh, recent.fresh, srcs.fresh]).then(([a, b, c]) => draw(a, b, c)).catch(() => {});
+}
+
+// ---------- library ----------
+async function library(tok) {
+  const p = params(); const q = p.get("q") || "", status = p.get("status") || "all", sort = p.get("sort") || "added", src = p.get("source") || "";
+  if ($("#search").value !== q && document.activeElement !== $("#search")) $("#search").value = q;
+  const chips = [["all", "All"], ["unwatched", "Unwatched"], ["progress", "In progress"], ["downloaded", "Offline"], ["downloading", "Downloading"], ["watched", "Watched"]];
+  const srcs = (await cached("h-src", "/api/sources")).now;
+  const url = `/api/items?limit=600&status=${status}&sort=${sort}${q ? "&q=" + encodeURIComponent(q) : ""}${src ? "&source=" + src : ""}`;
+  const res = await cached("lib-" + url, url);
+  const draw = items => {
+    if (!live(tok)) return; remember(items);
+    view.innerHTML = `<h1>Library${q ? ` <span class="mu" style="font-weight:400;font-size:16px">· “${esc(q)}”</span>` : ""}</h1>
+      <div class="row" style="margin-bottom:14px"><div class="chips">${chips.map(([k, n]) => `<span class="chip ${k === status ? "on" : ""}" data-st="${k}">${n}</span>`).join("")}</div>
+      <span class="grow"></span>
+      <select id="lsrc"><option value="">All sources</option>${srcs.map(s => `<option value="${s.id}" ${String(s.id) === src ? "selected" : ""}>${esc(s.title)}</option>`).join("")}</select>
+      <select id="lsort"><option value="added">Newest added</option><option value="played" ${sort === "played" ? "selected" : ""}>Recently played</option><option value="title" ${sort === "title" ? "selected" : ""}>Title A–Z</option></select></div>
+      ${items.length ? `<div class="grid">${items.map(card).join("")}</div>` : `<div class="empty"><b>Nothing here</b>Try another filter or add something new.</div>`}
+      ${srcs.length ? `<h2>Sources</h2><div class="grid">${srcs.map(srcCard).join("")}</div>` : ""}`;
+    const set = (k, v) => { const np = params(); v ? np.set(k, v) : np.delete(k); location.hash = "#/library?" + np; };
+    $$("[data-st]").forEach(c => c.onclick = () => set("status", c.dataset.st === "all" ? "" : c.dataset.st));
+    $("#lsrc").onchange = e => set("source", e.target.value);
+    $("#lsort").onchange = e => set("sort", e.target.value === "added" ? "" : e.target.value);
+  };
+  draw(res.now); res.fresh?.then(draw).catch(() => {});
+}
+let searchT;
+$("#search").addEventListener("input", e => {
+  clearTimeout(searchT);
+  searchT = setTimeout(() => { const np = location.hash.startsWith("#/library") ? params() : new URLSearchParams(); e.target.value ? np.set("q", e.target.value) : np.delete("q"); location.hash = "#/library?" + np; }, 250);
+});
+
+// ---------- source (channel / course / series / podcast) ----------
+async function sourcePage(tok, id) {
+  const [srcs, items] = await Promise.all([api("/api/sources"), api(`/api/items?source=${id}&sort=order&limit=100000`)]);
+  if (!live(tok)) return;
+  const s = srcs.find(x => x.id === id); if (!s) { view.innerHTML = `<div class="empty"><b>Not found</b></div>`; return; }
+  remember(items);
+  const sel = new Set();
+  const nextUp = items.find(i => !i.watched);
+  const seasons = new Set(items.map(i => i.season ?? null)); const grouped = seasons.size > 1 || (seasons.size === 1 && !seasons.has(null));
+  let html = "", lastSeason = undefined;
+  items.forEach((it, n) => {
+    if (grouped && it.season !== lastSeason) { lastSeason = it.season; html += `<div class="season">${it.season != null ? "Season " + it.season : "Other"}</div>`; }
+    const pct = it.duration ? Math.min(100, it.position / it.duration * 100) : 0;
+    const stLabel = { done: "Offline", downloading: "Saving…", queued: "Queued", error: "Failed" }[it.status] || "";
+    html += `<div class="li ${it.watched ? "watched" : ""}" data-row="${it.id}">
+      <input type="checkbox" data-sel="${it.id}"><span class="n">${it.episode ?? n + 1}</span>
+      <div class="th" data-play="${it.id}" style="background-image:${cssUrl(it.thumb)}">${pct > 1 && !it.watched ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}</div>
+      <div class="tt" data-play="${it.id}"><b>${esc(it.title)}</b><span>${fmtDur(it.duration)}${it.watched ? " · ✓ watched" : pct > 1 ? ` · ${Math.round(pct)}%` : ""}${it.status === "error" ? ` · <span class="err">${esc(it.error.slice(0, 90))}</span>` : ""}</span></div>
+      ${stLabel ? `<span class="st ${it.status}">${stLabel}</span>` : ""}
+      <button class="dots" data-menu="${it.id}">⋯</button></div>`;
+  });
+  view.innerHTML = `<div class="hero"><div class="thumb" style="background-image:${cssUrl(s.thumb || items[0]?.thumb)}"></div>
+    <div class="grow"><h1 style="margin-bottom:4px">${esc(s.title)}</h1>
+      <div class="mu">${s.total} items · ${s.watched} watched · ${s.downloaded} offline${s.follow ? ` · checked ${ago(s.last_checked)}` : ""}</div>
+      <div class="prog" style="max-width:420px"><i style="width:${s.total ? s.watched / s.total * 100 : 0}%"></i></div>
+      <div class="row" style="margin-top:14px">
+        ${nextUp ? `<button class="pri" id="sresume">▶ ${nextUp.position > 5 ? "Resume" : "Play"}: ${esc(nextUp.title.slice(0, 40))}</button>` : ""}
+        <label class="toggle" style="margin:0"><input type="checkbox" id="sfollow" ${s.follow ? "checked" : ""}> Follow new uploads</label>
+        <span class="mu" id="sauto" style="${s.follow ? "" : "display:none"}">auto-download <input id="smax" type="number" min="0" max="500" value="${s.auto_max}" style="width:64px"> new per check as
+          <select id="spreset"><option value="">Default</option>${presetOptions(s.preset)}</select></span>
+      </div>
+      <div class="row" style="margin-top:10px"><button class="sm ghost" id="scheck">↻ Check for new now</button><button class="sm ghost" id="sopen">🔗 Open original</button><button class="sm ghost" id="sdel" style="color:var(--er)">Delete source</button></div>
+    </div></div>
+    <div class="toolbar">
+      <button class="sm" id="sall">Select all</button><button class="sm" id="snone">None</button>
+      <span class="mu">First</span><input id="sfirst" type="number" min="1" value="10" style="width:68px"><button class="sm" id="sfirstgo">unwatched</button>
+      <span class="grow"></span><span class="mu" id="scount">0 selected</span>
+      <select id="bpreset" class="sm">${presetOptions(S.settings.default_preset)}</select>
+      <button class="sm pri" id="bdl" disabled>⬇ Download</button><button class="sm" id="bw" disabled>✓ Watched</button><button class="sm" id="buw" disabled>↺ Unwatched</button><button class="sm" id="brf" disabled>🗑 Delete files</button>
+    </div>
+    <div class="list">${html || `<div class="empty">No items yet.</div>`}</div>`;
+  const upd = () => { $("#scount").textContent = sel.size + " selected"; ["#bdl", "#bw", "#buw", "#brf"].forEach(b => $(b).disabled = !sel.size); $$("[data-sel]").forEach(c => c.checked = sel.has(+c.dataset.sel)); };
+  view.onchange = e => { const c = e.target.closest("[data-sel]"); if (c) { c.checked ? sel.add(+c.dataset.sel) : sel.delete(+c.dataset.sel); upd(); } };
+  $$("[data-play]").forEach(el => el.onclick = () => play(+el.dataset.play));
+  $("#sall").onclick = () => { items.forEach(i => sel.add(i.id)); upd(); };
+  $("#snone").onclick = () => { sel.clear(); upd(); };
+  $("#sfirstgo").onclick = () => { sel.clear(); items.filter(i => !i.watched && i.status !== "done").slice(0, +$("#sfirst").value || 10).forEach(i => sel.add(i.id)); upd(); };
+  const bulk = async (action, extra = {}) => { const r = await post("/api/items/bulk", { ids: [...sel], action, ...extra }); toast(`${r.count} updated`); refreshSoon(); };
+  $("#bdl").onclick = () => bulk("download", { preset: $("#bpreset").value });
+  $("#bw").onclick = () => bulk("watched"); $("#buw").onclick = () => bulk("unwatched");
+  $("#brf").onclick = () => confirm(`Delete downloaded files for ${sel.size} items? They stay in your library.`) && bulk("remove-file");
+  if (nextUp) $("#sresume").onclick = () => play(nextUp.id);
+  const saveSrc = async patch => { await post(`/api/sources/${id}`, patch); S.cache.clear(); };
+  $("#sfollow").onchange = e => { $("#sauto").style.display = e.target.checked ? "" : "none"; saveSrc({ follow: e.target.checked }).then(() => toast(e.target.checked ? "Following — new uploads will appear here" : "Stopped following")); };
+  $("#smax").onchange = e => saveSrc({ auto_max: +e.target.value });
+  $("#spreset").onchange = e => saveSrc({ preset: e.target.value });
+  $("#scheck").onclick = async e => { e.target.disabled = true; e.target.innerHTML = `<span class="spin"></span> Checking…`; try { const r = await post(`/api/sources/${id}/check`); toast(r.new ? `${r.new} new item(s) found` : "Nothing new"); refreshSoon(); } catch (x) { toast(x.message); e.target.disabled = false; e.target.textContent = "↻ Check for new now"; } };
+  $("#sopen").onclick = () => s.url.startsWith("http") && open(s.url, "_blank");
+  $("#sdel").onclick = async () => { if (!confirm(`Remove “${s.title}” and its ${s.total} items from your library?`)) return; const files = s.downloaded && confirm(`Also delete the ${s.downloaded} downloaded file(s)? Cancel keeps them on disk.`); await api(`/api/sources/${id}?files=${!!files}`, { method: "DELETE" }); S.cache.clear(); location.hash = "#/library"; };
+  // Keep download states fresh while something from this source is downloading.
+  if (items.some(i => i.status === "queued" || i.status === "downloading")) pollTimer = setInterval(async () => {
+    const fresh = await api(`/api/items?source=${id}&sort=order&limit=100000`).catch(() => null); if (!fresh || !live(tok)) return;
+    let changed = false; fresh.forEach(f => { const o = ITEMS.get(f.id); if (o && o.status !== f.status) changed = true; });
+    if (changed) { const keep = [...sel]; await sourcePage(tok, id); keep.forEach(k => sel.add(k)); }
+  }, 3000);
+}
+
+// ---------- add ----------
+let probeResult = null;
+async function addPage(tok) {
+  view.innerHTML = `<h1>Add</h1>
+    <div class="panel"><div class="field"><label>Paste a link — video, playlist, channel, course, series, podcast feed, or any site yt-dlp / gallery-dl supports</label>
+      <div class="row"><input id="aurl" class="grow" placeholder="https://www.youtube.com/@channel  ·  playlist  ·  feed URL" autofocus>
+      <select id="aeng"><option value="ytdlp">Video / audio (yt-dlp)</option><option value="gallery">Images & galleries (gallery-dl)</option></select>
+      <button class="pri" id="ago">Look up</button></div>
+      <div class="hint">Tip: a channel link shows every upload, so you can pick a range or follow it for new ones.</div></div>
+    <div class="field" style="margin:0"><label>…or find a podcast by name (also works with a Spotify show link)</label>
+      <div class="row"><input id="apod" class="grow" placeholder="e.g. Huberman Lab, or https://open.spotify.com/show/…"><button id="apodgo">Find podcast</button></div></div></div>
+    <div id="ares" style="margin-top:18px"></div>`;
+  const p = params().get("url"); if (p) { $("#aurl").value = p; lookup(); }
+  $("#ago").onclick = lookup;
+  $("#aurl").onkeydown = e => e.key === "Enter" && lookup();
+  $("#apodgo").onclick = () => podcastSearch($("#apod").value);
+  $("#apod").onkeydown = e => e.key === "Enter" && podcastSearch($("#apod").value);
+  $("#aurl").addEventListener("paste", () => setTimeout(lookup, 50));
+}
+async function lookup() {
+  const url = $("#aurl").value.trim(); if (!url) return;
+  const out = $("#ares");
+  if (/open\.spotify\.com/.test(url)) { $("#apod").value = url; return podcastSearch(url); }
+  if ($("#aeng").value === "gallery") {
+    await post("/api/gallery", { url }); toast("gallery-dl download started"); location.hash = "#/downloads"; return;
+  }
+  out.innerHTML = `<div class="panel"><span class="spin"></span> &nbsp;Looking it up… big channels can take a little while.</div>`;
+  try { probeResult = await post("/api/probe", { url }); drawProbe(); }
+  catch (e) { out.innerHTML = `<div class="panel err">${esc(e.message)}</div>`; }
+}
+async function podcastSearch(q) {
+  q = q.trim(); if (!q) return; const out = $("#ares");
+  out.innerHTML = `<div class="panel"><span class="spin"></span> &nbsp;Searching podcasts…</div>`;
+  try {
+    const r = await api("/api/podcasts?q=" + encodeURIComponent(q));
+    out.innerHTML = `${r.note ? `<div class="panel" style="margin-bottom:12px">ℹ️ ${esc(r.note)}</div>` : ""}
+      ${r.results.length ? `<div class="list">${r.results.map(p => `<div class="li"><div class="th" style="width:64px;aspect-ratio:1;background-image:${cssUrl(p.art)}"></div>
+        <div class="tt"><b>${esc(p.name)}</b><span>${esc(p.author)}${p.episodes ? " · " + p.episodes + " episodes" : ""}</span></div>
+        <button class="sm pri" data-feed="${esc(p.feed)}">Open</button></div>`).join("")}</div>` : `<div class="panel">No podcasts found for “${esc(r.term)}”.</div>`}`;
+    $$("[data-feed]", out).forEach(b => b.onclick = () => { $("#aurl").value = b.dataset.feed; $("#aeng").value = "ytdlp"; lookup(); });
+  } catch (e) { out.innerHTML = `<div class="panel err">${esc(e.message)}</div>`; }
+}
+function drawProbe() {
+  const r = probeResult, out = $("#ares"), E = r.entries;
+  const allAudio = E.length && E.every(e => e.audio);
+  const sel = new Set(E.filter(e => !e.in_library).map(e => e.url));
+  if (r.kind === "feed" && E.length > 20) { sel.clear(); E.slice(0, 5).forEach(e => sel.add(e.url)); }
+  out.innerHTML = `<div class="panel">
+    <div class="row" style="align-items:flex-start"><div class="thumb" style="width:180px;flex:none;background-image:${cssUrl(r.thumb || E[0]?.thumb)}"></div>
+      <div class="grow"><h2 style="margin:0 0 4px">${esc(r.title)}</h2><div class="mu">${r.kind === "single" ? "Single " + (allAudio ? "episode" : "video") : E.length + " items"}${r.uploader ? " · " + esc(r.uploader) : ""}</div>
+      <div class="row" style="margin-top:12px">
+        <label class="toggle" style="margin:0"><input type="radio" name="amode" value="dl" checked> Download now</label>
+        <label class="toggle" style="margin:0"><input type="radio" name="amode" value="lib"> Add to library (stream, save later)</label></div>
+      <div class="row" style="margin-top:8px"><span class="mu">Quality</span><select id="apreset">${presetOptions(allAudio ? "audio" : S.settings.default_preset)}</select></div>
+      ${r.kind !== "single" ? `<div class="row" style="margin-top:8px"><label class="toggle" style="margin:0"><input type="checkbox" id="afollow" ${r.kind === "feed" ? "checked" : ""}> Follow — get new uploads automatically</label>
+        <span class="mu" id="afmax">download up to <input type="number" id="amax" value="3" min="0" max="500" style="width:62px"> new per check</span></div>` : ""}
+      </div></div>
+    ${r.kind !== "single" ? `<div class="toolbar" style="top:57px">
+      <button class="sm" id="pall">All</button><button class="sm" id="pnone">None</button>
+      <span class="mu">First</span><input id="pfirst" type="number" min="1" value="10" style="width:64px"><button class="sm" id="pfirstgo">Select</button>
+      <span class="mu">Range</span><input id="pfrom" type="number" min="1" value="1" style="width:64px">–<input id="pto" type="number" min="1" value="${Math.min(E.length, 20)}" style="width:64px"><button class="sm" id="prange">Select</button>
+      <span class="grow"></span><span class="mu" id="pcount"></span></div>
+    <div class="list" style="max-height:60vh;overflow:auto">${E.map((e, n) => `<label class="li" style="cursor:pointer"><input type="checkbox" data-u="${n}"><span class="n">${n + 1}</span>
+      <div class="th" style="background-image:${cssUrl(e.thumb)}"></div><div class="tt"><b>${esc(e.title)}</b><span>${fmtDur(e.duration)}${e.season != null ? ` · S${e.season}${e.episode != null ? "E" + e.episode : ""}` : ""}${e.in_library ? " · already in library" : ""}</span></div></label>`).join("")}</div>` : ""}
+    <div class="row" style="margin-top:14px"><span class="grow"></span><button class="pri" id="aadd">Add</button></div></div>`;
+  const upd = () => {
+    $$("[data-u]", out).forEach(c => c.checked = sel.has(E[+c.dataset.u].url));
+    const dl = $("input[name=amode]:checked").value === "dl";
+    $("#aadd").textContent = r.kind === "single" ? (dl ? "⬇ Download" : "+ Add to library") : `${dl ? "⬇ Download" : "+ Add"} ${sel.size} item${sel.size === 1 ? "" : "s"}`;
+    if ($("#pcount")) $("#pcount").textContent = `${sel.size} of ${E.length} selected`;
+  };
+  out.onchange = e => { const c = e.target.closest("[data-u]"); if (c) { const u = E[+c.dataset.u].url; c.checked ? sel.add(u) : sel.delete(u); } upd(); };
+  if (r.kind !== "single") {
+    $("#pall").onclick = () => { E.forEach(e => sel.add(e.url)); upd(); };
+    $("#pnone").onclick = () => { sel.clear(); upd(); };
+    $("#pfirstgo").onclick = () => { sel.clear(); E.slice(0, +$("#pfirst").value || 10).forEach(e => sel.add(e.url)); upd(); };
+    $("#prange").onclick = () => { sel.clear(); E.slice(Math.max(0, +$("#pfrom").value - 1), +$("#pto").value).forEach(e => sel.add(e.url)); upd(); };
+  }
+  $("#aadd").onclick = async () => {
+    const dl = $("input[name=amode]:checked").value === "dl";
+    const selected = r.kind === "single" ? [E[0].url] : [...sel];
+    const follow = !!$("#afollow")?.checked;
+    if (!selected.length && !follow) return toast("Select at least one item");
+    $("#aadd").disabled = true;
+    try {
+      const res = await post("/api/add", { source_url: r.kind === "single" ? r.source_url : r.source_url, title: r.kind === "single" ? r.uploader : r.title, kind: r.kind, thumb: r.kind === "single" ? "" : r.thumb, entries: E, selected, download: dl, preset: $("#apreset").value, follow, auto_max: follow ? +$("#amax").value : null });
+      S.cache.clear();
+      toast(dl ? `${res.queued} download(s) queued` : `${res.added} item(s) added`);
+      location.hash = "#/source/" + res.source;
+    } catch (e) { toast(e.message); $("#aadd").disabled = false; }
+  };
+  upd();
+}
+
+// ---------- downloads ----------
+async function downloads(tok) {
+  const draw = jobs => {
+    if (!live(tok)) return;
+    const act = jobs.filter(j => j.status === "running" || j.status === "queued"), done = jobs.filter(j => j.finished);
+    const row = j => `<div class="job ${j.status}"><div class="row"><b class="grow" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(j.title)}</b>
+      ${j.status === "running" || j.status === "queued" ? `<button class="sm ghost" data-cancel="${j.id}">Cancel</button>` : ""}</div>
+      <div class="mu" style="font-size:13px">${{ queued: "Waiting…", running: (j.stage === "processing" ? "Processing (merging / cleaning up)…" : `${j.progress.toFixed(1)}%${j.stage && j.stage.startsWith("part") ? " · " + j.stage : ""}${j.speed ? " · " + esc(j.speed) : ""}${j.eta && j.eta !== "NA" ? " · " + esc(j.eta) + " left" : ""}`), done: j.kind === "gallery" ? esc(j.stage) : "Saved — ready offline", error: `<span class="err">${esc(j.error)}</span>`, cancelled: "Cancelled" }[j.status] || j.status}${j.kind === "download" && j.preset ? " · " + esc((S.settings.presets.find(p => p.id === j.preset) || {}).name || j.preset) : ""}</div>
+      ${j.status === "running" || j.status === "done" || j.status === "error" ? `<div class="pb"><i style="width:${j.status === "running" ? j.progress : 100}%"></i></div>` : ""}</div>`;
+    view.innerHTML = `<h1>Downloads</h1>
+      ${act.length ? `<div class="list">${act.map(row).join("")}</div>` : `<div class="panel mu">Nothing downloading right now. Play something or add a link and it'll show up here.</div>`}
+      ${done.length ? `<h2>Finished <a class="more" href="javascript:void 0" id="jclear">Clear</a></h2><div class="list">${done.map(row).join("")}</div>` : ""}`;
+    $$("[data-cancel]").forEach(b => b.onclick = async () => { await post(`/api/jobs/${b.dataset.cancel}/cancel`); tick(); });
+    if ($("#jclear")) $("#jclear").onclick = async () => { await post("/api/jobs/clear"); tick(); };
+  };
+  const tick = () => api("/api/jobs").then(j => { draw(j); updateBadge(j); }).catch(() => {});
+  await tick(); pollTimer = setInterval(tick, 1000);
+}
+function updateBadge(jobs) { const n = jobs.filter(j => j.status === "running" || j.status === "queued").length; if (n !== S.jobsActive) { S.jobsActive = n; drawNav(); } }
+setInterval(() => { if (!location.hash.startsWith("#/downloads")) api("/api/jobs").then(updateBadge).catch(() => {}); }, 5000);
+
+// ---------- torrents ----------
+const fmtSpeed = mbps => mbps > 0.01 ? (mbps >= 1 ? mbps.toFixed(1) + " MB/s" : Math.round(mbps * 1024) + " KB/s") : "—";
+async function torrentsPage(tok) {
+  const st = await api("/api/torrents/status");
+  if (!live(tok)) return;
+  const s = S.settings;
+  const shield = () => {
+    if (!st.engine) return `<div class="shield bad"><span class="dot"></span><div class="grow"><b>Torrent engine not running</b><div class="mu">${esc(st.engine_error || "Starting…")}</div></div></div>`;
+    if (!st.killswitch) return `<div class="shield off"><span class="dot"></span><div class="grow"><b>VPN kill switch is off</b><div class="mu">Peers can see your real IP address. Turn on the kill switch below once you have a VPN.</div></div><button class="sm" id="tip">Check my IP</button></div>`;
+    if (st.blocked) return `<div class="shield bad"><span class="dot"></span><div class="grow"><b>Torrents paused — VPN not connected</b><div class="mu">Connect ${esc(st.vpn_adapter || "your VPN")} and they resume automatically.</div></div><button class="sm" id="tip">Check my IP</button></div>`;
+    return `<div class="shield ok"><span class="dot"></span><div class="grow"><b>Protected — torrents only run while ${esc(st.vpn_adapter)} is connected</b><div class="mu">VPN address ${esc(st.vpn_ip || "")}${st.bound_to ? " · incoming connections bound to the VPN" : ""}</div></div><button class="sm" id="tip">Check my IP</button></div>`;
+  };
+  view.innerHTML = `<h1>Torrents</h1>${shield()}<div id="ipres" class="mu" style="margin:6px 2px 0"></div>
+    <div class="panel" style="margin-top:16px"><div class="field" style="margin:0"><label>Magnet link, link to a .torrent file, or info hash</label>
+      <div class="row"><input id="turl" class="grow" placeholder="magnet:?xt=urn:btih:…"><label class="sm ghost" style="cursor:pointer;padding:8px 12px;border:1px solid var(--line);border-radius:9px">📄 .torrent file<input type="file" id="tfile" accept=".torrent,application/x-bittorrent" hidden></label><button class="pri" id="tgo">Look up</button></div>
+      <div class="hint">Nothing downloads until you've seen the file list. Programs and scripts are ${s.block_risky ? "blocked automatically" : "<b>not</b> blocked (turn on below)"}.
+      ${location.hostname === "localhost" || location.hostname === "127.0.0.1" ? ` · <a href="javascript:void 0" id="tmag" style="color:var(--ac)">Open magnet links with Lumen</a>` : ""}</div></div></div>
+    <div id="tres" style="margin-top:14px"></div>
+    <h2>Your torrents</h2><div id="tlist"><div class="panel mu">Loading…</div></div>
+    <h2>🛡 Protection</h2><div id="tprot"></div>`;
+  $("#tgo").onclick = () => inspectTorrent({ url: $("#turl").value });
+  $("#turl").onkeydown = e => e.key === "Enter" && inspectTorrent({ url: $("#turl").value });
+  $("#turl").addEventListener("paste", () => setTimeout(() => /^magnet:|\.torrent/i.test($("#turl").value) && inspectTorrent({ url: $("#turl").value }), 50));
+  $("#tfile").onchange = e => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => inspectTorrent({ file: r.result }, f.name); r.readAsDataURL(f); };
+  if ($("#tip")) $("#tip").onclick = async () => { $("#ipres").innerHTML = `<span class="spin"></span>`; const r = await api("/api/net/ip").catch(e => ({ error: e.message })); $("#ipres").innerHTML = r.error ? `<span class="err">${esc(r.error)}</span>` : `Sites and peers see: <b style="color:var(--tx)">${esc(r.ip)}</b> (${esc(r.country)})${st.killswitch ? "" : " — this is your real address unless a VPN is on."}`; };
+  if ($("#tmag")) $("#tmag").onclick = () => { try { navigator.registerProtocolHandler("magnet", location.origin + "/?magnet=%s"); toast("Your browser will ask to confirm. After that, magnet links open in Lumen.", 5000); } catch (e) { toast("Your browser didn't allow it: " + e.message, 5000); } };
+  const m = params().get("magnet"); if (m) { $("#turl").value = m; inspectTorrent({ url: m }); }
+  drawProtection(st);
+  const tick = async () => {
+    const list = await api("/api/torrents").catch(() => null); if (!list || !live(tok)) return;
+    $("#tlist").innerHTML = list.length ? `<div class="list">${list.map(t => {
+      const pct = t.total ? t.done / t.total * 100 : 0, paused = t.state === "paused";
+      const label = t.state === "error" ? `<span class="err">Error: ${esc(t.error || "")}</span>` : t.auto_paused ? `<span class="err">Paused by kill switch</span>` : paused ? (t.finished ? "Finished · not sharing" : "Paused") : t.finished ? `Sharing · ↑ ${fmtSpeed(t.up_mbps)} · ratio ${(t.uploaded / Math.max(1, t.total)).toFixed(2)}` : t.state === "initializing" ? "Checking files…" : `↓ ${fmtSpeed(t.down_mbps)} · ↑ ${fmtSpeed(t.up_mbps)} · ${t.peers || 0} peers${t.eta ? " · " + esc(t.eta) + " left" : ""}`;
+      return `<div class="job ${t.finished ? "done" : ""}"><div class="row"><b class="grow" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.name)}</b>
+        ${t.source_id ? `<button class="sm" data-open="${t.source_id}">▶ Open</button>` : ""}
+        <button class="sm ghost" data-tp="${t.hash}" data-paused="${paused ? 1 : 0}">${paused ? "Resume" : "Pause"}</button><button class="sm ghost" data-trm="${t.hash}" style="color:var(--er)">Remove</button></div>
+        <div class="mu" style="font-size:13px">${pct.toFixed(1)}% of ${fmtBytes(t.total)} · ${label}</div><div class="pb"><i style="width:${pct}%"></i></div></div>`;
+    }).join("")}</div>` : `<div class="panel mu">No torrents yet. Paste a magnet link above.</div>`;
+    $$("[data-open]").forEach(b => b.onclick = () => location.hash = "#/source/" + b.dataset.open);
+    $$("[data-tp]").forEach(b => b.onclick = async () => { try { await post(`/api/torrents/${b.dataset.tp}/${b.dataset.paused === "1" ? "resume" : "pause"}`); tick(); } catch (e) { toast(e.message, 4000); } });
+    $$("[data-trm]").forEach(b => b.onclick = async () => { if (!confirm("Remove this torrent from Lumen?")) return; const files = confirm("Also delete the downloaded files? Cancel keeps them."); await api(`/api/torrents/${b.dataset.trm}?files=${files}`, { method: "DELETE" }); S.cache.clear(); tick(); });
+  };
+  await tick(); pollTimer = setInterval(tick, 1500);
+}
+async function inspectTorrent(src, fname) {
+  const out = $("#tres"); if (!src.url && !src.file) return;
+  out.innerHTML = `<div class="panel"><span class="spin"></span> &nbsp;Getting the file list${fname ? " from " + esc(fname) : " from peers"}… nothing is downloaded yet.</div>`;
+  let r; try { r = await post("/api/torrents/inspect", src); } catch (e) { out.innerHTML = `<div class="panel err">${esc(e.message)}</div>`; return; }
+  const sel = new Set(r.files.filter(f => f.selected && !f.locked).map(f => f.idx));
+  const draw = () => {
+    const size = r.files.filter(f => sel.has(f.idx)).reduce((a, f) => a + f.len, 0);
+    out.innerHTML = `<div class="panel"><h2 style="margin:0 0 4px">${esc(r.name)}</h2><div class="mu">${r.files.length} file(s) · ${fmtBytes(r.total)}${r.already ? " · already in your list" : ""}</div>
+      ${r.warnings.map(w => `<div class="warn ${/fake|risky|program/i.test(w) ? "red" : ""}">${esc(w)}</div>`).join("")}
+      <div class="toolbar" style="top:57px"><button class="sm" id="tsm">Videos & audio only</button><button class="sm" id="tsa">All safe files</button><button class="sm" id="tsn">None</button><span class="grow"></span><span class="mu">${sel.size} selected · ${fmtBytes(size)}</span></div>
+      <div class="list" style="max-height:50vh;overflow:auto">${r.files.map(f => `<label class="li ${f.kind === "risky" ? "risky" : ""}" style="cursor:${f.locked ? "not-allowed" : "pointer"}">
+        <input type="checkbox" data-tf="${f.idx}" ${sel.has(f.idx) ? "checked" : ""} ${f.locked ? "disabled" : ""}>
+        <div class="tt"><b>${f.locked ? "🛡 " : ""}${esc(f.path)}</b><span>${fmtBytes(f.len)}${f.reason ? " · " + esc(f.reason) : ""}</span></div><span class="kind ${f.kind}">${f.kind}</span></label>`).join("")}</div>
+      <div class="row" style="margin-top:14px"><span class="grow"></span><button id="tadd">⬇ Download</button><button class="pri" id="tplay">▶ Download & play</button></div></div>`;
+    out.onchange = e => { const c = e.target.closest("[data-tf]"); if (c) { c.checked ? sel.add(+c.dataset.tf) : sel.delete(+c.dataset.tf); draw(); } };
+    const pick = fn => { sel.clear(); r.files.filter(f => !f.locked && fn(f)).forEach(f => sel.add(f.idx)); draw(); };
+    $("#tsm").onclick = () => pick(f => ["video", "audio", "subtitle"].includes(f.kind));
+    $("#tsa").onclick = () => pick(f => f.kind !== "risky"); $("#tsn").onclick = () => pick(() => false);
+    const go = async playIt => {
+      if (!sel.size) return toast("Select at least one file");
+      try {
+        const res = await post("/api/torrents/add", { hash: r.hash, files: [...sel] }); S.cache.clear();
+        if (res.paused_by_killswitch) toast(res.paused_by_killswitch, 6000); else toast("Torrent added");
+        out.innerHTML = ""; $("#turl").value = "";
+        if (playIt && res.first && !res.paused_by_killswitch) play(res.first); else if (playIt) location.hash = "#/source/" + res.source;
+      } catch (e) { toast(e.message, 5000); }
+    };
+    $("#tadd").onclick = () => go(false); $("#tplay").onclick = () => go(true);
+  };
+  draw();
+}
+function drawProtection(st) {
+  const s = S.settings, el = $("#tprot");
+  const adapters = st.adapters || [];
+  el.innerHTML = `<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(320px,1fr));align-items:start">
+    <div class="panel"><h2 style="margin-top:0">🔒 VPN kill switch</h2>
+      <label class="toggle"><input type="checkbox" id="p_ks" ${s.killswitch ? "checked" : ""}> Only allow torrents while my VPN is connected</label>
+      <div class="field"><label>Your VPN's network adapter</label><select id="p_ad"><option value="">— choose —</option>${adapters.map(a => `<option value="${esc(a.name)}" ${a.name === s.vpn_adapter ? "selected" : ""}>${esc(a.name)} · ${esc(a.ip)}${a.vpn ? " · looks like a VPN" : ""}</option>`).join("")}${s.vpn_adapter && !adapters.some(a => a.name === s.vpn_adapter) ? `<option selected value="${esc(s.vpn_adapter)}">${esc(s.vpn_adapter)} (not connected now)</option>` : ""}</select>
+        <div class="hint">Connect your VPN first, then pick the new adapter that appears (e.g. “ProtonVPN”, “Mullvad”, “wg0”). If it drops, every torrent pauses within ~2 seconds and resumes when it's back.</div></div>
+      <div class="warn" style="margin-top:0">Lumen can't create a VPN by itself: a VPN needs a server elsewhere to hide your address behind. Use a VPN app that <b>allows P2P</b>. Many free plans block torrent traffic.</div></div>
+
+    <div class="panel"><h2 style="margin-top:0">🦠 Malware protection</h2>
+      <label class="toggle"><input type="checkbox" id="p_risky" ${s.block_risky ? "checked" : ""}> Block programs & scripts inside torrents (.exe, .bat, .scr, .lnk…)</label>
+      <div class="field"><label>Virus-scan finished downloads with ${esc(st.scanner)} ${st.scanner_ok ? `<span style="color:var(--ok)">· found</span>` : `<span class="err">· not found</span>`}</label>
+        <select id="p_scan"><option value="torrents">Torrents only</option><option value="all" ${s.scan_mode === "all" ? "selected" : ""}>Everything (torrents, videos, galleries)</option><option value="off" ${s.scan_mode === "off" ? "selected" : ""}>Off</option></select></div>
+      <div class="field"><label>If a threat is found</label><select id="p_act"><option value="quarantine">Move to quarantine</option><option value="delete" ${s.scan_action === "delete" ? "selected" : ""}>Delete it</option></select></div>
+      <button class="sm" id="p_test">Test the scanner (harmless test file)</button> <span id="p_testres" class="mu" style="font-size:13px"></span>
+      <details style="margin-top:12px"><summary class="mu" style="cursor:pointer">Blocked file types</summary><input id="p_ext" value="${esc(s.risky_ext)}" style="width:100%;margin-top:6px"></details></div>
+
+    <div class="panel"><h2 style="margin-top:0">⇅ Sharing & speed</h2>
+      <div class="field"><label>After a download finishes</label><select id="p_seed"><option value="stop">Stop sharing (least exposure)</option><option value="ratio" ${s.seed_mode === "ratio" ? "selected" : ""}>Share until ratio…</option><option value="always" ${s.seed_mode === "always" ? "selected" : ""}>Keep sharing</option></select></div>
+      <div class="field" id="p_ratiof" style="${s.seed_mode === "ratio" ? "" : "display:none"}"><label>Ratio (1.0 = upload as much as you downloaded)</label><input id="p_ratio" type="number" step="0.1" min="0.1" value="${s.seed_ratio}"></div>
+      <div class="row"><div class="field grow"><label>Download limit KB/s</label><input id="p_dl" type="number" min="0" value="${s.dl_limit_kb}" placeholder="0 = none"></div><div class="field grow"><label>Upload limit KB/s</label><input id="p_ul" type="number" min="0" value="${s.ul_limit_kb}"></div></div>
+      <div class="field"><label>Torrent download folder</label><input id="p_dir" value="${esc(s.torrent_dir)}" placeholder="${esc(st.dir)}"></div></div>
+
+    <div class="panel"><h2 style="margin-top:0">⚙ Advanced network <span class="mu" style="font-weight:400;font-size:12px">restart Lumen to apply</span></h2>
+      <div class="field"><label>SOCKS5 proxy for peer connections</label><input id="p_proxy" value="${esc(s.proxy_url)}" placeholder="socks5://user:pass@host:1080"><div class="hint">Many VPN services offer a SOCKS5 proxy. It routes peer connections only, so keep the VPN kill switch on as well.</div></div>
+      <div class="field"><label>Peer blocklist URL</label><input id="p_block" value="${esc(s.blocklist_url)}" placeholder="https://…/blocklist.p2p.gz"><div class="hint">Refuses connections from known-bad IP ranges (P2P/DAT list format).</div></div>
+      <div class="row"><div class="field grow"><label>Max peers per torrent</label><input id="p_peers" type="number" min="0" value="${s.peer_limit}" placeholder="0 = default"></div></div>
+      <label class="toggle"><input type="checkbox" id="p_upnp" ${s.upnp ? "checked" : ""}> Open a port on my router automatically (UPnP) — faster, but exposes more</label></div>
+  </div>
+  <div class="row" style="margin-top:14px"><span class="grow"></span><button class="pri" id="p_save">Save protection settings</button></div>
+  <h2>Security log</h2><div class="panel log">${(st.log || []).length ? st.log.map(l => `<div class="${esc(l.level)}"><span class="mu">${new Date(l.t * 1000).toLocaleString()}</span> · ${esc(l.msg)}</div>`).join("") : `<span class="mu">Nothing yet.</span>`}</div>`;
+  $("#p_seed").onchange = e => $("#p_ratiof").style.display = e.target.value === "ratio" ? "" : "none";
+  $("#p_test").onclick = async () => { $("#p_testres").innerHTML = `<span class="spin"></span>`; const r = await post("/api/scan/test").catch(e => ({ msg: e.message })); $("#p_testres").innerHTML = `<span style="color:${r.result === "ok" ? "var(--ok)" : "var(--er)"}">${esc(r.msg)}</span>`; };
+  $("#p_save").onclick = async () => {
+    const ns = { ...S.settings, killswitch: $("#p_ks").checked, vpn_adapter: $("#p_ad").value, block_risky: $("#p_risky").checked, scan_mode: $("#p_scan").value, scan_action: $("#p_act").value,
+      risky_ext: $("#p_ext").value.trim(), seed_mode: $("#p_seed").value, seed_ratio: +$("#p_ratio").value || 1, dl_limit_kb: +$("#p_dl").value || 0, ul_limit_kb: +$("#p_ul").value || 0,
+      torrent_dir: $("#p_dir").value.trim(), proxy_url: $("#p_proxy").value.trim(), blocklist_url: $("#p_block").value.trim(), peer_limit: +$("#p_peers").value || 0, upnp: $("#p_upnp").checked };
+    if (ns.killswitch && !ns.vpn_adapter) return toast("Choose your VPN's adapter first (connect the VPN, then pick it)", 5000);
+    const netChanged = ["proxy_url", "blocklist_url", "peer_limit", "upnp", "dl_limit_kb", "ul_limit_kb", "torrent_dir"].some(k => ns[k] !== S.settings[k]) || (ns.killswitch !== S.settings.killswitch);
+    try { S.settings = await post("/api/settings", ns); toast(netChanged ? "Saved. Restart Lumen for network changes to fully apply." : "Saved", 4000); setTimeout(route, 400); } catch (e) { toast(e.message, 4000); }
+  };
+}
+
+// ---------- settings ----------
+async function settingsPage(tok) {
+  const [s, info] = await Promise.all([loadSettings(), api("/api/info")]);
+  if (!live(tok)) return;
+  const tools = Object.entries(info.tools || {}).map(([k, v]) => `<div><b>${esc(k)}</b> <span class="mu">${esc(v)}${info.bundled.includes(k) ? " · built in" : ""}</span></div>`).join("");
+  view.innerHTML = `<h1>Settings</h1>
+  <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(320px,1fr));align-items:start">
+    <div class="panel"><h2 style="margin-top:0">📱 Use it on your phone</h2>
+      ${info.lan ? `<div class="mu">On the same Wi-Fi, open this in your phone's browser:</div><div class="big" style="margin:8px 0">${esc(info.lan)}</div>
+      <div class="mu" style="font-size:13px">Then use the browser menu → <b>Add to Home screen</b> so it opens like an app. If it won't load, allow Lumen through Windows Firewall on <b>private networks</b>.</div>` : `<div class="mu">Couldn't detect your network address.</div>`}
+      <h2>Storage</h2><div class="mu">Downloaded: <b style="color:var(--tx)">${fmtBytes(info.storage_bytes)}</b></div>
+      <div class="mu" style="font-size:13px;word-break:break-all">App data: ${esc(info.data_dir)}</div>
+      <h2>Tools</h2><div style="font-size:13.5px;display:grid;gap:4px">${tools || '<span class="mu">checking…</span>'}</div></div>
+
+    <div class="panel"><h2 style="margin-top:0">⬇ Downloads</h2>
+      <div class="field"><label>Download folder</label><input id="s_media" value="${esc(s.media_dir)}"><div class="hint">Full path, e.g. X:\\Media\\Lumen or F:\\Lumen. New downloads go here; existing files stay where they are.</div></div>
+      <div class="field"><label>Default quality</label><select id="s_def">${presetOptions(s.default_preset)}</select></div>
+      <div class="field"><label>Downloads at the same time</label><input id="s_conc" type="number" min="1" max="8" value="${s.concurrency}"></div>
+      <div class="field"><label>Speed limit (optional)</label><input id="s_rate" value="${esc(s.rate_limit)}" placeholder="e.g. 5M — empty means no limit"></div>
+      <label class="toggle"><input type="checkbox" id="s_cache" ${s.cache_on_play ? "checked" : ""}> Save everything I play for offline (instant replay, no reloading)</label>
+      <label class="toggle"><input type="checkbox" id="s_meta" ${s.embed_meta ? "checked" : ""}> Embed title, chapters and info in files</label></div>
+
+    <div class="panel"><h2 style="margin-top:0">💬 Subtitles & SponsorBlock</h2>
+      <label class="toggle"><input type="checkbox" id="s_subs" ${s.subtitles ? "checked" : ""}> Download subtitles (incl. auto-generated)</label>
+      <div class="field"><label>Subtitle languages</label><input id="s_langs" value="${esc(s.sub_langs)}"><div class="hint">Comma list, regex allowed: en.*,nl,fr</div></div>
+      <label class="toggle"><input type="checkbox" id="s_sb" ${s.sponsorblock ? "checked" : ""}> Cut out sponsor segments (SponsorBlock)</label>
+      <div class="field"><label>Segments to remove</label><input id="s_sbc" value="${esc(s.sb_categories)}"><div class="hint">sponsor, selfpromo, interaction, intro, outro, preview, music_offtopic, filler</div></div></div>
+
+    <div class="panel"><h2 style="margin-top:0">▶ Playback & following</h2>
+      <label class="toggle"><input type="checkbox" id="s_next" ${s.autoplay_next ? "checked" : ""}> Play the next episode automatically</label>
+      <div class="field"><label>Check followed channels & podcasts every (hours)</label><input id="s_hours" type="number" min="1" max="168" value="${s.check_hours}"></div></div>
+
+    <div class="panel" style="grid-column:1/-1"><h2 style="margin-top:0">🎛 Quality presets <span class="mu" style="font-weight:400;font-size:13px">yt-dlp options for each preset</span></h2>
+      <div id="s_presets"></div><button class="sm" id="s_addp">+ Add preset</button></div>
+  </div>
+  <div class="row" style="margin-top:18px"><span class="grow"></span><button class="pri" id="s_save">Save settings</button></div>`;
+  const presets = s.presets.map(p => ({ ...p }));
+  const drawP = () => { $("#s_presets").innerHTML = presets.map((p, i) => `<div class="row" style="margin-bottom:8px"><input data-pn="${i}" value="${esc(p.name)}" style="width:210px" placeholder="Name"><input data-pa="${i}" value="${esc(p.args)}" class="grow" placeholder="yt-dlp options">
+    <label class="toggle" style="margin:0"><input type="checkbox" data-pau="${i}" ${p.audio ? "checked" : ""}> audio</label><button class="sm ghost" data-pd="${i}" ${presets.length < 2 ? "disabled" : ""}>✕</button></div>`).join("");
+    $$("[data-pd]").forEach(b => b.onclick = () => { presets.splice(+b.dataset.pd, 1); drawP(); }); };
+  drawP();
+  $("#s_addp").onclick = () => { presets.push({ id: "p" + Date.now().toString(36), name: "New preset", args: "-f bv*+ba/b -S res:1080 --merge-output-format mp4", audio: false }); drawP(); };
+  $("#s_save").onclick = async () => {
+    $$("[data-pn]").forEach(x => presets[+x.dataset.pn].name = x.value); $$("[data-pa]").forEach(x => presets[+x.dataset.pa].args = x.value); $$("[data-pau]").forEach(x => presets[+x.dataset.pau].audio = x.checked);
+    const ns = { ...s, media_dir: $("#s_media").value.trim(), default_preset: $("#s_def").value, concurrency: +$("#s_conc").value || 2, rate_limit: $("#s_rate").value.trim(),
+      cache_on_play: $("#s_cache").checked, embed_meta: $("#s_meta").checked, subtitles: $("#s_subs").checked, sub_langs: $("#s_langs").value.trim() || "en.*",
+      sponsorblock: $("#s_sb").checked, sb_categories: $("#s_sbc").value.trim(), autoplay_next: $("#s_next").checked, check_hours: +$("#s_hours").value || 6, presets };
+    try { S.settings = await post("/api/settings", ns); toast("Settings saved"); } catch (e) { toast(e.message, 4000); }
+  };
+}
+
+// ---------- player ----------
+const v = $("#pv");
+const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+const P = { it: null, local: false, lastSave: 0, poll: null, retried: false, startAt: 0 };
+const getSpeed = () => +(localStorage.getItem("lumen.speed") || 1);
+$("#pspeed").innerHTML = SPEEDS.map(x => `<button data-sp="${x}">${x}×</button>`).join("");
+function setSpeed(x) { v.playbackRate = x; localStorage.setItem("lumen.speed", x); $$("#pspeed button").forEach(b => b.classList.toggle("on", +b.dataset.sp === x)); }
+$("#pspeed").onclick = e => { const b = e.target.closest("[data-sp]"); if (b) setSpeed(+b.dataset.sp); };
+v.addEventListener("ratechange", () => $$("#pspeed button").forEach(b => b.classList.toggle("on", +b.dataset.sp === v.playbackRate)));
+
+function setMode() {
+  const m = $("#pmode");
+  m.className = "pmode" + (P.local ? " off" : "");
+  m.textContent = P.local ? "⬇ Offline" : P.torrent ? "⇅ Streaming torrent · saving…" : P.caching ? "Streaming · saving for offline…" : "Streaming";
+  $("#psave").style.display = P.local || P.caching ? "none" : "";
+}
+async function play(id, autoplay = true) {
+  closeMenu();
+  if ($("#player").classList.contains("hidden")) history.pushState({ lumenPlayer: true }, ""); // phone Back button closes the player
+  $("#player").classList.remove("hidden"); $("#pload").style.display = "";
+  const it = ITEMS.get(id) || await api("/api/items/" + id);
+  ITEMS.set(id, it);
+  if (P.it && P.it.id !== id) saveProgress(true);
+  P.it = it; P.retried = false;
+  $("#ptitle").textContent = it.title;
+  $("#pmode").textContent = "Loading…"; $("#pmode").className = "pmode";
+  try {
+    const r = await post(`/api/items/${id}/play`);
+    await loadSource(r, it.watched ? 0 : (it.position > 5 && (!it.duration || it.position < it.duration - 15) ? it.position : 0), autoplay);
+  } catch (e) { $("#pload").style.display = "none"; $("#pmode").textContent = "Error"; toast(e.message, 5000); }
+}
+async function loadSource(r, startAt, autoplay = true) {
+  const it = P.it;
+  P.local = r.local; P.caching = !!r.caching; P.torrent = !!r.torrent; setMode();
+  v.classList.toggle("audio", !!r.audio);
+  v.poster = r.audio ? (it.thumb || "/icon.svg") : (it.thumb || "");
+  $$("track", v).forEach(t => t.remove());
+  (r.subs || []).forEach(s => { const t = document.createElement("track"); t.kind = "subtitles"; t.label = s.lang; t.srclang = (s.lang || "en").slice(0, 2); t.src = s.src; v.append(t); });
+  const want = localStorage.getItem("lumen.subs") || "off";
+  $("#psubs").innerHTML = `<option value="off">Subtitles off</option>` + (r.subs || []).map((s, i) => `<option value="${i}">${esc(s.lang)}</option>`).join("");
+  $("#psubs").style.display = (r.subs || []).length ? "" : "none";
+  P.startAt = startAt;
+  v.src = r.src;
+  v.load();
+  setTimeout(() => { const ok = want !== "off" && v.textTracks.length; [...v.textTracks].forEach((t, i) => t.mode = ok && i === 0 ? "showing" : "disabled"); $("#psubs").value = ok ? "0" : "off"; }, 300);
+  if ("mediaSession" in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: it.title, artist: it.source_title || it.uploader, artwork: it.thumb ? [{ src: it.thumb }] : [] });
+  if (autoplay) v.play().catch(() => {});
+  clearInterval(P.poll);
+  // When the offline copy finishes, switch to it seamlessly at the same position.
+  if (!P.local && P.caching) P.poll = setInterval(async () => {
+    const f = await api("/api/items/" + it.id).catch(() => null);
+    if (!f || P.it?.id !== it.id) return;
+    if (f.status === "done") {
+      clearInterval(P.poll); ITEMS.set(f.id, f);
+      const t = v.currentTime, paused = v.paused;
+      const r2 = await post(`/api/items/${it.id}/play`);
+      if (P.it?.id !== it.id) return;
+      await loadSource(r2, t, !paused); toast("Now playing your offline copy");
+    } else if (f.status === "error") { clearInterval(P.poll); P.caching = false; setMode(); }
+  }, 4000);
+}
+v.addEventListener("loadedmetadata", () => { setSpeed(getSpeed()); if (P.startAt > 0 && P.startAt < v.duration - 5) v.currentTime = P.startAt; P.startAt = 0; });
+v.addEventListener("waiting", () => $("#pload").style.display = "");
+v.addEventListener("playing", () => $("#pload").style.display = "none");
+v.addEventListener("canplay", () => $("#pload").style.display = "none");
+v.addEventListener("error", async () => {
+  if (!P.it || !v.src) return;
+  if (!P.local && !P.retried) { // stream links expire — fetch a fresh one once
+    P.retried = true; const t = v.currentTime;
+    try { const r = await post(`/api/items/${P.it.id}/play?refresh=true`); await loadSource(r, t); return; } catch {}
+  }
+  $("#pload").style.display = "none";
+  toast(P.torrent ? "This file type can't play in the browser (often .mkv/.avi). It keeps downloading — open it from the folder when done." : "This can't be played here. Try downloading it first.", 6000);
+});
+function saveProgress(force) {
+  const it = P.it; if (!it || !v.duration || !isFinite(v.duration)) return;
+  const now = Date.now(); if (!force && now - P.lastSave < 5000) return; P.lastSave = now;
+  const watched = v.currentTime / v.duration > 0.92 ? true : undefined;
+  if (watched) it.watched = true;
+  it.position = v.currentTime; it.duration = v.duration;
+  const body = JSON.stringify({ position: v.currentTime, duration: v.duration, watched });
+  if (force && navigator.sendBeacon) navigator.sendBeacon(`/api/items/${it.id}/progress`, new Blob([body], { type: "application/json" }));
+  else fetch(`/api/items/${it.id}/progress`, { method: "POST", headers: { "Content-Type": "application/json" }, body }).catch(() => {});
+}
+v.addEventListener("timeupdate", () => saveProgress(false));
+v.addEventListener("pause", () => saveProgress(true));
+document.addEventListener("visibilitychange", () => document.hidden && saveProgress(true));
+addEventListener("pagehide", () => saveProgress(true));
+v.addEventListener("ended", async () => {
+  saveProgress(true); if (P.it) { P.it.watched = true; await post(`/api/items/${P.it.id}/progress`, { position: v.duration || 0, duration: v.duration, watched: true }).catch(() => {}); }
+  if (S.settings?.autoplay_next) playNext();
+});
+async function playNext() {
+  if (!P.it) return; const n = await api(`/api/items/${P.it.id}/next`).catch(() => null);
+  if (n) { ITEMS.set(n.id, n); play(n.id); } else toast("That was the last one");
+}
+function closePlayer() {
+  if (history.state?.lumenPlayer) { history.back(); return; } // popstate hides it
+  hidePlayer();
+}
+addEventListener("popstate", () => { if (!$("#player").classList.contains("hidden") && !history.state?.lumenPlayer) hidePlayer(); });
+function hidePlayer(rerender = true) {
+  if ($("#player").classList.contains("hidden")) return;
+  saveProgress(true); clearInterval(P.poll); v.pause(); v.removeAttribute("src"); v.load(); P.it = null;
+  $("#player").classList.add("hidden"); if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  S.cache.clear(); if (rerender) setTimeout(route, 0);
+}
+$("#pclose").onclick = closePlayer;
+$("#pback").onclick = () => v.currentTime = Math.max(0, v.currentTime - 10);
+$("#pfwd").onclick = () => v.currentTime = Math.min(v.duration || 1e9, v.currentTime + 30);
+$("#pnext").onclick = playNext;
+$("#pwatched").onclick = async () => { if (!P.it) return; await post(`/api/items/${P.it.id}/progress`, { position: v.currentTime, duration: v.duration, watched: true }); P.it.watched = true; toast("Marked as watched"); };
+$("#psave").onclick = async () => { if (!P.it) return; await post(`/api/items/${P.it.id}/download`); P.caching = true; setMode(); toast("Saving for offline"); loadSource({ local: false, src: v.currentSrc, subs: [], audio: v.classList.contains("audio"), caching: true }, v.currentTime, !v.paused); };
+$("#psubs").onchange = e => { const val = e.target.value; [...v.textTracks].forEach((t, i) => t.mode = String(i) === val ? "showing" : "disabled"); localStorage.setItem("lumen.subs", val === "off" ? "off" : "on"); };
+document.addEventListener("keydown", e => {
+  if ($("#player").classList.contains("hidden") || e.target.matches("input,select,textarea")) return;
+  const k = e.key;
+  if (k === "Escape") closePlayer();
+  else if (k === " " || k === "k") { e.preventDefault(); v.paused ? v.play() : v.pause(); }
+  else if (k === "ArrowLeft" || k === "j") { e.preventDefault(); v.currentTime -= k === "j" ? 10 : 5; }
+  else if (k === "ArrowRight" || k === "l") { e.preventDefault(); v.currentTime += k === "l" ? 30 : 5; }
+  else if (k === "f") (document.fullscreenElement ? document.exitFullscreen() : $("#player").requestFullscreen()).catch(() => {});
+  else if (k === "]" || k === ">") setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(v.playbackRate) + 1)] || 1);
+  else if (k === "[" || k === "<") setSpeed(SPEEDS[Math.max(0, SPEEDS.indexOf(v.playbackRate) - 1)] || 1);
+  else if (k === "n") playNext();
+});
+if ("mediaSession" in navigator) {
+  navigator.mediaSession.setActionHandler("seekbackward", () => v.currentTime -= 10);
+  navigator.mediaSession.setActionHandler("seekforward", () => v.currentTime += 30);
+  navigator.mediaSession.setActionHandler("nexttrack", playNext);
+}
+// Hide the top bar while watching; show it on movement.
+let hideT; $("#player").addEventListener("pointermove", () => { $("#ptop").style.opacity = 1; clearTimeout(hideT); hideT = setTimeout(() => { if (!v.paused) $("#ptop").style.opacity = 0; }, 2500); });
+
+// Magnet links clicked anywhere on this PC can open straight in Lumen (see Torrents → "Open magnet links with Lumen").
+(() => { const m = new URLSearchParams(location.search).get("magnet"); if (m) { history.replaceState(null, "", "/" + "#/torrents?magnet=" + encodeURIComponent(m)); } })();
+route();
+</script>
+</body>
+</html>
