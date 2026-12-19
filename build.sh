@@ -10,7 +10,7 @@ gh=https://github.com
 [ -f "$V/yt-dlp" ] || { echo "Downloading yt-dlp…"; curl -L --fail -o "$V/yt-dlp" "$gh/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux"; }
 if [ ! -f "$V/gallery-dl" ]; then
   echo "Downloading gallery-dl…"
-  curl -L --fail -o "$V/gallery-dl" "$gh/mikf/gallery-dl/releases/latest/download/gallery-dl.bin" \
+  curl -L --fail -o "$V/gallery-dl" "https://codeberg.org/mikf/gallery-dl/releases/download/v1.32.22/gallery-dl.bin" \
     || { rm -f "$V/gallery-dl"; echo "  (no standalone gallery-dl build found — Lumen will use a gallery-dl on your PATH instead: pipx install gallery-dl)"; }
 fi
 if [ ! -f "$V/ffmpeg" ]; then

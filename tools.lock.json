@@ -10,7 +10,7 @@
     {
       "name": "gallery-dl.exe",
       "version": "1.32.22",
-      "url": "https://github.com/mikf/gallery-dl/releases/download/v1.32.22/gallery-dl.exe",
+      "url": "https://codeberg.org/mikf/gallery-dl/releases/download/v1.32.22/gallery-dl.exe",
       "sha256": ""
     },
     {
