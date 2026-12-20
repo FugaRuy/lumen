@@ -104,6 +104,25 @@ pub struct Settings {
     /// Set when you remove Cinemeta yourself, so Lumen doesn't add it back.
     pub cinemeta_removed: bool,
     pub opensubs_removed: bool,
+    // --- manga (Mihon-style library) ---
+    /// Check library manga for new chapters every N hours (0 = only when you press Update).
+    pub manga_update_hours: u32,
+    /// Don't check manga marked Completed / Cancelled.
+    pub manga_skip_completed: bool,
+    /// New chapters of library manga download by themselves.
+    pub manga_auto_dl: bool,
+    /// While reading, download the next N chapters (0 = off).
+    pub manga_ahead: u32,
+    /// Delete a chapter's download once it's marked read (bookmarked chapters are kept).
+    pub manga_delete_read: bool,
+    /// Save chapters as CBZ files (otherwise as folders of pictures).
+    pub manga_cbz: bool,
+    /// Folder for the Local source ("" = "Local manga" in the download folder).
+    pub manga_local_dir: String,
+    /// Size of the cache for pages read online, in MB.
+    pub manga_cache_mb: u32,
+    /// Show sources marked 18+.
+    pub manga_nsfw: bool,
 }
 
 impl Default for Settings {
@@ -158,6 +177,15 @@ impl Default for Settings {
             music_format: "mp3".into(),
             yt_cookies: String::new(),
             yt_cookies_file: String::new(),
+            manga_update_hours: 12,
+            manga_skip_completed: true,
+            manga_auto_dl: false,
+            manga_ahead: 0,
+            manga_delete_read: false,
+            manga_cbz: true,
+            manga_local_dir: String::new(),
+            manga_cache_mb: 400,
+            manga_nsfw: false,
         }
     }
 }
@@ -301,6 +329,22 @@ impl Db {
 
     fn c(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// For modules that keep their own tables (manga.rs).
+    pub fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.c()
+    }
+
+    /// Small saved values (timestamps and the like) next to the settings.
+    pub fn kv(&self, key: &str) -> Option<String> {
+        self.c().query_row("SELECT value FROM settings WHERE key=?1", params![format!("kv:{key}")], |r| r.get(0)).optional().ok().flatten()
+    }
+    pub fn set_kv(&self, key: &str, value: &str) {
+        let _ = self.c().execute(
+            "INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![format!("kv:{key}"), value],
+        );
     }
 
     pub fn settings(&self) -> Settings {
@@ -863,7 +907,7 @@ impl Db {
                (SELECT MAX(i.last_played) FROM items i WHERE i.source_id=s.id),
                (SELECT i.id FROM items i WHERE i.source_id=s.id ORDER BY i.idx LIMIT 1),
                s.summary
-             FROM sources s WHERE s.section=?1 ORDER BY COALESCE((SELECT MAX(i.last_played) FROM items i WHERE i.source_id=s.id), 0) DESC, s.added_at DESC") else { return vec![] };
+             FROM sources s WHERE s.section=?1 AND (s.section!='manga' OR s.in_library=1) ORDER BY COALESCE((SELECT MAX(i.last_played) FROM items i WHERE i.source_id=s.id), 0) DESC, s.added_at DESC") else { return vec![] };
         st.query_map(params![section], |r| Ok(serde_json::json!({
             "id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "kind": r.get::<_, String>(2)?, "thumb": r.get::<_, String>(3)?,
             "url": r.get::<_, String>(4)?, "author": r.get::<_, String>(5)?, "follow": r.get::<_, i64>(6)? == 1, "added_at": r.get::<_, i64>(7)?,

@@ -10,6 +10,8 @@ mod db;
 mod jobs;
 mod media;
 mod music;
+mod msrc;
+mod manga;
 mod reader;
 mod books;
 mod protect;
@@ -185,6 +187,8 @@ async fn server_inner(notify: &Notify) -> anyhow::Result<()> {
     jobs::resume(&app);
     tokio::spawn(jobs::dispatcher(app.clone()));
     tokio::spawn(jobs::follow_loop(app.clone()));
+    manga::init(&app);
+    tokio::spawn(manga::update_loop(app.clone()));
 
     // Only this PC can connect by default. Phone access is a separate listener on the
     // home-network address, switched on/off from Settings → Phone access.

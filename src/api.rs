@@ -23,16 +23,18 @@ impl IntoResponse for ApiErr {
 impl<E: Into<anyhow::Error>> From<E> for ApiErr {
     fn from(e: E) -> Self { ApiErr(e.into()) }
 }
-type R = Result<Json<Value>, ApiErr>;
+pub type R = Result<Json<Value>, ApiErr>;
 
 const INDEX: &str = include_str!("../web/index.html");
 const MANIFEST: &str = include_str!("../web/manifest.json");
 const ICON: &str = include_str!("../web/icon.svg");
+const MANGA_JS: &str = include_str!("../web/manga.js");
 
 pub fn router(app: App) -> Router {
     Router::new()
         .route("/", get(|| async { Html(INDEX) }))
         .route("/manifest.json", get(|| async { ([(header::CONTENT_TYPE, "application/manifest+json")], MANIFEST) }))
+        .route("/manga.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], MANGA_JS) }))
         .route("/icon.svg", get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "max-age=86400")], ICON) }))
         .route("/api/info", get(info))
         .route("/api/settings", get(get_settings).post(save_settings))
@@ -119,6 +121,7 @@ pub fn router(app: App) -> Router {
         .route("/api/tools/ytdlp/latest", get(ytdlp_latest))
         .route("/api/tools/ytdlp/update", post(ytdlp_update))
         .route("/api/tools/ytdlp/builtin", post(ytdlp_builtin))
+        .merge(crate::manga::routes())
         .layer(axum::middleware::from_fn_with_state(app.clone(), auth::guard))
         .with_state(app)
 }
@@ -154,6 +157,8 @@ async fn save_settings(State(app): State<App>, Extension(Local(local)): Extensio
             autoplay_next: s.autoplay_next, seed_mode: s.seed_mode, seed_ratio: s.seed_ratio,
             prefer_dub: s.prefer_dub, auto_subs: s.auto_subs, stream_profile: s.stream_profile, pref_quality: s.pref_quality, prefer_dual: s.prefer_dual, max_size_gb: s.max_size_gb,
             music_format: s.music_format,
+            manga_update_hours: s.manga_update_hours, manga_skip_completed: s.manga_skip_completed, manga_auto_dl: s.manga_auto_dl,
+            manga_ahead: s.manga_ahead, manga_delete_read: s.manga_delete_read, manga_cbz: s.manga_cbz, manga_cache_mb: s.manga_cache_mb, manga_nsfw: s.manga_nsfw,
             ..keep
         };
     }
@@ -314,6 +319,7 @@ async fn progress(State(app): State<App>, Path(id): Path<i64>, Json(b): Json<Pro
     app.db.set_progress(id, b.position, b.duration);
     if let Some(w) = b.watched {
         app.db.set_watched(&[id], w);
+        if w { crate::manga::after_read(&app, id); }
     }
     Ok(Json(json!({ "ok": true })))
 }
@@ -696,7 +702,7 @@ async fn torrent_stream(State(app): State<App>, Path((hash, idx)): Path<(String,
 
 // ---------------- pairing, devices, tools ----------------
 
-fn pc_only(local: bool) -> Result<(), ApiErr> {
+pub(crate) fn pc_only(local: bool) -> Result<(), ApiErr> {
     if local { Ok(()) } else { Err(anyhow::anyhow!("This can only be done on the PC itself").into()) }
 }
 

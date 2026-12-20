@@ -445,6 +445,8 @@ pub async fn check_follows(app: &App, hours: i64) {
     for src in app.db.reading_follows() {
         if now() - src.last_checked < hours * 3600 || src.url.starts_with("lumen:") { continue; }
         let section = app.db.source_section(src.id);
+        // Manga in the library are kept up to date by library updates (manga.rs).
+        if section == "manga" { continue; }
         app.db.touch_source(src.id);
         let found: Result<Vec<(String, String)>> = match (section.as_str(), src.kind.as_str()) {
             ("novel", "toc") => webnovel_probe(app, &src.url).await.map(|p| p.chapters),
@@ -692,6 +694,7 @@ pub async fn download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
     let file = match job.preset.as_str() {
         "gallery" => gallery_chapter(app, job, &it, &dir, cancel).await?,
         "webnovel" | "webnovel-chain" => novel_chapter(app, job, &it, &dir, cancel).await?,
+        "msrc" => crate::manga::download_chapter(app, job, &it, &dir, cancel).await?,
         _ => direct_file(app, job, &it, &dir, cancel).await?,
     };
     if let Err(msg) = crate::protect::check_file(app, &file, false).await { bail!("{msg}"); }

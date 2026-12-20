@@ -1,0 +1,83 @@
+{
+  "lumen": 1,
+  "kind": "manga",
+  "vars": { "dir": "manga" },
+  "image_headers": { "Referer": "{url}" },
+  "popular": {
+    "url": "{base}/{dir}/{wppage}?m_orderby=views",
+    "list": "div.page-item-detail, .manga__item, .c-tabs-item__content",
+    "item": {
+      "title": { "any": [".post-title a", ".post-title", "h3 a", "a@title"] },
+      "url": { "any": [".post-title a@href", "a@href"] },
+      "cover": "img@img"
+    },
+    "next": "div.nav-previous a, a.nextpostslink, #navigation-ajax, .wp-pagenavi a.next, a.next.page-numbers"
+  },
+  "latest": {
+    "url": "{base}/{dir}/{wppage}?m_orderby=latest",
+    "list": "div.page-item-detail, .manga__item, .c-tabs-item__content",
+    "item": {
+      "title": { "any": [".post-title a", ".post-title", "h3 a", "a@title"] },
+      "url": { "any": [".post-title a@href", "a@href"] },
+      "cover": "img@img"
+    },
+    "next": "div.nav-previous a, a.nextpostslink, #navigation-ajax, .wp-pagenavi a.next, a.next.page-numbers"
+  },
+  "search": {
+    "url": "{base}/{wppage}?s={q}&post_type=wp-manga",
+    "list": "div.page-item-detail, .manga__item, .c-tabs-item__content",
+    "item": {
+      "title": { "any": [".post-title a", ".post-title", "h3 a", "a@title"] },
+      "url": { "any": [".post-title a@href", "a@href"] },
+      "cover": "img@img"
+    },
+    "next": "div.nav-previous a, a.nextpostslink, #navigation-ajax, .wp-pagenavi a.next, a.next.page-numbers"
+  },
+  "manga": {
+    "title": { "any": ["div.post-title h1@own", "div.post-title h3@own", "#manga-title > h1@own", "div.post-title h1", "div.post-title h3", "h1"] },
+    "author": "div.author-content > a, div.manga-authors > a",
+    "artist": "div.artist-content > a",
+    "description": { "any": ["div.description-summary div.summary__content", "div.summary_content div.post-content_item > h5 + div", "div.summary_content div.manga-excerpt", "div.manga-summary", "div.description-summary"] },
+    "genres": "div.genres-content a",
+    "status": "div.summary-content",
+    "cover": { "any": ["div.summary_image img@img", "meta[property='og:image']@content"] }
+  },
+  "chapters": [
+    {
+      "list": "li.wp-manga-chapter",
+      "item": {
+        "name": { "any": ["a@own", "a"] },
+        "url": "a@href",
+        "date": { "any": ["span.chapter-release-date i", "span.chapter-release-date a@title", "span.chapter-release-date"] }
+      }
+    },
+    {
+      "url": "{url_slash}ajax/chapters/",
+      "method": "POST",
+      "headers": { "X-Requested-With": "XMLHttpRequest", "Referer": "{url}" },
+      "list": "li.wp-manga-chapter",
+      "item": {
+        "name": { "any": ["a@own", "a"] },
+        "url": "a@href",
+        "date": { "any": ["span.chapter-release-date i", "span.chapter-release-date a@title", "span.chapter-release-date"] }
+      }
+    },
+    {
+      "page_vars": { "mid": { "any": ["[id^=manga-chapters-holder]@data-id", "input.rating-post-id@value", "a[data-post]@data-post", "#manga-reading-nav-head@data-id"] } },
+      "url": "{base}/wp-admin/admin-ajax.php",
+      "method": "POST",
+      "form": { "action": "manga_get_chapters", "manga": "{mid}" },
+      "headers": { "X-Requested-With": "XMLHttpRequest", "Referer": "{url}" },
+      "list": "li.wp-manga-chapter",
+      "item": {
+        "name": { "any": ["a@own", "a"] },
+        "url": "a@href",
+        "date": { "any": ["span.chapter-release-date i", "span.chapter-release-date a@title", "span.chapter-release-date"] }
+      }
+    }
+  ],
+  "pages": [
+    { "list": "div.page-break, li.blocks-gallery-item, .reading-content .text-left img, .reading-content img.wp-manga-chapter-img", "image": "@img" },
+    { "url": "{url}?style=list", "list": "div.page-break, li.blocks-gallery-item", "image": "@img" }
+  ]
+}

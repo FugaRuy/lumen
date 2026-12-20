@@ -1,0 +1,50 @@
+{
+  "lumen": 1,
+  "kind": "manga",
+  "vars": { "dir": "manga" },
+  "image_headers": { "Referer": "{base}/" },
+  "popular": {
+    "url": "{base}/{dir}/?page={page}&order=popular",
+    "list": ".utao .uta .imgu, .listupd .bs .bsx, .listo .bs .bsx",
+    "item": { "title": { "any": ["a@title", ".tt", "a"] }, "url": "a@href", "cover": "img@img" },
+    "next": "div.pagination .next, div.hpage .r, a.next.page-numbers"
+  },
+  "latest": {
+    "url": "{base}/{dir}/?page={page}&order=update",
+    "list": ".utao .uta .imgu, .listupd .bs .bsx, .listo .bs .bsx",
+    "item": { "title": { "any": ["a@title", ".tt", "a"] }, "url": "a@href", "cover": "img@img" },
+    "next": "div.pagination .next, div.hpage .r, a.next.page-numbers"
+  },
+  "search": {
+    "url": "{base}/{dir}/?title={q}&page={page}",
+    "list": ".utao .uta .imgu, .listupd .bs .bsx, .listo .bs .bsx",
+    "item": { "title": { "any": ["a@title", ".tt", "a"] }, "url": "a@href", "cover": "img@img" },
+    "next": "div.pagination .next, div.hpage .r, a.next.page-numbers"
+  },
+  "manga": {
+    "title": { "any": [".entry-title", ".ts-breadcrumb li:last-child span", "h1"] },
+    "author": ["css:.tsinfo .imptdt, .infotable tr, .fmed", "match:(?i)author|autor|auteur|mangaka|pengarang|yazar", "css:i, td:last-child, span"],
+    "artist": ["css:.tsinfo .imptdt, .infotable tr, .fmed", "match:(?i)artist|artiste|artista|illustrat", "css:i, td:last-child, span"],
+    "description": { "any": [".entry-content[itemprop=description]", ".desc", "div[itemprop=description]"] },
+    "genres": "div.gnr a, .mgen a, .seriestugenre a",
+    "status": ["css:.tsinfo .imptdt, .infotable tr, .fmed, .status", "text"],
+    "cover": { "any": [".infomanga > div[itemprop=image] img@img", ".thumb img@img", "meta[property='og:image']@content"] }
+  },
+  "chapters": {
+    "list": "div.bxcl li, div.cl li, #chapterlist li",
+    "item": {
+      "name": { "any": [".lch a", ".chapternum", "a"] },
+      "url": "a@href",
+      "date": ".chapterdate"
+    }
+  },
+  "pages": [
+    { "list": "div#readerarea img", "image": "@img" },
+    {
+      "images": { "any": [
+        ["css:script[src^='data:text/javascript;base64,dHNfcmVhZGVyLnJ1bih7']", "attr:src", "regex:base64,(.*)", "b64", "regex:[\"']?(?:images|imageUrls)[\"']?\\s*[:=]\\s*(\\[.*?\\])", "first", "json:$[*]"],
+        ["outer", "regex:[\"']?(?:images|imageUrls)[\"']?\\s*[:=]\\s*(\\[.*?\\])", "first", "json:$[*]"]
+      ] }
+    }
+  ]
+}

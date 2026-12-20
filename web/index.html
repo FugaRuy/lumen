@@ -313,6 +313,108 @@ body.hasmp #mp{display:flex}body.hasmp main{padding-bottom:120px}
 #rpanel .toc a{display:block;padding:7px 8px;border-radius:8px;cursor:pointer}#rpanel .toc a:hover,#rpanel .toc a.on{background:var(--p2)}
 #reader.chrome-off .rtop,#reader.chrome-off .rbot,#reader.chrome-off #rpanel{display:none}
 @media (max-width:760px){.rres{grid-template-columns:1fr}#reader .rtop,#reader .rbot{padding-left:6px;padding-right:6px}}
+/* ---------- manga (Mihon-style) ---------- */
+.msub{display:flex;gap:6px;margin:-8px 0 16px;flex-wrap:wrap;align-items:center}
+.msub>a{padding:7px 15px;border-radius:20px;background:var(--p1);color:var(--mu);font-weight:560;font-size:14px;display:flex;gap:6px;align-items:center}
+.msub>a.on{background:var(--p3);color:var(--tx)}.msub button svg,.mtool button svg,.mhead button svg,.ch .dlb svg,.urow .dlb svg{width:17px;height:17px;vertical-align:-3px}
+.mtool{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.mtool .chip i{font-style:normal;opacity:.65;margin-left:3px;font-size:12px}
+button.on2{background:#3a2a1a;color:var(--ac)}
+.mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px 14px}.mgrid.compact{grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:12px 10px}
+.mgrid.compact .cn{font-size:12.5px}.mgrid.compact .cs{display:none}
+.mc{cursor:pointer;min-width:0;position:relative;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.mc .ci{aspect-ratio:2/3;border-radius:10px;background:linear-gradient(160deg,#3a2c22,#1d2433);position:relative;overflow:hidden;transition:transform .15s,box-shadow .15s}
+.mc .ci img,.uc img,.mhead .ci img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.mc:hover .ci{transform:translateY(-3px);box-shadow:0 10px 24px rgba(0,0,0,.4)}
+.mc .cn{font-weight:600;font-size:13.5px;margin-top:7px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.3}
+.mc .cs{font-size:12px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.mc .bd{position:absolute;top:6px;left:6px;display:flex;gap:4px;z-index:1}
+.mc .bd span{font-size:11.5px;font-weight:750;padding:1px 7px;border-radius:6px;background:var(--ac);color:#241405}
+.mc .bd span.dl{background:var(--ok);color:#06301c}
+.mc .nw{position:absolute;top:6px;right:6px;font-size:10.5px;font-weight:800;padding:1px 6px;border-radius:6px;background:#7aa7ff;color:#0a1a3a;z-index:1}
+.mc .lib{position:absolute;left:6px;bottom:6px;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;background:rgba(0,0,0,.78);color:var(--ac);z-index:1}
+.mc .go{position:absolute;right:6px;bottom:6px;width:36px;height:36px;padding:0;border-radius:50%;background:rgba(0,0,0,.72);color:#fff;display:grid;place-items:center;opacity:0;transition:opacity .15s;z-index:1}
+.mc .go svg{width:16px;height:16px}.mc:hover .go{opacity:1}
+@media (hover:none){.mc .go{opacity:1}}
+.mc.picked .ci{outline:3px solid var(--ac);outline-offset:-3px}
+.mc.picked .ci::after{content:"✓";position:absolute;right:8px;top:8px;width:26px;height:26px;border-radius:50%;background:var(--ac);color:#241405;display:grid;place-items:center;font-weight:800;z-index:2}
+.mc .ph2,.uc .ph2,.mhead .ph2{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.mlist .li.picked,.ch.picked{background:#2a2118}
+.uc{width:44px;aspect-ratio:2/3;border-radius:6px;background:linear-gradient(160deg,#3a2c22,#1d2433);flex:none;position:relative;overflow:hidden}
+.mlist .uc{width:48px}
+.selbar{position:fixed;left:244px;right:16px;bottom:16px;z-index:36;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px;border-radius:16px;background:var(--p1);border:1px solid var(--line);box-shadow:0 12px 40px rgba(0,0,0,.5)}
+body.msel main{padding-bottom:140px}
+.mhead{display:flex;gap:24px;margin:4px 0 14px}
+.mhead .ci{width:190px;flex:none;aspect-ratio:2/3;border-radius:12px;background:linear-gradient(160deg,#3a2c22,#1d2433);position:relative;overflow:hidden;box-shadow:0 14px 40px rgba(0,0,0,.45)}
+.mhead h1{margin:2px 0 6px;font-size:28px;line-height:1.2}
+.mdesc{color:var(--mu);font-size:14px;white-space:pre-line;max-width:860px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer}
+.mdesc.open{-webkit-line-clamp:unset;display:block}
+.genres{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
+.genres span{font-size:12.5px;padding:3px 10px;border-radius:14px;border:1px solid var(--line);color:var(--mu)}
+.chs{background:var(--p1);border-radius:var(--r);overflow:hidden}
+.ch{display:flex;align-items:center;gap:8px;padding:9px 8px 9px 14px;border-bottom:1px solid var(--line);cursor:pointer;user-select:none;-webkit-user-select:none;min-width:0}
+.ch:last-child{border-bottom:0}.ch:hover{background:var(--p2)}
+.ch .ct{flex:1;min-width:0}
+.ch .ct b{display:block;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch .ct span{font-size:12.5px;color:var(--mu)}
+.ch.read .ct b{color:var(--mu);font-weight:450}
+.ch .bm{color:var(--ac);margin-right:5px}.ch .bm svg{width:14px;height:14px;vertical-align:-2px}
+.nwd{display:inline-block;width:8px;height:8px;border-radius:50%;background:#7aa7ff;margin-right:7px;vertical-align:1px}
+.dlb{width:38px;height:38px;padding:0;border-radius:50%;display:grid;place-items:center;background:transparent;flex:none;color:var(--mu)}
+.dlb:hover{background:var(--p3)}.dlb.ok{color:var(--ok)}.dlb.er{color:var(--er)}
+.ring{width:22px;height:22px;border-radius:50%;background:conic-gradient(var(--ac) calc(var(--p)*1%),var(--p3) 0);-webkit-mask:radial-gradient(circle 7px,transparent 98%,#000 100%);mask:radial-gradient(circle 7px,transparent 98%,#000 100%);display:block}
+.ring.queued{animation:sp 1.6s linear infinite;background:conic-gradient(var(--ac) 25%,var(--p3) 0)}
+.srcrow{display:flex;align-items:center;gap:12px;padding:11px 12px 11px 14px;border-bottom:1px solid var(--line);cursor:pointer;background:var(--p1)}
+.srcrow:last-child{border-bottom:0}.srcrow:hover{background:var(--p2)}
+.si{width:36px;height:36px;border-radius:10px;background:var(--p3);flex:none;display:grid;place-items:center;font-weight:750;color:var(--mu);position:relative;overflow:hidden}
+.si img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:var(--p3)}
+.srcrow .sn{flex:1;min-width:0}.srcrow .sn b{display:block}.srcrow .sn>span{font-size:12.5px;color:var(--mu);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.addbar button svg,.gs h2 svg,.mdlg button svg,.selbar button svg,.srcrow button svg{width:17px;height:17px;vertical-align:-3px}
+.lng{font-size:10.5px;padding:1px 6px;border-radius:5px;background:var(--p3);color:var(--mu);text-transform:uppercase;font-weight:600;vertical-align:2px}
+.n18{font-size:10.5px;padding:1px 6px;border-radius:5px;background:#3a1c1e;color:var(--er);font-weight:700;vertical-align:2px}
+.gs{margin-bottom:6px}
+.gstrip{display:grid;grid-auto-flow:column;grid-auto-columns:124px;gap:12px;overflow-x:auto;padding-bottom:6px;min-height:40px;align-items:start}
+.updday{padding:12px 14px 6px;font-size:12.5px;font-weight:650;color:var(--mu);text-transform:uppercase;letter-spacing:.5px;background:var(--p1)}
+.urow{display:flex;gap:12px;align-items:center;padding:8px 8px 8px 14px;border-bottom:1px solid var(--line);cursor:pointer;background:var(--p1)}
+.urow:hover{background:var(--p2)}
+.urow .ut{flex:1;min-width:0}.urow .ut b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}.urow .ut span{font-size:12.5px;color:var(--mu);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.urow.read .ut{opacity:.55}
+.urow button svg{width:16px;height:16px;vertical-align:-3px}
+.banner{padding:10px 14px;border-radius:12px;background:var(--p1);border:1px solid var(--line);margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:14px}
+.mdlg{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.55);display:grid;place-items:center;padding:16px}
+.mdlg .box{background:var(--p1);border:1px solid var(--line);border-radius:18px;padding:18px 20px;width:min(480px,100%);max-height:85vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.mdlg h3{margin:0 0 12px;font-size:18px}
+/* manga reader */
+#reader.manga .rbody{background:var(--rbg)}
+#reader .mview{position:absolute;inset:0;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+#reader .mview.scroll{overflow-y:auto;overflow-x:hidden;touch-action:pan-y pinch-zoom}
+#reader .mpage{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;transform-origin:center;transition:transform .12s}
+#reader .mpage img{display:block;user-select:none;-webkit-user-drag:none;pointer-events:none}
+#reader .mpage.fit-screen img{max-width:100%;max-height:100%;object-fit:contain}
+#reader .mpage.fit-screen.dbl img{max-width:50%}
+#reader .mpage.fit-width{overflow-y:auto;align-items:flex-start;touch-action:pan-y}#reader .mpage.fit-width img{width:100%;max-width:100%;height:auto}
+#reader .mpage.fit-width.dbl img{width:50%}
+#reader .mpage.fit-height{overflow-x:auto}#reader .mpage.fit-height img{height:100%;width:auto;max-width:none}
+#reader .mpage.fit-original{overflow:auto;align-items:flex-start;justify-content:flex-start}#reader .mpage.fit-original img{max-width:none;margin:auto}
+#reader .mstrip{max-width:var(--rw,900px);margin:0 auto}
+#reader .mstrip img{display:block;width:100%;height:auto;min-height:240px;background:rgba(127,127,127,.06)}
+#reader .mstrip img.ld{min-height:0;background:none}
+#reader .mstrip.gaps img{margin-bottom:10px}
+#reader .mtrans{min-height:100%;display:grid;place-items:center;text-align:center;padding:30px 20px;color:var(--rtx)}
+#reader .mtrans.strip{min-height:55vh;border-top:1px solid rgba(127,127,127,.25);border-bottom:1px solid rgba(127,127,127,.25);margin:14px 0}
+#reader .mtrans.small{min-height:0;padding:14px}
+#reader .mpnum{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);font-size:12px;padding:2px 10px;border-radius:10px;background:rgba(0,0,0,.6);color:#fff;z-index:3;pointer-events:none;display:none}
+#reader.chrome-off .mpnum{display:block}
+#reader.manga .rtop,#reader.manga .rbot{position:absolute;left:0;right:0}#reader.manga .rtop{top:0}#reader.manga .rbot{bottom:0}
+#reader.manga .rtop svg{width:18px;height:18px;vertical-align:-3px}
+@media (max-width:760px){
+  .selbar{left:8px;right:8px;bottom:calc(64px + env(safe-area-inset-bottom))}
+  .mhead{gap:14px}.mhead .ci{width:118px}.mhead h1{font-size:21px}
+  .mgrid{grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:14px 10px}.mgrid.compact{grid-template-columns:repeat(auto-fill,minmax(84px,1fr))}
+  .mc .cn{font-size:12.5px}
+  .mtool input[type=search]{width:100%!important;order:9}
+  .gstrip{grid-auto-columns:104px}
+}
 </style>
 </head>
 <body>
@@ -374,7 +476,7 @@ body.hasmp #mp{display:flex}body.hasmp main{padding-bottom:120px}
 <div id="mpanel"><div class="ph"><div class="tabs" style="margin:0;border:0;flex:1" id="mptabs"></div><button class="icon" id="mpx" title="Close">✕</button></div><div class="pbody" id="mpbody"></div></div>
 <div id="reader" class="hidden">
   <div class="rtop"><button class="icon" id="rclose" title="Close (Esc)">✕</button><div class="rtitle" id="rtitle"></div>
-    <button class="sm" id="rtocb" title="Contents">☰ Contents</button><button class="sm" id="rsetb" title="Reading settings">Aa</button></div>
+    <button class="sm" id="rtocb" title="Contents">☰ Contents</button><button class="sm" id="rbmb" title="Bookmark" style="display:none"></button><button class="sm" id="rfsb" title="Full screen (F)" style="display:none">⛶</button><button class="sm" id="rsetb" title="Reading settings">Aa</button></div>
   <div class="rbody" id="rbody"></div>
   <div id="rpanel" class="hidden"></div>
   <div class="rbot"><button class="sm" id="rprev" title="Previous">‹ Prev</button><input type="range" id="rslider" min="0" max="1000" value="0"><span class="rpct" id="rpct"></span><button class="sm" id="rnext" title="Next">Next ›</button></div>
@@ -455,7 +557,7 @@ const NAV = [["#/", "home", "Home"], ["#/discover", "discover", "Discover"], ["#
 const NAV2 = [["#/settings", "settings", "Settings"], ["#/advanced", "advanced", "Advanced"]];
 function drawNav() {
   const route = location.hash.split("?")[0] || "#/";
-  const isOn = h => route === h || (h === "#/library" && route.startsWith("#/source")) || (h === "#/discover" && route.startsWith("#/title")) || (h === "#/music" && /^#\/(album|playlist)\//.test(route)) || (h === "#/read" && /^#\/(shelf|catalog)/.test(route));
+  const isOn = h => route === h || (h === "#/library" && route.startsWith("#/source")) || (h === "#/discover" && route.startsWith("#/title")) || (h === "#/music" && /^#\/(album|playlist)\//.test(route)) || (h === "#/read" && /^#\/(shelf|catalog|manga)/.test(route));
   const link = ([h, ic, n]) => {
     const b = h === "#/downloads" && S.jobsActive ? `<span class="badge">${S.jobsActive}</span>` : "";
     return `<a href="${h}" class="${isOn(h) ? "on" : ""}">${ICON[ic]}<span>${n}</span>${b}</a>`;
@@ -466,16 +568,17 @@ function drawNav() {
   $("#hlib").innerHTML = ICON.library; $("#hlib").querySelector("svg").style.cssText = "width:20px;height:20px";
   $("#hset").innerHTML = ICON.settings; $("#hset").querySelector("svg").style.cssText = "width:20px;height:20px";
   const music = /^#\/(music|album|playlist)/.test(route);
-  const reading = /^#\/(read|shelf|catalog)/.test(route);
-  $("#search").placeholder = music ? "Search your music…" : reading ? "Search books, audiobooks…" : "Search your library…";
+  const reading = /^#\/(read|shelf|catalog|manga)/.test(route);
+  $("#search").placeholder = music ? "Search your music…" : /^#\/manga/.test(route) ? "Search your manga…" : reading ? "Search books, audiobooks…" : "Search your library…";
   $("#addbtn").innerHTML = `${ICON.plus}<span>Add</span>`; $("#fab").innerHTML = ICON.plus;
-  $("#fab").style.visibility = /^#\/(settings|advanced|add)/.test(route) ? "hidden" : "";
+  $("#fab").style.visibility = /^#\/(settings|advanced|add|manga)/.test(route) ? "hidden" : "";
 }
 function params() { return new URLSearchParams(location.hash.split("?")[1] || ""); }
 let renderToken = 0, pollTimer = null;
 async function route() {
   if (!$("#player").classList.contains("hidden")) hidePlayer(false);
   if (R.it && !$("#reader").classList.contains("hidden")) { saveReadPos(null, true); $("#reader").classList.add("hidden"); $("#rbody").innerHTML = ""; R.it = null; }
+  if (typeof MR !== "undefined" && MR.on) mrHide(false);
   const tok = ++renderToken; clearInterval(pollTimer); closeMenu(); drawNav();
   if (DSEL.on && !(location.hash.split("?")[0] || "#/").startsWith("#/discover")) { DSEL.on = false; DSEL.picked.clear(); drawDselBar(); document.body.classList.remove("dsel"); }
   const r = location.hash.split("?")[0] || "#/";
@@ -491,6 +594,7 @@ async function route() {
     else if (r === "#/discover") await discoverPage(tok);
     else if (r === "#/music") await musicPage(tok);
     else if (r === "#/read") await readPage(tok);
+    else if (r === "#/manga" || r.startsWith("#/manga/")) await mangaRoute(tok, r);
     else if (r.startsWith("#/shelf/")) await shelfPage(tok, +r.split("/")[2]);
     else if (r === "#/catalogs") await catalogsPage(tok);
     else if (r === "#/catalog") await catalogPage(tok);
@@ -610,6 +714,7 @@ let searchT;
 $("#search").addEventListener("input", e => {
   clearTimeout(searchT);
   searchT = setTimeout(() => {
+    if (/^#\/manga/.test(location.hash)) { location.hash = "#/manga" + (e.target.value ? "?q=" + encodeURIComponent(e.target.value) : ""); return; }
     if (/^#\/(read|shelf|catalog)/.test(location.hash)) { if (e.target.value.length > 2 || !e.target.value) location.hash = `#/read?tab=${localStorage.getItem("lumen.rtab") || "book"}${e.target.value ? "&q=" + encodeURIComponent(e.target.value) : ""}`; return; }
     if (/^#\/(music|album|playlist)/.test(location.hash)) { const np = new URLSearchParams({ tab: "songs" }); if (e.target.value) np.set("q", e.target.value); location.hash = "#/music?" + np; return; }
     const np = location.hash.startsWith("#/library") ? params() : new URLSearchParams(); e.target.value ? np.set("q", e.target.value) : np.delete("q"); location.hash = "#/library?" + np; }, 250);
@@ -1207,6 +1312,7 @@ async function settingsPage(tok) {
     <div class="card2"><h3>Music</h3>
       ${segRow("s_mf", "Music format", "What songs are saved as. You can still pick another per download.", s.music_format || "mp3", MFORMATS)}
     </div>
+    ${mangaSettingsCard(s)}
     <div class="card2"><h3>Watching</h3>
       ${swRow("s_dual", "Prefer dual audio", "Pick releases with the original language and English.", s.prefer_dual)}
       ${swRow("s_dub", "Start with the English dub", "When a file has one. Otherwise the original audio plays.", s.prefer_dub)}
@@ -1222,11 +1328,12 @@ async function settingsPage(tok) {
   if ($("#s_media_save")) $("#s_media_save").onclick = () => saveSet({ media_dir: $("#s_media").value.trim() });
   wireSeg("s_q", "pref_quality"); wireSeg("s_prof", "stream_profile"); wireSeg("s_mf", "music_format");
   wireSw("s_dual", "prefer_dual"); wireSw("s_dub", "prefer_dub"); wireSw("s_asub", "auto_subs"); wireSw("s_next", "autoplay_next");
+  mangaSettingsWire();
   if (S.who.local) setupPhoneAccess(s);
 }
 
 // ---------- advanced ----------
-const ADV = [["downloads", "Downloads & formats"], ["subtitles", "Subtitles & SponsorBlock"], ["watching", "Movies & shows"], ["torrents", "Torrents & privacy"], ["devices", "Phone & devices"], ["addons", "Addons"], ["tools", "Tools & storage"], ["log", "Security log"]];
+const ADV = [["downloads", "Downloads & formats"], ["subtitles", "Subtitles & SponsorBlock"], ["watching", "Movies & shows"], ["manga", "Manga & comics"], ["torrents", "Torrents & privacy"], ["devices", "Phone & devices"], ["addons", "Addons"], ["tools", "Tools & storage"], ["log", "Security log"]];
 async function advancedPage(tok) {
   const cat = params().get("cat") || "downloads";
   const s = await loadSettings();
@@ -1267,6 +1374,8 @@ async function advancedPage(tok) {
       e.target.value = "";
     };
     if ($("#s_ckrm")) $("#s_ckrm").onclick = async () => { await api("/api/cookies", { method: "DELETE" }); toast("YouTube sign-in removed"); S.settings = null; route(); };
+  } else if (cat === "manga") {
+    body.innerHTML = mangaAdvanced(s); mangaAdvancedWire();
   } else if (cat === "subtitles") {
     body.innerHTML = `<div class="card2"><h3>Subtitles for downloads</h3>
       ${swRow("s_subs", "Download subtitles", "Including auto-generated ones.", s.subtitles)}
@@ -1743,7 +1852,7 @@ ma.addEventListener("error", async () => {
   toast("Couldn't play “" + it.title + "” — skipping", 3500); if (M.i < M.q.length - 1) mNext(true);
 });
 document.addEventListener("keydown", e => {
-  if (!$("#player").classList.contains("hidden") || e.target.matches("input,select,textarea") || !M.cur()) return;
+  if (!$("#player").classList.contains("hidden") || !$("#reader").classList.contains("hidden") || e.target.matches("input,select,textarea") || !M.cur()) return;
   if (e.key === " ") { e.preventDefault(); mToggle(); }
   else if (e.key === "MediaTrackNext" || (e.key === "ArrowRight" && e.shiftKey)) mNext(false);
   else if (e.key === "MediaTrackPrevious" || (e.key === "ArrowLeft" && e.shiftKey)) mPrev();
@@ -1784,6 +1893,7 @@ view.addEventListener("click", e => {
 async function openItem(id) {
   const it = ITEMS.get(id) || await api("/api/items/" + id); ITEMS.set(id, it);
   if (it.section === "audiobook") { play(id); return; }
+  if (it.section === "manga") { mOpenChapter(id); return; }
   if (it.status === "done") { openReader(id); return; }
   await readWhenReady(id);
 }
@@ -1793,7 +1903,7 @@ async function readWhenReady(id) {
   for (let i = 0; i < 120; i++) {
     await new Promise(r => setTimeout(r, 1500));
     const it = await api("/api/items/" + id).catch(() => null); if (!it) return;
-    if (it.status === "done") { ITEMS.set(id, it); openReader(id); return; }
+    if (it.status === "done") { ITEMS.set(id, it); it.section === "manga" ? mOpenChapter(id) : openReader(id); return; }
     if (it.status === "error") { toast(it.error || "Download failed", 6000); return; }
   }
 }
@@ -1801,7 +1911,8 @@ async function readWhenReady(id) {
 async function readPage(tok) {
   const p = params(), sec = p.get("tab") || localStorage.getItem("lumen.rtab") || "book", q = p.get("q") || "";
   localStorage.setItem("lumen.rtab", sec);
-  const tabs = tabBar("#/read", sec, RSECT);
+  if (sec === "manga") { location.replace("#/manga" + (q ? "?q=" + encodeURIComponent(q) : "")); return; }
+  const tabs = `<div class="tabs">${RSECT.map(([k, label]) => `<a href="${k === "manga" ? "#/manga" : "#/read?tab=" + k}" class="${sec === k ? "on" : ""}">${label}</a>`).join("")}</div>`;
   const d = await api("/api/read/home?section=" + sec);
   if (!live(tok)) return;
   remember(d.continue); remember(d.recent);
@@ -1921,6 +2032,7 @@ async function catalogPage(tok) {
 async function shelfPage(tok, id) {
   const d = await api("/api/read/shelf/" + id);
   if (!live(tok)) return;
+  if (d.section === "manga") { location.replace("#/manga/m/" + id); return; }
   const s = d.shelf, items = d.items, sec = d.section, src = d.source;
   remember(items);
   const isAudio = sec === "audiobook";
@@ -2014,6 +2126,7 @@ async function openReader(id, startUnit) {
 }
 function closeReader() { if (history.state?.lumenReader) { history.back(); return; } hideReader(); }
 function hideReader() {
+  if (typeof MR !== "undefined" && MR.on) { mrHide(); return; }
   if ($("#reader").classList.contains("hidden")) return;
   saveReadPos(null, true); $("#reader").classList.add("hidden"); $("#rbody").innerHTML = ""; R.it = null; S.cache.clear(); setTimeout(route, 0);
 }
@@ -2166,17 +2279,21 @@ function readerKey(e) {
   else if (k === "ArrowDown" && R.info?.type !== "images") { /* native scroll */ }
   else if (k === "n") nextUnit(); else if (k === "p") prevUnit();
 }
-document.addEventListener("keydown", e => { if (!$("#reader").classList.contains("hidden") && !e.target.matches("input,select,textarea")) readerKey(e); });
+document.addEventListener("keydown", e => { if (!$("#reader").classList.contains("hidden") && !e.target.matches("input,select,textarea")) (MR.on ? mrKey : readerKey)(e); });
 $("#rclose").onclick = closeReader;
-$("#rprev").onclick = () => prevUnit(); $("#rnext").onclick = () => nextUnit();
-$("#rslider").onchange = e => { const n = +e.target.value; R.info.type === "images" ? imgGo(n) : showChapter(n, 0); };
+$("#rprev").onclick = () => MR.on ? mrNeighbour("prev") : prevUnit(); $("#rnext").onclick = () => MR.on ? mrNeighbour("next") : nextUnit();
+$("#rslider").onchange = e => { const n = +e.target.value; if (MR.on) { mrGo(n); return; } R.info.type === "images" ? imgGo(n) : showChapter(n, 0); };
+$("#rslider").oninput = e => { if (MR.on) $("#rpct").textContent = `${+e.target.value + 1} / ${MR.pages.length}`; };
+$("#rbmb").onclick = () => mrBookmark(); $("#rfsb").onclick = () => mrFullscreen();
 $("#rtocb").onclick = () => {
+  if (MR.on) { mrChapters(); return; }
   const p = $("#rpanel"); if (!p.classList.contains("hidden") && p.dataset.k === "toc") { p.classList.add("hidden"); return; }
   p.dataset.k = "toc"; p.classList.remove("hidden");
   p.innerHTML = `<h4>Contents</h4><div class="toc">${(R.info.toc || []).map(t => `<a data-ti="${t.index}" class="${t.index === R.unit ? "on" : ""}">${esc(t.title)}</a>`).join("")}</div>`;
   $$("[data-ti]", p).forEach(a => a.onclick = () => { p.classList.add("hidden"); showChapter(+a.dataset.ti, 0); });
 };
 $("#rsetb").onclick = () => {
+  if (MR.on) { mrSettings(); return; }
   const p = $("#rpanel"); if (!p.classList.contains("hidden") && p.dataset.k === "set") { p.classList.add("hidden"); return; }
   p.dataset.k = "set"; p.classList.remove("hidden");
   const seg = (k, val, opts) => `<div class="seg" data-pk="${k}" style="margin-bottom:12px">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(v) === String(val) ? "on" : ""}">${l}</button>`).join("")}</div>`;
@@ -2428,5 +2545,6 @@ let hideT; $("#player").addEventListener("pointermove", () => { $("#ptop").style
 (() => { const m = new URLSearchParams(location.search).get("magnet"); if (m) { history.replaceState(null, "", "/" + "#/add?tab=torrent&magnet=" + encodeURIComponent(m)); } })();
 api("/api/whoami").then(w => { S.who = w; if (!w.paired) showPair(); else route(); }).catch(e => { if (!$("#pairbox")) view.innerHTML = `<div class="empty"><b>Can't reach Lumen</b>${esc(e.message)}</div>`; });
 </script>
+<script src="/manga.js"></script>
 </body>
 </html>

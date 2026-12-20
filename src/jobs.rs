@@ -165,8 +165,10 @@ pub fn enqueue_download(app: &App, item_id: i64, preset: &str) -> Option<u64> {
     }
     let preset = if preset.is_empty() { app.settings().default_preset } else { preset.to_string() };
     app.db.set_status(item_id, "queued", Some(&preset), "");
+    // Manga chapters say which manga they're from ("Chapter 12" alone isn't much help).
+    let title = if it.section == "manga" && !it.source_title.is_empty() && !it.title.contains(&it.source_title) { format!("{} · {}", it.source_title, it.title) } else { it.title };
     Some(app.jobs.add(Job {
-        item_id: Some(item_id), kind: "download".into(), url: it.url, preset, title: it.title, ..Default::default()
+        item_id: Some(item_id), kind: "download".into(), url: it.url, preset, title, ..Default::default()
     }))
 }
 
@@ -335,7 +337,7 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
     let item_id = job.item_id.ok_or_else(|| anyhow!("missing item"))?;
     let item = app.db.item(item_id).ok_or_else(|| anyhow!("Item was removed"))?;
     // Books, comics, web novels and audiobook files have their own downloaders.
-    if ["file", "gallery", "webnovel", "webnovel-chain"].contains(&job.preset.as_str()) {
+    if ["file", "gallery", "webnovel", "webnovel-chain", "msrc"].contains(&job.preset.as_str()) {
         return crate::books::download(app, job, cancel).await;
     }
     let s = app.settings();

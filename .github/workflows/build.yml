@@ -237,6 +237,40 @@ jobs:
             $sc = Invoke-RestMethod "$B/api/music/search?q=lofi%20beats&kind=soundcloud"
             "SoundCloud search: $($sc.Count) results; first: $($sc[0].title)"
           } catch { Write-Warning "SoundCloud check failed: $_" }
+          # Manga: the whole Mihon-style flow against two pretend sites (runs here on real Windows paths).
+          python -m pip install --quiet pillow
+          $mock = Start-Process python -ArgumentList "tests\manga_mock.py" -PassThru -RedirectStandardOutput mock-out.txt -RedirectStandardError mock-err.txt
+          Start-Sleep 4
+          $env:LUMEN_URL = $B
+          python tests\manga_e2e.py
+          if ($LASTEXITCODE -ne 0) { Get-Content mock-err.txt -ErrorAction SilentlyContinue; throw "Manga end-to-end test failed" }
+          Stop-Process -Id $mock.Id -Force
+          # The built-in Webtoons source against the real site (warnings only: sites change, CI may be blocked).
+          try {
+            $wp = Invoke-RestMethod "$B/api/manga/src/webtoons-en/browse?mode=popular&page=1"
+            "Webtoons popular: $($wp.items.Count) titles; first: $($wp.items[0].title) $($wp.items[0].url)"
+            $wl = Invoke-RestMethod "$B/api/manga/src/webtoons-en/browse?mode=latest&page=1"
+            "Webtoons latest: $($wl.items.Count) titles"
+            $ws = Invoke-RestMethod "$B/api/manga/src/webtoons-en/browse?mode=search&q=tower%20of%20god"
+            "Webtoons search 'tower of god': $($ws.items.Count) titles; first: $($ws.items[0].title)"
+            $pick = if ($ws.items.Count) { $ws.items[0] } else { $wp.items[0] }
+            $wo = Invoke-RestMethod -Method Post -ContentType application/json -Body (J @{ src = "webtoons-en"; url = $pick.url; title = $pick.title; cover = $pick.cover_src }) "$B/api/manga/open"
+            $wm = Invoke-RestMethod "$B/api/manga/m/$($wo.id)"
+            "  $($wm.title) by $($wm.author) — $($wm.status) — $($wm.chapters.Count) chapters, genres: $($wm.genres), warning: $($wm.warning)"
+            "  first: $($wm.chapters[0].title) $($wm.chapters[0].url) ($([DateTimeOffset]::FromUnixTimeSeconds($wm.chapters[0].date).ToString('yyyy-MM-dd')))"
+            $wpg = Invoke-RestMethod "$B/api/manga/chapter/$($wm.chapters[0].id)/pages"
+            "  chapter 1: $($wpg.pages.Count) pages"
+            $img = Invoke-WebRequest "$B$($wpg.pages[0])"
+            "  first page: $($img.Headers['Content-Type']) $($img.RawContentLength) bytes"
+            $cov = Invoke-WebRequest "$B/api/manga/cover/$($wo.id)"
+            "  cover: $($cov.Headers['Content-Type']) $($cov.RawContentLength) bytes"
+            $null = Invoke-RestMethod -Method Post -ContentType application/json -Body (J @{ ids = @($wm.chapters[0].id); action = "download" }) "$B/api/manga/chapters"
+            $wd = $null
+            for ($i = 0; $i -lt 40 -and -not $wd; $i++) { Start-Sleep 3; $wd = (Invoke-RestMethod "$B/api/manga/m/$($wo.id)").chapters[0]; if ($wd.status -ne "done" -and $wd.status -ne "error") { $wd = $null } }
+            "  chapter download: $($wd.status) $($wd.error)"
+            $wi = Invoke-RestMethod "$B/api/items/$($wm.chapters[0].id)"
+            if ($wi.file) { "  saved: $($wi.file) ($((Get-Item $wi.file).Length) bytes)" }
+          } catch { Write-Warning "Webtoons check failed: $($_.Exception.Message) $($_.ErrorDetails.Message)" }
           Stop-Process -Id $srv.Id -Force
           Stop-Process -Id $p.Id -Force
 

@@ -60,11 +60,19 @@ Open **Music** in the sidebar.
 Open **Read** in the sidebar. Each kind has its own tab.
 
 - **Books:** search Project Gutenberg and Open Library's free books, or paste a link to an EPUB/PDF. **Catalogs** adds any OPDS catalog (Calibre, Standard Ebooks with your Patrons Circle email, Komga, Kavita…) — they work like addons for books.
-- **Manga & comics:** paste a link to a series or chapter (gallery-dl reads it; English chapters are preferred), browse your own comic server through Catalogs, or import CBZ files and folders of pictures.
+- **Manga & comics** work like Mihon, built into Lumen (no Java, no Android extensions):
+  - **Library** with your own categories as tabs, filters (unread, downloaded, started, completed), sorting, unread/downloaded badges, a "continue reading" button on every cover, and long-press / right-click to select several.
+  - **Updates** checks your library for new chapters on a timer (or when you press Update) and can download them by themselves. **History** lists what you read with "Continue" / "Next" buttons.
+  - **Browse** has the sources: the built-in **Webtoons** (official, free), the **Local folder** (one folder per manga in `Local manga` in your download folder), and any site you add. **Search every source** at once, or paste a link to a manga from any site.
+  - **Add a site:** paste a manga site's address. Lumen recognises the common site layouts (Madara, MangaThemesia) and turns it into a source with Popular, Latest, Search, chapters and downloads. Sources are rule files, not programs, so they can't run code on your PC. You can also add **source lists** or paste rules for a site Lumen doesn't know (see [sources/README.md](sources/README.md)).
+  - **Manga page:** chapters with read / bookmark / download state, filter and sort, select (shift-click for a range), "Download next 5 / 10 / 25 / unread / all", mark everything before as read, auto-download new chapters for that manga, and **Migrate** to another source (read chapters, bookmarks and categories come along).
+  - **Downloads** are CBZ files with ComicInfo.xml (like Mihon's), saved under `Manga & comics`, with pause / resume / cancel / retry in Downloads. Options: download ahead while reading, delete after reading (bookmarks are kept), folders instead of CBZ.
+  - **Reader:** right-to-left, left-to-right, vertical pages, long strip, long strip with gaps (saved per manga; tall webtoon pages pick long strip automatically). Two pages side by side on wide screens, split wide pages on phones, fit screen / width / height / original, crop borders, tap zones (L-shaped, Kindle-ish, edges, left & right, off, inverted), swipe, double-tap or Ctrl+wheel to zoom, page number, keep screen on, chapter list, bookmark. Chapters you haven't downloaded are read online through a picture cache.
+  - Old manga added by pasting a link (gallery-dl) or by importing folders are in the library too.
 - **Novels:** paste a web novel's chapter list or its first chapter. Lumen saves each chapter (just the story text), follows "Next chapter" links, and with **Follow** picks up new chapters by itself. Export the whole thing as one EPUB.
 - **Audiobooks:** search LibriVox's free audiobooks, or paste a link (YouTube, a podcast, an MP3). They play with speed control and remember where you stopped.
 - **Import my files** (on the PC) brings in what you already have; files stay where they are.
-- **Reader:** EPUB, PDF, TXT, CBZ and picture folders. Dark / black / sepia / light, text size, font, spacing, width; comics as a long strip or page by page, left-to-right or right-to-left (manga). Your place is saved and shows under "Continue reading".
+- **Book reader:** EPUB, PDF, TXT and HTML. Dark / black / sepia / light, text size, font, spacing, width. Your place is saved and shows under "Continue reading".
 - **Export:** comics → CBZ or PDF, novels → EPUB, anything → its original file or a ZIP. Saved to `Exports` in your download folder.
 
 CBR/RAR comics and Kindle (MOBI/AZW) files can't be opened yet — convert them to CBZ/EPUB first.

@@ -1,0 +1,60 @@
+{
+  "lumen": 1,
+  "id": "webtoons-en",
+  "name": "Webtoons",
+  "lang": "en",
+  "version": 1,
+  "base": "https://www.webtoons.com",
+  "reading": "webtoon",
+  "about": "The official, free WEBTOON site: Originals and Canvas comics.",
+  "icon": "https://www.webtoons.com/favicon.ico",
+  "rate_ms": 400,
+  "headers": { "Cookie": "ageGatePass=true; locale=en; needGDPR=false" },
+  "image_headers": { "Referer": "https://www.webtoons.com/" },
+  "popular": {
+    "url": ["{base}/en/ranking/trending", "{base}/en/ranking/popular", "{base}/en/ranking/originals", "{base}/en/ranking/canvas"],
+    "list": ".webtoon_list li a",
+    "item": { "title": { "any": [".title", ".subj"] }, "url": "@href", "cover": "img@img" }
+  },
+  "latest": {
+    "url": "{base}/en/originals/{weekday}?sortOrder=UPDATE",
+    "list": ".webtoon_list li a",
+    "item": { "title": { "any": [".title", ".subj"] }, "url": "@href", "cover": "img@img" }
+  },
+  "search": {
+    "url": "{base}/en/search?keyword={q}",
+    "list": ".webtoon_list li a",
+    "item": { "title": { "any": [".title", ".subj"] }, "url": "@href", "cover": "img@img" }
+  },
+  "manga": {
+    "title": { "any": ["h1.subj", "h3.subj", "meta[property='og:title']@content"] },
+    "author": { "any": [".detail_header .info .author:nth-of-type(1)@own", ".detail_header .info .author_area@own", ".detail_header .author_area"] },
+    "artist": ".detail_header .info .author:nth-of-type(2)@own",
+    "description": { "any": ["#_asideDetail p.summary", "p.summary", "meta[property='og:description']@content"] },
+    "genres": ".detail_header .info .genre",
+    "status": { "any": ["#_asideDetail p.day_info", "p.day_info"] },
+    "cover": "head meta[property='og:image']@content"
+  },
+  "chapters": {
+    "vars": {
+      "tid": { "any": [["regex:title_no=(\\d+)"], ["regex:titleNo=(\\d+)"]] },
+      "kind": ["regex:/(canvas)/", "default:webtoon"],
+      "langq": ["regex:/(canvas)/", "replace:.+=>&readingLanguageCode=en"]
+    },
+    "url": "https://m.webtoons.com/api/v1/{kind}/{tid}/episodes?pageSize=99999{langq}",
+    "headers": { "Referer": "https://m.webtoons.com/", "X-Requested-With": "XMLHttpRequest" },
+    "type": "json",
+    "list": "$.result.episodeList[*]",
+    "item": {
+      "name": ["json:$.episodeTitle", "unescape"],
+      "url": ["json:$.viewerLink", "replace:^https?://m\\.webtoons\\.com=>", "replace:^/=>https://www.webtoons.com/"],
+      "date": "$.exposureDateMillis"
+    },
+    "numbers": "index",
+    "order": "asc"
+  },
+  "pages": {
+    "list": "div#_imageList > img",
+    "image": "@data-url"
+  }
+}
