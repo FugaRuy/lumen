@@ -86,9 +86,10 @@ ok(pg2["local"] and len(pg2["pages"]) == 4, "reads from the CBZ")
 ok(call(pg2["pages"][0])[:4] == b"\x89PNG", "page from CBZ")
 item = call(f"/api/items/{ch[1]['id']}")
 import zipfile
-z = zipfile.ZipFile(item["file"]); names = z.namelist()
-ok("ComicInfo.xml" in names and len([n for n in names if n.endswith(".png")]) == 4, f"CBZ has 4 pages + ComicInfo.xml ({item['file'].split('/')[-1]})")
-ok(b"<Series>Alpha Story</Series>" in z.read("ComicInfo.xml"), "ComicInfo says the series")
+with zipfile.ZipFile(item["file"]) as z:  # closed again: Windows can't delete a file someone has open
+    names = z.namelist(); info_xml = z.read("ComicInfo.xml")
+ok("ComicInfo.xml" in names and len([n for n in names if n.endswith(".png")]) == 4, f"CBZ has 4 pages + ComicInfo.xml ({os.path.basename(item['file'])})")
+ok(b"<Series>Alpha Story</Series>" in info_xml, "ComicInfo says the series")
 
 # 7. bookmark, mark previous read
 call("/api/manga/chapters", {"ids": [ch[2]["id"]], "action": "bookmark"})
