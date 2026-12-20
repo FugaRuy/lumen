@@ -10,23 +10,56 @@
 <link rel="icon" href="/icon.svg">
 <title>Lumen</title>
 <style>
-:root{color-scheme:dark;--bg:#0d1015;--p1:#151a21;--p2:#1c222b;--p3:#252c37;--line:#2a323e;--tx:#e8eaed;--mu:#8b95a3;--ac:#f5b041;--ac2:#ffcf7a;--ok:#4cc38a;--er:#f06a6a;--r:12px}
+:root{color-scheme:dark;--bg:#121318;--side:#0e0f13;--p1:#1a1c23;--p2:#22252e;--p3:#2c303b;--line:#262933;--tx:#eeece7;--mu:#9b9ca8;--ac:#f0a35e;--ac2:#f6bb83;--ok:#5ccf98;--er:#f2777a;--r:16px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+html,body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 "Segoe UI Variable Text","Segoe UI",Inter,system-ui,-apple-system,Roboto,sans-serif}
 a{color:inherit;text-decoration:none}
 button,input,select{font:inherit;color:inherit}
-button{cursor:pointer;border:0;background:var(--p2);padding:8px 14px;border-radius:9px;transition:background .15s}
+button{cursor:pointer;border:0;background:var(--p2);padding:9px 16px;border-radius:12px;transition:background .15s,transform .1s}
+button:active{transform:scale(.98)}
 button:hover{background:var(--p3)}
-button.pri{background:var(--ac);color:#1a1300;font-weight:600}
+button.pri{background:var(--ac);color:#241405;font-weight:650}
 button.pri:hover{background:var(--ac2)}
 button.ghost{background:transparent;border:1px solid var(--line);color:var(--tx)}
 button.sm{padding:5px 10px;font-size:13px}
 button.icon{width:36px;height:36px;padding:0;display:inline-grid;place-items:center;border-radius:50%}
 button:disabled{opacity:.45;cursor:default}
-input,select{background:var(--p1);border:1px solid var(--line);border-radius:9px;padding:8px 11px;outline:none;min-width:0}
+input,select{background:var(--p2);border:1px solid transparent;border-radius:12px;padding:9px 13px;outline:none;min-width:0}
 input:focus,select:focus{border-color:var(--ac)}
 input[type=checkbox]{width:18px;height:18px;accent-color:var(--ac);padding:0}
-header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;padding:10px 20px;background:rgba(13,16,21,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;padding:14px 28px;background:rgba(18,19,24,.86);backdrop-filter:blur(12px)}
+header .logo{display:none}
+#side{position:fixed;left:0;top:0;bottom:0;width:228px;padding:18px 14px;display:flex;flex-direction:column;gap:4px;background:var(--side);border-right:1px solid var(--line);z-index:25}
+#side .logo{padding:4px 10px 16px}
+.addbtn{display:flex;align-items:center;justify-content:center;gap:8px;background:var(--ac);color:#241405;font-weight:700;border-radius:14px;padding:11px;margin-bottom:12px}
+.addbtn:hover{background:var(--ac2)}
+.addbtn svg,#side nav svg,nav.bottom svg{width:20px;height:20px;flex:none}
+#side nav{display:flex;flex-direction:column;gap:2px}
+#side nav a{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;color:var(--mu);font-weight:500;position:relative}
+#side nav a:hover{color:var(--tx);background:rgba(255,255,255,.03)}
+#side nav a.on{background:var(--p2);color:var(--tx)}
+#side nav a .badge{margin-left:auto}
+#side .sep{flex:1}
+#wrap{margin-left:228px}
+.tabs{display:flex;gap:4px;margin:0 0 20px;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs a{padding:10px 14px;color:var(--mu);border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap;font-weight:500}
+.tabs a.on{color:var(--tx);border-color:var(--ac)}
+.card2{background:var(--p1);border-radius:var(--r);padding:6px 20px;margin-bottom:18px}
+.card2 h3{margin:14px 0 2px;font-size:13px;text-transform:uppercase;letter-spacing:.6px;color:var(--mu);font-weight:600}
+.setrow{display:flex;align-items:center;gap:16px;padding:14px 0;border-bottom:1px solid var(--line)}
+.setrow:last-child{border-bottom:0}
+.setrow .lbl{flex:1;min-width:180px}.setrow .lbl b{display:block;font-weight:600}.setrow .lbl span{font-size:13px;color:var(--mu)}
+input.sw{appearance:none;-webkit-appearance:none;width:44px;height:26px;border-radius:13px;background:var(--p3);position:relative;cursor:pointer;transition:background .2s;flex:none;padding:0;border:0}
+input.sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:left .2s}
+input.sw:checked{background:var(--ac)}input.sw:checked::after{left:21px}
+.seg{display:inline-flex;background:var(--p2);border-radius:12px;padding:3px;flex-wrap:wrap}
+.seg button{background:transparent;padding:6px 12px;border-radius:9px;font-size:13.5px;color:var(--mu)}
+.seg button.on{background:var(--p3);color:var(--tx);font-weight:600}
+.adv{display:grid;grid-template-columns:210px 1fr;gap:28px;align-items:start}
+.adv>nav{position:sticky;top:76px;display:flex;flex-direction:column;gap:2px}
+.adv>nav a{padding:9px 12px;border-radius:10px;color:var(--mu)}
+.adv>nav a.on{background:var(--p2);color:var(--tx)}
+.fab{display:none}
 .logo{display:flex;align-items:center;gap:8px;font-weight:700;font-size:18px;letter-spacing:.3px}
 .logo img{width:28px;height:28px}
 #search{flex:1;max-width:460px}
@@ -35,8 +68,8 @@ nav a{padding:7px 12px;border-radius:9px;color:var(--mu);display:flex;align-item
 nav a.on{color:var(--tx);background:var(--p2)}
 .badge{background:var(--ac);color:#1a1300;border-radius:10px;font-size:11px;font-weight:700;padding:0 6px;min-width:18px;text-align:center}
 nav.bottom{display:none}
-main{padding:18px 20px 90px;max-width:1500px;margin:0 auto}
-h1{font-size:24px;margin:4px 0 14px}
+main{padding:6px 28px 90px;max-width:1500px;margin:0 auto}
+h1{font-size:28px;margin:6px 0 18px;letter-spacing:-.3px}
 h2{font-size:17px;margin:24px 0 10px;display:flex;align-items:center;gap:10px}
 h2 .more{margin-left:auto;font-size:13px;color:var(--mu);font-weight:400}
 .mu{color:var(--mu)}
@@ -46,9 +79,9 @@ h2 .more{margin-left:auto;font-size:13px;color:var(--mu);font-weight:400}
 .strip>*{scroll-snap-align:start}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px}
 .card{cursor:pointer;border-radius:var(--r);position:relative}
-.thumb{aspect-ratio:16/9;border-radius:var(--r);background:var(--p2) center/cover no-repeat;position:relative;overflow:hidden}
+.thumb{aspect-ratio:16/9;border-radius:14px;background:var(--p2) center/cover no-repeat;position:relative;overflow:hidden;transition:transform .15s,box-shadow .15s}
 .thumb .ph{position:absolute;inset:0;display:grid;place-items:center;font-size:34px;color:var(--p3)}
-.card:hover .thumb{outline:2px solid var(--ac);outline-offset:-2px}
+.card:hover .thumb{transform:translateY(-3px);box-shadow:0 10px 24px rgba(0,0,0,.35)}
 .dur{position:absolute;right:6px;bottom:8px;background:rgba(0,0,0,.78);font-size:12px;padding:1px 6px;border-radius:5px}
 .tag{position:absolute;left:6px;top:6px;font-size:11px;font-weight:600;padding:2px 7px;border-radius:6px;background:rgba(0,0,0,.75)}
 .tag.ok{color:var(--ok)}.tag.dl{color:var(--ac)}.tag.er{color:var(--er)}.tag.wa{color:var(--mu)}
@@ -60,8 +93,8 @@ h2 .more{margin-left:auto;font-size:13px;color:var(--mu);font-weight:400}
 .meta .txt{flex:1;min-width:0}
 .dots{background:transparent;padding:2px 6px;color:var(--mu);font-size:18px;line-height:1;height:28px}
 .card.watched .thumb{opacity:.55}
-.src{background:var(--p1);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;cursor:pointer}
-.src:hover{border-color:var(--ac)}
+.src{background:var(--p1);border-radius:var(--r);overflow:hidden;cursor:pointer;transition:transform .15s}
+.src:hover{transform:translateY(-3px)}
 .src .thumb{border-radius:0}
 .src .b{padding:10px 12px}
 .prog{height:5px;border-radius:3px;background:var(--p3);overflow:hidden;margin-top:6px}
@@ -69,8 +102,8 @@ h2 .more{margin-left:auto;font-size:13px;color:var(--mu);font-weight:400}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chip{padding:6px 12px;border-radius:20px;background:var(--p1);border:1px solid var(--line);color:var(--mu);font-size:13.5px;cursor:pointer;user-select:none}
 .chip.on{background:var(--ac);color:#1a1300;border-color:var(--ac);font-weight:600}
-.panel{background:var(--p1);border:1px solid var(--line);border-radius:var(--r);padding:16px}
-.list{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.panel{background:var(--p1);border-radius:var(--r);padding:18px 20px}
+.list{display:flex;flex-direction:column;border-radius:var(--r);overflow:hidden;background:var(--p1)}
 .li{display:flex;align-items:center;gap:12px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--p1)}
 .li:last-child{border-bottom:0}
 .li:hover{background:var(--p2)}
@@ -83,7 +116,7 @@ h2 .more{margin-left:auto;font-size:13px;color:var(--mu);font-weight:400}
 .st{font-size:12px;padding:2px 8px;border-radius:6px;background:var(--p2);white-space:nowrap}
 .st.done{color:var(--ok)}.st.downloading,.st.queued{color:var(--ac)}.st.error{color:var(--er)}
 .season{padding:8px 12px;background:var(--p2);font-weight:600;font-size:13px;color:var(--mu);border-bottom:1px solid var(--line)}
-.toolbar{position:sticky;top:57px;z-index:10;background:var(--bg);padding:10px 0;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.toolbar{position:sticky;top:64px;z-index:10;background:var(--bg);padding:10px 0;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .job{padding:12px 14px;border-bottom:1px solid var(--line);background:var(--p1)}
 .job:last-child{border-bottom:0}
 .job .pb{height:6px;background:var(--p3);border-radius:3px;overflow:hidden;margin-top:8px}
@@ -144,7 +177,7 @@ video::cue{background:rgba(0,0,0,.72);font-size:1.05em}
 .posters{display:grid;grid-auto-flow:column;grid-auto-columns:150px;gap:14px;overflow-x:auto;padding-bottom:8px}
 .pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px}
 .poster{cursor:pointer}.poster .pi{aspect-ratio:2/3;border-radius:10px;background:var(--p2) center/cover;position:relative;overflow:hidden}
-.poster:hover .pi{outline:2px solid var(--ac);outline-offset:-2px}
+.poster .pi{transition:transform .15s,box-shadow .15s}.poster:hover .pi{transform:translateY(-3px);box-shadow:0 10px 24px rgba(0,0,0,.4)}
 .poster .pn{font-size:13.5px;font-weight:600;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.poster .py{font-size:12px;color:var(--mu)}
 .tbg{position:relative;border-radius:var(--r);overflow:hidden;margin-bottom:16px;background:var(--p1) center/cover}
 .tbg .ov{background:linear-gradient(90deg,rgba(13,16,21,.97) 30%,rgba(13,16,21,.6));padding:24px;display:flex;gap:22px}
@@ -153,11 +186,15 @@ video::cue{background:rgba(0,0,0,.72);font-size:1.05em}
 .stream:last-child{border-bottom:0}.stream .sn{width:120px;flex:none;font-weight:700;font-size:13px;white-space:pre-line;color:var(--ac)}
 .stream .st2{flex:1;min-width:0;font-size:13px;white-space:pre-line;color:var(--mu)}
 @media (max-width:760px){
-  header{padding:8px 12px;gap:10px}
-  .logo span{display:none}
-  nav.top{display:none}
+  #side{display:none}#wrap{margin-left:0}
+  header{padding:10px 12px;gap:10px}
+  header .logo{display:flex}.logo span{display:none}
+  .fab{display:grid;place-items:center;position:fixed;right:16px;bottom:calc(74px + env(safe-area-inset-bottom));width:54px;height:54px;border-radius:18px;background:var(--ac);color:#241405;z-index:31;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+  .fab svg{width:26px;height:26px}
+  .adv{grid-template-columns:1fr;gap:12px}.adv>nav{position:static;flex-direction:row;overflow-x:auto}.adv>nav a{white-space:nowrap}
+  .setrow{flex-wrap:wrap}
   #search{max-width:none}
-  nav.bottom{display:flex;position:fixed;bottom:0;left:0;right:0;z-index:30;background:rgba(13,16,21,.96);backdrop-filter:blur(10px);border-top:1px solid var(--line);padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
+  nav.bottom{display:flex;position:fixed;bottom:0;left:0;right:0;z-index:30;background:rgba(14,15,19,.97);backdrop-filter:blur(10px);border-top:1px solid var(--line);padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
   nav.bottom a{flex:1;flex-direction:column;gap:1px;font-size:10px;padding:6px 1px;justify-content:center;min-width:0}
   .tbg .ov{flex-direction:column}.tbg .ov .pi{width:140px}
   .stream{flex-wrap:wrap}.stream .sn{width:auto}
@@ -177,12 +214,21 @@ video::cue{background:rgba(0,0,0,.72);font-size:1.05em}
 </style>
 </head>
 <body>
+<aside id="side">
+  <a class="logo" href="#/"><img src="/icon.svg" alt=""><span>Lumen</span></a>
+  <a class="addbtn" href="#/add" id="addbtn"></a>
+  <nav id="navSide"></nav>
+  <div class="sep"></div>
+  <nav id="navSide2"></nav>
+</aside>
+<div id="wrap">
 <header>
   <a class="logo" href="#/"><img src="/icon.svg" alt=""><span>Lumen</span></a>
-  <input id="search" type="search" placeholder="Search your library…" autocomplete="off">
-  <nav class="top" id="navTop"></nav>
+  <input id="search" type="search" placeholder="Search your library…" autocomplete="off" style="flex:1;max-width:520px">
 </header>
 <main id="view"></main>
+</div>
+<a class="fab" href="#/add" id="fab" title="Add"></a>
 <nav class="bottom" id="navBottom"></nav>
 
 <div id="player" class="hidden">
@@ -271,15 +317,30 @@ async function loadSettings() { S.settings = await api("/api/settings"); return 
 const presetOptions = (sel, extra = "") => (S.settings?.presets || []).map(p => `<option value="${esc(p.id)}" ${p.id === sel ? "selected" : ""}>${esc(p.name)}</option>`).join("") + extra;
 
 // ---------- navigation ----------
-const NAV = [["#/", "⌂", "Home"], ["#/discover", "◎", "Discover"], ["#/library", "▦", "Library"], ["#/add", "+", "Add"], ["#/torrents", "⇅", "Torrents"], ["#/downloads", "⬇", "Downloads"], ["#/settings", "⚙", "Settings"]];
+const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICON = {
+  home: svg('<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>'),
+  discover: svg('<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>'),
+  library: svg('<rect x="3" y="4" width="4" height="16" rx="1"/><rect x="10" y="4" width="4" height="16" rx="1"/><path d="M17 5l3.5 14"/>'),
+  downloads: svg('<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 20h16"/>'),
+  settings: svg('<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"/>'),
+  advanced: svg('<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>'),
+  plus: svg('<path d="M12 5v14M5 12h14"/>'),
+};
+const NAV = [["#/", "home", "Home"], ["#/discover", "discover", "Discover"], ["#/library", "library", "Library"], ["#/downloads", "downloads", "Downloads"]];
+const NAV2 = [["#/settings", "settings", "Settings"], ["#/advanced", "advanced", "Advanced"]];
 function drawNav() {
   const route = location.hash.split("?")[0] || "#/";
-  const html = NAV.map(([h, ic, n]) => {
-    const on = route === h || (h === "#/library" && route.startsWith("#/source")) ? "on" : "";
+  const isOn = h => route === h || (h === "#/library" && route.startsWith("#/source")) || (h === "#/discover" && route.startsWith("#/title"));
+  const link = ([h, ic, n]) => {
     const b = h === "#/downloads" && S.jobsActive ? `<span class="badge">${S.jobsActive}</span>` : "";
-    return `<a href="${h}" class="${on}"><span class="ic">${ic}</span><span>${n}</span>${b}</a>`;
-  }).join("");
-  $("#navTop").innerHTML = html; $("#navBottom").innerHTML = html;
+    return `<a href="${h}" class="${isOn(h) ? "on" : ""}">${ICON[ic]}<span>${n}</span>${b}</a>`;
+  };
+  $("#navSide").innerHTML = NAV.map(link).join("");
+  $("#navSide2").innerHTML = NAV2.map(link).join("");
+  $("#navBottom").innerHTML = [...NAV, NAV2[0]].map(link).join("");
+  $("#addbtn").innerHTML = `${ICON.plus}<span>Add</span>`; $("#fab").innerHTML = ICON.plus;
+  $("#fab").style.visibility = /^#\/(settings|advanced|add)/.test(route) ? "hidden" : "";
 }
 function params() { return new URLSearchParams(location.hash.split("?")[1] || ""); }
 let renderToken = 0, pollTimer = null;
@@ -294,7 +355,8 @@ async function route() {
     else if (r.startsWith("#/source/")) await sourcePage(tok, +r.split("/")[2]);
     else if (r === "#/add") await addPage(tok);
     else if (r === "#/downloads") await downloads(tok);
-    else if (r === "#/torrents") await torrentsPage(tok);
+    else if (r === "#/torrents") { location.replace("#/downloads?tab=torrents"); return; }
+    else if (r === "#/advanced") await advancedPage(tok);
     else if (r === "#/discover") await discoverPage(tok);
     else if (r.startsWith("#/title/")) { const [, , typ, ...rest] = r.split("/"); await titlePage(tok, typ, decodeURIComponent(rest.join("/"))); }
     else if (r === "#/settings") await settingsPage(tok);
@@ -480,27 +542,35 @@ async function sourcePage(tok, id) {
 
 // ---------- add ----------
 let probeResult = null;
+function tabBar(base, cur, items) {
+  return `<div class="tabs">${items.map(([k, label]) => `<a href="${base}?tab=${k}" class="${cur === k ? "on" : ""}">${label}</a>`).join("")}</div>`;
+}
 async function addPage(tok) {
-  view.innerHTML = `<h1>Add</h1>
-    <div class="panel"><div class="field"><label>Paste a link — video, playlist, channel, course, series, podcast feed, or any site yt-dlp / gallery-dl supports</label>
-      <div class="row"><input id="aurl" class="grow" placeholder="https://www.youtube.com/@channel  ·  playlist  ·  feed URL" autofocus>
-      <select id="aeng"><option value="ytdlp">Video / audio (yt-dlp)</option><option value="gallery">Images & galleries (gallery-dl)</option></select>
+  const tab = params().get("tab") || (params().get("magnet") ? "torrent" : "link");
+  view.innerHTML = `<h1>Add something</h1>${tabBar("#/add", tab, [["link", "Paste a link"], ["torrent", "Torrent"], ["podcast", "Find a podcast"]])}<div id="addbody"></div><div id="ares" style="margin-top:18px"></div>`;
+  const body = $("#addbody");
+  if (tab === "torrent") return torrentAddBox(body);
+  if (tab === "podcast") {
+    body.innerHTML = `<div class="panel"><div class="field" style="margin:0"><label>Podcast name, or a Spotify show link</label>
+      <div class="row"><input id="apod" class="grow" placeholder="e.g. Huberman Lab" autofocus><button class="pri" id="apodgo">Search</button></div></div></div>`;
+    $("#apodgo").onclick = () => podcastSearch($("#apod").value);
+    $("#apod").onkeydown = e => { if (e.key === "Enter") podcastSearch($("#apod").value); };
+    return;
+  }
+  body.innerHTML = `<div class="panel"><div class="field" style="margin:0"><label>Video, playlist, channel, course, podcast feed or gallery link</label>
+      <div class="row"><input id="aurl" class="grow" placeholder="Paste a link here" autofocus>
+      <select id="aeng"><option value="ytdlp">Video / audio</option><option value="gallery">Images & galleries</option></select>
       <button class="pri" id="ago">Look up</button></div>
-      <div class="hint">Tip: a channel link shows every upload, so you can pick a range or follow it for new ones.</div></div>
-    <div class="field" style="margin:0"><label>…or find a podcast by name (also works with a Spotify show link)</label>
-      <div class="row"><input id="apod" class="grow" placeholder="e.g. Huberman Lab, or https://open.spotify.com/show/…"><button id="apodgo">Find podcast</button></div></div></div>
-    <div id="ares" style="margin-top:18px"></div>`;
+      <div class="hint">A channel or playlist shows everything in it, so you can pick what you want or follow it for new uploads.</div></div></div>`;
   const p = params().get("url"); if (p) { $("#aurl").value = p; lookup(); }
   $("#ago").onclick = lookup;
   $("#aurl").onkeydown = e => { if (e.key === "Enter") lookup(); };
-  $("#apodgo").onclick = () => podcastSearch($("#apod").value);
-  $("#apod").onkeydown = e => { if (e.key === "Enter") podcastSearch($("#apod").value); };
   $("#aurl").addEventListener("paste", () => setTimeout(lookup, 50));
 }
 async function lookup() {
   const url = $("#aurl").value.trim(); if (!url) return;
   const out = $("#ares");
-  if (/open\.spotify\.com/.test(url)) { $("#apod").value = url; return podcastSearch(url); }
+  if (/open\.spotify\.com/.test(url)) return podcastSearch(url);
   if ($("#aeng").value === "gallery") {
     await post("/api/gallery", { url }); toast("gallery-dl download started"); location.hash = "#/downloads"; return;
   }
@@ -574,15 +644,17 @@ function drawProbe() {
 
 // ---------- downloads ----------
 async function downloads(tok) {
+  const tab = params().get("tab") || "queue";
+  view.innerHTML = `<h1>Downloads</h1>${tabBar("#/downloads", tab, [["queue", "Downloads"], ["torrents", "Torrents"]])}<div id="dlbody"></div>`;
+  if (tab === "torrents") return torrentList($("#dlbody"), tok);
   const draw = jobs => {
     if (!live(tok)) return;
     const act = jobs.filter(j => j.status === "running" || j.status === "queued"), done = jobs.filter(j => j.finished);
     const row = j => `<div class="job ${j.status}"><div class="row"><b class="grow" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(j.title)}</b>
       ${j.status === "running" || j.status === "queued" ? `<button class="sm ghost" data-cancel="${j.id}">Cancel</button>` : ""}</div>
-      <div class="mu" style="font-size:13px">${{ queued: "Waiting…", running: (j.stage === "processing" ? "Processing (merging / cleaning up)…" : `${j.progress.toFixed(1)}%${j.stage && j.stage.startsWith("part") ? " · " + j.stage : ""}${j.speed ? " · " + esc(j.speed) : ""}${j.eta && j.eta !== "NA" ? " · " + esc(j.eta) + " left" : ""}`), done: j.kind === "gallery" ? esc(j.stage) : "Saved — ready offline", error: `<span class="err">${esc(j.error)}</span>`, cancelled: "Cancelled" }[j.status] || j.status}${j.kind === "download" && j.preset ? " · " + esc((S.settings.presets.find(p => p.id === j.preset) || {}).name || j.preset) : ""}</div>
+      <div class="mu" style="font-size:13px">${j.kind === "bulk" ? esc(j.status === "error" ? j.error : j.stage || "Working…") : ({ queued: "Waiting…", running: (j.stage === "processing" ? "Finishing up…" : `${j.progress.toFixed(1)}%${j.stage && j.stage.startsWith("part") ? " · " + j.stage : ""}${j.speed ? " · " + esc(j.speed) : ""}${j.eta && j.eta !== "NA" ? " · " + esc(j.eta) + " left" : ""}`), done: j.kind === "gallery" ? esc(j.stage) : "Saved — ready offline", error: `<span class="err">${esc(j.error)}</span>`, cancelled: "Cancelled" }[j.status] || j.status)}</div>
       ${j.status === "running" || j.status === "done" || j.status === "error" ? `<div class="pb"><i style="width:${j.status === "running" ? j.progress : 100}%"></i></div>` : ""}</div>`;
-    view.innerHTML = `<h1>Downloads</h1>
-      ${act.length ? `<div class="list">${act.map(row).join("")}</div>` : `<div class="panel mu">Nothing downloading right now. Play something or add a link and it'll show up here.</div>`}
+    $("#dlbody").innerHTML = `${act.length ? `<div class="list">${act.map(row).join("")}</div>` : `<div class="empty"><b>Nothing downloading</b>Anything you download or play shows up here.</div>`}
       ${done.length ? `<h2>Finished <a class="more" href="javascript:void 0" id="jclear">Clear</a></h2><div class="list">${done.map(row).join("")}</div>` : ""}`;
     $$("[data-cancel]").forEach(b => b.onclick = async () => { await post(`/api/jobs/${b.dataset.cancel}/cancel`); tick(); });
     if ($("#jclear")) $("#jclear").onclick = async () => { await post("/api/jobs/clear"); tick(); };
@@ -595,61 +667,64 @@ setInterval(() => { if (!location.hash.startsWith("#/downloads")) api("/api/jobs
 
 // ---------- torrents ----------
 const fmtSpeed = mbps => mbps > 0.01 ? (mbps >= 1 ? mbps.toFixed(1) + " MB/s" : Math.round(mbps * 1024) + " KB/s") : "—";
-async function torrentsPage(tok) {
-  const st = await api("/api/torrents/status");
-  if (!live(tok)) return;
-  const s = S.settings;
-  const shield = () => {
-    if (st.killswitch && !st.engine) return `<div class="shield bad"><span class="dot"></span><div class="grow"><b>Torrents are off — VPN not connected</b><div class="mu">${esc(st.engine_error || "Connect your VPN and they start automatically.")}</div></div><button class="sm" id="tip">Run leak test</button></div>`;
-    if (!st.engine) return `<div class="shield bad"><span class="dot"></span><div class="grow"><b>Torrent engine not running</b><div class="mu">${esc(st.engine_error || "Starting…")}</div></div></div>`;
-    if (!st.killswitch) return `<div class="shield off"><span class="dot"></span><div class="grow"><b>VPN kill switch is off</b><div class="mu">Peers can see your real IP address. Turn on the kill switch below once you have a VPN.</div></div><button class="sm" id="tip">Check my IP</button></div>`;
-    if (st.blocked) return `<div class="shield bad"><span class="dot"></span><div class="grow"><b>Torrents paused — VPN not connected</b><div class="mu">Connect ${esc(st.vpn_adapter || "your VPN")} and they resume automatically.</div></div><button class="sm" id="tip">Check my IP</button></div>`;
-    return `<div class="shield ok"><span class="dot"></span><div class="grow"><b>Protected — all torrent traffic is locked to ${esc(st.vpn_adapter)}</b><div class="mu">If the VPN drops, torrents can't fall back to your real connection.${st.vpn_ip ? " VPN address " + esc(st.vpn_ip) : ""}</div></div><button class="sm" id="tip">Run leak test</button></div>`;
-  };
-  view.innerHTML = `<h1>Torrents</h1>${shield()}<div id="ipres" class="mu" style="margin:6px 2px 0"></div>
-    <div class="panel" style="margin-top:16px"><div class="field" style="margin:0"><label>Magnet link, link to a .torrent file, or info hash</label>
-      <div class="row"><input id="turl" class="grow" placeholder="magnet:?xt=urn:btih:…"><label class="sm ghost" style="cursor:pointer;padding:8px 12px;border:1px solid var(--line);border-radius:9px">📄 .torrent file<input type="file" id="tfile" accept=".torrent,application/x-bittorrent" hidden></label><button class="pri" id="tgo">Look up</button></div>
-      <div class="hint">Nothing downloads until you've seen the file list. Programs and scripts are ${s.block_risky ? "blocked automatically" : "<b>not</b> blocked (turn on below)"}.
-      ${location.hostname === "localhost" || location.hostname === "127.0.0.1" ? ` · <a href="javascript:void 0" id="tmag" style="color:var(--ac)">Open magnet links with Lumen</a>` : ""}</div></div></div>
-    <div id="tres" style="margin-top:14px"></div>
-    <h2>Your torrents</h2><div id="tlist"><div class="panel mu">Loading…</div></div>
-    <h2>🛡 Protection</h2><div id="tprot"></div>`;
-  $("#tgo").onclick = () => inspectTorrent({ url: $("#turl").value });
-  $("#turl").onkeydown = e => { if (e.key === "Enter") inspectTorrent({ url: $("#turl").value }); };
-  $("#turl").addEventListener("paste", () => setTimeout(() => /^magnet:|\.torrent/i.test($("#turl").value) && inspectTorrent({ url: $("#turl").value }), 50));
-  $("#tfile").onchange = e => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => inspectTorrent({ file: r.result }, f.name); r.readAsDataURL(f); };
-  if ($("#tip")) $("#tip").onclick = async () => {
+function shieldHtml(st) {
+  if (st.killswitch && !st.engine) return `<div class="shield bad"><span class="dot"></span><div class="grow"><b>Torrents are off — VPN not connected</b><div class="mu">${esc(st.engine_error || "Connect your VPN and they start automatically.")}</div></div><button class="sm" id="tip">Run leak test</button></div>`;
+  if (!st.engine) return `<div class="shield bad"><span class="dot"></span><div class="grow"><b>Torrent engine not running</b><div class="mu">${esc(st.engine_error || "Starting…")}</div></div></div>`;
+  if (!st.killswitch) return `<div class="shield off"><span class="dot"></span><div class="grow"><b>VPN protection is off</b><div class="mu">Other peers can see your real IP address. Turn it on in <a href="#/advanced?cat=torrents" style="color:var(--ac)">Advanced → Torrents & privacy</a>.</div></div><button class="sm" id="tip">Check my IP</button></div>`;
+  if (st.blocked) return `<div class="shield bad"><span class="dot"></span><div class="grow"><b>Torrents paused — VPN not connected</b><div class="mu">Connect ${esc(st.vpn_adapter || "your VPN")} and they resume automatically.</div></div><button class="sm" id="tip">Check my IP</button></div>`;
+  return `<div class="shield ok"><span class="dot"></span><div class="grow"><b>Protected by ${esc(st.vpn_adapter)}</b><div class="mu">Torrent traffic can only use your VPN.</div></div><button class="sm" id="tip">Run leak test</button></div>`;
+}
+function wireLeakTest(st) {
+  if (!$("#tip")) return;
+  $("#tip").onclick = async () => {
     $("#ipres").innerHTML = `<span class="spin"></span> Testing…`;
     const r = await api("/api/net/ip").catch(e => ({ error: e.message }));
     if (r.error) { $("#ipres").innerHTML = `<span class="err">${esc(r.error)}</span>`; return; }
     const where = x => x && x.ip ? `<b style="color:var(--tx)">${esc(x.ip)}</b> (${esc(x.country || "?")})` : "unknown";
-    const msg = {
-      protected: `<span style="color:var(--ok)">✓ No leak.</span> Torrent peers see ${where(r.vpn)}, not your real address ${esc(r.home_ip)}.`,
+    $("#ipres").innerHTML = {
+      protected: `<span style="color:var(--ok)">✓ No leak.</span> Peers see ${where(r.vpn)}, not your real address.`,
       leak: `<span class="err">⚠ Leak: torrent traffic shows your real address ${esc(r.home_ip)}. Check your VPN app (is split tunneling excluding Lumen?).</span>`,
-      unverified: `Torrent peers see ${where(r.vpn)}. To confirm it's not your real address, Lumen needs to see your connection once without the VPN — disconnect the VPN briefly, then reconnect.`,
+      unverified: `Peers see ${where(r.vpn)}. To confirm it isn't your real address, disconnect the VPN once briefly, then reconnect.`,
       vpn_down: `<span class="err">VPN is not connected, so torrents are off.</span> Your connection right now: ${where(r.default)}.`,
-      unprotected: `Kill switch is off. Peers see ${where(r.default)}${r.default && r.default.warp === "on" ? "" : " — your real address unless a VPN is on"}.`,
+      unprotected: `Peers see ${where(r.default)} — your real address unless a VPN is on.`,
     }[r.verdict] || `Peers see ${where(r.default)}.`;
-    $("#ipres").innerHTML = msg;
   };
-  if ($("#tmag")) $("#tmag").onclick = () => { try { navigator.registerProtocolHandler("magnet", location.origin + "/?magnet=%s"); toast("Your browser will ask to confirm. After that, magnet links open in Lumen.", 5000); } catch (e) { toast("Your browser didn't allow it: " + e.message, 5000); } };
-  const m = params().get("magnet"); if (m) { $("#turl").value = m; inspectTorrent({ url: m }); }
-  drawProtection(st);
+}
+async function torrentList(el, tok) {
+  const st = await api("/api/torrents/status");
+  if (!live(tok)) return;
+  el.innerHTML = `${shieldHtml(st)}<div id="ipres" class="mu" style="margin:6px 2px 0"></div>
+    <div class="row" style="margin:18px 0 10px"><h2 style="margin:0">Your torrents</h2><span class="grow"></span><a href="#/add?tab=torrent"><button class="sm pri">+ Add torrent</button></a></div>
+    <div id="tlist"><div class="panel mu">Loading…</div></div>`;
+  wireLeakTest(st);
   const tick = async () => {
     const list = await api("/api/torrents").catch(() => null); if (!list || !live(tok)) return;
     $("#tlist").innerHTML = list.length ? `<div class="list">${list.map(t => {
       const pct = t.total ? t.done / t.total * 100 : 0, paused = t.state === "paused";
-      const label = t.state === "missing" ? `<span class="err">Off — ${st.killswitch ? "waiting for your VPN" : "torrent engine not running"}</span>` : t.state === "error" ? `<span class="err">Error: ${esc(t.error || "")}</span>` : t.auto_paused ? `<span class="err">Paused by kill switch</span>` : paused ? (t.finished ? "Finished · not sharing" : "Paused") : t.finished ? `Sharing · ↑ ${fmtSpeed(t.up_mbps)} · ratio ${(t.uploaded / Math.max(1, t.total)).toFixed(2)}` : t.state === "initializing" ? "Checking files…" : `↓ ${fmtSpeed(t.down_mbps)} · ↑ ${fmtSpeed(t.up_mbps)} · ${t.peers || 0} peers${t.eta ? " · " + esc(t.eta) + " left" : ""}`;
+      const label = t.state === "missing" ? `<span class="err">Off — ${st.killswitch ? "waiting for your VPN" : "torrent engine not running"}</span>` : t.state === "error" ? `<span class="err">Error: ${esc(t.error || "")}</span>` : t.auto_paused ? `<span class="err">Paused by VPN protection</span>` : paused ? (t.finished ? "Finished" : "Paused") : t.finished ? `Sharing · ↑ ${fmtSpeed(t.up_mbps)}` : t.state === "initializing" ? "Checking files…" : `↓ ${fmtSpeed(t.down_mbps)} · ${t.peers || 0} peers${t.eta ? " · " + esc(t.eta) + " left" : ""}`;
       return `<div class="job ${t.finished ? "done" : ""}"><div class="row"><b class="grow" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.name)}</b>
         ${t.source_id ? `<button class="sm" data-open="${t.source_id}">▶ Open</button>` : ""}
         <button class="sm ghost" data-tp="${t.hash}" data-paused="${paused ? 1 : 0}">${paused ? "Resume" : "Pause"}</button><button class="sm ghost" data-trm="${t.hash}" style="color:var(--er)">Remove</button></div>
         <div class="mu" style="font-size:13px">${pct.toFixed(1)}% of ${fmtBytes(t.total)} · ${label}</div><div class="pb"><i style="width:${pct}%"></i></div></div>`;
-    }).join("")}</div>` : `<div class="panel mu">No torrents yet. Paste a magnet link above.</div>`;
+    }).join("")}</div>` : `<div class="empty"><b>No torrents yet</b>Add a magnet link, or pick a stream in Discover.</div>`;
     $$("[data-open]").forEach(b => b.onclick = () => location.hash = "#/source/" + b.dataset.open);
     $$("[data-tp]").forEach(b => b.onclick = async () => { try { await post(`/api/torrents/${b.dataset.tp}/${b.dataset.paused === "1" ? "resume" : "pause"}`); tick(); } catch (e) { toast(e.message, 4000); } });
     $$("[data-trm]").forEach(b => b.onclick = async () => { if (!confirm("Remove this torrent from Lumen?")) return; const files = confirm("Also delete the downloaded files? Cancel keeps them."); await api(`/api/torrents/${b.dataset.trm}?files=${files}`, { method: "DELETE" }); S.cache.clear(); tick(); });
   };
   await tick(); pollTimer = setInterval(tick, 1500);
+}
+function torrentAddBox(el) {
+  el.innerHTML = `<div class="panel"><div class="field" style="margin:0"><label>Magnet link, .torrent link, or info hash</label>
+      <div class="row"><input id="turl" class="grow" placeholder="magnet:?xt=urn:btih:…" autofocus><label class="sm" style="cursor:pointer;padding:9px 14px;background:var(--p2);border-radius:12px">📄 Open .torrent file<input type="file" id="tfile" accept=".torrent,application/x-bittorrent" hidden></label><button class="pri" id="tgo">Look up</button></div>
+      <div class="hint">You'll see the file list before anything downloads. Programs and scripts are ${S.settings.block_risky ? "blocked automatically" : "<b>not</b> blocked"}.
+      ${location.hostname === "localhost" || location.hostname === "127.0.0.1" ? ` · <a href="javascript:void 0" id="tmag" style="color:var(--ac)">Open magnet links with Lumen</a>` : ""}</div></div></div>
+    <div id="tres" style="margin-top:14px"></div>`;
+  $("#tgo").onclick = () => inspectTorrent({ url: $("#turl").value });
+  $("#turl").onkeydown = e => { if (e.key === "Enter") inspectTorrent({ url: $("#turl").value }); };
+  $("#turl").addEventListener("paste", () => setTimeout(() => /^magnet:|\.torrent/i.test($("#turl").value) && inspectTorrent({ url: $("#turl").value }), 50));
+  $("#tfile").onchange = e => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => inspectTorrent({ file: r.result }, f.name); r.readAsDataURL(f); };
+  if ($("#tmag")) $("#tmag").onclick = () => { try { navigator.registerProtocolHandler("magnet", location.origin + "/?magnet=%s"); toast("Confirm in the prompt — after that, magnet links open in Lumen.", 5000); } catch (e) { toast("Not allowed here: " + e.message, 5000); } };
+  const m = params().get("magnet"); if (m) { $("#turl").value = m; inspectTorrent({ url: m }); }
 }
 async function inspectTorrent(src, fname) {
   const out = $("#tres"); if (!src.url && !src.file) return;
@@ -675,7 +750,7 @@ async function inspectTorrent(src, fname) {
         const res = await post("/api/torrents/add", { hash: r.hash, files: [...sel] }); S.cache.clear();
         if (res.paused_by_killswitch) toast(res.paused_by_killswitch, 6000); else toast("Torrent added");
         out.innerHTML = ""; $("#turl").value = "";
-        if (playIt && res.first && !res.paused_by_killswitch) play(res.first); else if (playIt) location.hash = "#/source/" + res.source;
+        if (playIt && res.first && !res.paused_by_killswitch) play(res.first); else location.hash = playIt ? "#/source/" + res.source : "#/downloads?tab=torrents";
       } catch (e) { toast(e.message, 5000); }
     };
     $("#tadd").onclick = () => go(false); $("#tplay").onclick = () => go(true);
@@ -870,73 +945,111 @@ async function loadStreams(typ, vid, title) {
   draw();
 }
 
-// ---------- settings ----------
+// ---------- settings (simple) ----------
+async function saveSet(patch, quiet) {
+  try { S.settings = await post("/api/settings", { ...S.settings, ...patch }); if (!quiet) toast(S.settings.restarted_torrents ? "Saved — torrent engine restarted" : "Saved", 1600); return true; }
+  catch (e) { toast(e.message, 4000); return false; }
+}
+const swRow = (id, title, sub, on) => `<div class="setrow"><div class="lbl"><b>${title}</b>${sub ? `<span>${sub}</span>` : ""}</div><input type="checkbox" class="sw" id="${id}" ${on ? "checked" : ""}></div>`;
+const segRow = (id, title, sub, val, opts) => `<div class="setrow"><div class="lbl"><b>${title}</b>${sub ? `<span>${sub}</span>` : ""}</div><div class="seg" id="${id}">${opts.map(([v, l]) => `<button data-v="${v}" class="${v === val ? "on" : ""}">${l}</button>`).join("")}</div></div>`;
+function wireSeg(id, key) { $$(`#${id} button`).forEach(b => b.onclick = async () => { if (await saveSet({ [key]: b.dataset.v })) $$(`#${id} button`).forEach(x => x.classList.toggle("on", x === b)); }); }
+function wireSw(id, key) { const el = $("#" + id); if (el) el.onchange = () => saveSet({ [key]: el.checked }); }
+
 async function settingsPage(tok) {
-  const [s, info] = await Promise.all([loadSettings(), api("/api/info")]);
+  const s = await loadSettings();
   if (!live(tok)) return;
-  const tools = Object.entries(info.tools || {}).map(([k, v]) => `<div><b>${esc(k)}</b> <span class="mu">${esc(v)}${info.bundled.includes(k) ? " · built in" : ""}</span></div>`).join("");
   view.innerHTML = `<h1>Settings</h1>
-  <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(320px,1fr));align-items:start">
-    <div class="panel"><h2 style="margin-top:0">📱 Phone access</h2>
-      ${S.who.local ? `<label class="toggle"><input type="checkbox" id="s_lan" ${s.allow_lan ? "checked" : ""}> Allow my paired phones on this Wi-Fi</label>
-      <div id="s_pair"></div>
-      <div class="mu" style="font-size:13px">Off = only this PC can use Lumen. Phones must be paired once with a code. The first time you switch this on, Windows may ask to allow Lumen on <b>private networks</b>.</div>`
-      : `<div class="mu">You're on a paired device. Phone access, folders, presets and protection settings can only be changed on the PC.</div>`}
-      <h2>Storage</h2><div class="mu">Downloaded: <b style="color:var(--tx)">${fmtBytes(info.storage_bytes)}</b></div>
-      <div class="mu" style="font-size:13px;word-break:break-all">App data: ${esc(info.data_dir)}</div>
-      <h2>Tools</h2><div style="font-size:13.5px;display:grid;gap:4px">${tools || '<span class="mu">checking…</span>'}</div>
-      ${S.who.local ? `<div class="row" style="margin-top:10px"><button class="sm" id="s_ytchk">Check for a yt-dlp update</button></div><div id="s_ytres" class="mu" style="font-size:13px;margin-top:6px"></div>` : ""}</div>
-
-    <div class="panel"><h2 style="margin-top:0">⬇ Downloads</h2>
-      <div class="field"><label>Download folder</label><input id="s_media" value="${esc(s.media_dir)}"><div class="hint">Full path, e.g. X:\\Media\\Lumen or F:\\Lumen. New downloads go here; existing files stay where they are.</div></div>
-      <div class="field"><label>Default quality</label><select id="s_def">${presetOptions(s.default_preset)}</select></div>
-      <div class="field"><label>Downloads at the same time</label><input id="s_conc" type="number" min="1" max="8" value="${s.concurrency}"></div>
-      <div class="field"><label>Speed limit (optional)</label><input id="s_rate" value="${esc(s.rate_limit)}" placeholder="e.g. 5M — empty means no limit"></div>
-      <label class="toggle"><input type="checkbox" id="s_cache" ${s.cache_on_play ? "checked" : ""}> Save everything I play for offline (instant replay, no reloading)</label>
-      <label class="toggle"><input type="checkbox" id="s_meta" ${s.embed_meta ? "checked" : ""}> Embed title, chapters and info in files</label></div>
-
-    <div class="panel"><h2 style="margin-top:0">💬 Subtitles & SponsorBlock</h2>
-      <label class="toggle"><input type="checkbox" id="s_subs" ${s.subtitles ? "checked" : ""}> Download subtitles (incl. auto-generated)</label>
-      <div class="field"><label>Subtitle languages</label><input id="s_langs" value="${esc(s.sub_langs)}"><div class="hint">Comma list, regex allowed: en.*,nl,fr</div></div>
-      <label class="toggle"><input type="checkbox" id="s_sb" ${s.sponsorblock ? "checked" : ""}> Cut out sponsor segments (SponsorBlock)</label>
-      <div class="field"><label>Segments to remove</label><input id="s_sbc" value="${esc(s.sb_categories)}"><div class="hint">sponsor, selfpromo, interaction, intro, outro, preview, music_offtopic, filler</div></div></div>
-
-    <div class="panel"><h2 style="margin-top:0">🎬 Movies, shows & anime</h2>
-      <div class="field"><label>One-click quality</label><select id="s_q">${["2160p", "1080p", "720p", "480p"].map(q => `<option ${s.pref_quality === q ? "selected" : ""}>${q}</option>`).join("")}</select></div>
-      <label class="toggle"><input type="checkbox" id="s_dual" ${s.prefer_dual ? "checked" : ""}> Prefer releases with original + English audio (dual audio)</label>
-      <label class="toggle"><input type="checkbox" id="s_dub" ${s.prefer_dub ? "checked" : ""}> Start with the English dub when a file has one (otherwise original audio)</label>
-      <label class="toggle"><input type="checkbox" id="s_asub" ${s.auto_subs ? "checked" : ""}> Turn on English subtitles automatically</label>
-      <div class="field"><label>Streaming speed</label><select id="s_prof">
-        <option value="balanced" ${s.stream_profile === "balanced" ? "selected" : ""}>Balanced — gentle on your PC and network</option>
-        <option value="fast" ${s.stream_profile === "fast" ? "selected" : ""}>Fast — more peers, quicker start</option>
-        <option value="ultra" ${s.stream_profile === "ultra" ? "selected" : ""}>Ultra fast — max peers, fastest start (uses more bandwidth/CPU)</option></select>
-        <div class="hint">Like Stremio's profiles: more torrent connections, quicker peer switching, faster conversion settings and smaller start-up chunks.</div></div>
-      <div class="field"><label>Largest one-click download (GB, 0 = no limit)</label><input id="s_max" type="number" min="0" step="0.5" value="${s.max_size_gb}"></div></div>
-
-    <div class="panel"><h2 style="margin-top:0">▶ Playback & following</h2>
-      <label class="toggle"><input type="checkbox" id="s_next" ${s.autoplay_next ? "checked" : ""}> Play the next episode automatically</label>
-      <div class="field"><label>Check followed channels & podcasts every (hours)</label><input id="s_hours" type="number" min="1" max="168" value="${s.check_hours}"></div></div>
-
-    <div class="panel" style="grid-column:1/-1"><h2 style="margin-top:0">🎛 Quality presets <span class="mu" style="font-weight:400;font-size:13px">yt-dlp options for each preset</span></h2>
-      <div id="s_presets"></div><button class="sm" id="s_addp">+ Add preset</button></div>
-  </div>
-  <div class="row" style="margin-top:18px"><span class="grow"></span><button class="pri" id="s_save">Save settings</button></div>`;
-  if (!S.who.local) { ["#s_media", "#s_rate"].forEach(id => { const el = $(id); if (el) el.disabled = true; }); const pp = $("#s_presets"); if (pp) pp.closest(".panel").style.display = "none"; }
+  <div style="max-width:760px">
+    <div class="card2"><h3>Downloads</h3>
+      <div class="setrow"><div class="lbl"><b>Download folder</b><span>Where everything you download is saved.</span></div></div>
+      <div class="row" style="padding-bottom:14px"><input id="s_media" class="grow" value="${esc(s.media_dir)}" ${S.who.local ? "" : "disabled"}>${S.who.local ? `<button id="s_media_save">Save</button>` : ""}</div>
+      ${segRow("s_q", "Quality", "What one-click downloads aim for.", s.pref_quality, [["2160p", "4K"], ["1080p", "1080p"], ["720p", "720p"], ["480p", "Small"]])}
+    </div>
+    <div class="card2"><h3>Watching</h3>
+      ${swRow("s_dual", "Prefer dual audio", "Pick releases with the original language and English.", s.prefer_dual)}
+      ${swRow("s_dub", "Start with the English dub", "When a file has one. Otherwise the original audio plays.", s.prefer_dub)}
+      ${swRow("s_asub", "English subtitles", "Turn them on automatically.", s.auto_subs)}
+      ${swRow("s_next", "Play the next episode", "Automatically when one ends.", s.autoplay_next)}
+      ${segRow("s_prof", "Streaming speed", "Faster uses more bandwidth and CPU.", s.stream_profile, [["balanced", "Balanced"], ["fast", "Fast"], ["ultra", "Ultra fast"]])}
+    </div>
+    ${S.who.local ? `<div class="card2"><h3>Phone</h3>
+      <div class="setrow"><div class="lbl"><b>Use Lumen on my phone</b><span>Over your home Wi-Fi, after pairing once with a code.</span></div><input type="checkbox" class="sw" id="s_lan" ${s.allow_lan ? "checked" : ""}></div>
+      <div id="s_pair" style="padding-bottom:12px"></div></div>` : ""}
+    <div class="panel" style="display:flex;align-items:center;gap:14px"><div class="grow"><b>Looking for more?</b><div class="mu" style="font-size:13px">Formats, torrents & privacy, subtitles, addons, tools and more live in Advanced.</div></div><a href="#/advanced"><button>Open Advanced</button></a></div>
+  </div>`;
+  if ($("#s_media_save")) $("#s_media_save").onclick = () => saveSet({ media_dir: $("#s_media").value.trim() });
+  wireSeg("s_q", "pref_quality"); wireSeg("s_prof", "stream_profile");
+  wireSw("s_dual", "prefer_dual"); wireSw("s_dub", "prefer_dub"); wireSw("s_asub", "auto_subs"); wireSw("s_next", "autoplay_next");
   if (S.who.local) setupPhoneAccess(s);
-  const presets = s.presets.map(p => ({ ...p }));
-  const drawP = () => { $("#s_presets").innerHTML = presets.map((p, i) => `<div class="row" style="margin-bottom:8px"><input data-pn="${i}" value="${esc(p.name)}" style="width:210px" placeholder="Name"><input data-pa="${i}" value="${esc(p.args)}" class="grow" placeholder="yt-dlp options">
-    <label class="toggle" style="margin:0"><input type="checkbox" data-pau="${i}" ${p.audio ? "checked" : ""}> audio</label><button class="sm ghost" data-pd="${i}" ${presets.length < 2 ? "disabled" : ""}>✕</button></div>`).join("");
-    $$("[data-pd]").forEach(b => b.onclick = () => { presets.splice(+b.dataset.pd, 1); drawP(); }); };
-  drawP();
-  $("#s_addp").onclick = () => { presets.push({ id: "p" + Date.now().toString(36), name: "New preset", args: "-f bv*+ba/b -S res:1080 --merge-output-format mp4", audio: false }); drawP(); };
-  $("#s_save").onclick = async () => {
-    $$("[data-pn]").forEach(x => presets[+x.dataset.pn].name = x.value); $$("[data-pa]").forEach(x => presets[+x.dataset.pa].args = x.value); $$("[data-pau]").forEach(x => presets[+x.dataset.pau].audio = x.checked);
-    const ns = { ...s, media_dir: $("#s_media").value.trim(), default_preset: $("#s_def").value, concurrency: +$("#s_conc").value || 2, rate_limit: $("#s_rate").value.trim(),
-      cache_on_play: $("#s_cache").checked, embed_meta: $("#s_meta").checked, subtitles: $("#s_subs").checked, sub_langs: $("#s_langs").value.trim() || "en.*",
-      sponsorblock: $("#s_sb").checked, sb_categories: $("#s_sbc").value.trim(), autoplay_next: $("#s_next").checked, check_hours: +$("#s_hours").value || 6, presets,
-      pref_quality: $("#s_q").value, prefer_dual: $("#s_dual").checked, prefer_dub: $("#s_dub").checked, auto_subs: $("#s_asub").checked, max_size_gb: +$("#s_max").value || 0, stream_profile: $("#s_prof").value };
-    try { S.settings = await post("/api/settings", ns); toast("Settings saved"); } catch (e) { toast(e.message, 4000); }
-  };
+}
+
+// ---------- advanced ----------
+const ADV = [["downloads", "Downloads & formats"], ["subtitles", "Subtitles & SponsorBlock"], ["watching", "Movies & shows"], ["torrents", "Torrents & privacy"], ["devices", "Phone & devices"], ["addons", "Addons"], ["tools", "Tools & storage"], ["log", "Security log"]];
+async function advancedPage(tok) {
+  const cat = params().get("cat") || "downloads";
+  const s = await loadSettings();
+  if (!live(tok)) return;
+  view.innerHTML = `<h1>Advanced</h1><div class="adv"><nav>${ADV.map(([k, l]) => `<a href="#/advanced?cat=${k}" class="${k === cat ? "on" : ""}">${l}</a>`).join("")}</nav><div id="advbody" style="min-width:0"></div></div>`;
+  const body = $("#advbody");
+  const pcOnly = S.who.local ? "" : `<div class="warn" style="margin:0 0 12px">These settings can only be changed on the PC.</div>`;
+  const saveBtn = `<div class="row" style="margin-top:14px"><span class="grow"></span><button class="pri" id="advsave">Save</button></div>`;
+  if (cat === "downloads") {
+    body.innerHTML = `${pcOnly}<div class="card2"><h3>Downloads</h3>
+      <div class="field" style="margin-top:12px"><label>Default format for links you paste</label><select id="s_def">${presetOptions(s.default_preset)}</select></div>
+      <div class="field"><label>Downloads at the same time</label><input id="s_conc" type="number" min="1" max="8" value="${s.concurrency}"></div>
+      <div class="field"><label>Speed limit (e.g. 5M, empty = none)</label><input id="s_rate" value="${esc(s.rate_limit)}"></div>
+      ${swRow("s_cache", "Save everything I play", "Instant replay later, no reloading.", s.cache_on_play)}
+      ${swRow("s_meta", "Embed info in files", "Title, chapters and details inside each file.", s.embed_meta)}</div>
+      <div class="card2"><h3>Formats (yt-dlp options)</h3><div id="s_presets" style="margin-top:12px"></div><button class="sm" id="s_addp" style="margin-bottom:14px">+ Add format</button></div>${saveBtn}`;
+    const presets = s.presets.map(p => ({ ...p }));
+    const drawP = () => { $("#s_presets").innerHTML = presets.map((p, i) => `<div class="row" style="margin-bottom:8px"><input data-pn="${i}" value="${esc(p.name)}" style="width:200px"><input data-pa="${i}" value="${esc(p.args)}" class="grow">
+      <label class="toggle" style="margin:0"><input type="checkbox" data-pau="${i}" ${p.audio ? "checked" : ""}> audio</label><button class="sm ghost" data-pd="${i}" ${presets.length < 2 ? "disabled" : ""}>✕</button></div>`).join("");
+      $$("[data-pd]").forEach(b => b.onclick = () => { presets.splice(+b.dataset.pd, 1); drawP(); }); };
+    drawP();
+    $("#s_addp").onclick = () => { presets.push({ id: "p" + Date.now().toString(36), name: "New format", args: "-f bv*+ba/b -S res:1080 --merge-output-format mp4", audio: false }); drawP(); };
+    $("#advsave").onclick = () => {
+      $$("[data-pn]").forEach(x => presets[+x.dataset.pn].name = x.value); $$("[data-pa]").forEach(x => presets[+x.dataset.pa].args = x.value); $$("[data-pau]").forEach(x => presets[+x.dataset.pau].audio = x.checked);
+      saveSet({ default_preset: $("#s_def").value, concurrency: +$("#s_conc").value || 2, rate_limit: $("#s_rate").value.trim(), cache_on_play: $("#s_cache").checked, embed_meta: $("#s_meta").checked, presets });
+    };
+  } else if (cat === "subtitles") {
+    body.innerHTML = `<div class="card2"><h3>Subtitles for downloads</h3>
+      ${swRow("s_subs", "Download subtitles", "Including auto-generated ones.", s.subtitles)}
+      <div class="field" style="margin-top:12px"><label>Languages (comma list, e.g. en.*,nl)</label><input id="s_langs" value="${esc(s.sub_langs)}"></div></div>
+      <div class="card2"><h3>SponsorBlock</h3>
+      ${swRow("s_sb", "Cut out sponsor segments", "For YouTube downloads.", s.sponsorblock)}
+      <div class="field" style="margin-top:12px"><label>Segments to remove</label><input id="s_sbc" value="${esc(s.sb_categories)}"><div class="hint">sponsor, selfpromo, interaction, intro, outro, preview, music_offtopic, filler</div></div></div>${saveBtn}`;
+    $("#advsave").onclick = () => saveSet({ subtitles: $("#s_subs").checked, sub_langs: $("#s_langs").value.trim() || "en.*", sponsorblock: $("#s_sb").checked, sb_categories: $("#s_sbc").value.trim() });
+  } else if (cat === "watching") {
+    body.innerHTML = `<div class="card2"><h3>One-click downloads</h3>
+      <div class="field" style="margin-top:12px"><label>Largest file one-click may pick (GB, 0 = no limit)</label><input id="s_max" type="number" min="0" step="0.5" value="${s.max_size_gb}"></div></div>
+      <div class="card2"><h3>Following</h3>
+      <div class="field" style="margin-top:12px"><label>Check followed shows, channels and podcasts every (hours)</label><input id="s_hours" type="number" min="1" max="168" value="${s.check_hours}"></div></div>${saveBtn}`;
+    $("#advsave").onclick = () => saveSet({ max_size_gb: +$("#s_max").value || 0, check_hours: +$("#s_hours").value || 6 });
+  } else if (cat === "torrents") {
+    body.innerHTML = `<div id="tprot"></div>`;
+    drawProtection(await api("/api/torrents/status"));
+    const log = [...$$("#tprot h2")].find(h => h.textContent.trim() === "Security log"); if (log) { log.nextElementSibling?.remove(); log.remove(); }
+  } else if (cat === "devices") {
+    if (!S.who.local) { body.innerHTML = pcOnly; return; }
+    body.innerHTML = `<div class="card2"><h3>Phone access</h3>
+      <div class="setrow"><div class="lbl"><b>Allow paired phones on this Wi-Fi</b><span>Off = only this PC can use Lumen. Windows may ask to allow Lumen on private networks the first time.</span></div><input type="checkbox" class="sw" id="s_lan" ${s.allow_lan ? "checked" : ""}></div>
+      <div id="s_pair" style="padding:6px 0 14px"></div></div>`;
+    setupPhoneAccess(s);
+  } else if (cat === "addons") {
+    body.innerHTML = `<div id="dpanel"></div>`;
+    drawAddons(await api("/api/addons"), tok);
+  } else if (cat === "tools") {
+    const info = await api("/api/info");
+    const tools = Object.entries(info.tools || {}).map(([k, v]) => `<div class="setrow"><div class="lbl"><b>${esc(k)}</b><span>${esc(v)}${info.bundled.includes(k) ? " · built in" : ""}</span></div></div>`).join("");
+    body.innerHTML = `<div class="card2"><h3>Storage</h3><div class="setrow"><div class="lbl"><b>${fmtBytes(info.storage_bytes)}</b><span>downloaded in your library</span></div></div>
+      <div class="setrow"><div class="lbl"><b>App data</b><span style="word-break:break-all">${esc(info.data_dir)}</span></div></div></div>
+      <div class="card2"><h3>Built-in tools</h3>${tools || `<div class="setrow mu">Checking…</div>`}
+      ${S.who.local ? `<div style="padding:12px 0"><button class="sm" id="s_ytchk">Check for a yt-dlp update</button><div id="s_ytres" class="mu" style="font-size:13px;margin-top:8px"></div></div>` : ""}</div>`;
+    setupYtUpdater();
+  } else if (cat === "log") {
+    const st = await api("/api/torrents/status");
+    body.innerHTML = `<div class="panel log" style="max-height:none">${(st.log || []).length ? st.log.map(l => `<div class="${esc(l.level)}"><span class="mu">${new Date(l.t * 1000).toLocaleString()}</span> · ${esc(l.msg)}</div>`).join("") : `<span class="mu">Nothing yet.</span>`}</div>`;
+  }
 }
 
 async function setupPhoneAccess(s) {
@@ -953,6 +1066,8 @@ async function setupPhoneAccess(s) {
   };
   await draw(); timer = setInterval(draw, 2000); pollTimer = timer;
   $("#s_lan").onchange = async e => { try { S.settings = await post("/api/settings", { ...S.settings, allow_lan: e.target.checked }); toast(e.target.checked ? "Phone access on" : "Phone access off — only this PC can connect"); draw(); } catch (x) { toast(x.message); } };
+}
+function setupYtUpdater() {
   const chk = $("#s_ytchk"); if (chk) chk.onclick = async () => {
     const out = $("#s_ytres"); out.innerHTML = `<span class="spin"></span>`;
     try {
@@ -1186,7 +1301,7 @@ if ("mediaSession" in navigator) {
 let hideT; $("#player").addEventListener("pointermove", () => { $("#ptop").style.opacity = 1; clearTimeout(hideT); hideT = setTimeout(() => { if (!v.paused) $("#ptop").style.opacity = 0; }, 2500); });
 
 // Magnet links clicked anywhere on this PC can open straight in Lumen (see Torrents → "Open magnet links with Lumen").
-(() => { const m = new URLSearchParams(location.search).get("magnet"); if (m) { history.replaceState(null, "", "/" + "#/torrents?magnet=" + encodeURIComponent(m)); } })();
+(() => { const m = new URLSearchParams(location.search).get("magnet"); if (m) { history.replaceState(null, "", "/" + "#/add?tab=torrent&magnet=" + encodeURIComponent(m)); } })();
 api("/api/whoami").then(w => { S.who = w; if (!w.paired) showPair(); else route(); }).catch(e => { if (!$("#pairbox")) view.innerHTML = `<div class="empty"><b>Can't reach Lumen</b>${esc(e.message)}</div>`; });
 </script>
 </body>
