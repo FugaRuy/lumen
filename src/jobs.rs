@@ -84,7 +84,7 @@ impl Jobs {
         let mut item = None;
         self.update(id, |j| {
             item = j.item_id;
-            if j.status == "queued" || j.status == "running" {
+            if j.status == "queued" || j.status == "running" || j.status == "paused" {
                 j.status = "cancelled".into();
                 j.finished = now();
             }
@@ -95,12 +95,64 @@ impl Jobs {
         item
     }
 
+    /// Pause: a waiting job just stays put; a running one is stopped and keeps its partial file,
+    /// so resuming carries on where it left off.
+    pub fn pause(&self, id: u64) -> bool {
+        let mut was_running = false;
+        let mut changed = false;
+        self.update(id, |j| {
+            if j.status == "queued" || j.status == "running" {
+                was_running = j.status == "running";
+                j.status = "paused".into();
+                j.speed.clear();
+                j.eta.clear();
+                j.stage = "paused".into();
+                changed = true;
+            }
+        });
+        if was_running {
+            if let Some(tx) = self.cancels.lock().unwrap().remove(&id) { let _ = tx.send(()); }
+        }
+        changed
+    }
+
+    pub fn resume(&self, id: u64) -> bool {
+        let mut changed = false;
+        self.update(id, |j| {
+            if j.status == "paused" {
+                j.status = "queued".into();
+                j.stage.clear();
+                changed = true;
+            }
+        });
+        changed
+    }
+
+    pub fn ids_with(&self, status: &[&str]) -> Vec<u64> {
+        self.lock().iter().filter(|j| status.contains(&j.status.as_str())).map(|j| j.id).collect()
+    }
+
+    /// Paused jobs are still waiting for you: an item with one shouldn't get a second job.
+    pub fn paused_for(&self, item: i64) -> Option<u64> {
+        self.lock().iter().find(|j| j.item_id == Some(item) && j.status == "paused").map(|j| j.id)
+    }
+
+    /// Forget a finished/failed job (used by Retry, which starts a fresh one).
+    pub fn remove(&self, id: u64) {
+        self.lock().retain(|j| j.id != id);
+    }
+
     pub fn clear_finished(&self) {
         self.lock().retain(|j| j.finished == 0);
     }
 }
 
 pub fn enqueue_download(app: &App, item_id: i64, preset: &str) -> Option<u64> {
+    if let Some(p) = app.jobs.paused_for(item_id) {
+        app.jobs.resume(p);
+        app.db.set_status(item_id, "queued", None, "");
+        return Some(p);
+    }
     if app.jobs.active_for(item_id) {
         return None;
     }
@@ -125,8 +177,14 @@ pub fn enqueue_gallery(app: &App, url: &str) -> u64 {
 /// Re-queue anything that was queued or downloading when the app last closed.
 pub fn resume(app: &App) {
     for it in app.db.pending().into_iter().filter(|i| !i.url.starts_with("torrent:")) {
+        let paused = it.status == "paused";
         app.db.set_status(it.id, "remote", None, "");
-        enqueue_download(app, it.id, &it.preset);
+        if let Some(j) = enqueue_download(app, it.id, &it.preset) {
+            if paused {
+                app.jobs.pause(j);
+                app.db.set_status(it.id, "paused", None, "");
+            }
+        }
     }
 }
 
@@ -155,6 +213,7 @@ pub async fn dispatcher(app: App) {
 
 async fn run(app: App, id: u64) {
     let Some(job) = app.jobs.get(id) else { return };
+    app.jobs.update(id, |j| { j.progress = 0.0; j.stage.clear(); }); // a resumed job reports afresh
     let (tx, rx) = oneshot::channel();
     app.jobs.cancels.lock().unwrap().insert(id, tx);
     let res = match job.kind.as_str() {
@@ -162,6 +221,13 @@ async fn run(app: App, id: u64) {
         _ => run_download(&app, &job, rx).await,
     };
     app.jobs.cancels.lock().unwrap().remove(&id);
+    let paused = app.jobs.get(id).map_or(false, |j| j.status == "paused");
+    if paused {
+        if let Some(item) = job.item_id {
+            if app.db.item(item).map_or(false, |i| i.status != "done") { app.db.set_status(item, "paused", None, ""); }
+        }
+        return;
+    }
     let cancelled = app.jobs.get(id).map_or(false, |j| j.status == "cancelled");
     match res {
         Ok(()) if !cancelled => app.jobs.update(id, |j| {
@@ -195,6 +261,8 @@ async fn run(app: App, id: u64) {
 /// Spawn a tool, feed every output line to `on_line`, and stop early if cancelled.
 async fn run_tool(mut c: tokio::process::Command, mut cancel: oneshot::Receiver<()>, mut on_line: impl FnMut(&str)) -> Result<(bool, Vec<String>)> {
     c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    c.process_group(0);
     let mut child = c.spawn().map_err(|e| anyhow!("Could not start the download tool: {e}"))?;
     let (ltx, mut lrx) = tokio::sync::mpsc::unbounded_channel::<(bool, String)>();
     if let Some(out) = child.stdout.take() {
@@ -249,7 +317,7 @@ async fn run_tool(mut c: tokio::process::Command, mut cancel: oneshot::Receiver<
                 None => break child.wait().await?,
             },
             _ = &mut cancel => {
-                let _ = child.kill().await;
+                crate::tools::kill_tree(&mut child).await;
                 bail!("Cancelled");
             }
         }
@@ -291,6 +359,10 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
     };
     std::fs::create_dir_all(&outdir).ok();
 
+    let path_file = app.data.join("tmp").join(format!("job-{}.path", job.id));
+    std::fs::create_dir_all(path_file.parent().unwrap()).ok();
+    let _ = std::fs::remove_file(&path_file);
+    let started = std::time::SystemTime::now() - Duration::from_secs(5);
     let build = |subs: bool| {
         let mut a: Vec<String> = [
             "--ignore-config", "--newline", "--no-colors", "--no-playlist", "--windows-filenames", "--no-mtime",
@@ -298,6 +370,8 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
             "--progress-template", "download:LUMENPROG %(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
             "--print", "after_move:LUMENFILE %(filepath)s",
         ].iter().map(|x| x.to_string()).collect();
+        // The console can mangle accented names on Windows; this file is always UTF-8.
+        a.extend(["--print-to-file".into(), "after_move:filepath".into(), path_file.to_string_lossy().to_string()]);
         a.push("-o".into());
         a.push(if music { format!("{music_name}.%(ext)s") } else { "%(title).120B [%(id)s].%(ext)s".into() });
         if first_only {
@@ -363,7 +437,14 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
         }).await?;
 
         if ok {
-            let file = file.filter(|f| Path::new(f).exists()).ok_or_else(|| anyhow!("Downloaded, but couldn't find the file"))?;
+            let from_file = std::fs::read_to_string(&path_file).ok()
+                .and_then(|t| t.lines().rev().map(str::trim).find(|l| !l.is_empty()).map(String::from));
+            let _ = std::fs::remove_file(&path_file);
+            let file = from_file.filter(|f| Path::new(f).exists())
+                .or(file.filter(|f| Path::new(f).exists()))
+                .or_else(|| newest_media_in(&outdir, started))
+                .or_else(|| if music { named_in(&outdir, &music_name.replace("%%", "%")) } else { None })
+                .ok_or_else(|| anyhow!("Downloaded, but couldn't find the file in {}", outdir.display()))?;
             if let Err(msg) = crate::protect::check_file(app, Path::new(&file), false).await {
                 bail!("{msg}");
             }
@@ -476,4 +557,27 @@ pub fn urlenc(x: &str) -> String {
         b' ' => "+".to_string(),
         _ => format!("%{b:02X}"),
     }).collect()
+}
+
+/// Last resort: the newest media file written to the folder since the download started.
+fn newest_media_in(dir: &Path, since: std::time::SystemTime) -> Option<String> {
+    const EXT: [&str; 16] = ["mp4", "mkv", "webm", "mov", "m4v", "mp3", "m4a", "opus", "ogg", "flac", "wav", "aac", "oga", "alac", "avi", "ts"];
+    std::fs::read_dir(dir).ok()?.flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let ext = p.extension()?.to_str()?.to_lowercase();
+            if !EXT.contains(&ext.as_str()) { return None; }
+            let m = e.metadata().ok()?.modified().ok()?;
+            (m >= since).then_some((m, p))
+        })
+        .max_by_key(|(m, _)| *m)
+        .map(|(_, p)| p.to_string_lossy().to_string())
+}
+
+/// A file called exactly `<stem>.<audio/video ext>` (used when a song was already downloaded earlier).
+fn named_in(dir: &Path, stem: &str) -> Option<String> {
+    std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| {
+        p.file_stem().map(|x| x.to_string_lossy() == stem).unwrap_or(false)
+            && p.extension().and_then(|x| x.to_str()).map(|x| !["part", "jpg", "webp", "png", "ytdl", "temp"].contains(&x.to_lowercase().as_str())).unwrap_or(false)
+    }).map(|p| p.to_string_lossy().to_string())
 }

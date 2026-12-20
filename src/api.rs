@@ -54,6 +54,11 @@ pub fn router(app: App) -> Router {
         .route("/api/jobs", get(list_jobs))
         .route("/api/jobs/clear", post(clear_jobs))
         .route("/api/jobs/{id}/cancel", post(cancel_job))
+        .route("/api/jobs/{id}/pause", post(pause_job))
+        .route("/api/jobs/{id}/resume", post(resume_job))
+        .route("/api/jobs/{id}/retry", post(retry_job))
+        .route("/api/jobs/all/{action}", post(jobs_all))
+        .route("/api/cookies", post(cookies_set).delete(cookies_clear))
         .route("/api/music", get(music_home))
         .route("/api/music/search", get(music_search))
         .route("/api/music/add", post(music_add))
@@ -478,7 +483,7 @@ async fn clear_jobs(State(app): State<App>) -> R {
 
 async fn cancel_job(State(app): State<App>, Path(id): Path<u64>) -> R {
     if let Some(item) = app.jobs.cancel(id) {
-        if app.db.item(item).map_or(false, |i| i.status == "queued") {
+        if app.db.item(item).map_or(false, |i| i.status == "queued" || i.status == "paused") {
             app.db.set_status(item, "remote", None, "");
         }
     }
@@ -1020,5 +1025,93 @@ async fn playlist_edit(State(app): State<App>, Path(id): Path<i64>, Json(b): Jso
 
 async fn playlist_del(State(app): State<App>, Path(id): Path<i64>) -> R {
     app.db.playlist_delete(id);
+    Ok(Json(json!({ "ok": true })))
+}
+
+fn pause_one(app: &App, id: u64) {
+    if app.jobs.pause(id) {
+        if let Some(item) = app.jobs.get(id).and_then(|j| j.item_id) {
+            if app.db.item(item).map_or(false, |i| i.status != "done") { app.db.set_status(item, "paused", None, ""); }
+        }
+    }
+}
+fn resume_one(app: &App, id: u64) {
+    if app.jobs.resume(id) {
+        if let Some(item) = app.jobs.get(id).and_then(|j| j.item_id) { app.db.set_status(item, "queued", None, ""); }
+    }
+}
+fn retry_one(app: &App, id: u64) -> bool {
+    let Some(j) = app.jobs.get(id).filter(|j| j.status == "error" || j.status == "cancelled") else { return false };
+    app.jobs.remove(id);
+    match (j.kind.as_str(), j.item_id) {
+        ("gallery", _) => { jobs::enqueue_gallery(app, &j.url); true }
+        (_, Some(item)) => jobs::enqueue_download(app, item, &j.preset).is_some(),
+        _ => false,
+    }
+}
+
+async fn pause_job(State(app): State<App>, Path(id): Path<u64>) -> R {
+    pause_one(&app, id);
+    Ok(Json(json!({ "ok": true })))
+}
+async fn resume_job(State(app): State<App>, Path(id): Path<u64>) -> R {
+    resume_one(&app, id);
+    Ok(Json(json!({ "ok": true })))
+}
+async fn retry_job(State(app): State<App>, Path(id): Path<u64>) -> R {
+    Ok(Json(json!({ "ok": retry_one(&app, id) })))
+}
+/// pause | resume | cancel | retry — for every job it applies to.
+async fn jobs_all(State(app): State<App>, Path(action): Path<String>) -> R {
+    let n = match action.as_str() {
+        "pause" => { let ids = app.jobs.ids_with(&["queued", "running"]); ids.iter().for_each(|i| pause_one(&app, *i)); ids.len() }
+        "resume" => { let ids = app.jobs.ids_with(&["paused"]); ids.iter().for_each(|i| resume_one(&app, *i)); ids.len() }
+        "retry" => app.jobs.ids_with(&["error"]).into_iter().filter(|i| retry_one(&app, *i)).count(),
+        "cancel" => {
+            let ids = app.jobs.ids_with(&["queued", "running", "paused"]);
+            for i in &ids {
+                if let Some(item) = app.jobs.cancel(*i) {
+                    if app.db.item(item).map_or(false, |x| x.status != "done") { app.db.set_status(item, "remote", None, ""); }
+                }
+            }
+            ids.len()
+        }
+        _ => return Err(anyhow::anyhow!("Unknown action").into()),
+    };
+    Ok(Json(json!({ "ok": true, "count": n })))
+}
+
+// ---------------- YouTube sign-in (cookies) ----------------
+
+/// Accepts a cookie export (JSON from a browser extension, or cookies.txt) pasted/uploaded in the app.
+/// Only YouTube/Google cookies are kept, in Lumen's own data folder. PC only.
+async fn cookies_set(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(b): Json<Value>) -> R {
+    pc_only(local)?;
+    let text = b["text"].as_str().unwrap_or("");
+    let (txt, n) = if text.trim_start().starts_with(['[', '{']) {
+        tools::cookies_json_to_netscape(text)?
+    } else {
+        let n = text.lines().filter(|l| !l.starts_with('#') && l.split('\t').count() >= 7 && (l.contains("youtube.com") || l.contains("google.com"))).count();
+        if n == 0 { return Err(anyhow::anyhow!("No YouTube cookies found in that file").into()); }
+        (text.to_string(), n)
+    };
+    let dest = app.data.join("yt-cookies.txt");
+    std::fs::write(&dest, txt)?;
+    let mut s = app.settings();
+    s.yt_cookies = "file".into();
+    s.yt_cookies_file = dest.to_string_lossy().to_string();
+    app.db.save_settings(&s)?;
+    *app.settings.write().unwrap() = s;
+    Ok(Json(json!({ "ok": true, "cookies": n })))
+}
+
+async fn cookies_clear(State(app): State<App>, Extension(Local(local)): Extension<Local>) -> R {
+    pc_only(local)?;
+    let _ = std::fs::remove_file(app.data.join("yt-cookies.txt"));
+    let mut s = app.settings();
+    s.yt_cookies.clear();
+    s.yt_cookies_file.clear();
+    app.db.save_settings(&s)?;
+    *app.settings.write().unwrap() = s;
     Ok(Json(json!({ "ok": true })))
 }

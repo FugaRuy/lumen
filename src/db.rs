@@ -433,11 +433,11 @@ impl Db {
         }
         match q.status.as_deref().unwrap_or("all") {
             "downloaded" => sql += " AND i.status='done'",
-            "downloading" => sql += " AND i.status IN ('queued','downloading')",
+            "downloading" => sql += " AND i.status IN ('queued','downloading','paused')",
             "unwatched" => sql += " AND i.watched=0",
             "progress" => sql += " AND i.watched=0 AND i.position>5",
             "watched" => sql += " AND i.watched=1",
-            "statuses" => sql += " AND i.status IN ('queued','downloading')",
+            "statuses" => sql += " AND i.status IN ('queued','downloading','paused')",
             _ => {}
         }
         sql += match q.sort.as_deref().unwrap_or("added") {

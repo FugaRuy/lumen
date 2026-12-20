@@ -38,6 +38,24 @@ impl Inner {
     pub fn settings(&self) -> db::Settings {
         self.settings.read().unwrap().clone()
     }
+    /// The cookies.txt to hand yt-dlp. A JSON export (from a browser extension) is converted
+    /// into a private copy in Lumen's data folder first.
+    pub fn cookies_file(&self, path: &str) -> Option<std::path::PathBuf> {
+        if path.is_empty() { return None; }
+        let src = std::path::PathBuf::from(path);
+        let text = std::fs::read_to_string(&src).ok()?;
+        if !text.trim_start().starts_with(['[', '{']) { return Some(src); }
+        let dest = self.data.join("yt-cookies.txt");
+        let fresh = match (std::fs::metadata(&src).and_then(|m| m.modified()), std::fs::metadata(&dest).and_then(|m| m.modified())) {
+            (Ok(a), Ok(b)) => b >= a,
+            _ => false,
+        };
+        if !fresh {
+            let (txt, _) = tools::cookies_json_to_netscape(&text).ok()?;
+            std::fs::write(&dest, txt).ok()?;
+        }
+        Some(dest)
+    }
     /// yt-dlp, ready to run: JS runtime, plus your browser's sign-in if you turned that on.
     pub fn ytdlp(&self) -> tokio::process::Command {
         let mut c = self.tools.ytdlp_cmd();
@@ -45,7 +63,9 @@ impl Inner {
         let s = self.settings();
         match s.yt_cookies.as_str() {
             "" => {}
-            "file" => { if !s.yt_cookies_file.trim().is_empty() { c.arg("--cookies").arg(s.yt_cookies_file.trim()); } }
+            "file" => {
+                if let Some(f) = self.cookies_file(s.yt_cookies_file.trim()) { c.arg("--cookies").arg(f); }
+            }
             b => { c.arg("--cookies-from-browser").arg(b); }
         }
         c

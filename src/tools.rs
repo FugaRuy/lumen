@@ -115,6 +115,25 @@ pub fn cmd(program: &Path) -> Command {
     c
 }
 
+/// Stop a tool *and everything it started*. yt-dlp and gallery-dl are packed programs that run
+/// as a launcher plus a worker; stopping only the launcher would leave the worker downloading.
+pub async fn kill_tree(child: &mut tokio::process::Child) {
+    if let Some(pid) = child.id() {
+        #[cfg(windows)]
+        {
+            let mut k = Command::new("taskkill");
+            k.args(["/PID", &pid.to_string(), "/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(0x0800_0000);
+            let _ = k.status().await;
+        }
+        #[cfg(unix)]
+        {
+            // The tool was started in its own process group (see run_tool): stop the whole group.
+            let _ = Command::new("kill").args(["-s", "KILL", "--", &format!("-{pid}")]).stdout(Stdio::null()).stderr(Stdio::null()).status().await;
+        }
+    }
+    let _ = child.kill().await;
+}
+
 pub async fn version(program: &Path, arg: &str) -> String {
     match cmd(program).arg(arg).output().await {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
@@ -237,5 +256,46 @@ mod tests {
         assert_eq!(safe_name("a/b:c?"), "a_b_c_");
         assert_eq!(safe_name("..."), "Other");
         assert_eq!(safe_name(" Course "), "Course");
+    }
+}
+
+/// Turn a browser-extension cookie export (JSON, e.g. Cookie-Editor) into the cookies.txt format
+/// yt-dlp reads. Only YouTube/Google cookies are kept — nothing else is needed for sign-in.
+pub fn cookies_json_to_netscape(json_text: &str) -> anyhow::Result<(String, usize)> {
+    let v: serde_json::Value = serde_json::from_str(json_text)?;
+    let list = v.as_array().cloned().or_else(|| v["cookies"].as_array().cloned())
+        .ok_or_else(|| anyhow::anyhow!("That file isn't a cookie export"))?;
+    let mut out = String::from("# Netscape HTTP Cookie File\n# Made by Lumen from a browser export (YouTube/Google only)\n\n");
+    let mut n = 0;
+    for c in &list {
+        let domain = c["domain"].as_str().unwrap_or("");
+        let base = domain.trim_start_matches('.');
+        let keep = ["youtube.com", "google.com"].iter().any(|d| base == *d || base.ends_with(&format!(".{d}")));
+        let (Some(name), Some(value)) = (c["name"].as_str(), c["value"].as_str()) else { continue };
+        if !keep || name.is_empty() || name.contains(['\t', '\n']) || value.contains(['\t', '\n']) { continue; }
+        let host_only = c["hostOnly"].as_bool().unwrap_or(!domain.starts_with('.'));
+        let dom = if host_only { base.to_string() } else { format!(".{base}") };
+        let exp = c["expirationDate"].as_f64().or(c["expires"].as_f64()).map(|e| e.max(0.0) as i64).unwrap_or(0);
+        out += &format!("{dom}\t{}\t{}\t{}\t{exp}\t{name}\t{value}\n",
+            if host_only { "FALSE" } else { "TRUE" }, c["path"].as_str().unwrap_or("/"),
+            if c["secure"].as_bool().unwrap_or(false) { "TRUE" } else { "FALSE" });
+        n += 1;
+    }
+    if n == 0 { anyhow::bail!("No YouTube or Google cookies in that file — export them while signed in to youtube.com"); }
+    Ok((out, n))
+}
+
+#[cfg(test)]
+mod cookie_tests {
+    #[test]
+    fn converts() {
+        let j = r#"[{"domain":".youtube.com","hostOnly":false,"name":"SID","value":"abc","path":"/","secure":true,"expirationDate":1800000000.5},
+                   {"domain":"www.youtube.com","hostOnly":true,"name":"X","value":"1","path":"/","secure":false,"session":true},
+                   {"domain":".example.com","name":"other","value":"no","path":"/"}]"#;
+        let (t, n) = super::cookies_json_to_netscape(j).unwrap();
+        assert_eq!(n, 2);
+        assert!(t.contains(".youtube.com\tTRUE\t/\tTRUE\t1800000000\tSID\tabc\n"));
+        assert!(t.contains("www.youtube.com\tFALSE\t/\tFALSE\t0\tX\t1\n"));
+        assert!(!t.contains("example"));
     }
 }

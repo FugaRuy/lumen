@@ -123,6 +123,7 @@ h2 .more{margin-left:auto;font-size:13px;color:var(--mu);font-weight:400}
 .job .pb i{display:block;height:100%;background:var(--ac);transition:width .4s}
 .job.done .pb i{background:var(--ok)}
 .job.error .pb i{background:var(--er)}
+.job .row button{flex:none}.job.paused .pb i{background:var(--mu)}
 .field{display:flex;flex-direction:column;gap:5px;margin-bottom:14px}
 .field label{font-size:13px;color:var(--mu)}
 .field .hint{font-size:12px;color:var(--mu)}
@@ -442,6 +443,7 @@ const live = tok => tok === renderToken;
 function statusTag(it) {
   if (it.status === "done") return `<span class="tag ok">⬇ Offline</span>`;
   if (it.status === "downloading" || it.status === "queued") return `<span class="tag dl">${it.status === "queued" ? "Queued" : "Saving…"}</span>`;
+  if (it.status === "paused") return `<span class="tag wa">⏸ Paused</span>`;
   if (it.status === "error") return `<span class="tag er">Failed</span>`;
   if (it.watched) return `<span class="tag wa">✓ Watched</span>`;
   return "";
@@ -723,14 +725,41 @@ async function downloads(tok) {
   if (tab === "torrents") return torrentList($("#dlbody"), tok);
   const draw = jobs => {
     if (!live(tok)) return;
-    const act = jobs.filter(j => j.status === "running" || j.status === "queued"), done = jobs.filter(j => j.finished);
-    const row = j => `<div class="job ${j.status}"><div class="row"><b class="grow" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(j.title)}</b>
-      ${j.status === "running" || j.status === "queued" ? `<button class="sm ghost" data-cancel="${j.id}">Cancel</button>` : ""}</div>
-      <div class="mu" style="font-size:13px">${j.kind === "bulk" ? esc(j.status === "error" ? j.error : j.stage || "Working…") : ({ queued: "Waiting…", running: (j.stage === "processing" ? "Finishing up…" : `${j.progress.toFixed(1)}%${j.stage && j.stage.startsWith("part") ? " · " + j.stage : ""}${j.speed ? " · " + esc(j.speed) : ""}${j.eta && j.eta !== "NA" ? " · " + esc(j.eta) + " left" : ""}`), done: j.kind === "gallery" ? esc(j.stage) : "Saved — ready offline", error: `<span class="err">${esc(j.error)}</span>`, cancelled: "Cancelled" }[j.status] || j.status)}</div>
-      ${j.status === "running" || j.status === "done" || j.status === "error" ? `<div class="pb"><i style="width:${j.status === "running" ? j.progress : 100}%"></i></div>` : ""}</div>`;
-    $("#dlbody").innerHTML = `${act.length ? `<div class="list">${act.map(row).join("")}</div>` : `<div class="empty"><b>Nothing downloading</b>Anything you download or play shows up here.</div>`}
+    const by = st => jobs.filter(j => st.includes(j.status));
+    const act = by(["running", "queued", "paused"]), failed = by(["error"]), done = by(["done", "cancelled"]);
+    const running = by(["running"]).length, waiting = by(["queued"]).length, paused = by(["paused"]).length;
+    const btn = (k, id, label, cls = "") => `<button class="sm ${cls}" data-j="${k}" data-id="${id}">${label}</button>`;
+    const row = j => {
+      const live = j.status === "running" || j.status === "queued";
+      const btns = j.kind === "bulk" ? (live ? btn("cancel", j.id, "✕ Cancel", "ghost") : "")
+        : live ? btn("pause", j.id, "⏸ Pause") + btn("cancel", j.id, "✕ Cancel", "ghost")
+        : j.status === "paused" ? btn("resume", j.id, "▶ Resume", "pri") + btn("cancel", j.id, "✕ Cancel", "ghost")
+        : j.status === "error" || j.status === "cancelled" ? btn("retry", j.id, "↻ Retry") : "";
+      const line = j.kind === "bulk" ? esc(j.status === "error" ? j.error : j.stage || "Working…") : ({
+        queued: "Waiting…",
+        paused: `Paused${j.progress > 0 ? ` at ${j.progress.toFixed(0)}%` : ""}`,
+        running: (j.stage === "processing" ? "Finishing up…" : `${j.progress.toFixed(1)}%${j.stage && j.stage.startsWith("part") ? " · " + j.stage : ""}${j.speed ? " · " + esc(j.speed) : ""}${j.eta && j.eta !== "NA" ? " · " + esc(j.eta) + " left" : ""}`),
+        done: j.kind === "gallery" ? esc(j.stage) : "Saved — ready offline", error: `<span class="err">${esc(j.error)}</span>`, cancelled: "Cancelled" }[j.status] || j.status);
+      const bar = j.status === "running" || j.status === "paused" ? `<div class="pb"><i style="width:${j.progress}%"></i></div>` : "";
+      return `<div class="job ${j.status}"><div class="row" style="flex-wrap:nowrap"><b class="grow" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(j.title)}</b>${btns}</div>
+        <div class="mu" style="font-size:13px">${line}</div>${bar}</div>`;
+    };
+    const summary = [running && `${running} downloading`, waiting && `${waiting} waiting`, paused && `${paused} paused`, failed.length && `${failed.length} failed`].filter(Boolean).join(" · ");
+    $("#dlbody").innerHTML = `
+      ${act.length || failed.length ? `<div class="row" style="margin-bottom:12px"><span class="mu grow">${summary}</span>
+        ${running + waiting ? `<button class="sm" data-all="pause">⏸ Pause all</button>` : ""}
+        ${paused ? `<button class="sm pri" data-all="resume">▶ Resume all</button>` : ""}
+        ${act.length ? `<button class="sm ghost" data-all="cancel">✕ Cancel all</button>` : ""}</div>` : ""}
+      ${act.length ? `<div class="list">${act.map(row).join("")}</div>` : `<div class="empty"><b>Nothing downloading</b>Anything you download or play shows up here.</div>`}
+      ${failed.length ? `<h2>Failed <a class="more" href="javascript:void 0" data-all="retry">↻ Retry all ${failed.length}</a></h2><div class="list">${failed.map(row).join("")}</div>` : ""}
       ${done.length ? `<h2>Finished <a class="more" href="javascript:void 0" id="jclear">Clear</a></h2><div class="list">${done.map(row).join("")}</div>` : ""}`;
-    $$("[data-cancel]").forEach(b => b.onclick = async () => { await post(`/api/jobs/${b.dataset.cancel}/cancel`); tick(); });
+    $$("#dlbody [data-j]").forEach(b => b.onclick = async () => { b.disabled = true; try { await post(`/api/jobs/${b.dataset.id}/${b.dataset.j}`); } catch (e) { toast(e.message); } tick(); });
+    $$("#dlbody [data-all]").forEach(b => b.onclick = async () => {
+      const a = b.dataset.all;
+      if (a === "cancel" && !confirm(`Cancel all ${act.length} downloads?`)) return;
+      try { const r = await post(`/api/jobs/all/${a}`); toast({ pause: "Paused", resume: "Resumed", cancel: "Cancelled", retry: "Retrying" }[a] + ` ${r.count}`); } catch (e) { toast(e.message); }
+      tick();
+    });
     if ($("#jclear")) $("#jclear").onclick = async () => { await post("/api/jobs/clear"); tick(); };
   };
   const tick = () => api("/api/jobs").then(j => { draw(j); updateBadge(j); }).catch(() => {});
@@ -1080,6 +1109,8 @@ async function advancedPage(tok) {
       <div class="card2"><h3>YouTube sign-in</h3>
       <div class="mu" style="font-size:13px;margin:8px 0 10px">Only needed if YouTube says “Sign in to confirm you're not a bot”. Lumen then borrows your browser's YouTube login. Firefox works best; Chrome and Edge must be fully closed while Lumen reads them.</div>
       <div class="field"><label>Use the YouTube login from</label><select id="s_ck" ${S.who.local ? "" : "disabled"}>${[["", "Off"], ["firefox", "Firefox"], ["chrome", "Chrome"], ["edge", "Edge"], ["brave", "Brave"], ["opera", "Opera"], ["vivaldi", "Vivaldi"], ["file", "A cookies.txt file"]].map(([k, n]) => `<option value="${k}" ${k === (s.yt_cookies || "") ? "selected" : ""}>${n}</option>`).join("")}</select></div>
+      ${S.who.local ? `<div class="row" style="margin-bottom:12px"><label class="btnlike"><input type="file" id="s_ckup" accept=".json,.txt" hidden><span class="sm" style="display:inline-block;background:var(--p2);padding:6px 12px;border-radius:10px;cursor:pointer">⬆ Load a cookie export (.json or cookies.txt)</span></label>
+        ${s.yt_cookies === "file" ? `<button class="sm ghost" id="s_ckrm">Remove sign-in</button>` : ""}<span class="mu" style="font-size:12.5px">Only the YouTube/Google cookies are kept, on this PC.</span></div>` : ""}
       <div class="field" id="s_ckf_row" style="${s.yt_cookies === "file" ? "" : "display:none"}"><label>cookies.txt file</label><input id="s_ckf" value="${esc(s.yt_cookies_file || "")}" placeholder="C:\\Users\\you\\Downloads\\cookies.txt" ${S.who.local ? "" : "disabled"}></div></div>
       <div class="card2"><h3>Formats (yt-dlp options)</h3><div id="s_presets" style="margin-top:12px"></div><button class="sm" id="s_addp" style="margin-bottom:14px">+ Add format</button></div>${saveBtn}`;
     const presets = s.presets.map(p => ({ ...p }));
@@ -1093,6 +1124,13 @@ async function advancedPage(tok) {
       saveSet({ default_preset: $("#s_def").value, concurrency: +$("#s_conc").value || 2, rate_limit: $("#s_rate").value.trim(), cache_on_play: $("#s_cache").checked, embed_meta: $("#s_meta").checked, presets, yt_cookies: $("#s_ck").value, yt_cookies_file: $("#s_ckf").value.trim() });
     };
     $("#s_ck").onchange = e => $("#s_ckf_row").style.display = e.target.value === "file" ? "" : "none";
+    if ($("#s_ckup")) $("#s_ckup").onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      try { const r = await post("/api/cookies", { text: await f.text() }); toast(`YouTube sign-in on — ${r.cookies} cookies kept`, 4000); S.settings = null; route(); }
+      catch (x) { toast(x.message, 6000); }
+      e.target.value = "";
+    };
+    if ($("#s_ckrm")) $("#s_ckrm").onclick = async () => { await api("/api/cookies", { method: "DELETE" }); toast("YouTube sign-in removed"); S.settings = null; route(); };
   } else if (cat === "subtitles") {
     body.innerHTML = `<div class="card2"><h3>Subtitles for downloads</h3>
       ${swRow("s_subs", "Download subtitles", "Including auto-generated ones.", s.subtitles)}
@@ -1197,7 +1235,7 @@ const MCAPS = (() => {
 
 const coverOf = it => it.thumb || (it.status === "done" && it.file ? `/api/music/cover/${it.id}` : "");
 const songSub = it => [it.artist || it.uploader, it.album].filter(Boolean).join(" · ");
-const sStat = it => it.status === "done" ? `<span class="ss ok" title="Offline">⬇</span>` : (it.status === "queued" || it.status === "downloading") ? `<span class="ss dl" title="Downloading">…</span>` : it.status === "error" ? `<span class="ss er" title="${esc(it.error || "Failed")}">!</span>` : `<span class="ss"></span>`;
+const sStat = it => it.status === "done" ? `<span class="ss ok" title="Offline">⬇</span>` : (it.status === "queued" || it.status === "downloading") ? `<span class="ss dl" title="Downloading">…</span>` : it.status === "paused" ? `<span class="ss" title="Paused">⏸</span>` : it.status === "error" ? `<span class="ss er" title="${esc(it.error || "Failed")}">!</span>` : `<span class="ss"></span>`;
 const CTX = new Map(); // list key → songs, so a click plays the right list
 function songRows(key, list, opt = {}) {
   CTX.set(key, list); remember(list);
