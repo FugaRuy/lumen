@@ -78,6 +78,19 @@ jobs:
             $probe = Invoke-RestMethod -Method Post -ContentType application/json -Body '{"url":"https://www.youtube.com/watch?v=jNQXAC9IVRw"}' http://127.0.0.1:8686/api/probe
             "YouTube lookup OK: $($probe.title)"
           } catch { "::warning::YouTube lookup failed from GitHub's servers (often blocked): $($_.ErrorDetails.Message)" }
+          # Discover: Cinemeta is installed on first run; add Torrentio exactly as pasted by a user.
+          $ad = Invoke-RestMethod http://127.0.0.1:8686/api/addons
+          "Addons after first start: $($ad.name -join ', ')"
+          if (-not ($ad.name -match "Cinemeta")) { throw "Cinemeta was not installed on first run" }
+          $rows = Invoke-RestMethod http://127.0.0.1:8686/api/discover
+          "Discover rows: $($rows.Count) ($(($rows | ForEach-Object { $_.name + ' ' + $_.type }) -join '; '))"
+          if ($rows.Count -lt 1) { throw "Discover shows no movies" }
+          try {
+            $t = Invoke-RestMethod -Method Post -ContentType application/json -Body '{"url":"https://torrentio.strem.fun/qualityfilter=unknown,cam,scr,other,480p,720p,threed|limit=3/manifest.json"}' http://127.0.0.1:8686/api/addons
+            "Torrentio added: $($t.name)"
+            $st = Invoke-RestMethod http://127.0.0.1:8686/api/discover/streams/movie/tt0063350
+            "Torrentio streams for a public-domain film: $($st.streams.Count) $($st.errors | ConvertTo-Json -Compress)"
+          } catch { "::warning::Torrentio test failed: $($_.ErrorDetails.Message)" }
           Stop-Process -Id $p.Id -Force
 
       - name: Package

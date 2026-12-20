@@ -731,10 +731,12 @@ async function discoverPage(tok) {
   $("#dq").onkeydown = e => { if (e.key === "Enter") location.hash = "#/discover?q=" + encodeURIComponent(e.target.value.trim()); };
   $("#daddons").onclick = () => drawAddons(addons, tok);
   if (!addons.length) { drawAddons(addons, tok); $("#drows").innerHTML = ""; return; }
+  const streamers = addons.filter(a => (a.resources || []).includes("stream")).map(a => a.name);
+  if (!q) $("#dpanel").innerHTML = `<div class="mu" style="font-size:13px;margin:-6px 0 10px">Pick a movie or show → choose a stream${streamers.length ? ` from <b style="color:var(--tx)">${esc(streamers.join(", "))}</b>` : " (add a stream addon under Addons)"}.</div>`;
   const rows = await api(q ? "/api/discover/search?q=" + encodeURIComponent(q) : "/api/discover").catch(e => { toast(e.message); return []; });
   if (!live(tok)) return;
   $("#drows").innerHTML = rows.length ? rows.map(r => `<h2>${esc(r.name)} <span class="mu" style="font-weight:400;font-size:13px">${esc(r.type)} · ${esc(r.addon)}</span></h2><div class="posters">${r.metas.map(posterCard).join("")}</div>`).join("")
-    : `<div class="panel mu">${q ? "Nothing found." : "Your addons don't have browsable catalogs. Add a catalog addon (Addons button), or search."}</div>`;
+    : `<div class="panel mu">${q ? "Nothing found." : "No catalogs loaded yet. Open <b>Addons</b> and make sure Cinemeta is there (it provides the movie & series list), then come back."}</div>`;
 }
 function drawAddons(addons, tok) {
   const box = $("#dpanel");
@@ -745,7 +747,14 @@ function drawAddons(addons, tok) {
     ${addons.length ? `<div class="list" style="margin-top:12px">${addons.map(a => `<div class="li"><div class="th" style="width:44px;aspect-ratio:1;background-image:${cssUrl(a.logo)}"></div>
       <div class="tt"><b>${esc(a.name)} <span class="mu" style="font-weight:400">${esc(a.version || "")}</span></b><span>${esc((a.resources || []).join(", "))} · ${esc((a.types || []).join(", "))}${a.catalogs ? ` · ${a.catalogs} catalogs` : ""}</span></div>
       ${S.who.local ? `<button class="sm ghost" data-adrm="${a.id}" style="color:var(--er)">Remove</button>` : ""}</div>`).join("")}</div>` : ""}</div>`;
-  const add = async url => { try { const m = await post("/api/addons", { url }); toast("Added " + m.name); route(); } catch (e) { toast(e.message, 5000); } };
+  const add = async url => {
+    const btn = $("#adgo"); if (btn) { btn.disabled = true; btn.innerHTML = `<span class="spin"></span>`; }
+    try {
+      const m = await post("/api/addons", { url });
+      toast(`Added ${m.name}${m.also_added ? ` — and ${m.also_added} for the movie & series list` : ""}`, 5000);
+      S.cache.clear(); route();
+    } catch (e) { toast(e.message, 6000); if (btn) { btn.disabled = false; btn.textContent = "Add addon"; } }
+  };
   if ($("#adgo")) { $("#adgo").onclick = () => add($("#adurl").value); $("#adurl").onkeydown = e => { if (e.key === "Enter") add(e.target.value); }; }
   if ($("#adcine")) $("#adcine").onclick = () => add("https://v3-cinemeta.strem.io/manifest.json");
   $$("[data-adrm]", box).forEach(b => b.onclick = async () => { await api("/api/addons/" + b.dataset.adrm, { method: "DELETE" }); route(); });

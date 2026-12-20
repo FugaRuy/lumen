@@ -78,6 +78,8 @@ pub struct Settings {
     pub blocklist_url: String,
     pub upnp: bool,
     pub allow_lan: bool,
+    /// Set when you remove Cinemeta yourself, so Lumen doesn't add it back.
+    pub cinemeta_removed: bool,
 }
 
 impl Default for Settings {
@@ -121,6 +123,7 @@ impl Default for Settings {
             blocklist_url: String::new(),
             upnp: false,
             allow_lan: false,
+            cinemeta_removed: false,
         }
     }
 }

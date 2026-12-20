@@ -31,17 +31,38 @@ pub fn normalize(url: &str) -> Result<(String, String)> {
     Ok((u, base))
 }
 
+pub const CINEMETA: &str = "https://v3-cinemeta.strem.io/manifest.json";
+const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Lumen";
+
+fn has_catalogs(m: &Value) -> bool {
+    m["catalogs"].as_array().is_some_and(|c| !c.is_empty())
+}
+
+/// Like Stremio: make sure there's always a catalog (Cinemeta) so stream-only addons
+/// such as Torrentio have titles to work with. Called at startup and after adding an addon.
+pub async fn ensure_catalog(app: &App) -> Option<String> {
+    let addons = app.db.addons();
+    if addons.iter().any(|a| has_catalogs(&a.manifest)) || app.settings().cinemeta_removed {
+        return None;
+    }
+    match add(app, CINEMETA).await {
+        Ok(m) => Some(s(&m, "name")),
+        Err(e) => { eprintln!("  couldn't add Cinemeta: {e}"); None }
+    }
+}
+
 async fn get_json(app: &App, url: &str, ttl: Duration) -> Result<Value> {
     if let Some((v, t)) = app.addons.cache.lock().unwrap().get(url) {
         if t.elapsed() < ttl {
             return Ok(v.clone());
         }
     }
-    let r = app.http.get(url).timeout(Duration::from_secs(20)).send().await?;
+    let r = app.http.get(url).header(reqwest::header::USER_AGENT, UA).timeout(Duration::from_secs(25)).send().await
+        .map_err(|e| anyhow!("Couldn't reach {}: {e}", url.split('/').nth(2).unwrap_or(url)))?;
     if !r.status().is_success() {
         bail!("Addon answered {}", r.status());
     }
-    let v: Value = r.json().await?;
+    let v: Value = r.json().await.map_err(|_| anyhow!("The addon sent something that isn't addon data"))?;
     app.addons.cache.lock().unwrap().insert(url.to_string(), (v.clone(), Instant::now()));
     Ok(v)
 }

@@ -706,11 +706,25 @@ async fn addons_list(State(app): State<App>) -> R {
 
 async fn addons_add(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(b): Json<UrlB>) -> R {
     pc_only(local)?;
-    Ok(Json(addons::add(&app, &b.url).await?))
+    let mut m = addons::add(&app, &b.url).await?;
+    if !b.url.contains("cinemeta") {
+        let mut st = app.settings();
+        if st.cinemeta_removed { st.cinemeta_removed = false; app.db.save_settings(&st)?; *app.settings.write().unwrap() = st; }
+    }
+    if let Some(name) = addons::ensure_catalog(&app).await {
+        m["also_added"] = json!(name);
+    }
+    Ok(Json(m))
 }
 
 async fn addons_remove(State(app): State<App>, Extension(Local(local)): Extension<Local>, Path(id): Path<i64>) -> R {
     pc_only(local)?;
+    if app.db.addons().iter().any(|a| a.id == id && a.url.contains("cinemeta")) {
+        let mut st = app.settings();
+        st.cinemeta_removed = true;
+        app.db.save_settings(&st)?;
+        *app.settings.write().unwrap() = st;
+    }
     app.db.addon_remove(id);
     Ok(Json(json!({ "ok": true })))
 }
