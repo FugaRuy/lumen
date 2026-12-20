@@ -251,7 +251,7 @@ body.hasmp #mp{display:flex}body.hasmp main{padding-bottom:120px}
 #mpanel .big{width:100%;aspect-ratio:1;border-radius:14px;background:var(--p2) center/cover;margin-bottom:12px}
 .lyr{font-size:19px;line-height:1.6;font-weight:600;color:var(--mu)}.lyr p{margin:0 0 10px;cursor:pointer;transition:color .2s}.lyr p.cur{color:var(--tx)}
 .lyr.plain{white-space:pre-wrap;font-size:16px;font-weight:500;color:var(--tx)}
-#hset{display:none}
+#hset,#hlib{display:none}
 @media (max-width:760px){
   #mp{left:0;bottom:calc(57px + env(safe-area-inset-bottom));padding:8px 10px;gap:10px;flex-wrap:wrap}
   #mp .mt{flex:1;width:auto}#mp .mid{order:3;flex-basis:100%}#mp .mid .btns{display:none}#mp .seek{max-width:none}
@@ -261,9 +261,49 @@ body.hasmp #mp{display:flex}body.hasmp main{padding-bottom:120px}
   .ahead{flex-direction:column;align-items:flex-start}.ahead .ci{width:170px}
   .covers{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:12px}
   .song .sn,.song .sd{display:none}
-  #hset{display:grid}
+  #hset,#hlib{display:grid}
 }
 #mp .right .mobbtn{display:none}
+/* ---------- reading ---------- */
+.bk .ci{aspect-ratio:2/3}
+.ph2{padding:14px;font:600 15px/1.3 Georgia,serif;color:#e8dcc6;text-align:center;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}
+.bk .ci:has(.ph2){background:linear-gradient(160deg,#3a2c22,#1d2433)}
+.bk .ci .bar{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(0,0,0,.5)}.bk .ci .bar i{display:block;height:100%;background:var(--ac)}
+.rres{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.rr{display:flex;gap:12px;background:var(--p1);border-radius:14px;padding:10px;min-width:0}
+.rr .ci{width:74px;aspect-ratio:2/3;border-radius:8px;background:var(--p2) center/cover;flex:none;display:grid;place-items:center;color:var(--mu);font-size:26px}
+.rr .rt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.rr .rt b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.rr .rt .mu{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rr .rt .row{margin-top:auto}
+.from{font-size:11px;padding:1px 7px;border-radius:5px;background:var(--p3);color:var(--mu);align-self:flex-start}
+.chap{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer;min-width:0}
+.chap:last-child{border-bottom:0}.chap:hover{background:var(--p2)}
+.chap .ct{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chap.read .ct{color:var(--mu)}.chap .pc{font-size:12px;color:var(--ac);flex:none}
+.chap button{background:transparent;flex:none}.chap button:hover{background:var(--p3)}
+#reader{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;background:var(--rbg,#121318);color:var(--rtx,#e9e6df)}
+#reader.hidden{display:none}
+#reader .rtop,#reader .rbot{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--rbar,rgba(14,15,19,.96));transition:opacity .2s;z-index:2}
+#reader .rtop{padding-top:calc(8px + env(safe-area-inset-top))}#reader .rbot{padding-bottom:calc(8px + env(safe-area-inset-bottom))}
+#reader .rtop button,#reader .rbot button{background:transparent;color:inherit}#reader .rtop button:hover,#reader .rbot button:hover{background:rgba(127,127,127,.18)}
+#reader .rtitle{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+#reader .rbody{flex:1;min-height:0;position:relative;overflow:hidden}
+#reader iframe{border:0;width:100%;height:100%;display:block;background:transparent}
+#reader .pages{height:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch}
+#reader .pages img{display:block;margin:0 auto;max-width:min(100%,var(--rw,900px));width:100%;height:auto;min-height:200px;background:#0001}
+#reader .pages.gap img{margin-bottom:6px}
+#reader .one{height:100%;display:flex;align-items:center;justify-content:center;user-select:none}
+#reader .one img{max-width:100%;max-height:100%;object-fit:contain}
+#reader .one.fitw{overflow:auto;align-items:flex-start}#reader .one.fitw img{max-height:none;width:min(100%,var(--rw,900px))}
+#reader .zone{position:absolute;top:0;bottom:0;width:30%;z-index:1;cursor:pointer}#reader .zone.l{left:0}#reader .zone.r{right:0}
+#reader .endcard{max-width:520px;margin:30px auto 60px;padding:20px;border-radius:16px;background:rgba(127,127,127,.12);text-align:center}
+#reader .rbot input[type=range]{flex:1;accent-color:var(--ac)}#reader .rpct{font-size:12.5px;min-width:64px;text-align:center;opacity:.8}
+#rpanel{position:absolute;right:10px;top:56px;z-index:5;width:min(340px,calc(100% - 20px));max-height:calc(100% - 130px);overflow:auto;background:var(--p1);color:var(--tx);border:1px solid var(--line);border-radius:14px;padding:14px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+#rpanel.hidden{display:none}#rpanel h4{margin:6px 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--mu)}
+#rpanel .toc a{display:block;padding:7px 8px;border-radius:8px;cursor:pointer}#rpanel .toc a:hover,#rpanel .toc a.on{background:var(--p2)}
+#reader.chrome-off .rtop,#reader.chrome-off .rbot,#reader.chrome-off #rpanel{display:none}
+@media (max-width:760px){.rres{grid-template-columns:1fr}#reader .rtop,#reader .rbot{padding-left:6px;padding-right:6px}}
 </style>
 </head>
 <body>
@@ -278,7 +318,8 @@ body.hasmp #mp{display:flex}body.hasmp main{padding-bottom:120px}
 <header>
   <a class="logo" href="#/"><img src="/icon.svg" alt=""><span>Lumen</span></a>
   <input id="search" type="search" placeholder="Search your library…" autocomplete="off" style="flex:1;max-width:520px">
-  <a href="#/settings" id="hset" title="Settings" style="margin-left:auto;flex:none;width:38px;height:38px;place-items:center;border-radius:50%;background:var(--p2)"></a>
+  <a href="#/library" id="hlib" title="Library" style="margin-left:auto;flex:none;width:38px;height:38px;place-items:center;border-radius:50%;background:var(--p2)"></a>
+  <a href="#/settings" id="hset" title="Settings" style="flex:none;width:38px;height:38px;place-items:center;border-radius:50%;background:var(--p2)"></a>
 </header>
 <main id="view"></main>
 </div>
@@ -322,6 +363,13 @@ body.hasmp #mp{display:flex}body.hasmp main{padding-bottom:120px}
   <div class="right"><button id="mlyr" title="Lyrics"></button><button id="mque" title="Queue"></button><button class="vol" id="mmute" title="Mute"></button><input type="range" id="mvol" min="0" max="1" step="0.02" value="1" title="Volume"></div>
 </div>
 <div id="mpanel"><div class="ph"><div class="tabs" style="margin:0;border:0;flex:1" id="mptabs"></div><button class="icon" id="mpx" title="Close">✕</button></div><div class="pbody" id="mpbody"></div></div>
+<div id="reader" class="hidden">
+  <div class="rtop"><button class="icon" id="rclose" title="Close (Esc)">✕</button><div class="rtitle" id="rtitle"></div>
+    <button class="sm" id="rtocb" title="Contents">☰ Contents</button><button class="sm" id="rsetb" title="Reading settings">Aa</button></div>
+  <div class="rbody" id="rbody"></div>
+  <div id="rpanel" class="hidden"></div>
+  <div class="rbot"><button class="sm" id="rprev" title="Previous">‹ Prev</button><input type="range" id="rslider" min="0" max="1000" value="0"><span class="rpct" id="rpct"></span><button class="sm" id="rnext" title="Next">Next ›</button></div>
+</div>
 <div id="toast"></div>
 
 <script>
@@ -346,7 +394,7 @@ async function api(path, opt = {}) {
 const post = (p, body) => api(p, { method: "POST", body: body || {} });
 
 function toast(msg, ms = 2600) {
-  const t = $("#toast"); t.textContent = msg; t.classList.add("on");
+  const t = $("#toast"); t.textContent = msg; t.classList.add("on"); t.style.pointerEvents = "";
   clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), ms);
 }
 function fmtDur(s) {
@@ -394,18 +442,19 @@ const ICON = {
   advanced: svg('<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
 };
-const NAV = [["#/", "home", "Home"], ["#/discover", "discover", "Discover"], ["#/music", "music", "Music"], ["#/library", "library", "Library"], ["#/downloads", "downloads", "Downloads"]];
+const NAV = [["#/", "home", "Home"], ["#/discover", "discover", "Discover"], ["#/music", "music", "Music"], ["#/read", "read", "Read"], ["#/library", "library", "Library"], ["#/downloads", "downloads", "Downloads"]];
 const NAV2 = [["#/settings", "settings", "Settings"], ["#/advanced", "advanced", "Advanced"]];
 function drawNav() {
   const route = location.hash.split("?")[0] || "#/";
-  const isOn = h => route === h || (h === "#/library" && route.startsWith("#/source")) || (h === "#/discover" && route.startsWith("#/title")) || (h === "#/music" && /^#\/(album|playlist)\//.test(route));
+  const isOn = h => route === h || (h === "#/library" && route.startsWith("#/source")) || (h === "#/discover" && route.startsWith("#/title")) || (h === "#/music" && /^#\/(album|playlist)\//.test(route)) || (h === "#/read" && /^#\/(shelf|catalog)/.test(route));
   const link = ([h, ic, n]) => {
     const b = h === "#/downloads" && S.jobsActive ? `<span class="badge">${S.jobsActive}</span>` : "";
     return `<a href="${h}" class="${isOn(h) ? "on" : ""}">${ICON[ic]}<span>${n}</span>${b}</a>`;
   };
   $("#navSide").innerHTML = NAV.map(link).join("");
   $("#navSide2").innerHTML = NAV2.map(link).join("");
-  $("#navBottom").innerHTML = NAV.map(link).join("");
+  $("#navBottom").innerHTML = NAV.filter(n => n[0] !== "#/library").map(link).join("");
+  $("#hlib").innerHTML = ICON.library; $("#hlib").querySelector("svg").style.cssText = "width:20px;height:20px";
   $("#hset").innerHTML = ICON.settings; $("#hset").querySelector("svg").style.cssText = "width:20px;height:20px";
   const music = /^#\/(music|album|playlist)/.test(route);
   $("#search").placeholder = music ? "Search your music…" : "Search your library…";
@@ -416,6 +465,7 @@ function params() { return new URLSearchParams(location.hash.split("?")[1] || ""
 let renderToken = 0, pollTimer = null;
 async function route() {
   if (!$("#player").classList.contains("hidden")) hidePlayer(false);
+  if (R.it && !$("#reader").classList.contains("hidden")) { saveReadPos(null, true); $("#reader").classList.add("hidden"); $("#rbody").innerHTML = ""; R.it = null; }
   const tok = ++renderToken; clearInterval(pollTimer); closeMenu(); drawNav();
   const r = location.hash.split("?")[0] || "#/";
   try {
@@ -429,6 +479,10 @@ async function route() {
     else if (r === "#/advanced") await advancedPage(tok);
     else if (r === "#/discover") await discoverPage(tok);
     else if (r === "#/music") await musicPage(tok);
+    else if (r === "#/read") await readPage(tok);
+    else if (r.startsWith("#/shelf/")) await shelfPage(tok, +r.split("/")[2]);
+    else if (r === "#/catalogs") await catalogsPage(tok);
+    else if (r === "#/catalog") await catalogPage(tok);
     else if (r.startsWith("#/album/")) await albumPage(tok, +r.split("/")[2]);
     else if (r.startsWith("#/playlist/")) await playlistPage(tok, +r.split("/")[2]);
     else if (r.startsWith("#/title/")) { const [, , typ, ...rest] = r.split("/"); await titlePage(tok, typ, decodeURIComponent(rest.join("/"))); }
@@ -1613,6 +1667,455 @@ document.addEventListener("keydown", e => {
   else if (e.key === "MediaTrackPrevious" || (e.key === "ArrowLeft" && e.shiftKey)) mPrev();
 });
 Object.assign(MI, {}); [["mshuf", MI.shuffle], ["mprev", MI.prev], ["mnext", MI.next], ["mnext2", MI.next], ["mlyr", MI.lyrics], ["mque", MI.queue]].forEach(([id, ic]) => $("#" + id).innerHTML = ic);
+
+// ---------- read: books, manga & comics, novels, audiobooks ----------
+ICON.read = svg('<path d="M3 5.5C5.5 4 8.5 4 12 6c3.5-2 6.5-2 9-.5V19c-2.5-1.5-5.5-1.5-9 .5-3.5-2-6.5-2-9-.5z"/><path d="M12 6v13.5"/>');
+const RSECT = [["book", "Books"], ["manga", "Manga & comics"], ["novel", "Novels"], ["audiobook", "Audiobooks"]];
+const RHELP = {
+  book: "Search free books (Project Gutenberg, Open Library) and your catalogs — or paste a link to an EPUB / PDF.",
+  manga: "Paste a link to a comic or manga series (gallery-dl reads it), or browse your own comic server (Komga, Kavita…) under Catalogs.",
+  novel: "Paste a web novel's chapter list or its first chapter — Lumen saves each chapter and keeps up with new ones. Free classics are searchable too.",
+  audiobook: "Search LibriVox's free audiobooks, or paste a link (YouTube, a podcast, an MP3).",
+};
+const readCover = it => it.thumb || (it.status === "done" ? `/api/read/item/${it.id}/cover` : "");
+const pct = it => it.duration ? Math.min(100, Math.round(it.position / it.duration * 100)) : 0;
+function bookCard(it) {
+  const p = it.watched ? 100 : pct(it), c = readCover(it);
+  const shelfName = ["Books", "Comics", "Novels", "Audiobooks"].includes(it.source_title) ? "" : it.source_title;
+  return `<div class="cov bk" data-rid="${it.id}"><div class="ci" style="background-image:${cssUrl(c)}">${c ? "" : `<div class="ph2">${esc(it.title)}</div>`}
+    ${it.status === "done" ? "" : statusTag(it)}${p > 0 ? `<div class="bar"><i style="width:${p}%"></i></div>` : ""}</div>
+    <div class="cn">${esc(it.title)}</div><div class="cs">${esc(it.artist || it.uploader || shelfName || "")}${p ? `${it.artist || it.uploader || shelfName ? " · " : ""}${it.watched ? "finished" : p + "%"}` : ""}</div></div>`;
+}
+function shelfCard(s) {
+  const img = s.thumb || (s.first_id ? `/api/read/item/${s.first_id}/cover` : "");
+  const unit = s.kind === "audiobook" ? "part" : "chapter";
+  return `<a class="cov bk" href="#/shelf/${s.id}"><div class="ci" style="background-image:${cssUrl(img)}">${img ? "" : "📚"}${s.follow ? `<span class="tag dl">Following</span>` : ""}
+    ${s.total ? `<div class="bar"><i style="width:${Math.round(s.read / s.total * 100)}%"></i></div>` : ""}</div>
+    <div class="cn">${esc(s.title)}</div><div class="cs">${s.read}/${s.total} ${unit}s · ${s.downloaded} saved</div></a>`;
+}
+view.addEventListener("click", e => {
+  const m = e.target.closest("[data-rmenu]"); if (m) { e.stopPropagation(); readMenu(+m.dataset.rmenu, m); return; }
+  const c = e.target.closest("[data-rid]"); if (c) { e.preventDefault(); openItem(+c.dataset.rid); }
+});
+
+// Open whatever it is: reader, audiobook player, or download first.
+async function openItem(id) {
+  const it = ITEMS.get(id) || await api("/api/items/" + id); ITEMS.set(id, it);
+  if (it.section === "audiobook") { play(id); return; }
+  if (it.status === "done") { openReader(id); return; }
+  await readWhenReady(id);
+}
+async function readWhenReady(id) {
+  try { await post("/api/read/download", { ids: [id] }); } catch (e) { toast(e.message); return; }
+  toast("Downloading — it opens as soon as it's ready", 3000);
+  for (let i = 0; i < 120; i++) {
+    await new Promise(r => setTimeout(r, 1500));
+    const it = await api("/api/items/" + id).catch(() => null); if (!it) return;
+    if (it.status === "done") { ITEMS.set(id, it); openReader(id); return; }
+    if (it.status === "error") { toast(it.error || "Download failed", 6000); return; }
+  }
+}
+
+async function readPage(tok) {
+  const p = params(), sec = p.get("tab") || localStorage.getItem("lumen.rtab") || "book", q = p.get("q") || "";
+  localStorage.setItem("lumen.rtab", sec);
+  const tabs = tabBar("#/read", sec, RSECT);
+  const d = await api("/api/read/home?section=" + sec);
+  if (!live(tok)) return;
+  remember(d.continue); remember(d.recent);
+  const singles = d.shelves.filter(s => s.kind === "shelf"), series = d.shelves.filter(s => s.kind !== "shelf");
+  const singleItems = singles.length ? (await Promise.all(singles.map(s => api("/api/read/shelf/" + s.id)))).flatMap(x => x.items) : [];
+  if (!live(tok)) return;
+  remember(singleItems);
+  const label = { book: "Your books", manga: "Single comics", novel: "Single books", audiobook: "Single audiobooks" }[sec];
+  const empty = !series.length && !singleItems.length;
+  view.innerHTML = `<h1>Read</h1>${tabs}
+    <div class="addbar"><input id="rq" class="grow" placeholder="${sec === "manga" ? "Paste a comic / manga link…" : "Search, or paste a link…"}" value="${esc(q)}" style="min-width:200px">
+      <button class="pri" id="rgo">${sec === "manga" ? "Add" : "Search"}</button>
+      ${sec === "book" || sec === "manga" ? `<a href="#/catalogs?tab=${sec}"><button>📚 Catalogs</button></a>` : ""}
+      ${S.who.local ? `<button id="rimp">Import my files</button>` : ""}</div>
+    <div class="mu" style="font-size:12.5px;margin:0 4px 6px">${RHELP[sec]}</div>
+    <div id="rimpbox"></div><div id="rresults"></div>
+    ${d.continue.length ? `<h2>Continue ${sec === "audiobook" ? "listening" : "reading"}</h2><div class="covers">${d.continue.slice(0, 12).map(bookCard).join("")}</div>` : ""}
+    ${series.length ? `<h2>${sec === "book" ? "Series & collections" : sec === "audiobook" ? "Audiobooks" : sec === "novel" ? "Novels" : "Series"}</h2><div class="covers">${series.map(shelfCard).join("")}</div>` : ""}
+    ${singleItems.length ? `<h2>${label}</h2><div class="covers">${singleItems.map(bookCard).join("")}</div>` : ""}
+    ${empty && !q ? `<div class="empty"><b>Nothing here yet</b>${RHELP[sec]}</div>` : ""}`;
+  // context menu on long press / right click for books
+  $$(".cov.bk[data-rid]").forEach(c => c.oncontextmenu = e => { e.preventDefault(); readMenu(+c.dataset.rid, c); });
+  const go = () => {
+    const v = $("#rq").value.trim(); if (!v) return $("#rq").focus();
+    if (/^https?:\/\//i.test(v)) { addLink(sec, v); return; }
+    if (sec === "manga") { toast("Paste a link to a comic or manga — or use Catalogs to browse your comic server", 4000); return; }
+    location.hash = `#/read?tab=${sec}&q=${encodeURIComponent(v)}`;
+  };
+  $("#rgo").onclick = go; $("#rq").onkeydown = e => { if (e.key === "Enter") go(); };
+  if ($("#rimp")) $("#rimp").onclick = () => {
+    $("#rimpbox").innerHTML = `<div class="addbar"><input id="rfold" class="grow" placeholder="Folder with your ${RSECT.find(x => x[0] === sec)[1].toLowerCase()}, e.g. C:\\Users\\you\\${sec === "manga" ? "Comics" : sec === "audiobook" ? "Audiobooks" : "Books"}"><button class="pri" id="rfgo">Import</button></div>
+      <div class="mu" style="font-size:12.5px;margin:-2px 4px 8px">${sec === "manga" ? "CBZ files, PDFs and folders of pictures (each folder = a chapter, its parent = the series)." : sec === "audiobook" ? "Audio files; each folder becomes one audiobook." : "EPUB, PDF, TXT and CBZ files. Files stay where they are."}</div>`;
+    $("#rfold").focus();
+    $("#rfgo").onclick = async () => { const b = $("#rfgo"); b.disabled = true; b.textContent = "Reading…"; try { const r = await post("/api/read/import", { section: sec, folder: $("#rfold").value.trim() }); toast(`Added ${r.added} — ${r.shelves} shelf/shelves`, 4000); route(); } catch (x) { toast(x.message, 5000); b.disabled = false; b.textContent = "Import"; } };
+  };
+  if (q && !/^https?:/i.test(q)) readSearch(tok, sec, q);
+  pollWhile(tok, [...d.recent, ...singleItems]);
+}
+
+async function addLink(sec, url, hint, download = false) {
+  const b = $("#rgo"); if (b) { b.disabled = true; b.textContent = "Reading the link…"; }
+  try {
+    const r = await post("/api/read/add", { section: sec, url, hint: hint || null, download });
+    toast(`Added “${r.title}”${r.items.length > 1 ? ` — ${r.items.length} chapters` : ""}${r.queued ? ", downloading" : ""}`, 4000);
+    S.cache.clear();
+    if (r.items.length === 1 && !hint) { const it = await api("/api/items/" + r.items[0]); ITEMS.set(it.id, it); if (it.preset === "file" && sec !== "manga") { route(); return r; } }
+    if (r.items.length > 1 || sec === "manga" || sec === "novel") location.hash = "#/shelf/" + r.source_id; else route();
+    return r;
+  } catch (e) { toast(e.message, 6000); }
+  finally { if (b) { b.disabled = false; b.textContent = sec === "manga" ? "Add" : "Search"; } }
+}
+
+async function readSearch(tok, sec, q) {
+  $("#rresults").innerHTML = `<div class="empty"><span class="spin"></span></div>`;
+  let r;
+  try { r = await api(`/api/read/search?section=${sec}&q=${encodeURIComponent(q)}`); } catch (e) { if (live(tok)) $("#rresults").innerHTML = `<div class="empty"><b>Search didn't work</b>${esc(e.message)}</div>`; return; }
+  if (!live(tok)) return;
+  const list = r.results || [];
+  $("#rresults").innerHTML = `<h2>Results for “${esc(q)}” <a class="more" href="#/read?tab=${sec}">Clear</a></h2>
+    ${r.errors?.length ? `<div class="warn">${r.errors.map(esc).join("<br>")}</div>` : ""}
+    ${list.length ? `<div class="rres">${list.map((x, i) => resultCard(x, i)).join("")}</div>` : `<div class="empty"><b>Nothing found</b>Try other words.</div>`}`;
+  wireResults(list, sec);
+}
+function resultCard(x, i) {
+  const folder = x.kind === "folder";
+  return `<div class="rr"><div class="ci" style="background-image:${cssUrl(x.thumb)}">${x.thumb ? "" : (x.kind === "audiobook" ? "🎧" : folder ? "📁" : "📖")}</div>
+    <div class="rt"><b>${esc(x.title)}</b><span class="mu">${esc([x.author, x.year, x.length].filter(Boolean).join(" · "))}</span>
+      <span class="from">${esc(x.from || "")}${x.format && x.format !== "file" ? " · " + esc(String(x.format).toUpperCase()) : ""}</span>
+      <div class="row" style="gap:6px">${folder ? `<button class="sm" data-ropen="${i}">Open ›</button>` : x.format === "mobi" ? `<span class="mu" style="font-size:12px">Kindle-only file — can't be read here</span>` :
+        `<button class="sm pri" data-rget="${i}">⬇ Get</button><button class="sm" data-rsave="${i}">＋ Save</button>`}${x.page ? `<a href="${esc(x.page)}" target="_blank" class="mu" style="font-size:12px;margin-left:auto">page ↗</a>` : ""}</div></div></div>`;
+}
+function wireResults(list, sec) {
+  const hintOf = x => ({ title: x.title || "", author: x.author || "", thumb: x.thumb || "", format: x.format || "" });
+  $$("[data-rget]").forEach(b => b.onclick = async () => { b.disabled = true; const x = list[+b.dataset.rget]; await addLink(x.kind === "audiobook" ? "audiobook" : x.kind === "comic" ? "manga" : sec, x.url, hintOf(x), true); b.textContent = "✓"; });
+  $$("[data-rsave]").forEach(b => b.onclick = async () => { b.disabled = true; const x = list[+b.dataset.rsave]; await addLink(x.kind === "audiobook" ? "audiobook" : x.kind === "comic" ? "manga" : sec, x.url, hintOf(x), false); b.textContent = "✓"; });
+  $$("[data-ropen]").forEach(b => b.onclick = () => { const x = list[+b.dataset.ropen]; location.hash = "#/catalog?url=" + encodeURIComponent(x.nav) + "&tab=" + sec; });
+}
+
+// ---------- catalogs (OPDS) ----------
+async function catalogsPage(tok) {
+  const sec = params().get("tab") || "book";
+  const cats = await api("/api/catalogs");
+  if (!live(tok)) return;
+  view.innerHTML = `<div class="row" style="margin-bottom:6px"><a href="#/read?tab=${sec}" class="mu">‹ Read</a></div><h1>Catalogs</h1>
+    <div class="mu" style="margin:-8px 0 16px">OPDS catalogs work like addons for books: free libraries, Calibre, and comic servers like Komga or Kavita all have one.</div>
+    <div class="list" style="margin-bottom:18px">${cats.map(c => `<div class="li"><div class="grow" style="min-width:0"><b>${esc(c.title)}</b><div class="mu" style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.url)}${c.username ? " · signed in as " + esc(c.username) : ""}</div></div>
+      <a href="#/catalog?url=${encodeURIComponent(c.url)}&tab=${sec}"><button class="sm">Open</button></a>${c.builtin || !S.who.local ? "" : `<button class="sm ghost" data-catrm="${c.id}">Remove</button>`}</div>`).join("")}</div>
+    ${S.who.local ? `<div class="card2"><h3>Add a catalog</h3>
+      <div class="field" style="margin-top:12px"><label>Catalog address (OPDS)</label><input id="cu" placeholder="https://… /opds"></div>
+      <div class="row"><div class="field grow"><label>Name (optional)</label><input id="cn"></div><div class="field grow"><label>Username (if it needs a login)</label><input id="cuser" autocomplete="off"></div><div class="field grow"><label>Password</label><input id="cpass" type="password" autocomplete="new-password"></div></div>
+      <div class="mu" style="font-size:12.5px;margin-bottom:10px">Standard Ebooks' full catalog: <code>https://standardebooks.org/feeds/opds</code> with your Patrons Circle email as the username. Komga: <code>http://your-server:25600/opds/v1.2/catalog</code>.</div>
+      <button class="pri" id="cadd" style="margin-bottom:14px">Add catalog</button></div>` : ""}`;
+  $$("[data-catrm]").forEach(b => b.onclick = async () => { if (confirm("Remove this catalog?")) { await api("/api/catalogs/" + b.dataset.catrm, { method: "DELETE" }); route(); } });
+  if ($("#cadd")) $("#cadd").onclick = async () => {
+    const b = $("#cadd"); b.disabled = true; b.textContent = "Checking…";
+    try { const r = await post("/api/catalogs", { url: $("#cu").value.trim(), title: $("#cn").value.trim(), username: $("#cuser").value.trim(), password: $("#cpass").value }); toast(`Added “${r.title}”`); route(); }
+    catch (e) { toast(e.message, 6000); b.disabled = false; b.textContent = "Add catalog"; }
+  };
+}
+async function catalogPage(tok) {
+  const p = params(), url = p.get("url") || "", q = p.get("q") || "", sec = p.get("tab") || "book";
+  view.innerHTML = `<div class="row" style="margin-bottom:6px"><a href="#/catalogs?tab=${sec}" class="mu">‹ Catalogs</a></div><div class="empty"><span class="spin"></span></div>`;
+  let f;
+  try { f = await api(`/api/catalogs/open?url=${encodeURIComponent(url)}${q ? "&q=" + encodeURIComponent(q) : ""}`); }
+  catch (e) { if (live(tok)) view.innerHTML = `<div class="row" style="margin-bottom:6px"><a href="#/catalogs?tab=${sec}" class="mu">‹ Catalogs</a></div><div class="empty"><b>Couldn't open the catalog</b>${esc(e.message)}</div>`; return; }
+  if (!live(tok)) return;
+  const list = f.entries || [];
+  view.innerHTML = `<div class="row" style="margin-bottom:6px"><a href="javascript:history.back()" class="mu">‹ Back</a></div><h1>${esc(f.title || "Catalog")}</h1>
+    ${f.search || f.search_osd ? `<div class="addbar"><input id="cq" class="grow" placeholder="Search this catalog…" value="${esc(q)}"><button class="pri" id="cgo">Search</button></div>` : ""}
+    ${list.length ? `<div class="rres">${list.map((x, i) => resultCard({ ...x, kind: x.kind === "comic" ? "comic" : x.kind, from: "" }, i)).join("")}</div>` : `<div class="empty"><b>Empty</b></div>`}
+    ${f.next ? `<div class="row" style="justify-content:center;margin:18px"><a href="#/catalog?url=${encodeURIComponent(f.next)}&tab=${sec}"><button>Next page ›</button></a></div>` : ""}`;
+  if ($("#cgo")) { const go = () => { const v = $("#cq").value.trim(); if (v) location.hash = `#/catalog?url=${encodeURIComponent(url)}&q=${encodeURIComponent(v)}&tab=${sec}`; }; $("#cgo").onclick = go; $("#cq").onkeydown = e => { if (e.key === "Enter") go(); }; }
+  wireResults(list.map(x => ({ ...x, from: f.title })), sec);
+}
+
+// ---------- a series / audiobook / novel ----------
+async function shelfPage(tok, id) {
+  const d = await api("/api/read/shelf/" + id);
+  if (!live(tok)) return;
+  const s = d.shelf, items = d.items, sec = d.section, src = d.source;
+  remember(items);
+  const isAudio = sec === "audiobook";
+  const single = src.url.startsWith("lumen:");
+  const notSaved = items.filter(i => i.status !== "done").length;
+  const resume = items.find(i => !i.watched && i.position > 0) || items.find(i => !i.watched) || items[0];
+  const img = s.thumb || (s.first_id ? `/api/read/item/${s.first_id}/cover` : "");
+  const unit = isAudio ? "part" : "chapter";
+  const fmts = sec === "novel" ? [["epub", "EPUB (one book)"], ["original", "ZIP of chapters"]] : sec === "manga" ? [["cbz", "CBZ (one file)"], ["pdf", "PDF"], ["original", "ZIP"]] : [["original", "ZIP of files"]];
+  view.innerHTML = `<div class="row" style="margin-bottom:6px"><a href="#/read?tab=${sec}" class="mu">‹ Read</a></div>
+    <div class="ahead"><div class="ci" style="aspect-ratio:2/3;width:170px;background-image:${cssUrl(img)}">${img ? "" : "📚"}</div>
+    <div style="min-width:0"><div class="mu" style="font-size:12px;text-transform:uppercase;letter-spacing:.6px">${esc(RSECT.find(x => x[0] === sec)?.[1] || "")}</div>
+      <h1>${esc(s.title || src.title)}</h1><div class="mu">${esc(s.author ? s.author + " · " : "")}${items.length} ${unit}s · ${items.length - notSaved} saved · ${s.read} ${isAudio ? "heard" : "read"}
+      ${src.url.startsWith("http") ? ` · <a href="${esc(src.url)}" target="_blank">site ↗</a>` : ""}</div>
+      ${s.summary ? `<p class="mu" style="max-width:720px;font-size:14px">${esc(s.summary)}</p>` : ""}
+      <div class="row" style="margin-top:14px">${resume && !single ? `<button class="pri" id="sresume">${resume.position > 0 || s.read > 0 ? "▶ Continue" : "▶ Start"} · ${esc(resume.title).slice(0, 40)}</button>` : ""}
+        ${notSaved ? `<button id="sdl">⬇ Download ${notSaved === items.length ? "all" : notSaved + " more"}${src.kind === "crawl" ? " (and keep going)" : ""}</button>` : `<span class="tag ok" style="position:static">⬇ All saved</span>`}
+        ${!single && src.url.startsWith("http") && sec !== "audiobook" ? `<button id="sfollow" class="${src.follow ? "pri" : ""}">${src.follow ? "✓ Following" : "＋ Follow new chapters"}</button>` : ""}
+        ${items.length - notSaved ? `<button id="sexp">⤓ Export</button>` : ""}<button class="icon" id="smore">⋯</button></div></div></div>
+    <div class="list" id="chaps">${items.map(it => `<div class="chap ${it.watched ? "read" : ""}" data-rid="${it.id}">
+      <span class="ct">${esc(it.title)}</span>${it.position > 0 && !it.watched ? `<span class="pc">${pct(it)}%</span>` : ""}${it.watched ? `<span class="mu" style="font-size:12px">✓</span>` : ""}
+      ${sStat(it)}<button class="icon" data-rmenu="${it.id}" title="More">⋯</button></div>`).join("")}</div>`;
+  if ($("#sresume")) $("#sresume").onclick = () => openItem(resume.id);
+  if ($("#sdl")) $("#sdl").onclick = async () => { const r = await post("/api/read/download", { source: id }); toast(`Downloading ${r.queued}`); refreshSoon(); };
+  if ($("#sfollow")) $("#sfollow").onclick = async () => { await post("/api/sources/" + id, { follow: !src.follow }); toast(src.follow ? "Not following" : "New chapters will download by themselves"); refreshSoon(); };
+  if ($("#sexp")) $("#sexp").onclick = e => { e.stopPropagation(); popMenu($("#sexp"), fmts.map(([f, n]) => [`⤓ ${n}`, () => exportItems({ source: id, format: f })])); };
+  $("#smore").onclick = e => { e.stopPropagation(); popMenu($("#smore"), [
+    ...(src.url.startsWith("http") && !single ? [["↻ Check for new chapters", async () => { const r = await post("/api/read/add", { section: sec, url: src.url }); toast(`${r.items.length} in the list`); refreshSoon(); }]] : []),
+    ["✓ Mark all as read", async () => { await post("/api/items/bulk", { ids: items.map(i => i.id), action: "watched" }); refreshSoon(); }],
+    ["↺ Mark all as unread", async () => { await post("/api/items/bulk", { ids: items.map(i => i.id), action: "unwatched" }); refreshSoon(); }],
+    ["✕ Remove from library", async () => { if (!confirm(`Remove “${src.title}”?`)) return; const files = notSaved < items.length && !src.url.startsWith("local:") && confirm("Also delete the downloaded files? Cancel keeps them on disk."); await api(`/api/sources/${id}?files=${!!files}`, { method: "DELETE" }); S.cache.clear(); location.hash = "#/read?tab=" + sec; }, true]]); };
+  pollWhile(tok, items);
+}
+function readMenu(id, anchor) {
+  const it = ITEMS.get(id); if (!it) return;
+  const isImg = it.section === "manga", isNovel = it.section === "novel";
+  const opts = [[it.section === "audiobook" ? "▶ Play" : "📖 Open", () => openItem(id)]];
+  if (it.status !== "done") opts.push(["⬇ Download", async () => { await post("/api/read/download", { ids: [id] }); toast("Downloading"); refreshSoon(); }]);
+  if (it.status === "done") {
+    if (isImg) opts.push(["⤓ Export as CBZ", () => exportItems({ ids: [id], format: "cbz" })], ["⤓ Export as PDF", () => exportItems({ ids: [id], format: "pdf" })]);
+    if (isNovel) opts.push(["⤓ Export as EPUB", () => exportItems({ ids: [id], format: "epub" })]);
+    opts.push(["📱 Save file to this device", () => exportItems({ ids: [id], format: "original" })]);
+  }
+  opts.push([it.watched ? "↺ Mark unread" : "✓ Mark read", async () => { await post("/api/items/bulk", { ids: [id], action: it.watched ? "unwatched" : "watched" }); refreshSoon(); }]);
+  if (it.url.startsWith("http")) opts.push(["🔗 Open original page", () => open(it.url, "_blank")]);
+  if (it.status === "done" && !it.url.startsWith("file:")) opts.push(["🗑 Delete downloaded file", async () => { await post(`/api/items/${id}/remove-file`); toast("Deleted"); refreshSoon(); }, true]);
+  opts.push(["✕ Remove from library", async () => { if (confirm("Remove this from your library?")) { await api(`/api/items/${id}`, { method: "DELETE" }); refreshSoon(); } }, true]);
+  popMenu(anchor, opts);
+}
+async function exportItems(body) {
+  toast("Exporting…", 1500);
+  try {
+    const r = await post("/api/read/export", body);
+    if (S.who.local) {
+      const t = $("#toast"); t.innerHTML = `Saved <b>${esc(r.name)}</b> (${fmtBytes(r.size)}) <button class="sm" id="trev">Show in folder</button> <a class="sm" href="${esc(r.url)}" style="text-decoration:underline">Save a copy…</a>`;
+      t.classList.add("on"); t.style.pointerEvents = "auto"; clearTimeout(toast.t); toast.t = setTimeout(() => { t.classList.remove("on"); t.style.pointerEvents = ""; }, 9000);
+      $("#trev").onclick = () => post("/api/reveal", { path: r.path }).catch(e => toast(e.message));
+    } else { location.href = r.url; }
+  } catch (e) { toast(e.message, 6000); }
+}
+
+// ---------- the reader ----------
+const R = { it: null, info: null, unit: 0, units: 1, frac: 0, saveT: 0, prefs: JSON.parse(localStorage.getItem("lumen.reader") || "{}") };
+const RP = (k, d) => R.prefs[k] ?? d;
+const THEMES = { dark: ["#121318", "#e6e2d9", "rgba(14,15,19,.96)"], sepia: ["#f3e9d2", "#3b2f22", "rgba(232,220,192,.97)"], light: ["#fbfaf7", "#1d1d1f", "rgba(240,238,233,.97)"], black: ["#000", "#d6d3cc", "rgba(0,0,0,.92)"] };
+function setPref(k, v) { R.prefs[k] = v; localStorage.setItem("lumen.reader", JSON.stringify(R.prefs)); }
+function applyTheme() {
+  const [bg, tx, bar] = THEMES[RP("theme", "dark")] || THEMES.dark;
+  const el = $("#reader"); el.style.setProperty("--rbg", bg); el.style.setProperty("--rtx", tx); el.style.setProperty("--rbar", bar); el.style.setProperty("--rw", RP("width", 900) + "px");
+}
+async function openReader(id, startUnit) {
+  const it = ITEMS.get(id) || await api("/api/items/" + id);
+  let info;
+  try { info = await api(`/api/read/item/${id}/info`); } catch (e) { toast(e.message, 6000); return; }
+  if (it.section === "audiobook" || info.type === "audio") { play(id); return; }
+  if ($("#reader").classList.contains("hidden")) history.pushState({ lumenReader: true }, "");
+  closeMenu(); ma.pause();
+  R.it = info.item; R.info = info; R.prefs = JSON.parse(localStorage.getItem("lumen.reader") || "{}");
+  $("#reader").classList.remove("hidden", "chrome-off"); $("#rpanel").classList.add("hidden"); applyTheme();
+  $("#rtitle").textContent = R.it.title;
+  $("#rtocb").style.display = info.type === "epub" && info.toc?.length ? "" : "none";
+  R.units = info.type === "epub" ? info.spine.length : info.type === "images" ? info.pages.length : 1;
+  const pos = R.it.watched ? 0 : (R.it.position || 0);
+  R.unit = startUnit ?? Math.min(R.units - 1, Math.floor(pos / 1000)); R.frac = startUnit != null ? 0 : (pos % 1000) / 999;
+  $("#rslider").max = Math.max(0, R.units - 1);
+  if (info.type === "pdf") {
+    $("#rbody").innerHTML = `<iframe src="${info.src}"></iframe>`; R.units = 1; saveReadPos(0, true); drawRBar(); return;
+  }
+  if (info.type === "images") return showImages();
+  return showChapter(R.unit, R.frac);
+}
+function closeReader() { if (history.state?.lumenReader) { history.back(); return; } hideReader(); }
+function hideReader() {
+  if ($("#reader").classList.contains("hidden")) return;
+  saveReadPos(null, true); $("#reader").classList.add("hidden"); $("#rbody").innerHTML = ""; R.it = null; S.cache.clear(); setTimeout(route, 0);
+}
+addEventListener("popstate", () => { if (!$("#reader").classList.contains("hidden") && !history.state?.lumenReader) hideReader(); });
+function saveReadPos(frac, force) {
+  if (!R.it) return;
+  if (frac != null) R.frac = frac;
+  const now = Date.now(); if (!force && now - R.saveT < 3000) return; R.saveT = now;
+  const position = R.unit * 1000 + Math.round(Math.max(0, Math.min(1, R.frac)) * 999), duration = R.units * 1000;
+  const done = R.unit >= R.units - 1 && R.frac > 0.97;
+  R.it.position = position; R.it.duration = duration; if (done) R.it.watched = true;
+  const body = JSON.stringify({ position, duration, watched: done || undefined });
+  if (force && navigator.sendBeacon) navigator.sendBeacon(`/api/items/${R.it.id}/progress`, new Blob([body], { type: "application/json" }));
+  else fetch(`/api/items/${R.it.id}/progress`, { method: "POST", headers: { "Content-Type": "application/json" }, body }).catch(() => {});
+}
+function drawRBar() {
+  const total = R.units, t = R.info?.type;
+  $("#rslider").value = R.unit;
+  const overall = total ? Math.round(((R.unit + (R.frac || 0)) / total) * 100) : 0;
+  $("#rpct").textContent = t === "images" ? `${R.unit + 1} / ${total}` : t === "pdf" ? "" : `${overall}%`;
+  $("#rslider").style.visibility = total > 1 ? "" : "hidden";
+  $("#rprev").disabled = R.unit === 0 && !R.info?.prev; $("#rnext").disabled = R.unit >= total - 1 && !R.info?.next;
+}
+
+// Text books: one chapter at a time in a sandboxed frame (no scripts), styled for reading.
+function readerCss() {
+  const [bg, tx] = THEMES[RP("theme", "dark")] || THEMES.dark;
+  const font = RP("font", "serif") === "sans" ? `"Segoe UI",system-ui,sans-serif` : `Georgia,"Iowan Old Style","Palatino Linotype",serif`;
+  return `html{background:${bg}!important;color:${tx}!important}body{background:${bg}!important;color:${tx}!important;max-width:${RP("width", 720)}px!important;margin:0 auto!important;padding:28px 22px 80px!important;
+    font-family:${font}!important;font-size:${RP("size", 19)}px!important;line-height:${RP("lh", 1.65)}!important;text-align:${RP("justify", false) ? "justify" : "start"}}
+    *{color:inherit!important;background-color:transparent!important;font-family:inherit}p{line-height:inherit!important}a{color:#e59a54!important}img,svg,video{max-width:100%!important;height:auto!important}
+    h1,h2,h3{line-height:1.3}pre{white-space:pre-wrap}::selection{background:#e59a5466}`;
+}
+function chapterUrl(n) {
+  const t = R.info.type;
+  if (t === "epub") return `/api/read/item/${R.it.id}/f/${R.info.spine[n].split("/").map(encodeURIComponent).join("/")}`;
+  return `/api/read/item/${R.it.id}/f/chapter.html`;
+}
+function showChapter(n, frac = 0) {
+  R.unit = Math.max(0, Math.min(R.units - 1, n)); R.frac = frac;
+  $("#rbody").innerHTML = `<iframe id="rframe" sandbox="allow-same-origin" title="Book"></iframe>`;
+  const f = $("#rframe");
+  f.onload = () => {
+    const d = f.contentDocument; if (!d) return;
+    const st = d.createElement("style"); st.textContent = readerCss(); (d.head || d.documentElement).appendChild(st);
+    const w = f.contentWindow, se = d.scrollingElement || d.documentElement;
+    const max = () => Math.max(1, se.scrollHeight - w.innerHeight);
+    setTimeout(() => { se.scrollTop = frac * max(); drawRBar(); }, 30);
+    w.addEventListener("scroll", () => { R.frac = se.scrollTop / max(); drawRBar(); saveReadPos(); }, { passive: true });
+    d.addEventListener("keydown", readerKey);
+    d.addEventListener("click", e => {
+      const a = e.target.closest && e.target.closest("a[href]");
+      if (a) {
+        e.preventDefault();
+        const href = a.getAttribute("href") || "";
+        if (/^https?:/i.test(href)) { open(href, "_blank"); return; }
+        // in-book link: find the chapter it points to
+        const abs = new URL(href, d.location.href).pathname.split(`/f/`)[1];
+        const i = abs ? R.info.spine.findIndex(s => decodeURIComponent(abs).startsWith(s)) : -1;
+        if (i >= 0) showChapter(i, 0);
+        return;
+      }
+      const x = e.clientX / w.innerWidth;
+      if (x < 0.25) pageBy(-1); else if (x > 0.75) pageBy(1); else $("#reader").classList.toggle("chrome-off");
+    });
+  };
+  f.src = chapterUrl(R.unit);
+  $("#rtitle").textContent = (R.info.toc || []).filter(t => t.index <= R.unit).pop()?.title || R.it.title;
+  drawRBar(); saveReadPos(frac, true);
+}
+function pageBy(dir) {
+  const t = R.info?.type;
+  if (t === "images") return imgBy(dir);
+  if (t === "pdf") return;
+  const f = $("#rframe"); if (!f?.contentDocument) return;
+  const w = f.contentWindow, se = f.contentDocument.scrollingElement || f.contentDocument.documentElement;
+  const step = w.innerHeight * 0.9, max = se.scrollHeight - w.innerHeight;
+  if (dir > 0 && se.scrollTop >= max - 4) return nextUnit();
+  if (dir < 0 && se.scrollTop <= 4) return prevUnit(true);
+  w.scrollBy({ top: dir * step, behavior: "smooth" });
+}
+function nextUnit() {
+  if (R.unit < R.units - 1) { R.info.type === "images" ? imgGo(R.unit + 1) : showChapter(R.unit + 1, 0); return; }
+  saveReadPos(1, true);
+  if (R.info.next) goNeighbour(R.info.next); else toast("That's the end 🎉", 2500);
+}
+function prevUnit(toEnd) {
+  if (R.unit > 0) { R.info.type === "images" ? imgGo(R.unit - 1) : showChapter(R.unit - 1, toEnd ? 1 : 0); return; }
+  if (R.info.prev) goNeighbour(R.info.prev);
+}
+async function goNeighbour(n) {
+  saveReadPos(null, true);
+  const it = await api("/api/items/" + n.id); ITEMS.set(it.id, it);
+  if (it.status === "done") { openReader(it.id); return; }
+  toast(`Downloading “${it.title}”…`, 2500);
+  await readWhenReady(it.id);
+}
+
+// Pictures: webtoon (one long strip) or page by page; left-to-right or right-to-left.
+function showImages() {
+  const pages = R.info.pages, id = R.it.id, mode = RP("mmode", "strip");
+  const next = R.info.next;
+  const endCard = `<div class="endcard">${next ? `<div style="margin-bottom:10px">Up next: <b>${esc(next.title)}</b></div><button class="pri" id="rendnext">Next chapter ›</button>` : "<b>The end</b> — you're all caught up."}</div>`;
+  if (mode === "strip") {
+    $("#rbody").innerHTML = `<div class="pages ${RP("gap", false) ? "gap" : ""}" id="rpages">${pages.map((_, i) => `<img loading="${i < 3 ? "eager" : "lazy"}" data-i="${i}" src="/api/read/item/${id}/page/${i}" alt="">`).join("")}${endCard}</div>`;
+    const box = $("#rpages"), imgs = $$("img", box);
+    const jump = () => { const el = imgs[R.unit]; if (el) box.scrollTop = el.offsetTop + R.frac * el.offsetHeight; };
+    if (R.unit > 0 || R.frac > 0) { imgs.forEach((im, i) => { if (i <= R.unit + 1) im.loading = "eager"; }); let tries = 0; const t = setInterval(() => { jump(); if (++tries > 8) clearInterval(t); }, 150); }
+    box.addEventListener("scroll", () => {
+      const y = box.scrollTop + 1; let k = 0;
+      for (let i = 0; i < imgs.length; i++) { if (imgs[i].offsetTop <= y) k = i; else break; }
+      R.unit = k; const el = imgs[k]; R.frac = el ? Math.min(1, (y - el.offsetTop) / Math.max(1, el.offsetHeight)) : 0;
+      if (box.scrollTop + box.clientHeight >= box.scrollHeight - 30) { R.unit = imgs.length - 1; R.frac = 1; }
+      drawRBar(); saveReadPos();
+    }, { passive: true });
+    box.addEventListener("click", e => { if (!e.target.closest("button")) $("#reader").classList.toggle("chrome-off"); });
+  } else {
+    $("#rbody").innerHTML = `<div class="one ${RP("fit", "page") === "width" ? "fitw" : ""}" id="rone"><img id="rimg" alt=""></div><div class="zone l" id="zl"></div><div class="zone r" id="zr"></div><div id="rend" style="display:none;position:absolute;inset:0;overflow:auto;z-index:3;background:var(--rbg);padding-top:12vh">${endCard}</div>`;
+    const rtl = RP("dir", "ltr") === "rtl";
+    $("#zl").onclick = () => imgBy(rtl ? 1 : -1); $("#zr").onclick = () => imgBy(rtl ? -1 : 1);
+    $("#rone").onclick = () => $("#reader").classList.toggle("chrome-off");
+    imgGo(R.unit);
+  }
+  if ($("#rendnext")) $("#rendnext").onclick = () => goNeighbour(next);
+  drawRBar(); saveReadPos(null, true);
+}
+function imgGo(n) {
+  const pages = R.info.pages, id = R.it.id;
+  R.unit = Math.max(0, Math.min(pages.length - 1, n)); R.frac = R.unit === pages.length - 1 ? 1 : 0;
+  if (RP("mmode", "strip") === "strip") { const el = $$("#rpages img")[R.unit]; if (el) $("#rpages").scrollTop = el.offsetTop; return; }
+  $("#rend").style.display = "none";
+  $("#rimg").src = `/api/read/item/${id}/page/${R.unit}`;
+  $("#rone").scrollTop = 0;
+  for (const k of [1, 2]) if (R.unit + k < pages.length) new Image().src = `/api/read/item/${id}/page/${R.unit + k}`; // preload
+  drawRBar(); saveReadPos();
+}
+function imgBy(dir) {
+  if (RP("mmode", "strip") === "strip") { const box = $("#rpages"); if (box) box.scrollBy({ top: dir * box.clientHeight * 0.85, behavior: "smooth" }); return; }
+  if ($("#rend").style.display !== "none") { if (dir < 0) { $("#rend").style.display = "none"; } else if (R.info.next) goNeighbour(R.info.next); return; }
+  if (dir > 0 && R.unit >= R.info.pages.length - 1) { saveReadPos(1, true); $("#rend").style.display = ""; return; }
+  if (dir < 0 && R.unit === 0) { if (R.info.prev) goNeighbour(R.info.prev); return; }
+  imgGo(R.unit + dir);
+}
+function readerKey(e) {
+  if ($("#reader").classList.contains("hidden")) return;
+  const k = e.key, rtl = R.info?.type === "images" && RP("mmode", "strip") === "paged" && RP("dir", "ltr") === "rtl";
+  if (k === "Escape") { if (!$("#rpanel").classList.contains("hidden")) $("#rpanel").classList.add("hidden"); else closeReader(); }
+  else if (k === "ArrowRight" || k === "PageDown" || (k === " " && !e.shiftKey)) { e.preventDefault(); pageBy(k === "ArrowRight" && rtl ? -1 : 1); }
+  else if (k === "ArrowLeft" || k === "PageUp" || (k === " " && e.shiftKey)) { e.preventDefault(); pageBy(k === "ArrowLeft" && rtl ? 1 : -1); }
+  else if (k === "ArrowDown" && R.info?.type !== "images") { /* native scroll */ }
+  else if (k === "n") nextUnit(); else if (k === "p") prevUnit();
+}
+document.addEventListener("keydown", e => { if (!$("#reader").classList.contains("hidden") && !e.target.matches("input,select,textarea")) readerKey(e); });
+$("#rclose").onclick = closeReader;
+$("#rprev").onclick = () => prevUnit(); $("#rnext").onclick = () => nextUnit();
+$("#rslider").onchange = e => { const n = +e.target.value; R.info.type === "images" ? imgGo(n) : showChapter(n, 0); };
+$("#rtocb").onclick = () => {
+  const p = $("#rpanel"); if (!p.classList.contains("hidden") && p.dataset.k === "toc") { p.classList.add("hidden"); return; }
+  p.dataset.k = "toc"; p.classList.remove("hidden");
+  p.innerHTML = `<h4>Contents</h4><div class="toc">${(R.info.toc || []).map(t => `<a data-ti="${t.index}" class="${t.index === R.unit ? "on" : ""}">${esc(t.title)}</a>`).join("")}</div>`;
+  $$("[data-ti]", p).forEach(a => a.onclick = () => { p.classList.add("hidden"); showChapter(+a.dataset.ti, 0); });
+};
+$("#rsetb").onclick = () => {
+  const p = $("#rpanel"); if (!p.classList.contains("hidden") && p.dataset.k === "set") { p.classList.add("hidden"); return; }
+  p.dataset.k = "set"; p.classList.remove("hidden");
+  const seg = (k, val, opts) => `<div class="seg" data-pk="${k}" style="margin-bottom:12px">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(v) === String(val) ? "on" : ""}">${l}</button>`).join("")}</div>`;
+  const img = R.info?.type === "images";
+  p.innerHTML = `<h4>Theme</h4>${seg("theme", RP("theme", "dark"), [["dark", "Dark"], ["black", "Black"], ["sepia", "Sepia"], ["light", "Light"]])}
+    ${img ? `<h4>Layout</h4>${seg("mmode", RP("mmode", "strip"), [["strip", "Long strip"], ["paged", "Page by page"]])}
+      ${seg("dir", RP("dir", "ltr"), [["ltr", "Left → right"], ["rtl", "Right → left (manga)"]])}
+      ${seg("fit", RP("fit", "page"), [["page", "Fit screen"], ["width", "Fit width"]])}
+      ${seg("gap", RP("gap", false), [[false, "No gaps"], [true, "Gaps between pages"]])}
+      <h4>Width</h4>${seg("width", RP("width", 900), [[600, "Narrow"], [900, "Medium"], [1400, "Wide"]])}`
+    : `<h4>Text size</h4>${seg("size", RP("size", 19), [[15, "S"], [17, "M"], [19, "L"], [22, "XL"], [26, "XXL"]])}
+      <h4>Font</h4>${seg("font", RP("font", "serif"), [["serif", "Book"], ["sans", "Clean"]])}
+      <h4>Spacing</h4>${seg("lh", RP("lh", 1.65), [[1.4, "Tight"], [1.65, "Normal"], [1.9, "Airy"]])}
+      <h4>Width</h4>${seg("width", RP("width", 720), [[560, "Narrow"], [720, "Medium"], [960, "Wide"]])}
+      ${seg("justify", RP("justify", false), [[false, "Ragged right"], [true, "Justified"]])}`}`;
+  $$("[data-pk] button", p).forEach(b => b.onclick = () => {
+    const k = b.parentNode.dataset.pk; let v = b.dataset.v; v = v === "true" ? true : v === "false" ? false : isNaN(+v) ? v : +v;
+    setPref(k, v); applyTheme(); $$("button", b.parentNode).forEach(x => x.classList.toggle("on", x === b));
+    if (img) showImages(); else showChapter(R.unit, R.frac);
+  });
+};
 
 // ---------- player ----------
 const v = $("#pv");

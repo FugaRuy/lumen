@@ -55,6 +55,20 @@ Open **Music** in the sidebar.
 - **Player:** keeps playing while you browse, with a queue, shuffle, repeat, synced lyrics (from LRCLIB) and media keys / lock-screen controls.
 - **Playlists:** ⋯ → Add to playlist on any song or album. Download a whole playlist in one click.
 
+## Read: books, manga & comics, novels, audiobooks
+
+Open **Read** in the sidebar. Each kind has its own tab.
+
+- **Books:** search Project Gutenberg and Open Library's free books, or paste a link to an EPUB/PDF. **Catalogs** adds any OPDS catalog (Calibre, Standard Ebooks with your Patrons Circle email, Komga, Kavita…) — they work like addons for books.
+- **Manga & comics:** paste a link to a series or chapter (gallery-dl reads it; English chapters are preferred), browse your own comic server through Catalogs, or import CBZ files and folders of pictures.
+- **Novels:** paste a web novel's chapter list or its first chapter. Lumen saves each chapter (just the story text), follows "Next chapter" links, and with **Follow** picks up new chapters by itself. Export the whole thing as one EPUB.
+- **Audiobooks:** search LibriVox's free audiobooks, or paste a link (YouTube, a podcast, an MP3). They play with speed control and remember where you stopped.
+- **Import my files** (on the PC) brings in what you already have; files stay where they are.
+- **Reader:** EPUB, PDF, TXT, CBZ and picture folders. Dark / black / sepia / light, text size, font, spacing, width; comics as a long strip or page by page, left-to-right or right-to-left (manga). Your place is saved and shows under "Continue reading".
+- **Export:** comics → CBZ or PDF, novels → EPUB, anything → its original file or a ZIP. Saved to `Exports` in your download folder.
+
+CBR/RAR comics and Kindle (MOBI/AZW) files can't be opened yet — convert them to CBZ/EPUB first.
+
 ## Torrents & protection
 
 The **Torrents** tab takes a magnet link, a .torrent link or file, or an info hash. You see the full file list *before* anything downloads, then pick files, download, or **Download & play**. Videos stream while they download, and finished files show up in your Library like a course, sorted Lecture 1, 2 … 10.

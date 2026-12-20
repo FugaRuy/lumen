@@ -27,6 +27,9 @@ wry = { version = "0.58.2", optional = true }
 tao = { version = "0.38.0", optional = true }
 tray-icon = { version = "0.28.0", optional = true }
 futures-core = "0.3.34"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+roxmltree = "0.21.3"
+scraper = "0.29.0"
 
 [patch.crates-io]
 # Small fix so torrents also work on PCs with IPv6 turned off.

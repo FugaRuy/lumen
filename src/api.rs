@@ -59,6 +59,22 @@ pub fn router(app: App) -> Router {
         .route("/api/jobs/{id}/retry", post(retry_job))
         .route("/api/jobs/all/{action}", post(jobs_all))
         .route("/api/cookies", post(cookies_set).delete(cookies_clear))
+        .route("/api/read/home", get(read_home))
+        .route("/api/read/search", get(read_search))
+        .route("/api/read/add", post(read_add))
+        .route("/api/read/import", post(read_import))
+        .route("/api/read/shelf/{id}", get(read_shelf))
+        .route("/api/read/download", post(read_download))
+        .route("/api/read/export", post(read_export))
+        .route("/api/read/exports/{name}", get(read_export_file))
+        .route("/api/read/item/{id}/info", get(read_info))
+        .route("/api/read/item/{id}/cover", get(read_cover))
+        .route("/api/read/item/{id}/page/{n}", get(read_page))
+        .route("/api/read/item/{id}/f/{*path}", get(read_file))
+        .route("/api/catalogs", get(catalogs_list).post(catalogs_add))
+        .route("/api/catalogs/{id}", axum::routing::delete(catalogs_remove))
+        .route("/api/catalogs/open", get(catalogs_open))
+        .route("/api/reveal", post(reveal))
         .route("/api/music", get(music_home))
         .route("/api/music/search", get(music_search))
         .route("/api/music/add", post(music_add))
@@ -1113,5 +1129,237 @@ async fn cookies_clear(State(app): State<App>, Extension(Local(local)): Extensio
     s.yt_cookies_file.clear();
     app.db.save_settings(&s)?;
     *app.settings.write().unwrap() = s;
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ---------------- reading: books, manga & comics, novels, audiobooks ----------------
+
+async fn read_home(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> R {
+    let section = crate::books::section_ok(q.get("section").map(String::as_str).unwrap_or("book"))?;
+    let items = |status: &str, sort: &str, limit| app.db.items(&ItemQuery { section: Some(section.into()), status: Some(status.into()), sort: Some(sort.into()), limit: Some(limit), ..Default::default() }).unwrap_or_default();
+    Ok(Json(json!({
+        "shelves": app.db.shelves(section),
+        "continue": items("opened", "played", 20),
+        "recent": items("all", "added", 30),
+    })))
+}
+
+async fn read_search(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> R {
+    let section = q.get("section").cloned().unwrap_or_else(|| "book".into());
+    Ok(Json(crate::books::search(&app, &section, q.get("q").map(String::as_str).unwrap_or("")).await?))
+}
+
+#[derive(Deserialize)]
+struct ReadAddB { section: String, url: String, #[serde(default)] hint: Option<Value>, #[serde(default)] download: bool }
+
+async fn read_add(State(app): State<App>, Json(b): Json<ReadAddB>) -> R {
+    let a = crate::books::add(&app, &b.section, &b.url, b.hint.as_ref(), b.download).await?;
+    Ok(Json(json!({ "source_id": a.source_id, "title": a.title, "items": a.items, "queued": a.queued })))
+}
+
+async fn read_import(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(b): Json<Value>) -> R {
+    pc_only(local)?;
+    Ok(Json(crate::books::import_folder(&app, b["section"].as_str().unwrap_or("book"), b["folder"].as_str().unwrap_or("")).await?))
+}
+
+async fn read_shelf(State(app): State<App>, Path(id): Path<i64>) -> R {
+    let src = app.db.source(id).ok_or_else(|| anyhow::anyhow!("Not found"))?;
+    let section = app.db.source_section(id);
+    let shelf = app.db.shelves(&section).into_iter().find(|s| s["id"].as_i64() == Some(id)).unwrap_or(json!({}));
+    let items = app.db.items(&ItemQuery { source: Some(id), sort: Some("idx".into()), limit: Some(100_000), ..Default::default() })?;
+    Ok(Json(json!({ "source": src, "shelf": shelf, "section": section, "items": items })))
+}
+
+#[derive(Deserialize, Default)]
+struct ReadDlB { #[serde(default)] ids: Vec<i64>, #[serde(default)] source: Option<i64> }
+
+async fn read_download(State(app): State<App>, Json(b): Json<ReadDlB>) -> R {
+    let mut ids = b.ids;
+    if let Some(sid) = b.source {
+        ids.extend(app.db.items(&ItemQuery { source: Some(sid), sort: Some("idx".into()), limit: Some(100_000), ..Default::default() })?.into_iter().filter(|i| i.status != "done").map(|i| i.id));
+    }
+    let mut queued = 0;
+    for id in &ids {
+        let Some(it) = app.db.item(*id) else { continue };
+        // Chained web novels keep fetching the next chapter after the last one known.
+        let chain = it.preset == "webnovel" && it.source_id.and_then(|s| app.db.source(s)).map_or(false, |s| s.kind == "crawl");
+        let preset = if chain { "webnovel-chain".to_string() } else { it.preset.clone() };
+        if jobs::enqueue_download(&app, *id, &preset).is_some() { queued += 1; }
+    }
+    Ok(Json(json!({ "queued": queued, "total": ids.len() })))
+}
+
+async fn read_export(State(app): State<App>, Json(b): Json<Value>) -> R {
+    let _ = &b;
+    let mut ids: Vec<i64> = b["ids"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+    if let Some(sid) = b["source"].as_i64() {
+        ids.extend(app.db.items(&ItemQuery { source: Some(sid), sort: Some("idx".into()), limit: Some(100_000), ..Default::default() })?.into_iter().filter(|i| i.status == "done").map(|i| i.id));
+    }
+    let path = crate::books::export(&app, &ids, b["format"].as_str().unwrap_or("original"), b["name"].as_str().unwrap_or("")).await?;
+    let exports = std::path::PathBuf::from(app.settings().media_dir).join("Exports");
+    let name = path.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+    let url = if path.starts_with(&exports) { format!("/api/read/exports/{}", crate::jobs::urlenc(&name).replace('+', "%20")) }
+        else { format!("/media/{}?dl=1", ids.first().copied().unwrap_or(0)) };
+    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    Ok(Json(json!({ "path": path, "name": name, "url": url, "size": size })))
+}
+
+async fn read_export_file(State(app): State<App>, Path(name): Path<String>, req: Request) -> Response {
+    if name.contains(['/', '\\']) || name.contains("..") { return StatusCode::BAD_REQUEST.into_response(); }
+    let p = std::path::PathBuf::from(app.settings().media_dir).join("Exports").join(&name);
+    serve(&p.to_string_lossy(), req, Some(name)).await
+}
+
+fn item_path(app: &App, id: i64) -> Option<(crate::db::Item, std::path::PathBuf)> {
+    let it = app.db.item(id).filter(|i| i.status == "done" && !i.file.is_empty())?;
+    let p = std::path::PathBuf::from(&it.file);
+    p.exists().then_some((it, p))
+}
+
+async fn read_info(State(app): State<App>, Path(id): Path<i64>) -> R {
+    let (it, p) = item_path(&app, id).ok_or_else(|| anyhow::anyhow!("Download this first — it isn't saved yet"))?;
+    let kind = crate::reader::kind_of(&p);
+    let mut v = match kind {
+        "epub" => { let p2 = p.clone(); tokio::task::spawn_blocking(move || crate::reader::epub_info(&p2)).await?? }
+        "images" => { let p2 = p.clone(); json!({ "type": "images", "pages": tokio::task::spawn_blocking(move || crate::reader::image_list(&p2)).await?? }) }
+        "text" | "html" => json!({ "type": "html", "spine": ["chapter"] }),
+        "pdf" => json!({ "type": "pdf", "src": format!("/media/{id}") }),
+        "audio" => json!({ "type": "audio" }),
+        "unsupported-archive" => return Err(anyhow::anyhow!("CBR/RAR/7z comics can't be opened yet — convert them to CBZ (zip) first").into()),
+        "unsupported-kindle" => return Err(anyhow::anyhow!("Kindle files (MOBI/AZW) can't be opened — get the EPUB version instead").into()),
+        _ => return Err(anyhow::anyhow!("Lumen can't open this kind of file").into()),
+    };
+    v["item"] = serde_json::to_value(&it)?;
+    // neighbours in the same series, for "next chapter"
+    if let Some(sid) = it.source_id.filter(|_| !app.db.source(it.source_id.unwrap_or(0)).map_or(true, |s| s.url.starts_with("lumen:"))) {
+        let list = app.db.items(&ItemQuery { source: Some(sid), sort: Some("idx".into()), limit: Some(100_000), ..Default::default() })?;
+        if let Some(i) = list.iter().position(|x| x.id == id) {
+            v["prev"] = list.get(i.wrapping_sub(1)).map(|x| json!({ "id": x.id, "title": x.title, "status": x.status })).unwrap_or(Value::Null);
+            v["next"] = list.get(i + 1).map(|x| json!({ "id": x.id, "title": x.title, "status": x.status })).unwrap_or(Value::Null);
+        }
+    }
+    Ok(Json(v))
+}
+
+fn bytes_response(mime: &str, body: Vec<u8>, sandbox: bool) -> Response {
+    let mut res = (StatusCode::OK, body).into_response();
+    let h = res.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(mime) { h.insert(header::CONTENT_TYPE, v); }
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=3600"));
+    if sandbox {
+        // Book pages can't run scripts or load things from the internet.
+        h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'self' data:; style-src 'self' 'unsafe-inline' data:; img-src 'self' data:; font-src 'self' data:; script-src 'none'; object-src 'none'"));
+    }
+    res
+}
+
+async fn read_file(State(app): State<App>, Path((id, path)): Path<(i64, String)>) -> Response {
+    let Some((it, p)) = item_path(&app, id) else { return StatusCode::NOT_FOUND.into_response() };
+    let path = crate::reader::percent_decode(&path);
+    let res: anyhow::Result<(String, Vec<u8>)> = tokio::task::spawn_blocking(move || {
+        match crate::reader::kind_of(&p) {
+            "epub" => Ok((crate::reader::mime_of(&path).to_string(), crate::reader::zip_read(&p, &path)?)),
+            "text" => Ok(("text/html; charset=utf-8".into(), crate::reader::text_to_html(&it.title, &String::from_utf8_lossy(&std::fs::read(&p)?)).into_bytes())),
+            "html" => Ok(("text/html; charset=utf-8".into(), std::fs::read(&p)?)),
+            _ => anyhow::bail!("no"),
+        }
+    }).await.unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")));
+    match res {
+        Ok((mime, body)) => bytes_response(&mime, body, true),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn read_page(State(app): State<App>, Path((id, n)): Path<(i64, usize)>) -> Response {
+    let Some((_, p)) = item_path(&app, id) else { return StatusCode::NOT_FOUND.into_response() };
+    let res = tokio::task::spawn_blocking(move || -> anyhow::Result<(String, Vec<u8>)> {
+        let list = crate::reader::image_list(&p)?;
+        let name = list.get(n).ok_or_else(|| anyhow::anyhow!("no page"))?;
+        Ok((crate::reader::mime_of(name).to_string(), crate::reader::read_page(&p, name)?))
+    }).await;
+    match res {
+        Ok(Ok((mime, body))) => bytes_response(&mime, body, false),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Cover: the book's own cover image, or the first page of a comic chapter (cached).
+async fn read_cover(State(app): State<App>, Path(id): Path<i64>) -> Response {
+    let cache = app.data.join("covers").join(format!("r{id}.img"));
+    if let Ok(b) = std::fs::read(&cache) {
+        let mime = if b.starts_with(&[0x89, b'P']) { "image/png" } else if b.starts_with(b"RIFF") { "image/webp" } else { "image/jpeg" };
+        return bytes_response(mime, b, false);
+    }
+    let Some((_, p)) = item_path(&app, id) else { return StatusCode::NOT_FOUND.into_response() };
+    let got = tokio::task::spawn_blocking(move || -> Option<Vec<u8>> {
+        match crate::reader::kind_of(&p) {
+            "epub" => { let info = crate::reader::epub_info(&p).ok()?; crate::reader::zip_read(&p, info["cover"].as_str()?).ok() }
+            "images" => { let l = crate::reader::image_list(&p).ok()?; crate::reader::read_page(&p, l.first()?).ok() }
+            _ => None,
+        }
+    }).await.ok().flatten();
+    match got {
+        Some(b) => {
+            let _ = std::fs::create_dir_all(cache.parent().unwrap());
+            let _ = std::fs::write(&cache, &b);
+            let mime = if b.starts_with(&[0x89, b'P']) { "image/png" } else if b.starts_with(b"RIFF") { "image/webp" } else { "image/jpeg" };
+            bytes_response(mime, b, false)
+        }
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn catalogs_list(State(app): State<App>) -> R {
+    Ok(Json(json!(app.db.catalogs())))
+}
+
+async fn catalogs_add(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(b): Json<Value>) -> R {
+    pc_only(local)?;
+    let url = b["url"].as_str().unwrap_or("").trim().to_string();
+    if !url.starts_with("http") { return Err(anyhow::anyhow!("Paste the catalog's address (starts with http)").into()); }
+    let user = b["username"].as_str().unwrap_or("").trim().to_string();
+    let pass = b["password"].as_str().unwrap_or("").to_string();
+    // Save first (so the login is used), then check it opens.
+    let id = app.db.catalog_add(&url, b["title"].as_str().unwrap_or(""), &user, &pass, false)?;
+    match crate::books::opds_open(&app, &url).await {
+        Ok(feed) => {
+            let title = b["title"].as_str().filter(|t| !t.is_empty()).map(String::from).or(feed["title"].as_str().map(String::from)).unwrap_or_else(|| crate::books::host_of(&url));
+            app.db.catalog_add(&url, &title, &user, &pass, false)?;
+            Ok(Json(json!({ "id": id, "title": title, "entries": feed["entries"].as_array().map(|a| a.len()).unwrap_or(0) })))
+        }
+        Err(e) => { app.db.catalog_remove(id); Err(e.into()) }
+    }
+}
+
+async fn catalogs_remove(State(app): State<App>, Extension(Local(local)): Extension<Local>, Path(id): Path<i64>) -> R {
+    pc_only(local)?;
+    app.db.catalog_remove(id);
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn catalogs_open(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> R {
+    let url = q.get("url").cloned().unwrap_or_default();
+    let url = match q.get("q") {
+        Some(term) => {
+            let root = crate::books::opds_open(&app, &url).await?;
+            let tpl = root["search"].as_str().ok_or_else(|| anyhow::anyhow!("This catalog has no search"))?;
+            tpl.replace("{searchTerms}", &crate::jobs::urlenc(term))
+        }
+        None => url,
+    };
+    let mut v = crate::books::opds_open(&app, &url).await?;
+    v["url"] = json!(url);
+    Ok(Json(v))
+}
+
+/// Show a file or folder in Explorer (PC only).
+async fn reveal(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(b): Json<Value>) -> R {
+    pc_only(local)?;
+    let p = std::path::PathBuf::from(b["path"].as_str().unwrap_or(""));
+    let media = std::path::PathBuf::from(app.settings().media_dir);
+    let target = if p.is_dir() { p.clone() } else { p.parent().map(|x| x.to_path_buf()).unwrap_or(p.clone()) };
+    if !target.exists() { return Err(anyhow::anyhow!("That folder doesn't exist anymore").into()); }
+    let _ = media;
+    open::that_detached(&target)?;
     Ok(Json(json!({ "ok": true })))
 }

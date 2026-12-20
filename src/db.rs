@@ -354,14 +354,19 @@ impl Db {
         let _ = self.c().execute("UPDATE sources SET last_checked=?2 WHERE id=?1", params![id, now()]);
     }
 
+    /// Video sources (channels, playlists, courses, podcasts, shows).
     pub fn sources(&self) -> Result<Vec<Source>> {
+        self.sources_q("s.section = ''")
+    }
+
+    fn sources_q(&self, cond: &str) -> Result<Vec<Source>> {
         let c = self.c();
-        let mut st = c.prepare(
+        let mut st = c.prepare(&format!(
             "SELECT s.id,s.url,s.title,s.kind,s.follow,s.auto_max,s.preset,s.last_checked,s.thumb,
                (SELECT COUNT(*) FROM items i WHERE i.source_id=s.id),
                (SELECT COUNT(*) FROM items i WHERE i.source_id=s.id AND i.status='done'),
                (SELECT COUNT(*) FROM items i WHERE i.source_id=s.id AND i.watched=1)
-             FROM sources s WHERE s.section != 'music' ORDER BY s.title COLLATE NOCASE")?;
+             FROM sources s WHERE {cond} ORDER BY s.title COLLATE NOCASE"))?;
         let rows = st.query_map([], |r| Ok(Source {
             id: r.get(0)?, url: r.get(1)?, title: r.get(2)?, kind: r.get(3)?,
             follow: r.get::<_, i64>(4)? != 0, auto_max: r.get(5)?, preset: r.get(6)?,
@@ -371,7 +376,7 @@ impl Db {
     }
 
     pub fn source(&self, id: i64) -> Option<Source> {
-        self.sources().ok()?.into_iter().find(|s| s.id == id)
+        self.sources_q(&format!("s.id = {id}")).ok()?.into_iter().next()
     }
 
     pub fn delete_source(&self, id: i64) -> Result<Vec<Item>> {
@@ -420,7 +425,9 @@ impl Db {
         let mut sql = format!("SELECT {ITEM_COLS} WHERE 1=1");
         // A source page shows whatever is in it; otherwise videos and music are kept apart.
         if q.source.is_none() {
-            sql += if q.section.as_deref() == Some("music") { " AND i.section='music'" } else { " AND i.section!='music'" };
+            // section: "" = videos (default), or music / book / manga / novel / audiobook
+            let sec: String = q.section.clone().unwrap_or_default().chars().filter(|c| c.is_ascii_lowercase()).collect();
+            sql += &format!(" AND i.section='{sec}'");
         }
         let mut args: Vec<rusqlite::types::Value> = vec![];
         if let Some(t) = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
@@ -436,6 +443,7 @@ impl Db {
             "downloading" => sql += " AND i.status IN ('queued','downloading','paused')",
             "unwatched" => sql += " AND i.watched=0",
             "progress" => sql += " AND i.watched=0 AND i.position>5",
+            "opened" => sql += " AND i.watched=0 AND i.last_played>0",
             "watched" => sql += " AND i.watched=1",
             "statuses" => sql += " AND i.status IN ('queued','downloading','paused')",
             _ => {}
@@ -443,6 +451,7 @@ impl Db {
         sql += match q.sort.as_deref().unwrap_or("added") {
             "title" => " ORDER BY i.title COLLATE NOCASE",
             "played" => " ORDER BY i.last_played DESC",
+            "idx" => " ORDER BY i.idx, i.id",
             // Episode order for series and courses; newest-first channels/feeds keep their feed order.
             "order" => " ORDER BY CASE WHEN s.kind='feed' THEN -i.added_at ELSE 0 END, COALESCE(i.season,0), i.idx, i.id",
             _ => " ORDER BY i.added_at DESC, i.idx ASC",
@@ -755,5 +764,103 @@ impl Db {
         let c = self.c();
         let Ok(mut st) = c.prepare(&format!("SELECT {ITEM_COLS} JOIN playlist_items x ON x.item_id=i.id WHERE x.playlist_id=?1 ORDER BY x.pos")) else { return vec![] };
         st.query_map(params![id], row_item).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+}
+
+// ---------------- reading (books, manga, novels, audiobooks) ----------------
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Catalog {
+    pub id: i64,
+    pub url: String,
+    pub title: String,
+    pub username: String,
+    #[serde(skip_serializing)]
+    pub password: String,
+    pub builtin: bool,
+}
+
+impl Db {
+    pub fn init_reading(&self) {
+        let c = self.c();
+        let _ = c.execute_batch(
+            "CREATE TABLE IF NOT EXISTS catalogs(id INTEGER PRIMARY KEY, url TEXT UNIQUE NOT NULL, title TEXT NOT NULL DEFAULT '',
+               username TEXT NOT NULL DEFAULT '', password TEXT NOT NULL DEFAULT '', builtin INTEGER NOT NULL DEFAULT 0);",
+        );
+        let _ = c.execute("ALTER TABLE sources ADD COLUMN author TEXT NOT NULL DEFAULT ''", []);
+        let _ = c.execute("ALTER TABLE sources ADD COLUMN summary TEXT NOT NULL DEFAULT ''", []);
+    }
+
+    /// A shelf entry: a book series, manga, web novel or audiobook.
+    pub fn upsert_section_source(&self, section: &str, url: &str, title: &str, kind: &str, thumb: &str, author: &str, summary: &str) -> Result<i64> {
+        let id = self.upsert_source(url, title, kind, thumb)?;
+        let c = self.c();
+        c.execute("UPDATE sources SET section=?2 WHERE id=?1", params![id, section])?;
+        if !author.is_empty() { c.execute("UPDATE sources SET author=?2 WHERE id=?1", params![id, author])?; }
+        if !summary.is_empty() { c.execute("UPDATE sources SET summary=?2 WHERE id=?1", params![id, summary])?; }
+        Ok(id)
+    }
+
+    pub fn source_section(&self, id: i64) -> String {
+        self.c().query_row("SELECT section FROM sources WHERE id=?1", params![id], |r| r.get(0)).unwrap_or_default()
+    }
+
+    /// Insert a book / chapter. `preset` says how it downloads: file | gallery | webnovel | (yt-dlp preset).
+    pub fn insert_reading(&self, source_id: i64, section: &str, e: &Entry, preset: &str) -> Result<(i64, bool)> {
+        let (id, new) = self.insert_item(source_id, e)?;
+        self.c().execute("UPDATE items SET section=?2, preset=CASE WHEN preset='' THEN ?3 ELSE preset END WHERE id=?1", params![id, section, preset])?;
+        Ok((id, new))
+    }
+
+    pub fn rename_item(&self, id: i64, title: &str) {
+        let _ = self.c().execute("UPDATE items SET title=?2 WHERE id=?1", params![id, title]);
+    }
+    pub fn set_idx(&self, id: i64, idx: i64) {
+        let _ = self.c().execute("UPDATE items SET idx=?2 WHERE id=?1", params![id, idx]);
+    }
+
+    pub fn set_item_meta(&self, id: i64, artist: &str, album: &str) {
+        let _ = self.c().execute("UPDATE items SET artist=?2, album=?3 WHERE id=?1", params![id, artist, album]);
+    }
+
+    /// Shelves of one section, with counts and reading progress.
+    pub fn shelves(&self, section: &str) -> Vec<Value> {
+        let c = self.c();
+        let Ok(mut st) = c.prepare(
+            "SELECT s.id, s.title, s.kind, s.thumb, s.url, s.author, s.follow, s.added_at,
+               (SELECT COUNT(*) FROM items i WHERE i.source_id=s.id),
+               (SELECT COUNT(*) FROM items i WHERE i.source_id=s.id AND i.status='done'),
+               (SELECT COUNT(*) FROM items i WHERE i.source_id=s.id AND i.watched=1),
+               (SELECT MAX(i.last_played) FROM items i WHERE i.source_id=s.id),
+               (SELECT i.id FROM items i WHERE i.source_id=s.id ORDER BY i.idx LIMIT 1),
+               s.summary
+             FROM sources s WHERE s.section=?1 ORDER BY COALESCE((SELECT MAX(i.last_played) FROM items i WHERE i.source_id=s.id), 0) DESC, s.added_at DESC") else { return vec![] };
+        st.query_map(params![section], |r| Ok(serde_json::json!({
+            "id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "kind": r.get::<_, String>(2)?, "thumb": r.get::<_, String>(3)?,
+            "url": r.get::<_, String>(4)?, "author": r.get::<_, String>(5)?, "follow": r.get::<_, i64>(6)? == 1, "added_at": r.get::<_, i64>(7)?,
+            "total": r.get::<_, i64>(8)?, "downloaded": r.get::<_, i64>(9)?, "read": r.get::<_, i64>(10)?,
+            "last_read": r.get::<_, Option<i64>>(11)?.unwrap_or(0), "first_id": r.get::<_, Option<i64>>(12)?, "summary": r.get::<_, String>(13)?,
+        }))).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+
+    pub fn reading_follows(&self) -> Vec<Source> {
+        self.sources_q("s.section IN ('book','manga','novel','audiobook') AND s.follow=1").unwrap_or_default()
+    }
+
+    pub fn catalogs(&self) -> Vec<Catalog> {
+        let c = self.c();
+        let Ok(mut st) = c.prepare("SELECT id,url,title,username,password,builtin FROM catalogs ORDER BY builtin DESC, title COLLATE NOCASE") else { return vec![] };
+        st.query_map([], |r| Ok(Catalog { id: r.get(0)?, url: r.get(1)?, title: r.get(2)?, username: r.get(3)?, password: r.get(4)?, builtin: r.get::<_, i64>(5)? == 1 }))
+            .map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+    pub fn catalog_add(&self, url: &str, title: &str, user: &str, pass: &str, builtin: bool) -> Result<i64> {
+        let c = self.c();
+        c.execute("INSERT INTO catalogs(url,title,username,password,builtin) VALUES(?1,?2,?3,?4,?5)
+                   ON CONFLICT(url) DO UPDATE SET title=excluded.title, username=excluded.username, password=excluded.password",
+                  params![url, title, user, pass, builtin as i64])?;
+        Ok(c.query_row("SELECT id FROM catalogs WHERE url=?1", params![url], |r| r.get(0))?)
+    }
+    pub fn catalog_remove(&self, id: i64) {
+        let _ = self.c().execute("DELETE FROM catalogs WHERE id=?1", params![id]);
     }
 }

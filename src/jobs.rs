@@ -258,6 +258,11 @@ async fn run(app: App, id: u64) {
     }
 }
 
+/// For other modules: run a tool with progress lines and cancel support.
+pub async fn run_tool_pub(c: tokio::process::Command, cancel: oneshot::Receiver<()>, on_line: impl FnMut(&str)) -> Result<(bool, Vec<String>)> {
+    run_tool(c, cancel, on_line).await
+}
+
 /// Spawn a tool, feed every output line to `on_line`, and stop early if cancelled.
 async fn run_tool(mut c: tokio::process::Command, mut cancel: oneshot::Receiver<()>, mut on_line: impl FnMut(&str)) -> Result<(bool, Vec<String>)> {
     c.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -329,6 +334,10 @@ async fn run_tool(mut c: tokio::process::Command, mut cancel: oneshot::Receiver<
 async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<()> {
     let item_id = job.item_id.ok_or_else(|| anyhow!("missing item"))?;
     let item = app.db.item(item_id).ok_or_else(|| anyhow!("Item was removed"))?;
+    // Books, comics, web novels and audiobook files have their own downloaders.
+    if ["file", "gallery", "webnovel", "webnovel-chain"].contains(&job.preset.as_str()) {
+        return crate::books::download(app, job, cancel).await;
+    }
     let s = app.settings();
     let preset = s.preset(&job.preset);
     app.db.set_status(item_id, "downloading", None, "");
@@ -525,6 +534,7 @@ pub async fn follow_loop(app: App) {
             }
         }
         crate::addons::check_follows(&app, hours).await;
+        crate::books::check_follows(&app, hours).await;
         tokio::time::sleep(Duration::from_secs(300)).await;
     }
 }

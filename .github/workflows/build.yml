@@ -152,6 +152,51 @@ jobs:
           for ($i = 0; $i -lt 60 -and -not $sd; $i++) { Start-Sleep 2; $sd = (Invoke-RestMethod "$B/api/music").songs | Where-Object { $_.id -eq $sl.ids[0] -and ($_.status -eq "done" -or $_.status -eq "error") } }
           "After resume: $($sd.status) $($sd.file) $($sd.error)"
           if ($sd.status -ne "done") { throw "Resumed download (accented name) failed: $($sd.error)" }
+          # ---- Reading ----
+          $null = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\novel\ch"
+          $toc = '<html><head><meta name="author" content="Test Author"></head><body><h1>Test Novel</h1><ul>' + ((1..5 | ForEach-Object { "<li><a href=`"/novel/ch/$_.html`">Chapter ${_}: Día $_</a></li>" }) -join '') + '</ul></body></html>'
+          Set-Content -Encoding utf8 "$env:RUNNER_TEMP\novel\index.html" $toc
+          1..5 | ForEach-Object { Set-Content -Encoding utf8 "$env:RUNNER_TEMP\novel\ch\$_.html" "<html><body><h1>Chapter ${_}</h1><div class=`"t`"><p>First paragraph of chapter $_.</p><p>Second paragraph.</p><p>Third paragraph, a little longer than the rest.</p></div></body></html>" }
+          $nv = Invoke-RestMethod -Method Post -ContentType application/json -Body (J @{ section = "novel"; url = "http://127.0.0.1:9911/novel/index.html"; download = $true }) "$B/api/read/add"
+          "Web novel: $($nv.title), $($nv.items.Count) chapters"
+          if ($nv.items.Count -ne 5) { throw "Web novel chapter list not found" }
+          $ok = $false
+          for ($i = 0; $i -lt 30 -and -not $ok; $i++) { Start-Sleep 2; $sh = Invoke-RestMethod "$B/api/read/shelf/$($nv.source_id)"; $ok = @($sh.items | Where-Object { $_.status -eq "done" }).Count -eq 5 }
+          if (-not $ok) { throw "Web novel chapters did not download: $(($sh.items | ForEach-Object { $_.status + ' ' + $_.error }) -join '; ')" }
+          $ex = Invoke-RestMethod -Method Post -ContentType application/json -Body (J @{ source = $nv.source_id; format = "epub" }) "$B/api/read/export"
+          "EPUB export: $($ex.path) ($($ex.size) bytes)"
+          $null = Invoke-RestMethod -Method Post -ContentType application/json -Body (J @{ section = "book"; folder = (Split-Path $ex.path) }) "$B/api/read/import"
+          $bk = (Invoke-RestMethod "$B/api/read/home?section=book").shelves | Select-Object -First 1
+          $bi = (Invoke-RestMethod "$B/api/read/shelf/$($bk.id)").items | Where-Object { $_.file -like "*.epub" } | Select-Object -First 1
+          $info = Invoke-RestMethod "$B/api/read/item/$($bi.id)/info"
+          "EPUB opens: '$($info.title)' by $($info.author), $($info.spine.Count) chapters"
+          if ($info.spine.Count -ne 5) { throw "Exported EPUB did not open correctly" }
+          try {
+            $gs = Invoke-RestMethod "$B/api/read/search?section=book&q=pride%20and%20prejudice"
+            "Book search: $($gs.results.Count) results ($(($gs.results | Group-Object from | ForEach-Object { "$($_.Name): $($_.Count)" }) -join ', ')); errors: $($gs.errors -join '; ')"
+            $g = $gs.results | Where-Object { $_.from -eq "Project Gutenberg" } | Select-Object -First 1
+            if ($g) {
+              $ga = Invoke-RestMethod -Method Post -ContentType application/json -Body (J @{ section = "book"; url = $g.url; download = $true; hint = @{ title = $g.title; author = $g.author; thumb = $g.thumb; format = "epub" } }) "$B/api/read/add"
+              $gd = $null
+              for ($i = 0; $i -lt 40 -and -not $gd; $i++) { Start-Sleep 2; $gd = Invoke-RestMethod "$B/api/items/$($ga.items[0])"; if ($gd.status -ne "done" -and $gd.status -ne "error") { $gd = $null } }
+              "Gutenberg download: $($gd.status) $($gd.file) $($gd.error)"
+              if ($gd.status -eq "done") { $gi = Invoke-RestMethod "$B/api/read/item/$($gd.id)/info"; "  opens: $($gi.title) — $($gi.spine.Count) chapters, $($gi.toc.Count) in contents" }
+            }
+            $ol = $gs.results | Where-Object { $_.from -eq "Open Library" } | Select-Object -First 1
+            if ($ol) { "  Open Library first: $($ol.title) ($($ol.url))" }
+          } catch { Write-Warning "Book search check failed: $_" }
+          try {
+            $lv = Invoke-RestMethod "$B/api/read/search?section=audiobook&q=sherlock"
+            "LibriVox search: $($lv.results.Count) results; first: $($lv.results[0].title) by $($lv.results[0].author)"
+            $la = Invoke-RestMethod -Method Post -ContentType application/json -Body (J @{ section = "audiobook"; url = $lv.results[0].url }) "$B/api/read/add"
+            "  audiobook added: $($la.title), $($la.items.Count) chapters"
+          } catch { Write-Warning "LibriVox check failed: $_" }
+          try {
+            $se = Invoke-RestMethod "$B/api/catalogs/open?url=https%3A%2F%2Fstandardebooks.org%2Ffeeds%2Fopds%2Fnew-releases"
+            "Standard Ebooks new releases: $($se.entries.Count) books; first: $($se.entries[0].title) [$($se.entries[0].format)]"
+            $pg = Invoke-RestMethod "$B/api/catalogs/open?url=https%3A%2F%2Fwww.gutenberg.org%2Febooks.opds%2F"
+            "Gutenberg catalog: $($pg.title), $($pg.entries.Count) entries, search: $([bool]($pg.search))"
+          } catch { Write-Warning "Catalog check failed: $_" }
           # Online music services (warnings only: CI machines are sometimes blocked)
           try {
             $sr = Invoke-RestMethod "$B/api/music/search?q=daft%20punk%20one%20more%20time&kind=songs"
