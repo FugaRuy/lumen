@@ -191,16 +191,21 @@ jobs:
             $la = Invoke-RestMethod -Method Post -ContentType application/json -Body (J @{ section = "audiobook"; url = $lv.results[0].url }) "$B/api/read/add"
             "  audiobook added: $($la.title), $($la.items.Count) chapters"
           } catch { Write-Warning "LibriVox check failed: $_ $($_.ErrorDetails.Message)" }
+          foreach ($u in @("https://standardebooks.org/feeds/opds/new-releases", "https://www.gutenberg.org/ebooks.opds/")) {
+            $r = Invoke-WebRequest $u -SkipHttpErrorCheck -UserAgent "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+            "RAW $u -> $($r.StatusCode) $($r.Headers['Content-Type'])"
+            ($r.Content.ToString() -split "`n" | Where-Object { $_ -match "<link|<feed|<entry|<title" } | Select-Object -First 14) -join "`n"
+          }
           try {
             $se = Invoke-RestMethod "$B/api/catalogs/open?url=https%3A%2F%2Fstandardebooks.org%2Ffeeds%2Fopds%2Fnew-releases"
             "Standard Ebooks new releases: $($se.entries.Count) books; first: $($se.entries[0].title) [$($se.entries[0].format)]"
-          } catch { Write-Warning "Standard Ebooks check failed: $($_.ErrorDetails.Message)" }
+          } catch { Write-Warning "Standard Ebooks check failed: $_ | $($_.ErrorDetails.Message)" }
           try {
             $pg = Invoke-RestMethod "$B/api/catalogs/open?url=https%3A%2F%2Fwww.gutenberg.org%2Febooks.opds%2F"
             "Gutenberg catalog: $($pg.title), $($pg.entries.Count) entries, search: $($pg.search)"
             $ps = Invoke-RestMethod "$B/api/catalogs/open?url=https%3A%2F%2Fwww.gutenberg.org%2Febooks.opds%2F&q=dracula"
             "  search 'dracula': $($ps.entries.Count) entries; first: $($ps.entries[0].title) [$($ps.entries[0].kind)]"
-          } catch { Write-Warning "Gutenberg catalog check failed: $($_.ErrorDetails.Message)" }
+          } catch { Write-Warning "Gutenberg catalog check failed: $_ | $($_.ErrorDetails.Message)" }
           try {
             $la1 = (Invoke-RestMethod "$B/api/read/search?section=audiobook&q=sherlock%20holmes").results | Select-Object -First 1
             $la2 = Invoke-RestMethod -Method Post -ContentType application/json -Body (J @{ section = "audiobook"; url = $la1.url; download = $false }) "$B/api/read/add"

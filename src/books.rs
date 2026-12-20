@@ -206,7 +206,7 @@ pub async fn opds_open(app: &App, url: &str) -> Result<Value> {
             if let Ok(d) = reader::parse_xml(&t) {
                 let tpl = d.descendants().filter(|n| n.tag_name().name() == "Url").filter_map(|n| n.attribute("template"))
                     .find(|t| t.contains("{searchTerms}"));
-                if let Some(tpl) = tpl { feed["search"] = json!(join_url(&osd, tpl)); }
+                if let Some(tpl) = tpl { feed["search"] = json!(join_url(&osd, tpl).replace("%7BsearchTerms%7D", "{searchTerms}")); }
             }
         }
     }
@@ -689,7 +689,11 @@ pub async fn download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
 
 fn numbered(it: &crate::db::Item, width: usize) -> String {
     let src_shelf = it.source_title.starts_with("Books") || it.source_title.is_empty();
-    if src_shelf { safe_name(&it.title) } else { format!("{:0width$} {}", it.idx + 1, safe_name(&it.title), width = width) }
+    if src_shelf { return safe_name(&it.title); }
+    // "01 - A Scandal in Bohemia" already carries its number.
+    let t = it.title.trim();
+    let has_num = t.chars().take_while(|c| c.is_ascii_digit()).count() > 0 && t.chars().skip_while(|c| c.is_ascii_digit()).next().map_or(false, |c| " -._:".contains(c));
+    if has_num { safe_name(t) } else { format!("{:0width$} {}", it.idx + 1, safe_name(t), width = width) }
 }
 
 async fn direct_file(app: &App, job: &Job, it: &crate::db::Item, dir: &Path, mut cancel: oneshot::Receiver<()>) -> Result<PathBuf> {
