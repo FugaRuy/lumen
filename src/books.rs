@@ -18,6 +18,7 @@ use tokio::sync::oneshot;
 pub const SECTIONS: [&str; 4] = ["book", "manga", "novel", "audiobook"];
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 pub const GUTENBERG_OPDS: &str = "https://www.gutenberg.org/ebooks.opds/";
+/// Removed from the built-ins (it needs a Patrons Circle login now); kept to clean up older setups.
 pub const SE_NEW_OPDS: &str = "https://standardebooks.org/feeds/opds/new-releases";
 
 fn enc(s: &str) -> String {
@@ -184,9 +185,10 @@ fn strip_tags(s: &str) -> String {
 // ======================= OPDS catalogs =======================
 
 pub fn ensure_catalogs(app: &App) {
-    if app.db.catalogs().is_empty() {
+    // Standard Ebooks' feeds now need a Patrons Circle login, so it's no longer built in.
+    for c in app.db.catalogs().into_iter().filter(|c| c.builtin && c.url == SE_NEW_OPDS) { app.db.catalog_remove(c.id); }
+    if !app.db.catalogs().iter().any(|c| c.url == GUTENBERG_OPDS) {
         let _ = app.db.catalog_add(GUTENBERG_OPDS, "Project Gutenberg", "", "", true);
-        let _ = app.db.catalog_add(SE_NEW_OPDS, "Standard Ebooks — new releases", "", "", true);
     }
 }
 
@@ -209,6 +211,9 @@ pub async fn opds_open(app: &App, url: &str) -> Result<Value> {
                 if let Some(tpl) = tpl { feed["search"] = json!(join_url(&osd, tpl).replace("%7BsearchTerms%7D", "{searchTerms}")); }
             }
         }
+    }
+    if feed["search"].is_null() && host_of(url).ends_with("gutenberg.org") {
+        feed["search"] = json!("https://www.gutenberg.org/ebooks/search.opds/?query={searchTerms}");
     }
     Ok(feed)
 }
@@ -235,7 +240,10 @@ pub fn parse_opds(xml: &str, base: &str) -> Result<Value> {
         if rel == "next" { next = Some(join_url(base, href)); }
         if rel == "search" {
             if ty.contains("opensearchdescription") { search_osd = Some(join_url(base, href)); }
-            else if href.contains("{searchTerms}") { search = Some(join_url(base, href).replace("%7BsearchTerms%7D", "{searchTerms}")); }
+            else if href.contains("{searchTerms}") || href.contains("{?query}") {
+                let h = href.replace("{?query}", "?query={searchTerms}");
+                search = Some(join_url(base, &h).replace("%7BsearchTerms%7D", "{searchTerms}"));
+            }
         }
     }
     let mut entries = vec![];
@@ -265,6 +273,10 @@ pub fn parse_opds(xml: &str, base: &str) -> Result<Value> {
             "nav": nav, "files": acq, "kind": kind,
             "url": acq.first().map(|a| a["url"].clone()).unwrap_or(Value::Null), "format": acq.first().map(|a| a["format"].clone()).unwrap_or(Value::Null),
         }));
+    }
+    // Project Gutenberg's catalog search, in case its feed doesn't announce it.
+    if search.is_none() && search_osd.is_none() && host_of(base).ends_with("gutenberg.org") {
+        search = Some("https://www.gutenberg.org/ebooks/search.opds/?query={searchTerms}".into());
     }
     Ok(json!({ "title": text(root, "title"), "entries": entries, "next": next, "search": search, "search_osd": search_osd }))
 }

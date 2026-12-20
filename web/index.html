@@ -457,7 +457,8 @@ function drawNav() {
   $("#hlib").innerHTML = ICON.library; $("#hlib").querySelector("svg").style.cssText = "width:20px;height:20px";
   $("#hset").innerHTML = ICON.settings; $("#hset").querySelector("svg").style.cssText = "width:20px;height:20px";
   const music = /^#\/(music|album|playlist)/.test(route);
-  $("#search").placeholder = music ? "Search your music…" : "Search your library…";
+  const reading = /^#\/(read|shelf|catalog)/.test(route);
+  $("#search").placeholder = music ? "Search your music…" : reading ? "Search books, audiobooks…" : "Search your library…";
   $("#addbtn").innerHTML = `${ICON.plus}<span>Add</span>`; $("#fab").innerHTML = ICON.plus;
   $("#fab").style.visibility = /^#\/(settings|advanced|add)/.test(route) ? "hidden" : "";
 }
@@ -599,6 +600,7 @@ let searchT;
 $("#search").addEventListener("input", e => {
   clearTimeout(searchT);
   searchT = setTimeout(() => {
+    if (/^#\/(read|shelf|catalog)/.test(location.hash)) { if (e.target.value.length > 2 || !e.target.value) location.hash = `#/read?tab=${localStorage.getItem("lumen.rtab") || "book"}${e.target.value ? "&q=" + encodeURIComponent(e.target.value) : ""}`; return; }
     if (/^#\/(music|album|playlist)/.test(location.hash)) { const np = new URLSearchParams({ tab: "songs" }); if (e.target.value) np.set("q", e.target.value); location.hash = "#/music?" + np; return; }
     const np = location.hash.startsWith("#/library") ? params() : new URLSearchParams(); e.target.value ? np.set("q", e.target.value) : np.delete("q"); location.hash = "#/library?" + np; }, 250);
 });
