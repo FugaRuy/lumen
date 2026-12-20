@@ -190,13 +190,26 @@ jobs:
             "LibriVox search: $($lv.results.Count) results; first: $($lv.results[0].title) by $($lv.results[0].author)"
             $la = Invoke-RestMethod -Method Post -ContentType application/json -Body (J @{ section = "audiobook"; url = $lv.results[0].url }) "$B/api/read/add"
             "  audiobook added: $($la.title), $($la.items.Count) chapters"
-          } catch { Write-Warning "LibriVox check failed: $_" }
+          } catch { Write-Warning "LibriVox check failed: $_ $($_.ErrorDetails.Message)" }
           try {
             $se = Invoke-RestMethod "$B/api/catalogs/open?url=https%3A%2F%2Fstandardebooks.org%2Ffeeds%2Fopds%2Fnew-releases"
             "Standard Ebooks new releases: $($se.entries.Count) books; first: $($se.entries[0].title) [$($se.entries[0].format)]"
+          } catch { Write-Warning "Standard Ebooks check failed: $($_.ErrorDetails.Message)" }
+          try {
             $pg = Invoke-RestMethod "$B/api/catalogs/open?url=https%3A%2F%2Fwww.gutenberg.org%2Febooks.opds%2F"
-            "Gutenberg catalog: $($pg.title), $($pg.entries.Count) entries, search: $([bool]($pg.search))"
-          } catch { Write-Warning "Catalog check failed: $_" }
+            "Gutenberg catalog: $($pg.title), $($pg.entries.Count) entries, search: $($pg.search)"
+            $ps = Invoke-RestMethod "$B/api/catalogs/open?url=https%3A%2F%2Fwww.gutenberg.org%2Febooks.opds%2F&q=dracula"
+            "  search 'dracula': $($ps.entries.Count) entries; first: $($ps.entries[0].title) [$($ps.entries[0].kind)]"
+          } catch { Write-Warning "Gutenberg catalog check failed: $($_.ErrorDetails.Message)" }
+          try {
+            $la1 = (Invoke-RestMethod "$B/api/read/search?section=audiobook&q=sherlock%20holmes").results | Select-Object -First 1
+            $la2 = Invoke-RestMethod -Method Post -ContentType application/json -Body (J @{ section = "audiobook"; url = $la1.url; download = $false }) "$B/api/read/add"
+            $first = (Invoke-RestMethod "$B/api/read/shelf/$($la2.source_id)").items[0]
+            $null = Invoke-RestMethod -Method Post -ContentType application/json -Body (J @{ ids = @($first.id) }) "$B/api/read/download"
+            $fd = $null
+            for ($i = 0; $i -lt 40 -and -not $fd; $i++) { Start-Sleep 3; $fd = Invoke-RestMethod "$B/api/items/$($first.id)"; if ($fd.status -ne "done" -and $fd.status -ne "error") { $fd = $null } }
+            "  audiobook chapter download: $($fd.status) $($fd.file) $($fd.error)"
+          } catch { Write-Warning "Audiobook download check failed: $($_.ErrorDetails.Message)" }
           # Online music services (warnings only: CI machines are sometimes blocked)
           try {
             $sr = Invoke-RestMethod "$B/api/music/search?q=daft%20punk%20one%20more%20time&kind=songs"

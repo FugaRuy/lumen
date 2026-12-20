@@ -128,20 +128,38 @@ async fn ia_file(app: &App, ia: &str) -> Result<(String, String)> {
     Ok((format!("https://archive.org/download/{ia}/{}", pick.split('/').map(enc).collect::<Vec<_>>().join("/").replace('+', "%20")), ext.to_string()))
 }
 
+/// LibriVox's own API can only match titles from the first word, so search its recordings on
+/// the Internet Archive (where LibriVox keeps them) by any words in the title or author.
 async fn librivox_search(app: &App, q: &str) -> Result<Vec<Value>> {
-    let base = "https://librivox.org/api/feed/audiobooks/?format=json&extended=1&limit=20";
-    let (u1, u2) = (format!("{base}&title=^{}", enc(q)), format!("{base}&author={}", enc(q.split_whitespace().last().unwrap_or(q))));
-    let (a, b) = tokio::join!(get_json(app, &u1), get_json(app, &u2));
-    let mut seen = std::collections::HashSet::new();
-    let mut out = vec![];
-    for v in [a, b].into_iter().flatten() {
-        for bk in v["books"].as_array().cloned().unwrap_or_default() {
-            let id = bk["id"].as_str().map(String::from).or(bk["id"].as_i64().map(|x| x.to_string())).unwrap_or_default();
-            if id.is_empty() || !seen.insert(id.clone()) { continue; }
-            out.push(librivox_result(&bk, &id));
-        }
-    }
-    Ok(out)
+    let query = format!("collection:(librivoxaudio) AND ({})", q.replace(['(', ')', ':', '"'], " "));
+    let url = format!("https://archive.org/advancedsearch.php?q={}&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=runtime&sort[]=downloads+desc&rows=24&output=json", enc(&query));
+    let v = get_json(app, &url).await?;
+    Ok(v["response"]["docs"].as_array().cloned().unwrap_or_default().iter().filter_map(|d| {
+        let id = d["identifier"].as_str()?;
+        let creator = d["creator"].as_str().map(String::from).or_else(|| d["creator"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))).unwrap_or_default();
+        Some(json!({
+            "title": d["title"], "author": creator, "from": "LibriVox", "kind": "audiobook", "url": format!("librivox-ia:{id}"),
+            "thumb": format!("https://archive.org/services/img/{id}"), "length": d["runtime"], "page": format!("https://archive.org/details/{id}"),
+        }))
+    }).collect())
+}
+
+/// The chapters (MP3s) of a LibriVox recording on the Internet Archive.
+async fn librivox_ia(app: &App, id: &str) -> Result<(Value, Vec<(String, String, Option<f64>)>)> {
+    let m = get_json(app, &format!("https://archive.org/metadata/{id}")).await?;
+    let mut files: Vec<&Value> = m["files"].as_array().map(|a| a.iter().filter(|f| f["format"].as_str() == Some("64Kbps MP3")).collect()).unwrap_or_default();
+    if files.is_empty() { files = m["files"].as_array().map(|a| a.iter().filter(|f| f["name"].as_str().map_or(false, |n| n.ends_with(".mp3"))).collect()).unwrap_or_default(); }
+    files.sort_by(|a, b| reader::natural_cmp(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")));
+    let chapters = files.iter().filter_map(|f| {
+        let name = f["name"].as_str()?;
+        let title = f["title"].as_str().map(String::from).unwrap_or_else(|| file_title(name));
+        let secs = f["length"].as_str().and_then(|l| {
+            let p: Vec<f64> = l.split(':').filter_map(|x| x.parse().ok()).collect();
+            Some(p.iter().fold(0.0, |a, x| a * 60.0 + x))
+        });
+        Some((format!("https://archive.org/download/{id}/{}", name.split('/').map(enc).collect::<Vec<_>>().join("/").replace('+', "%20")), title, secs))
+    }).collect();
+    Ok((m["metadata"].clone(), chapters))
 }
 
 fn librivox_result(bk: &Value, id: &str) -> Value {
@@ -301,6 +319,22 @@ pub async fn add(app: &App, section: &str, url: &str, hint: Option<&Value>, down
     let url = url.trim();
     let h = hint.map(hint_from).unwrap_or(Hint { title: String::new(), author: String::new(), thumb: String::new(), format: String::new() });
 
+    // LibriVox (from the Internet Archive): one shelf entry per book, one item per chapter.
+    if let Some(id) = url.strip_prefix("librivox-ia:") {
+        let (meta, chapters) = librivox_ia(app, id).await?;
+        if chapters.is_empty() { bail!("No audio files found for that audiobook"); }
+        let s = |k: &str| meta[k].as_str().map(String::from).or_else(|| meta[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))).unwrap_or_default();
+        let title = if h.title.is_empty() { s("title") } else { h.title.clone() };
+        let author = if h.author.is_empty() { s("creator") } else { h.author.clone() };
+        let thumb = format!("https://archive.org/services/img/{id}");
+        let sid = app.db.upsert_section_source("audiobook", &format!("https://archive.org/details/{id}"), &title, "audiobook", &thumb, &author, &strip_tags(&s("description")).chars().take(600).collect::<String>())?;
+        let mut items = vec![];
+        for (i, (u, t, secs)) in chapters.into_iter().enumerate() {
+            let e = Entry { url: u, title: t, uploader: author.clone(), duration: secs, thumb: thumb.clone(), idx: i as i64, audio: true, ..Default::default() };
+            items.push(app.db.insert_reading(sid, "audiobook", &e, "file")?.0);
+        }
+        return finish(app, sid, &title, items, download);
+    }
     // LibriVox audiobook: one shelf entry per book, one item per chapter.
     if let Some(id) = url.strip_prefix("librivox:") {
         let v = get_json(app, &format!("https://librivox.org/api/feed/audiobooks/?id={}&format=json&extended=1", enc(id))).await?;
