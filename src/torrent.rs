@@ -391,7 +391,9 @@ pub fn list(app: &App) -> Value {
     let rows = app.db.torrents();
     let sess = current(app);
     let list: Vec<Value> = rows.iter().map(|t| {
-        let mut v = json!({ "hash": t.hash, "name": t.name, "source_id": t.source_id, "folder": t.folder,
+        // Episodes picked in Discover live under their show: open that instead of the empty torrent entry.
+        let source_id = app.db.items_with_url_prefix(&format!("torrent:{}/", t.hash)).first().and_then(|i| i.source_id).or(t.source_id);
+        let mut v = json!({ "hash": t.hash, "name": t.name, "source_id": source_id, "folder": t.folder,
                             "files": t.files.len(), "added_at": t.added_at, "auto_paused": t.auto_paused });
         let h = sess.as_ref().and_then(|s| parse_hash(&t.hash).ok().and_then(|id| s.get(TorrentIdOrHash::Hash(id))));
         match h {

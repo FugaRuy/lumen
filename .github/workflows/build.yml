@@ -95,6 +95,12 @@ jobs:
           } catch { "::warning::Torrentio test failed: $($_.ErrorDetails.Message)" }
           $subs = Invoke-RestMethod http://127.0.0.1:8686/api/discover/subtitles/movie/tt0063350
           "OpenSubtitles results: $($subs.Count) (first: $($subs[0].lang))"
+          try {
+            $got = Invoke-RestMethod "http://127.0.0.1:8686/api/discover/meta/series/tt0944947"
+            $seas = @($got.videos | Where-Object { $_.season -gt 0 } | ForEach-Object { $_.season } | Sort-Object -Unique)
+            "Cinemeta series: $($got.name) — $($seas.Count) seasons, $(@($got.videos).Count) episodes"
+            if ($seas.Count -lt 2) { throw "Seasons missing for a multi-season show" }
+          } catch { Write-Warning "Series seasons check: $($_.Exception.Message) $($_.ErrorDetails.Message)" }
           # Play-every-file test: a 10-bit HEVC MKV with Korean AC3 + English AAC dub and English subtitles.
           & vendor\windows\ffmpeg.exe -loglevel error -y -f lavfi -i testsrc=size=1280x720:rate=24 -f lavfi -i sine=frequency=300 -f lavfi -i sine=frequency=600 -t 12 -map 0 -map 1 -map 2 -c:v libx265 -pix_fmt yuv420p10le -preset ultrafast -c:a:0 ac3 -c:a:1 aac -metadata:s:a:0 language=kor -metadata:s:a:1 language=eng "$env:RUNNER_TEMP\drama.mkv"
           $srv = Start-Process python -ArgumentList "-m", "http.server", "9911", "--bind", "127.0.0.1", "--directory", "$env:RUNNER_TEMP" -PassThru

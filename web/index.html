@@ -179,6 +179,15 @@ video::cue{background:rgba(0,0,0,.72);font-size:1.05em}
 .pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px}
 .poster{cursor:pointer}.poster .pi{aspect-ratio:2/3;border-radius:10px;background:var(--p2) center/cover;position:relative;overflow:hidden}
 .poster .pi{transition:transform .15s,box-shadow .15s}.poster:hover .pi{transform:translateY(-3px);box-shadow:0 10px 24px rgba(0,0,0,.4)}
+body.dsel .poster .pi::after{content:"";position:absolute;top:8px;right:8px;width:24px;height:24px;border-radius:50%;border:2px solid #fff;background:rgba(0,0,0,.35)}
+body.dsel .poster.picked .pi::after{content:"✓";display:grid;place-items:center;color:#241405;font-weight:800;background:var(--ac);border-color:var(--ac)}
+body.dsel .poster.picked .pi{outline:3px solid var(--ac);outline-offset:-3px}
+body.dsel #toast{bottom:100px}
+#dselbar{position:fixed;left:244px;right:16px;bottom:16px;z-index:36;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 16px;border-radius:16px;background:var(--p1);border:1px solid var(--line);box-shadow:0 12px 40px rgba(0,0,0,.5)}
+@media (max-width:760px){.li .epbtn{display:none}.li[data-ep] .th{width:72px}#dselbar{left:8px;right:8px;bottom:calc(64px + env(safe-area-inset-bottom))}}
+.season-chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:12px}
+.season-chips .chip{white-space:nowrap}
+.li .have{font-size:11.5px;padding:2px 7px;border-radius:6px;background:var(--p3);white-space:nowrap}.li .have.done{color:var(--ok)}.li .have.dl{color:var(--ac)}
 .poster .pn{font-size:13.5px;font-weight:600;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.poster .py{font-size:12px;color:var(--mu)}
 .tbg{position:relative;border-radius:var(--r);overflow:hidden;margin-bottom:16px;background:var(--p1) center/cover}
 .tbg .ov{background:linear-gradient(90deg,rgba(13,16,21,.97) 30%,rgba(13,16,21,.6));padding:24px;display:flex;gap:22px}
@@ -468,6 +477,7 @@ async function route() {
   if (!$("#player").classList.contains("hidden")) hidePlayer(false);
   if (R.it && !$("#reader").classList.contains("hidden")) { saveReadPos(null, true); $("#reader").classList.add("hidden"); $("#rbody").innerHTML = ""; R.it = null; }
   const tok = ++renderToken; clearInterval(pollTimer); closeMenu(); drawNav();
+  if (DSEL.on && !(location.hash.split("?")[0] || "#/").startsWith("#/discover")) { DSEL.on = false; DSEL.picked.clear(); drawDselBar(); document.body.classList.remove("dsel"); }
   const r = location.hash.split("?")[0] || "#/";
   try {
     if (!S.settings) await loadSettings();
@@ -616,7 +626,7 @@ async function sourcePage(tok, id) {
   const seasons = new Set(items.map(i => i.season ?? null)); const grouped = seasons.size > 1 || (seasons.size === 1 && !seasons.has(null));
   let html = "", lastSeason = undefined;
   items.forEach((it, n) => {
-    if (grouped && it.season !== lastSeason) { lastSeason = it.season; html += `<div class="season">${it.season != null ? "Season " + it.season : "Other"}</div>`; }
+    if (grouped && it.season !== lastSeason) { lastSeason = it.season; html += `<div class="season">${it.season != null ? "Season " + it.season : "Other"} <a href="javascript:void 0" class="mu" style="font-size:12.5px;font-weight:400;margin-left:8px" data-selseason="${it.season ?? ""}">select all</a></div>`; }
     const pct = it.duration ? Math.min(100, it.position / it.duration * 100) : 0;
     const stLabel = { done: "Offline", downloading: "Saving…", queued: "Queued", error: "Failed" }[it.status] || "";
     html += `<div class="li ${it.watched ? "watched" : ""}" data-row="${it.id}">
@@ -650,6 +660,7 @@ async function sourcePage(tok, id) {
   view.onchange = e => { const c = e.target.closest("[data-sel]"); if (c) { c.checked ? sel.add(+c.dataset.sel) : sel.delete(+c.dataset.sel); upd(); } };
   $$("[data-play]").forEach(el => el.onclick = () => play(+el.dataset.play));
   $("#sall").onclick = () => { items.forEach(i => sel.add(i.id)); upd(); };
+  $$("[data-selseason]").forEach(a => a.onclick = () => { const sn = a.dataset.selseason; const of = items.filter(i => String(i.season ?? "") === sn); const all = of.every(i => sel.has(i.id)); of.forEach(i => all ? sel.delete(i.id) : sel.add(i.id)); upd(); });
   $("#snone").onclick = () => { sel.clear(); upd(); };
   $("#sfirstgo").onclick = () => { sel.clear(); items.filter(i => !i.watched && i.status !== "done").slice(0, +$("#sfirst").value || 10).forEach(i => sel.add(i.id)); upd(); };
   const bulk = async (action, extra = {}) => { const r = await post("/api/items/bulk", { ids: [...sel], action, ...extra }); toast(`${r.count} updated`); refreshSoon(); };
@@ -962,16 +973,52 @@ function drawProtection(st) {
 
 // ---------- discover (Stremio addons) ----------
 const posterCard = m => `<div class="poster" data-title="${esc(m.type)}/${encodeURIComponent(m.id)}"><div class="pi" style="background-image:${cssUrl(m.poster)}"></div><div class="pn">${esc(m.name)}</div><div class="py">${esc(m.year || "")}${m.rating ? " · ★ " + esc(m.rating) : ""}</div></div>`;
-view.addEventListener("click", e => { const p = e.target.closest("[data-title]"); if (p) location.hash = "#/title/" + p.dataset.title; });
+// Discover: tap a poster to open it — or, in Select mode, to pick several and download them together.
+const DSEL = { on: false, picked: new Map() };
+view.addEventListener("click", e => {
+  const p = e.target.closest("[data-title]"); if (!p) return;
+  if (DSEL.on) { e.preventDefault(); toggleDsel(p); return; }
+  location.hash = "#/title/" + p.dataset.title;
+});
+function toggleDsel(p) {
+  const k = p.dataset.title;
+  if (DSEL.picked.has(k)) DSEL.picked.delete(k); else DSEL.picked.set(k, { key: k, name: p.dataset.name || p.querySelector(".pn")?.textContent || "" });
+  markDsel(); drawDselBar();
+}
+function markDsel() { $$("[data-title]").forEach(el => el.classList.toggle("picked", DSEL.picked.has(el.dataset.title))); document.body.classList.toggle("dsel", DSEL.on); }
+function drawDselBar() {
+  let bar = $("#dselbar");
+  if (!DSEL.on) { bar?.remove(); return; }
+  if (!bar) { bar = document.createElement("div"); bar.id = "dselbar"; document.body.append(bar); }
+  const n = DSEL.picked.size, items = [...DSEL.picked.values()];
+  const movies = items.filter(x => x.key.startsWith("movie/")).length, shows = n - movies;
+  bar.innerHTML = `<b>${n} selected</b><span class="mu">${[movies && `${movies} movie${movies > 1 ? "s" : ""}`, shows && `${shows} show${shows > 1 ? "s" : ""}`].filter(Boolean).join(" · ")}</span><span class="grow"></span>
+    <button class="sm" id="dsall">Select all on screen</button><button class="sm ghost" id="dsnone">Clear</button>
+    <button class="sm pri" id="dsgo" ${n ? "" : "disabled"}>⬇ Download ${n || ""}</button><button class="sm ghost" id="dsx">Done</button>`;
+  $("#dsall").onclick = () => { $$("#view [data-title]").forEach(el => DSEL.picked.set(el.dataset.title, { key: el.dataset.title, name: el.querySelector(".pn")?.textContent || "" })); markDsel(); drawDselBar(); };
+  $("#dsnone").onclick = () => { DSEL.picked.clear(); markDsel(); drawDselBar(); };
+  $("#dsx").onclick = () => { DSEL.on = false; DSEL.picked.clear(); markDsel(); drawDselBar(); $("#dselect") && ($("#dselect").textContent = "☑ Select"); };
+  $("#dsgo").onclick = async () => {
+    if (shows && !confirm(`Download every aired episode of ${shows} show${shows > 1 ? "s" : ""}${movies ? ` and ${movies} movie${movies > 1 ? "s" : ""}` : ""}? Lumen picks the best stream for each.`)) return;
+    let ok = 0;
+    for (const x of items) {
+      const [type, ...rest] = x.key.split("/"); const id = decodeURIComponent(rest.join("/"));
+      try { await post("/api/discover/bulk", { type, id, season: null }); ok++; } catch (e) { toast(`${x.name}: ${e.message}`, 4000); }
+    }
+    toast(`Started ${ok} download${ok === 1 ? "" : "s"} — progress is in Downloads`, 5000);
+    DSEL.picked.clear(); markDsel(); drawDselBar();
+  };
+}
 async function discoverPage(tok) {
   const q = params().get("q") || "";
   const addons = await api("/api/addons");
   if (!live(tok)) return;
   view.innerHTML = `<div class="row" style="margin-bottom:14px"><h1 style="margin:0">Discover</h1><span class="grow"></span>
-      <input id="dq" placeholder="Search your addons…" value="${esc(q)}" style="width:min(380px,60vw)"><button id="daddons">Addons (${addons.length})</button></div>
+      <input id="dq" placeholder="Search your addons…" value="${esc(q)}" style="width:min(380px,60vw)"><button id="dselect">${DSEL.on ? "✓ Selecting" : "☑ Select"}</button><button id="daddons">Addons (${addons.length})</button></div>
     <div id="dpanel"></div><div id="drows"><div class="panel mu"><span class="spin"></span> Loading catalogs…</div></div>`;
   $("#dq").onkeydown = e => { if (e.key === "Enter") location.hash = "#/discover?q=" + encodeURIComponent(e.target.value.trim()); };
   $("#daddons").onclick = () => drawAddons(addons, tok);
+  $("#dselect").onclick = () => { DSEL.on = !DSEL.on; if (!DSEL.on) DSEL.picked.clear(); $("#dselect").textContent = DSEL.on ? "✓ Selecting" : "☑ Select"; markDsel(); drawDselBar(); if (DSEL.on) toast("Tap movies and shows to pick them", 2500); };
   if (!addons.length) { drawAddons(addons, tok); $("#drows").innerHTML = ""; return; }
   const streamers = addons.filter(a => (a.resources || []).includes("stream")).map(a => a.name);
   if (!q) $("#dpanel").innerHTML = `<div class="mu" style="font-size:13px;margin:-6px 0 10px">Pick a movie or show → choose a stream${streamers.length ? ` from <b style="color:var(--tx)">${esc(streamers.join(", "))}</b>` : " (add a stream addon under Addons)"}.</div>`;
@@ -981,6 +1028,7 @@ async function discoverPage(tok) {
   const fRow = follows.length ? `<h2>Following <span class="mu" style="font-weight:400;font-size:13px">new episodes download automatically</span></h2><div class="posters">${follows.map(f => posterCard({ ...f, year: "" })).join("")}</div>` : "";
   $("#drows").innerHTML = fRow + (rows.length ? rows.map(r => `<h2>${esc(r.name)} <span class="mu" style="font-weight:400;font-size:13px">${esc(r.type)} · ${esc(r.addon)}</span></h2><div class="posters">${r.metas.map(posterCard).join("")}</div>`).join("")
     : `<div class="panel mu">${q ? "Nothing found." : "No catalogs loaded yet. Open <b>Addons</b> and make sure Cinemeta is there (it provides the movie & series list), then come back."}</div>`);
+  markDsel(); drawDselBar();
 }
 function drawAddons(addons, tok) {
   const box = $("#dpanel");
@@ -1007,48 +1055,80 @@ async function titlePage(tok, typ, id) {
   view.innerHTML = `<div class="panel mu"><span class="spin"></span> Loading…</div>`;
   let m; try { m = await api(`/api/discover/meta/${encodeURIComponent(typ)}/${encodeURIComponent(id)}`); } catch (e) { if (live(tok)) view.innerHTML = `<div class="empty"><b>Couldn't load this title</b>${esc(e.message)}</div>`; return; }
   if (!live(tok)) return;
+  const tid = m.id || id;
   const videos = (m.videos || []).filter(v => v.id);
   const seasons = [...new Set(videos.map(v => v.season ?? 0))].sort((a, b) => (a || 999) - (b || 999));
-  let season = +(params().get("s") ?? (seasons.find(x => x > 0) ?? seasons[0] ?? 0));
+  let season = params().has("s") ? +params().get("s") : (seasons.find(x => x > 0) ?? seasons[0] ?? 0);
+  if (!seasons.includes(season) && season !== -1) season = seasons[0] ?? 0;
+  const picked = new Set();
+  let have = {};
+  const aired = v => !v.released || new Date(v.released) <= new Date();
+  const epName = v => `${m.name} S${String(v.season ?? 0).padStart(2, "0")}E${String(v.episode ?? 0).padStart(2, "0")}${v.title || v.name ? " — " + (v.title || v.name) : ""}`;
+  const haveTag = v => { const h = have[v.id]; if (!h) return aired(v) ? "" : `<span class="have">Not out yet</span>`;
+    return h.status === "done" ? `<span class="have done">⬇ Offline${h.watched ? " · ✓" : ""}</span>` : ["queued", "downloading", "paused"].includes(h.status) ? `<span class="have dl">${h.status === "paused" ? "Paused" : "Saving…"}</span>` : h.status === "error" ? `<span class="have" style="color:var(--er)">Failed</span>` : `<span class="have">In library</span>`; };
+  const bulk = async (body, label) => { try { await post("/api/discover/bulk", { type: typ, id: tid, ...body }); toast(`${label} — picking the best streams. Progress is in Downloads.`, 5000); setTimeout(refreshHave, 4000); } catch (e) { toast(e.message); } };
+  const refreshHave = async () => { have = await api("/api/discover/have/" + encodeURIComponent(tid)).catch(() => ({})); if (live(tok)) draw(); };
   const draw = () => {
-    const eps = videos.filter(v => (v.season ?? 0) === season).sort((a, b) => (a.episode || 0) - (b.episode || 0));
+    const eps = (season === -1 ? videos.filter(v => (v.season ?? 0) > 0) : videos.filter(v => (v.season ?? 0) === season)).sort((a, b) => (a.season || 0) - (b.season || 0) || (a.episode || 0) - (b.episode || 0));
+    const pickable = eps.filter(aired);
+    const allOn = pickable.length && pickable.every(v => picked.has(v.id));
+    const scroll = scrollY;
     view.innerHTML = `<div class="tbg" style="background-image:${cssUrl(m.background)}"><div class="ov"><div class="pi" style="background-image:${cssUrl(m.poster)}"></div>
-      <div class="grow"><h1 style="margin:0 0 6px">${esc(m.name)}</h1><div class="mu">${esc(m.releaseInfo || m.year || "")}${m.runtime ? " · " + esc(m.runtime) : ""}${m.imdbRating ? " · ★ " + esc(m.imdbRating) : ""}${(m.genres || m.genre || []).length ? " · " + esc((m.genres || m.genre).join(", ")) : ""}</div>
+      <div class="grow"><h1 style="margin:0 0 6px">${esc(m.name)}</h1><div class="mu">${esc(m.releaseInfo || m.year || "")}${m.runtime ? " · " + esc(m.runtime) : ""}${m.imdbRating ? " · ★ " + esc(m.imdbRating) : ""}${(m.genres || m.genre || []).length ? " · " + esc((m.genres || m.genre).join(", ")) : ""}${videos.length ? ` · ${seasons.filter(x => x > 0).length} season${seasons.filter(x => x > 0).length === 1 ? "" : "s"}, ${videos.length} episodes` : ""}</div>
       <p style="max-width:760px;line-height:1.55">${esc(m.description || "")}</p>
       <div class="row">${!videos.length
-        ? `<button class="pri" id="tbestplay">▶ Play best</button><button id="tbestdl">⬇ Download best</button><button class="ghost" id="tfind">Choose a stream</button>`
-        : `<button class="pri" id="tdlseason">⬇ Download season</button><button id="tdlall">⬇ Download all seasons</button><button class="ghost" id="tfollow">☆ Follow</button>`}</div>
+        ? `<button class="pri" id="tbestplay">▶ Play best</button><button id="tbestdl">${have[tid] ? "✓ In your library" : "⬇ Download best"}</button><button class="ghost" id="tfind">Choose a stream</button>`
+        : `<button class="pri" id="tdlall">⬇ Download all seasons</button><button class="ghost" id="tfollow">☆ Follow</button>`}</div>
       <div class="mu" style="font-size:12.5px;margin-top:8px">One click picks the best stream for your settings (${esc(S.settings.pref_quality)}${S.settings.prefer_dual ? ", dual audio / English dub first" : ""}). Change them in Settings.</div></div></div></div>
-      ${videos.length ? `<div class="row" style="margin-bottom:10px">${seasons.length > 1 ? `<select id="tseason">${seasons.map(x => `<option value="${x}" ${x === season ? "selected" : ""}>${x ? "Season " + x : "Specials"}</option>`).join("")}</select>` : ""}<span class="mu">${eps.length} episodes</span></div>
-        <div class="list">${eps.map(v => `<div class="li" data-ep="${esc(v.id)}" style="cursor:pointer"><span class="n">${v.episode ?? ""}</span><div class="th" style="background-image:${cssUrl(v.thumbnail)}"></div>
-          <div class="tt"><b>${esc(v.title || v.name || "Episode " + (v.episode ?? ""))}</b><span>${v.released ? new Date(v.released).toLocaleDateString() : ""}</span></div><button class="sm">Streams</button></div>`).join("")}</div>` : ""}
+      ${videos.length ? `<div class="season-chips">${seasons.map(x => `<span class="chip ${x === season ? "on" : ""}" data-season="${x}">${x ? "Season " + x : "Specials"}</span>`).join("")}${seasons.length > 1 ? `<span class="chip ${season === -1 ? "on" : ""}" data-season="-1">All seasons</span>` : ""}</div>
+        <div class="toolbar" style="position:static;margin-bottom:10px">
+          <label class="toggle" style="margin:0"><input type="checkbox" id="tpickall" ${allOn ? "checked" : ""}> Select all ${season === -1 ? "" : season ? "in season " + season : "specials"}</label>
+          <span class="mu">${eps.length} episodes${picked.size ? ` · <b style="color:var(--tx)">${picked.size} selected</b>` : ""}</span><span class="grow"></span>
+          ${picked.size ? `<button class="sm ghost" id="tclear">Clear</button><button class="sm pri" id="tdlpicked">⬇ Download ${picked.size} selected</button>` : ""}
+          ${season > 0 ? `<button class="sm ${picked.size ? "" : "pri"}" id="tdlseason">⬇ Download season ${season}</button>` : ""}
+        </div>
+        <div class="list">${eps.map(v => `<div class="li" data-ep="${esc(v.id)}" style="cursor:pointer;${aired(v) ? "" : "opacity:.55"}">
+          <input type="checkbox" data-pick="${esc(v.id)}" ${picked.has(v.id) ? "checked" : ""} ${aired(v) ? "" : "disabled"}>
+          <span class="n">${season === -1 ? `${v.season}·${v.episode ?? ""}` : (v.episode ?? "")}</span><div class="th" style="background-image:${cssUrl(v.thumbnail)}"></div>
+          <div class="tt"><b>${esc(v.title || v.name || "Episode " + (v.episode ?? ""))}</b><span>${v.released ? new Date(v.released).toLocaleDateString() : ""}</span></div>${haveTag(v)}<button class="sm epbtn">Streams</button></div>`).join("")}</div>` : ""}
       <div id="tstreams" style="margin-top:16px"></div>`;
-    if ($("#tseason")) $("#tseason").onchange = e => { season = +e.target.value; draw(); };
-    if ($("#tfind")) $("#tfind").onclick = () => loadStreams(typ, m.id || id, m.name);
-    const bulk = async (season, label) => { try { await post("/api/discover/bulk", { type: typ, id: m.id || id, season }); toast(`${label} — picking the best streams. Progress is in Downloads.`, 5000); } catch (e) { toast(e.message); } };
-    if ($("#tdlseason")) $("#tdlseason").onclick = () => bulk(season, `Season ${season}`);
-    if ($("#tdlall")) $("#tdlall").onclick = () => confirm(`Download every aired episode of ${m.name}?`) && bulk(null, "All episodes");
-    if ($("#tbestdl")) $("#tbestdl").onclick = () => bulk(null, m.name);
+    scrollTo(0, scroll);
+    $$("[data-season]").forEach(c => c.onclick = () => { season = +c.dataset.season; history.replaceState(null, "", `#/title/${typ}/${encodeURIComponent(id)}?s=${season}`); draw(); });
+    if ($("#tpickall")) $("#tpickall").onchange = e => { pickable.forEach(v => e.target.checked ? picked.add(v.id) : picked.delete(v.id)); draw(); };
+    $$("[data-pick]").forEach(c => { c.onclick = e => e.stopPropagation(); c.onchange = () => { c.checked ? picked.add(c.dataset.pick) : picked.delete(c.dataset.pick); draw(); }; });
+    if ($("#tclear")) $("#tclear").onclick = () => { picked.clear(); draw(); };
+    if ($("#tdlpicked")) $("#tdlpicked").onclick = () => { const list = [...picked]; picked.clear(); bulk({ episodes: list }, `${list.length} episodes`); draw(); };
+    if ($("#tfind")) $("#tfind").onclick = () => loadStreams(typ, tid, m.name);
+    if ($("#tdlseason")) $("#tdlseason").onclick = () => bulk({ season }, `Season ${season}`);
+    if ($("#tdlall")) $("#tdlall").onclick = () => confirm(`Download every aired episode of ${m.name}?`) && bulk({ season: null }, "All episodes");
+    if ($("#tbestdl")) $("#tbestdl").onclick = () => bulk({ season: null }, m.name);
     if ($("#tbestplay")) $("#tbestplay").onclick = async e => {
       e.target.disabled = true; e.target.innerHTML = `<span class="spin"></span> Finding the best stream…`;
       try {
-        const r = await api(`/api/discover/streams/${encodeURIComponent(typ)}/${encodeURIComponent(m.id || id)}`);
+        const r = await api(`/api/discover/streams/${encodeURIComponent(typ)}/${encodeURIComponent(tid)}`);
         const best = r.streams.find(x => x.kind !== "external" && x.attrs.cam !== true && x.attrs.seeders !== 0);
         if (!best) { toast("No playable stream found"); return; }
-        const res = await post("/api/discover/take", { stream: best, title: m.name, meta_type: typ, meta_id: m.id || id });
+        const res = await post("/api/discover/take", { stream: best, title: m.name, meta_type: typ, meta_id: tid });
         if (res.item) play(res.item);
       } catch (x) { toast(x.message, 6000); } finally { e.target.disabled = false; e.target.textContent = "▶ Play best"; }
     };
     if ($("#tfollow")) {
       const fb = $("#tfollow");
       const setF = on => { fb.textContent = on ? "★ Following" : "☆ Follow"; fb.classList.toggle("pri", on); fb.dataset.on = on ? 1 : 0; };
-      api("/api/discover/follow").then(l => setF(l.some(f => f.id === (m.id || id))));
-      fb.onclick = async () => { const on = fb.dataset.on !== "1"; await post("/api/discover/follow", { type: typ, id: m.id || id, name: m.name, poster: m.poster || "", on }); setF(on); toast(on ? "Following — new episodes download automatically" : "Stopped following"); };
+      api("/api/discover/follow").then(l => setF(l.some(f => f.id === tid)));
+      fb.onclick = async () => { const on = fb.dataset.on !== "1"; await post("/api/discover/follow", { type: typ, id: tid, name: m.name, poster: m.poster || "", on }); setF(on); toast(on ? "Following — new episodes download automatically" : "Stopped following"); };
     }
-    $$("[data-ep]").forEach(r => r.onclick = () => { const v = videos.find(x => x.id === r.dataset.ep); loadStreams(typ, v.id, `${m.name} S${String(v.season ?? 0).padStart(2, "0")}E${String(v.episode ?? 0).padStart(2, "0")}${v.title ? " — " + v.title : ""}`); });
+    $$("[data-ep]").forEach(r => r.onclick = e => {
+      if (e.target.closest("[data-pick]")) return;
+      const v = videos.find(x => x.id === r.dataset.ep);
+      const h = have[v.id];
+      if (h && h.status === "done" && !e.target.closest("button")) { play(h.id); return; }
+      loadStreams(typ, v.id, epName(v));
+    });
   };
   draw();
-  if (!videos.length) loadStreams(typ, m.id || id, m.name);
+  refreshHave();
+  if (!videos.length) loadStreams(typ, tid, m.name);
 }
 async function loadStreams(typ, vid, title) {
   const out = $("#tstreams"); out.innerHTML = `<div class="panel mu"><span class="spin"></span> Asking your stream addons…</div>`; out.scrollIntoView({ behavior: "smooth", block: "start" });

@@ -356,7 +356,8 @@ impl Db {
 
     /// Video sources (channels, playlists, courses, podcasts, shows).
     pub fn sources(&self) -> Result<Vec<Source>> {
-        self.sources_q("s.section = ''")
+        // A torrent's own entry is hidden once its episodes moved under their show.
+        self.sources_q("s.section = '' AND NOT ((s.kind = 'torrent' OR s.url LIKE 'addon:%') AND NOT EXISTS (SELECT 1 FROM items x WHERE x.source_id = s.id))")
     }
 
     fn sources_q(&self, cond: &str) -> Result<Vec<Source>> {
@@ -401,6 +402,34 @@ impl Db {
 
     pub fn set_meta(&self, id: i64, meta_type: &str, meta_id: &str) {
         let _ = self.c().execute("UPDATE items SET meta_type=?2, meta_id=?3 WHERE id=?1", params![id, meta_type, meta_id]);
+    }
+
+    /// Put an item under a show/movie entry with its season & episode.
+    pub fn move_item(&self, id: i64, source_id: i64, season: Option<i64>, episode: Option<i64>, title: &str, thumb: &str) {
+        let c = self.c();
+        let _ = c.execute("UPDATE items SET source_id=?2, season=?3, episode=?4, idx=COALESCE(?3,0)*10000+COALESCE(?4,0) WHERE id=?1", params![id, source_id, season, episode]);
+        if !title.is_empty() { let _ = c.execute("UPDATE items SET title=?2 WHERE id=?1", params![id, title]); }
+        if !thumb.is_empty() { let _ = c.execute("UPDATE items SET thumb=?2 WHERE id=?1", params![id, thumb]); }
+    }
+
+    /// Items picked in Discover that aren't under their show/movie yet (from older versions).
+    pub fn ungrouped_meta_items(&self) -> Vec<Item> {
+        let c = self.c();
+        let Ok(mut st) = c.prepare(&format!("SELECT {ITEM_COLS} WHERE i.meta_id IS NOT NULL AND i.meta_id != '' AND (s.url IS NULL OR (s.url NOT LIKE 'show:%' AND s.url NOT LIKE 'movie:%'))")) else { return vec![] };
+        st.query_map([], row_item).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+
+    /// What you already have of a show/movie: video id → item.
+    pub fn items_for_title(&self, base: &str) -> Vec<Item> {
+        let c = self.c();
+        let Ok(mut st) = c.prepare(&format!("SELECT {ITEM_COLS} WHERE i.meta_id = ?1 OR substr(i.meta_id, 1, length(?1) + 1) = ?1 || ':'")) else { return vec![] };
+        st.query_map(params![base], row_item).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+
+    pub fn items_with_url_prefix(&self, prefix: &str) -> Vec<Item> {
+        let c = self.c();
+        let Ok(mut st) = c.prepare(&format!("SELECT {ITEM_COLS} WHERE substr(i.url, 1, length(?1)) = ?1 LIMIT 50")) else { return vec![] };
+        st.query_map(params![prefix], row_item).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
     }
 
     pub fn items_with_meta(&self, meta_id: &str) -> Vec<Item> {

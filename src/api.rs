@@ -75,6 +75,7 @@ pub fn router(app: App) -> Router {
         .route("/api/catalogs/{id}", axum::routing::delete(catalogs_remove))
         .route("/api/catalogs/open", get(catalogs_open))
         .route("/api/reveal", post(reveal))
+        .route("/api/discover/have/{id}", get(discover_have))
         .route("/api/music", get(music_home))
         .route("/api/music/search", get(music_search))
         .route("/api/music/add", post(music_add))
@@ -399,6 +400,19 @@ async fn delete_source(State(app): State<App>, Path(id): Path<i64>, Query(q): Qu
     if let Some(t) = app.db.torrent_for_source(id) {
         torrent::remove(&app, &t.hash, q.files.unwrap_or(false)).await?;
         return Ok(Json(json!({ "ok": true })));
+    }
+    // A show/movie gathers episodes from several torrents: stop those torrents too
+    // (unless something else still uses them).
+    if app.db.source(id).map_or(false, |s| s.url.starts_with("show:") || s.url.starts_with("movie:")) {
+        let items = app.db.items(&ItemQuery { source: Some(id), limit: Some(100_000), ..Default::default() })?;
+        let mut hashes: Vec<String> = items.iter().filter_map(|i| i.url.strip_prefix("torrent:")).filter_map(|r| r.split('/').next()).map(String::from).collect();
+        hashes.sort();
+        hashes.dedup();
+        for h in hashes {
+            let used_elsewhere = app.db.torrents().into_iter().find(|t| t.hash == h)
+                .and_then(|t| t.source_id).map_or(false, |sid| sid != id && app.db.items(&ItemQuery { source: Some(sid), limit: Some(1), ..Default::default() }).map_or(false, |v| !v.is_empty()));
+            if !used_elsewhere { let _ = torrent::remove(&app, &h, q.files.unwrap_or(false)).await; }
+        }
     }
     let items = app.db.delete_source(id)?;
     if q.files.unwrap_or(false) {
@@ -903,10 +917,17 @@ async fn subs_vtt(State(app): State<App>, Path((id, key)): Path<(i64, String)>, 
 }
 
 #[derive(Deserialize)]
-struct BulkDl { #[serde(rename = "type")] typ: String, id: String, season: Option<i64>, #[serde(default)] filters: addons::Filters }
+struct BulkDl {
+    #[serde(rename = "type")] typ: String,
+    id: String,
+    #[serde(default)] season: Option<i64>,
+    /// Exact episodes (video ids like tt…:1:3); empty = the whole season / show.
+    #[serde(default)] episodes: Vec<String>,
+    #[serde(default)] filters: addons::Filters,
+}
 
 async fn discover_bulk(State(app): State<App>, Json(b): Json<BulkDl>) -> R {
-    Ok(Json(json!({ "job": addons::bulk(&app, b.typ, b.id, b.season, b.filters) })))
+    Ok(Json(json!({ "job": addons::bulk(&app, b.typ, b.id, b.season, b.episodes, b.filters) })))
 }
 
 #[derive(Deserialize)]
@@ -1362,4 +1383,15 @@ async fn reveal(State(app): State<App>, Extension(Local(local)): Extension<Local
     let _ = media;
     open::that_detached(&target)?;
     Ok(Json(json!({ "ok": true })))
+}
+
+/// Which episodes of a show (or which movie) are already in your library, and their state.
+async fn discover_have(State(app): State<App>, Path(id): Path<String>) -> R {
+    let mut out = serde_json::Map::new();
+    for it in app.db.items_for_title(&id) {
+        if let Some(m) = &it.meta_id {
+            out.insert(m.clone(), json!({ "id": it.id, "status": it.status, "watched": it.watched, "position": it.position, "duration": it.duration }));
+        }
+    }
+    Ok(Json(Value::Object(out)))
 }

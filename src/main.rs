@@ -176,7 +176,7 @@ async fn server_inner(notify: &Notify) -> anyhow::Result<()> {
         // First run: install Cinemeta (Stremio's official movie & series catalog), like Stremio does.
         books::ensure_catalogs(&app);
         let app = app.clone();
-        tokio::spawn(async move { addons::ensure_catalog(&app).await; });
+        tokio::spawn(async move { addons::ensure_catalog(&app).await; addons::regroup_old(&app).await; });
     }
 
     app.auth.load(app.db.device_hashes());

@@ -178,13 +178,35 @@ pub async fn search(app: &App, q: &str) -> Value {
     Value::Array(rows)
 }
 
+/// Addons don't all number episodes the same way: some use "number", some leave out the season
+/// (anime), some send numbers as text. Make every episode have a season and episode number.
+pub fn normalize_videos(m: &mut Value) {
+    let Some(vs) = m["videos"].as_array_mut() else { return };
+    let num = |v: &Value| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)).or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()));
+    for v in vs.iter_mut() {
+        let mut ep = num(&v["episode"]).or_else(|| num(&v["number"]));
+        let mut se = num(&v["season"]);
+        // fall back to the id: show:season:episode
+        if let Some(id) = v["id"].as_str() {
+            let (_, s2, e2) = split_video_id(id);
+            if se.is_none() { se = s2; }
+            if ep.is_none() { ep = e2; }
+        }
+        if se.is_none() && ep.is_some() { se = Some(1); }
+        if let Some(s) = se { v["season"] = json!(s); }
+        if let Some(e) = ep { v["episode"] = json!(e); }
+    }
+}
+
 pub async fn meta(app: &App, typ: &str, id: &str) -> Result<Value> {
     for a in app.db.addons() {
         if !supports(&a.manifest, "meta", typ, Some(id)) { continue; }
         let url = format!("{}/meta/{}/{}.json", a.base, enc(typ), enc(id));
         if let Ok(v) = get_json(app, &url, Duration::from_secs(3600)).await {
             if v["meta"].is_object() {
-                return Ok(v["meta"].clone());
+                let mut m = v["meta"].clone();
+                normalize_videos(&mut m);
+                return Ok(m);
             }
         }
     }
@@ -314,11 +336,62 @@ fn magnet_for(st: &Value, title: &str) -> Option<String> {
 
 /// Turn a chosen stream into a library item (and start it). Returns the item to play.
 pub async fn take(app: &App, st: &Value, title: &str, download: bool, meta: Option<(&str, &str)>) -> Result<Value> {
-    let res = take_inner(app, st, title, download).await?;
+    let mut res = take_inner(app, st, title, download).await?;
     if let (Some((t, id)), Some(item)) = (meta, res["item"].as_i64()) {
         app.db.set_meta(item, t, id);
+        if let Ok(src) = group_under_title(app, item, t, id).await { res["source"] = json!(src); }
     }
     Ok(res)
+}
+
+/// "tt0944947:2:5" → ("tt0944947", Some(2), Some(5)); "kitsu:1376:12" → ("kitsu:1376", Some(1), Some(12)).
+pub fn split_video_id(id: &str) -> (String, Option<i64>, Option<i64>) {
+    let parts: Vec<&str> = id.split(':').collect();
+    let num = |s: &str| s.parse::<i64>().ok();
+    match parts.as_slice() {
+        [base] => (base.to_string(), None, None),
+        [base, s, e] if base.starts_with("tt") => (base.to_string(), num(s), num(e)),
+        [prefix, base, e] => (format!("{prefix}:{base}"), Some(1), num(e)),
+        [prefix, base, s, e] => (format!("{prefix}:{base}"), num(s), num(e)),
+        [base, e] => (base.to_string(), Some(1), num(e)),
+        _ => (id.to_string(), None, None),
+    }
+}
+
+/// Everything you pick in Discover lives under one entry per show (with seasons) or movie,
+/// instead of one entry per torrent.
+pub async fn group_under_title(app: &App, item: i64, typ: &str, video_id: &str) -> Result<i64> {
+    let (base, season, episode) = split_video_id(video_id);
+    let m = meta(app, typ, &base).await.unwrap_or(Value::Null);
+    let name = m["name"].as_str().map(String::from).unwrap_or_else(|| app.db.item(item).map(|i| i.title).unwrap_or_default());
+    let poster = s(&m, "poster");
+    let is_show = typ == "series" || typ == "anime" || season.is_some() || episode.is_some();
+    let src = app.db.upsert_source(&format!("{}:{typ}:{base}", if is_show { "show" } else { "movie" }), &name, if is_show { "show" } else { "movie" }, &poster)?;
+    let (mut title, mut thumb) = (String::new(), String::new());
+    if is_show {
+        let v = m["videos"].as_array().and_then(|vs| vs.iter().find(|v| v["id"].as_str() == Some(video_id)).cloned()).unwrap_or(Value::Null);
+        let ep_name = v["title"].as_str().or(v["name"].as_str()).unwrap_or("").to_string();
+        title = match (season, episode) {
+            (Some(s), Some(e)) => format!("S{s:02}E{e:02}{}", if ep_name.is_empty() { String::new() } else { format!(" · {ep_name}") }),
+            (_, Some(e)) => format!("Episode {e}{}", if ep_name.is_empty() { String::new() } else { format!(" · {ep_name}") }),
+            _ => ep_name,
+        };
+        thumb = s(&v, "thumbnail");
+    } else if !name.is_empty() {
+        title = name.clone();
+        thumb = poster.clone();
+    }
+    app.db.move_item(item, src, if is_show { season } else { None }, episode, &title, &thumb);
+    Ok(src)
+}
+
+/// One-time tidy-up for libraries from older versions: put Discover picks under their show.
+pub async fn regroup_old(app: &App) {
+    for it in app.db.ungrouped_meta_items() {
+        if let (Some(t), Some(id)) = (it.meta_type.as_deref(), it.meta_id.as_deref()) {
+            let _ = group_under_title(app, it.id, t, id).await;
+        }
+    }
 }
 
 async fn take_inner(app: &App, st: &Value, title: &str, download: bool) -> Result<Value> {
@@ -425,15 +498,21 @@ fn aired(v: &Value, since: Option<&str>) -> bool {
 }
 
 /// One click: a movie, a season, or a whole show. Runs in the background as one job.
-pub fn bulk(app: &App, typ: String, id: String, season: Option<i64>, f: Filters) -> u64 {
+pub fn bulk(app: &App, typ: String, id: String, season: Option<i64>, episodes: Vec<String>, f: Filters) -> u64 {
     let job = app.jobs.add_running(jobs::Job { kind: "bulk".into(), title: "Finding the best streams…".into(), ..Default::default() });
     let app = app.clone();
     tokio::spawn(async move {
         let res: Result<(usize, usize, usize)> = async {
             let m = meta(&app, &typ, &id).await?;
             let name = s(&m, "name");
-            app.jobs.update(job, |j| j.title = match season { Some(se) => format!("{name} — season {se}"), None if typ == "movie" => name.clone(), None => format!("{name} — all episodes") });
-            let mut targets: Vec<(String, String)> = if typ == "movie" || m["videos"].as_array().map_or(true, |v| v.is_empty()) {
+            app.jobs.update(job, |j| j.title = if !episodes.is_empty() { format!("{name} — {} episodes", episodes.len()) } else { match season { Some(se) => format!("{name} — season {se}"), None if typ == "movie" => name.clone(), None => format!("{name} — all episodes") } });
+            let mut targets: Vec<(String, String)> = if !episodes.is_empty() {
+                let vids = m["videos"].as_array().cloned().unwrap_or_default();
+                episodes.iter().map(|e| {
+                    let title = vids.iter().find(|v| v["id"].as_str() == Some(e.as_str())).map(|v| ep_title(&name, v)).unwrap_or_else(|| format!("{name} {e}"));
+                    (e.clone(), title)
+                }).collect()
+            } else if typ == "movie" || m["videos"].as_array().map_or(true, |v| v.is_empty()) {
                 vec![(s(&m, "id").chars().next().map(|_| s(&m, "id")).unwrap_or(id.clone()), name.clone())]
             } else {
                 let mut eps: Vec<Value> = m["videos"].as_array().cloned().unwrap_or_default().into_iter()
@@ -514,6 +593,27 @@ pub async fn check_follows(app: &App, hours: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_eps() {
+        let mut m = json!({"videos": [
+            {"id": "kitsu:1:3", "number": 3, "title": "a"},
+            {"id": "tt1:2:5", "season": "2", "episode": 5},
+            {"id": "x", "title": "trailer"}
+        ]});
+        normalize_videos(&mut m);
+        assert_eq!(m["videos"][0]["season"], 1);
+        assert_eq!(m["videos"][0]["episode"], 3);
+        assert_eq!(m["videos"][1]["season"], 2);
+        assert!(m["videos"][2]["season"].is_null());
+    }
+
+    #[test]
+    fn video_ids() {
+        assert_eq!(split_video_id("tt0944947:2:5"), ("tt0944947".into(), Some(2), Some(5)));
+        assert_eq!(split_video_id("tt0111161"), ("tt0111161".into(), None, None));
+        assert_eq!(split_video_id("kitsu:1376:12"), ("kitsu:1376".into(), Some(1), Some(12)));
+    }
 
     #[test]
     fn manifest_urls() {
