@@ -18,9 +18,33 @@ pub struct Tools {
     /// JavaScript engine yt-dlp needs to solve YouTube's challenges.
     pub deno: Option<PathBuf>,
     pub bundled: Vec<String>,
+    /// Android: yt-dlp and gallery-dl are Python programs run by this Python (from the app).
+    pub python: Option<PathBuf>,
+    /// Android: QuickJS instead of Deno.
+    pub qjs: Option<PathBuf>,
+}
+
+/// The Android app hands Lumen its tools through these (see android/…/LumenService.java).
+fn android_tools() -> Option<Tools> {
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from).filter(|p| !p.as_os_str().is_empty());
+    let python = env("LUMEN_PYTHON")?;
+    let data = env("LUMEN_DATA").unwrap_or_else(|| PathBuf::from("."));
+    let root = data.join("tools");
+    let _ = std::fs::create_dir_all(&root);
+    Some(Tools {
+        ytdlp_builtin: env("LUMEN_YTDLP_ZIP").unwrap_or_else(|| PathBuf::from("yt-dlp")),
+        ytdlp_loose: root.join("yt-dlp.pyz"),
+        gallerydl: env("LUMEN_GALLERYDL_ZIP").unwrap_or_else(|| PathBuf::from("gallery-dl")),
+        ffmpeg_dir: env("LUMEN_FFMPEG_DIR"),
+        deno: None,
+        bundled: vec!["yt-dlp".into(), "gallery-dl".into(), "ffmpeg".into(), "ffprobe".into(), "quickjs".into()],
+        python: Some(python),
+        qjs: env("LUMEN_QJS"),
+    })
 }
 
 pub fn prepare(data: &Path) -> Tools {
+    if let Some(t) = android_tools() { return t; }
     let root = data.join("tools");
     let dir = root.join(BUNDLE_ID);
     let mut bundled = Vec::new();
@@ -82,17 +106,37 @@ pub fn prepare(data: &Path) -> Tools {
         ffmpeg_dir: if ffmpeg.is_absolute() { ffmpeg.parent().map(Path::to_path_buf) } else { None },
         deno: Some(find("deno")).filter(|p| p.is_absolute()),
         bundled,
+        python: None,
+        qjs: None,
     }
 }
 
 impl Tools {
     /// A yt-dlp command that knows where the built-in JavaScript engine is.
     pub fn ytdlp_cmd(&self) -> Command {
-        let mut c = cmd(&self.ytdlp());
+        let mut c = self.cmd_for(&self.ytdlp());
         if let Some(d) = &self.deno {
             c.arg("--js-runtimes").arg(format!("deno:{}", d.display()));
+        } else if let Some(q) = &self.qjs {
+            c.arg("--js-runtimes").arg(format!("quickjs:{}", q.display()));
         }
         c
+    }
+
+    /// Run yt-dlp / gallery-dl: directly, or (Android) through Python.
+    pub fn cmd_for(&self, prog: &Path) -> Command {
+        match &self.python {
+            Some(py) => { let mut c = cmd(py); c.arg(prog); c }
+            None => cmd(prog),
+        }
+    }
+
+    pub fn gallerydl_cmd(&self) -> Command { self.cmd_for(&self.gallerydl) }
+
+    pub async fn version_of(&self, prog: &Path) -> String {
+        let mut c = self.cmd_for(prog);
+        c.arg("--version");
+        version_cmd(c).await
     }
 
     /// The yt-dlp to use right now: an updated copy if one was installed, else the built-in one.
@@ -135,7 +179,13 @@ pub async fn kill_tree(child: &mut tokio::process::Child) {
 }
 
 pub async fn version(program: &Path, arg: &str) -> String {
-    match cmd(program).arg(arg).output().await {
+    let mut c = cmd(program);
+    c.arg(arg);
+    version_cmd(c).await
+}
+
+pub async fn version_cmd(mut c: Command) -> String {
+    match c.output().await {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
             .lines()
             .next()
@@ -191,7 +241,8 @@ pub fn safe_name(s: &str) -> String {
 /// and install it next to the built-in copy (which stays as the fallback).
 pub async fn update_ytdlp(http: &reqwest::Client, tools: &Tools) -> anyhow::Result<String> {
     use sha2::{Digest, Sha256};
-    let asset = if cfg!(windows) { "yt-dlp.exe" } else if cfg!(target_os = "macos") { "yt-dlp_macos" } else { "yt-dlp_linux" };
+    // Android runs the plain Python version ("yt-dlp", a zip app) with the app's Python.
+    let asset = if tools.python.is_some() { "yt-dlp" } else if cfg!(windows) { "yt-dlp.exe" } else if cfg!(target_os = "macos") { "yt-dlp_macos" } else { "yt-dlp_linux" };
     let latest = http.get("https://github.com/yt-dlp/yt-dlp/releases/latest").send().await?;
     let tag = latest.url().path_segments().and_then(|mut p| p.next_back()).unwrap_or("").to_string();
     if tag.is_empty() || tag == "latest" {
@@ -218,7 +269,7 @@ pub async fn update_ytdlp(http: &reqwest::Client, tools: &Tools) -> anyhow::Resu
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
     }
-    let v = version(&tmp, "--version").await;
+    let v = tools.version_of(&tmp).await;
     if v == "not found" {
         let _ = std::fs::remove_file(&tmp);
         anyhow::bail!("The new yt-dlp didn't run, so it wasn't installed");

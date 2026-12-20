@@ -1,5 +1,5 @@
 //! Download queue: runs yt-dlp / gallery-dl, tracks progress, and checks followed sources.
-use crate::{db::now, tools::{cmd, safe_name, split_args}, ytdlp, App};
+use crate::{db::now, tools::{safe_name, split_args}, ytdlp, App};
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -551,7 +551,7 @@ async fn run_gallery(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Res
     let s = app.settings();
     let dest = PathBuf::from(&s.media_dir).join("Gallery");
     std::fs::create_dir_all(&dest).ok();
-    let mut c = cmd(&app.tools.gallerydl);
+    let mut c = app.tools.gallerydl_cmd();
     c.arg("-d").arg(&dest);
     if let Some(ff) = &app.tools.ffmpeg_dir {
         c.arg("-o").arg(format!("downloader.ytdl.cmdline-args=[\"--ffmpeg-location\",{:?}]", ff.to_string_lossy()));

@@ -7,6 +7,8 @@ fn main() {
     let (folder, ext) = match os.as_str() {
         "windows" => ("windows", ".exe"),
         "macos" => ("macos", ""),
+        // The Android app brings its own tools (Python, yt-dlp, ffmpeg, QuickJS).
+        "android" => ("android", ""),
         _ => ("linux", ""),
     };
     let vdir = PathBuf::from("vendor").join(folder);

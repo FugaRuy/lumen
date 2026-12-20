@@ -158,7 +158,8 @@ async fn server_inner(notify: &Notify) -> anyhow::Result<()> {
     db.init_reading();
     let mut settings = db.settings();
     if settings.media_dir.is_empty() {
-        settings.media_dir = data.join("media").to_string_lossy().into_owned();
+        // The Android app picks a folder you can see in the Files app (Android/media/…).
+        settings.media_dir = std::env::var("LUMEN_MEDIA_DIR").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| data.join("media").to_string_lossy().into_owned());
         db.save_settings(&settings)?;
     }
     std::fs::create_dir_all(&settings.media_dir).ok();

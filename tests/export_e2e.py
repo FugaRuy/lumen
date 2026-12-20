@@ -38,7 +38,9 @@ FF, FP = tool("ffmpeg"), tool("ffprobe")
 
 
 def probe(p):
-    out = subprocess.run([FP, "-v", "error", "-print_format", "json", "-show_streams", "-show_format", p], capture_output=True, text=True)
+    out = subprocess.run([FP, "-v", "error", "-print_format", "json", "-show_streams", "-show_format", p], capture_output=True, encoding="utf-8", errors="replace")
+    if out.returncode != 0 or not out.stdout.strip():
+        print(f"  ffprobe {p}: exit {out.returncode}, {os.path.getsize(p) if os.path.exists(p) else 'missing'} bytes, says: {out.stderr.strip()[:400]}")
     return json.loads(out.stdout or "{}")
 
 
@@ -146,6 +148,8 @@ def main():
         tags = {k.lower(): v for k, v in info.get("format", {}).get("tags", {}).items()}
         for st in a:  # Ogg/Opus keeps tags on the audio stream
             tags.update({k.lower(): v for k, v in st.get("tags", {}).items()})
+        if not a:
+            print(f"  {fmt}: streams = {[(x.get('codec_type'), x.get('codec_name')) for x in info.get('streams', [])]}")
         check(f"music export {codec} with tags", bool(a) and a[0]["codec_name"] == codec and tags.get("artist") == "Tester", (f, a and a[0]["codec_name"], tags))
         if codec in ("mp3", "aac"):
             check(f"music export {codec} keeps cover", any(s["codec_type"] == "video" for s in info.get("streams", [])))

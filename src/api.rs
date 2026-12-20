@@ -800,9 +800,9 @@ async fn device_remove(State(app): State<App>, Extension(Local(local)): Extensio
 async fn ytdlp_latest(State(app): State<App>) -> R {
     let r = app.http.get("https://github.com/yt-dlp/yt-dlp/releases/latest").send().await?;
     let tag = r.url().path_segments().and_then(|mut p| p.next_back()).unwrap_or("").to_string();
-    let current = tools::version(&app.tools.ytdlp(), "--version").await;
+    let current = app.tools.version_of(&app.tools.ytdlp()).await;
     Ok(Json(json!({ "latest": tag, "current": current, "updated_copy": app.tools.ytdlp_loose.exists(),
-                    "builtin": tools::version(&app.tools.ytdlp_builtin, "--version").await })))
+                    "builtin": app.tools.version_of(&app.tools.ytdlp_builtin).await })))
 }
 
 async fn ytdlp_update(State(app): State<App>, Extension(Local(local)): Extension<Local>) -> R {
@@ -827,10 +827,10 @@ pub async fn refresh_versions(app: App) {
         None => std::path::PathBuf::from("ffmpeg"),
     };
     let v = json!({
-        "yt-dlp": tools::version(&app.tools.ytdlp(), "--version").await,
-        "gallery-dl": tools::version(&app.tools.gallerydl, "--version").await,
+        "yt-dlp": app.tools.version_of(&app.tools.ytdlp()).await,
+        "gallery-dl": app.tools.version_of(&app.tools.gallerydl).await,
         "ffmpeg": tools::version(&ff, "-version").await,
-        "deno": match &app.tools.deno { Some(d) => tools::version(d, "--version").await, None => "not found".into() },
+        "deno": match (&app.tools.deno, &app.tools.qjs) { (Some(d), _) => tools::version(d, "--version").await, (None, Some(_)) => "QuickJS (Android)".into(), _ => "not found".into() },
     });
     *app.versions.lock().unwrap() = v;
 }

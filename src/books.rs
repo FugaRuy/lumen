@@ -481,7 +481,7 @@ pub struct Series {
 }
 
 pub async fn gallery_probe(app: &App, url: &str) -> Result<Series> {
-    let mut c = cmd(&app.tools.gallerydl);
+    let mut c = app.tools.gallerydl_cmd();
     c.args(["-j", "-o", "lang=en"]).arg("--").arg(url);
     let out = tokio::time::timeout(Duration::from_secs(120), c.output()).await.map_err(|_| anyhow!("Timed out reading that link"))??;
     let text = String::from_utf8_lossy(&out.stdout).to_string();
@@ -784,7 +784,7 @@ fn unique(p: PathBuf) -> PathBuf {
 async fn gallery_chapter(app: &App, job: &Job, it: &crate::db::Item, dir: &Path, cancel: oneshot::Receiver<()>) -> Result<PathBuf> {
     let folder = dir.join(numbered(it, 4));
     std::fs::create_dir_all(&folder)?;
-    let mut c = cmd(&app.tools.gallerydl);
+    let mut c = app.tools.gallerydl_cmd();
     c.args(["-o", "lang=en", "-D"]).arg(&folder).arg("--").arg(&it.url);
     let id = job.id;
     let mut count = 0;
