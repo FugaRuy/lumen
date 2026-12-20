@@ -2451,11 +2451,36 @@ function subSrc(key) {
   if (!s) return null;
   return s.src || `/subs/${P.it.id}/${s.key}${P.stream ? "?offset=" + P.offset.toFixed(2) : ""}`;
 }
+// Live subtitles: while Lumen streams a video, the same ffmpeg run writes its subtitles as it
+// goes, and they're added here every second — no waiting for a big file to be read first.
+function newSid() { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36); }
+function clearLive() {
+  clearInterval(P.liveT); P.liveT = null;
+  if (P.lt) { [...(P.lt.cues || [])].forEach(c => P.lt.removeCue(c)); P.lt.mode = "disabled"; }
+}
+function startLive(key) {
+  if (!P.lt) P.lt = v.addTextTrack("subtitles", "Subtitles", "en");
+  const t = P.lt, sid = P.sid; t.mode = "showing";
+  let from = 0, busy = false;
+  const pull = async () => {
+    if (P.sub !== key || P.sid !== sid) { clearInterval(P.liveT); return; }
+    if (busy) return; busy = true;
+    const r = await api(`/subs/live/${sid}/${key}?from=${from}`).catch(() => null);
+    busy = false;
+    if (!r || P.sub !== key || P.sid !== sid) return;
+    from = r.next;
+    r.cues.forEach(c => { try { const q = new VTTCue(c.s, c.e, c.t); q.line = -4; t.addCue(q); } catch {} });
+  };
+  pull(); P.liveT = setInterval(pull, 1000);
+}
 function applySub(key, tries = 0) {
   P.sub = key;
   $$("track", v).forEach(t => t.remove());
-  clearTimeout(P.subT);
-  if (key && key !== "off") {
+  clearTimeout(P.subT); clearLive();
+  const info = (P.r?.subs || []).find(s => s.key === key);
+  if (key && key !== "off" && P.stream && P.sid && info?.live && !info.ready && key.startsWith("e")) {
+    startLive(key);
+  } else if (key && key !== "off") {
     const src = subSrc(key);
     if (src) {
       const t = document.createElement("track"); t.kind = "subtitles"; t.label = "Subtitles"; t.srclang = "en"; t.src = src; t.default = true;
@@ -2476,7 +2501,7 @@ function applySub(key, tries = 0) {
       });
       v.append(t);
       t.track.mode = "showing";
-      setTimeout(() => { [...v.textTracks].forEach(x => x.mode = "showing"); }, 50);
+      setTimeout(() => { if (t.isConnected) t.track.mode = "showing"; }, 50);
     }
   }
   $("#psubs").value = key || "off";
@@ -2526,7 +2551,8 @@ async function loadSource(r, startAt, autoplay = true) {
   P.startAt = P.stream ? 0 : startAt;
   P.offset = P.stream ? await snapStart(startAt || 0) : 0;
   if (P.it !== it) return;
-  v.src = P.stream ? `${P.stream}&t=${P.offset.toFixed(3)}` : r.src;
+  P.sid = newSid();
+  v.src = P.stream ? `${P.stream}&t=${P.offset.toFixed(3)}&sid=${P.sid}` : r.src;
   v.load(); applyVolume();
   applySub(pick);
   addSiteSubs(it);
@@ -2554,7 +2580,8 @@ async function seekTo(t) {
   P.offset = t; drawCtl();
   t = await snapStart(t);
   if (n !== seekN || !P.stream) return; // a newer seek came in meanwhile
-  P.offset = t; v.src = `${P.stream}&t=${t.toFixed(3)}`; v.load(); applyVolume();
+  P.sid = newSid();
+  P.offset = t; v.src = `${P.stream}&t=${t.toFixed(3)}&sid=${P.sid}`; v.load(); applyVolume();
   if (P.sub !== "off") applySub(P.sub); // re-time subtitles to the new start
   if (playing) v.play().catch(() => {});
   drawCtl();
@@ -2638,7 +2665,7 @@ function closePlayer() {
 addEventListener("popstate", () => { if (!$("#player").classList.contains("hidden") && !history.state?.lumenPlayer) hidePlayer(); });
 function hidePlayer(rerender = true) {
   if ($("#player").classList.contains("hidden")) return;
-  saveProgress(true); clearInterval(P.poll); v.pause(); v.removeAttribute("src"); v.load(); P.it = null; P.stream = null; P.sub = "off";
+  saveProgress(true); clearInterval(P.poll); clearLive(); v.pause(); v.removeAttribute("src"); v.load(); P.it = null; P.stream = null; P.sub = "off";
   $("#player").classList.add("hidden"); if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   S.cache.clear(); if (rerender) setTimeout(route, 0);
 }

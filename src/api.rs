@@ -121,6 +121,7 @@ pub fn router(app: App) -> Router {
         .route("/torrent/{hash}/{idx}", get(torrent_stream))
         .route("/stream/{id}", get(stream_media))
         .route("/subs/{id}/{key}", get(subs_vtt))
+        .route("/subs/live/{sid}/{key}", get(subs_live))
         .route("/media/{id}", get(media))
         .route("/media/{id}/sub/{n}", get(subtitle))
         .route("/api/addons", get(addons_list).post(addons_add))
@@ -909,7 +910,7 @@ async fn discover_take(State(app): State<App>, Json(b): Json<TakeB>) -> R {
 // ---------------- play anything ----------------
 
 #[derive(Deserialize)]
-struct StreamQ { a: Option<usize>, m: Option<String>, t: Option<f64>, caps: Option<String> }
+struct StreamQ { a: Option<usize>, m: Option<String>, t: Option<f64>, caps: Option<String>, sid: Option<String> }
 
 /// Repackaged / converted playback (fragmented MP4 straight from ffmpeg). Seeking restarts at `t`.
 async fn stream_media(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<StreamQ>) -> Response {
@@ -918,7 +919,8 @@ async fn stream_media(State(app): State<App>, Path(id): Path<i64>, Query(q): Que
     let info = match media::probe(&app, &input).await { Ok(i) => i, Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response() };
     let caps: Vec<String> = q.caps.unwrap_or_default().split(',').filter(|c| !c.is_empty()).map(String::from).collect();
     let mode = q.m.unwrap_or_else(|| "remux".into());
-    let mut child = match media::spawn_stream(&app, &input, &info, &mode, q.a.unwrap_or(0), q.t.unwrap_or(0.0), &caps).await {
+    let mut child = match media::spawn_stream(&app, &input, &info, &mode, q.a.unwrap_or(0), q.t.unwrap_or(0.0), &caps,
+        q.sid.as_deref().filter(|s| !s.is_empty() && s.len() <= 32 && s.chars().all(|c| c.is_ascii_alphanumeric()))).await {
         Ok(c) => c,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     };
@@ -950,6 +952,16 @@ impl<S: futures_core::Stream<Item = std::io::Result<bytes::Bytes>> + Unpin> futu
 
 #[derive(Deserialize)]
 struct SubQ { offset: Option<f64> }
+
+#[derive(Deserialize)]
+struct LiveQ { from: Option<u64> }
+/// Subtitles written so far by a running stream (see media::spawn_stream).
+async fn subs_live(State(app): State<App>, Path((sid, key)): Path<(String, String)>, Query(q): Query<LiveQ>) -> R {
+    if sid.is_empty() || sid.len() > 32 || !sid.chars().all(|c| c.is_ascii_alphanumeric()) { return Err(anyhow::anyhow!("bad session").into()); }
+    let n: u64 = key.strip_prefix('e').and_then(|x| x.parse().ok()).ok_or_else(|| anyhow::anyhow!("bad subtitle"))?;
+    let (cues, next, exists) = media::live_cues(&media::live_sub_path(&app, &sid, n), q.from.unwrap_or(0));
+    Ok(Json(json!({ "cues": cues, "next": next, "started": exists })))
+}
 
 /// Subtitles offered by the video's site (YouTube), for videos you stream or downloaded without subtitles.
 async fn site_subs(State(app): State<App>, Path(id): Path<i64>) -> R {

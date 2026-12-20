@@ -1,0 +1,45 @@
+{
+  "lumen": 1,
+  "kind": "manga",
+  "vars": { "dir": "" },
+  "headers": { "Cookie": "adult=true" },
+  "image_headers": { "Referer": "{base}/" },
+  "popular": {
+    "url": "{base}{dir}/directory/{page}/",
+    "list": "div.group",
+    "item": { "title": "a[title]", "url": "a[title]@href", "cover": "img@img" },
+    "next": "div.next, a:has(span.next)"
+  },
+  "latest": {
+    "url": "{base}{dir}/latest/{page}/",
+    "list": "div.group",
+    "item": { "title": "a[title]", "url": "a[title]@href", "cover": "img@img" },
+    "next": "div.next, a:has(span.next)"
+  },
+  "search": {
+    "url": "{base}{dir}/search/",
+    "method": "POST",
+    "form": { "search": "{qraw}" },
+    "list": "div.group",
+    "item": { "title": "a[title]", "url": "a[title]@href", "cover": "img@img" },
+    "next": "a:has(span.next)"
+  },
+  "manga": {
+    "title": { "any": ["h1.title", "div.title", "title"] },
+    "author": ["css:div.info", "html", "regex:(?i)<b>\\s*(?:author|autor|auteur)[^<]*</b>\\s*:?\\s*([^<]+)"],
+    "artist": ["css:div.info", "html", "regex:(?i)<b>\\s*(?:artist|artista|artiste)[^<]*</b>\\s*:?\\s*([^<]+)"],
+    "description": ["css:div.info", "html", "regex:(?is)<b>\\s*(?:synopsis|description|descripci\u00f3n|sinopsis|r\u00e9sum\u00e9)[^<]*</b>\\s*:?\\s*(.+?)(?:<b>|$)", "replace:<br\\s*/?>=>\n", "replace:<[^>]+>=>", "unescape", "trim"],
+    "cover": { "any": ["div.thumbnail img@img", "table.thumb img@img", "meta[property='og:image']@content"] }
+  },
+  "chapters": {
+    "list": "div.group div.element, div.list div.element",
+    "item": {
+      "name": "a[title]",
+      "url": "a[title]@href",
+      "date": ["css:div.meta_r", "text", "regex:,\\s*([^,]+)$", "date"]
+    }
+  },
+  "pages": [
+    { "images": ["outer", "regex:var pages\\s*=\\s*(\\[.*?\\]);", "first", "json:$[*].url"] }
+  ]
+}

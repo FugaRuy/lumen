@@ -86,7 +86,7 @@ A field finds text on the page:
 Pipeline steps: `css:SEL` `attr:NAME` `img` `text` `own` `html` `outer` `json:PATH` `regex:PATTERN` (group 1 of every match)
 `match:PATTERN` `nomatch:PATTERN` `replace:PATTERN=>WITH` `trim` `abs` `first` `last` `index:N` `slice:A,B` `reverse`
 `unique` `split:SEP` `join:SEP` `prefix:X` `suffix:X` `default:X` `const:TEMPLATE` `tpl:TEMPLATE` `num` `date` `date:FORMAT`
-`status` `b64` `urldecode` `unescape` `lower` `upper` `count`.
+`status` `b64` `urldecode` `unescape` `lower` `upper` `count` `next` (the element after) `parent`.
 
 `tpl:` builds a string from the current JSON value: `"tpl:https://img.example.com/{$.id}/{$.cover.file}.jpg"`
 (`{.}` is the value itself).
@@ -110,7 +110,7 @@ JSON paths: `$.a.b`, `[0]`, `[-1]`, `[*]`, `.*`, `..name`, `['key']`, `[?type=co
 ## Templates
 
 `{ "template": "madara", "base": "https://…", "name": "…", "vars": { "dir": "manga" } }` is a whole source: the
-template's rules plus your address. Anything you add overrides the template. Templates: `madara`, `mangathemesia`.
+template's rules plus your address. Anything you add overrides the template. Templates: `madara`, `mangathemesia`, `foolslide`, `mmrcms`.
 
 ## Source lists
 

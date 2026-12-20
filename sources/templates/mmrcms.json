@@ -1,0 +1,45 @@
+{
+  "lumen": 1,
+  "kind": "manga",
+  "vars": { "dir": "manga" },
+  "image_headers": { "Referer": "{base}/" },
+  "popular": {
+    "url": "{base}/filterList?page={page}&sortBy=views&asc=false",
+    "list": "div.media",
+    "item": { "title": ".media-heading a, .manga-heading a", "url": ".media-heading a, .manga-heading a@href", "cover": { "any": ["img@img", ["css:.media-heading a, .manga-heading a", "attr:href", "regex:/([^/]+)/?$", "tpl:{base}/uploads/manga/{.}/cover/cover_250x350.jpg"]] } },
+    "next": ".pagination a[rel=next]"
+  },
+  "latest": {
+    "url": "{base}/latest-release?page={page}",
+    "list": "div.mangalist div.manga-item",
+    "item": { "title": { "any": [".manga-item h3 a", "h3 a", "a"] }, "url": { "any": ["h3 a@href", "a@href"] }, "cover": ["css:h3 a, a", "attr:href", "regex:/([^/]+)/?$", "tpl:{base}/uploads/manga/{.}/cover/cover_250x350.jpg"] },
+    "next": ".pagination a[rel=next]"
+  },
+  "search": {
+    "url": "{base}/search?query={q}",
+    "type": "json",
+    "list": "$.suggestions[*]",
+    "item": { "title": "$.value", "url": ["json:$.data", "tpl:{base}/{dir}/{.}"], "cover": ["json:$.data", "tpl:{base}/uploads/manga/{.}/cover/cover_250x350.jpg"] }
+  },
+  "manga": {
+    "title": { "any": [".listmanga-header", ".widget-title", "h1", "h2"] },
+    "author": ["css:.row .dl-horizontal dt", "match:(?i)author|autor|auteur|pengarang|penulis|yazar", "next"],
+    "artist": ["css:.row .dl-horizontal dt", "match:(?i)artist|artista|artiste|seniman|ilustrator", "next"],
+    "genres": ["css:.row .dl-horizontal dt", "match:(?i)categor|genre|kategori|g\u00e9nero|tag", "next", "css:a"],
+    "status": ["css:.row .dl-horizontal dt", "match:(?i)status|statut|estado|durum", "next"],
+    "description": { "any": [".row .well p", ".row .well"] },
+    "cover": { "any": [".row img.img-responsive@img", "meta[property='og:image']@content"] }
+  },
+  "chapters": {
+    "list": "ul.chapters > li:not(.btn)",
+    "item": {
+      "name": ".chapter-title-rtl",
+      "url": ".chapter-title-rtl a@href",
+      "date": ".date-chapter-title-rtl"
+    }
+  },
+  "pages": [
+    { "list": "#all > img.img-responsive", "image": "@img" },
+    { "images": ["outer", "regex:var\\s+pages\\s*=\\s*(\\[.*?\\]);", "first", "json:$[*].page_image"] }
+  ]
+}

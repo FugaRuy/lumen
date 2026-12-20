@@ -32,6 +32,8 @@ const BUILTIN: &[&str] = &[include_str!("../sources/webtoons.json")];
 const TEMPLATES: &[(&str, &str, &str)] = &[
     ("madara", "Madara (WordPress manga theme)", include_str!("../sources/templates/madara.json")),
     ("mangathemesia", "MangaThemesia (WordPress manga theme)", include_str!("../sources/templates/mangathemesia.json")),
+    ("foolslide", "FoOlSlide (scanlation reader)", include_str!("../sources/templates/foolslide.json")),
+    ("mmrcms", "My Manga Reader CMS", include_str!("../sources/templates/mmrcms.json")),
 ];
 
 pub fn template_names() -> Vec<(&'static str, &'static str)> {
@@ -492,6 +494,9 @@ fn step<'a>(name: &str, arg: &str, cur: Vec<V<'a>>, cx: &Cx) -> Vec<V<'a>> {
         }).collect(),
         "html" => cur.into_iter().map(|v| match v { V::E(e) => V::S(e.inner_html()), o => V::S(o.text()) }).collect(),
         "outer" => cur.into_iter().map(|v| match v { V::E(e) => V::S(e.html()), o => V::S(o.text()) }).collect(),
+        // The element right after / around this one (label + value layouts: <dt>Author</dt><dd>…</dd>).
+        "next" => cur.into_iter().filter_map(|v| match v { V::E(e) => e.next_siblings().find_map(ElementRef::wrap).map(V::E), _ => None }).collect(),
+        "parent" => cur.into_iter().filter_map(|v| match v { V::E(e) => e.parent().and_then(ElementRef::wrap).map(V::E), _ => None }).collect(),
         "json" => {
             let mut out = vec![];
             let (root_only, path) = match arg.trim().strip_prefix("$$") { Some(p) => (true, format!("${p}")), None => (false, arg.trim().to_string()) };
@@ -736,7 +741,12 @@ pub fn parse_date(s: &str, fmt: Option<&str>) -> Option<i64> {
     let t = s.trim();
     if t.is_empty() { return None; }
     let now = crate::db::now();
-    let digits = t.chars().all(|c| c.is_ascii_digit() || c == '.');
+    let digits = t.chars().all(|c| c.is_ascii_digit() || c == '.') && t.matches('.').count() <= 1;
+    // 2024.03.05 / 2024-03-05 / 2024/3/5
+    static YMD: OnceLock<Regex> = OnceLock::new();
+    if let Some(c) = YMD.get_or_init(|| Regex::new(r"^(\d{4})[./-](\d{1,2})[./-](\d{1,2})$").unwrap()).captures(t) {
+        if let Some(d) = NaiveDate::from_ymd_opt(c[1].parse().ok()?, c[2].parse().ok()?, c[3].parse().ok()?) { return d.and_hms_opt(0, 0, 0).map(|x| Utc.from_utc_datetime(&x).timestamp()); }
+    }
     match fmt {
         Some("ms") => return t.parse::<f64>().ok().map(|x| (x / 1000.0) as i64),
         Some("s") => return t.parse::<f64>().ok().map(|x| x as i64),
@@ -1314,9 +1324,22 @@ pub fn recognise(body: &str, base: &str) -> Result<Option<Detected>> {
         "madara"
     } else if low.contains("/themes/mangareader") || low.contains("ts_reader") || (low.contains("class=\"bsx\"") && low.contains("listupd")) || low.contains("mangathemesia") {
         "mangathemesia"
+    } else if low.contains("foolslide") || (low.contains("/directory/") && low.contains("class=\"group\"")) {
+        "foolslide"
+    } else if low.contains("latest-release") && (low.contains("/uploads/manga/") || low.contains("manga-item") || low.contains("advanced-search")) {
+        "mmrcms"
     } else {
         return Ok(None);
     };
+    if template == "foolslide" {
+        // FoOlSlide often lives in a folder (https://site/slide/directory/): that folder is {dir}.
+        let re = Regex::new(&format!(r#"{}(/[A-Za-z0-9_-]+)?/(?:directory|latest)/"#, regex::escape(base))).unwrap();
+        let dir = re.captures(body).and_then(|c| c.get(1)).map(|m| m.as_str().to_string()).unwrap_or_default();
+        let mut vars = Map::new();
+        vars.insert("dir".into(), json!(dir));
+        let layout = template_names().into_iter().find(|t| t.0 == template).map(|t| t.1.to_string()).unwrap_or_default();
+        return Ok(Some(Detected { template: template.into(), layout, base: base.to_string(), name, icon, vars }));
+    }
     // Which folder holds the series (manga/, series/, comic/…)? The most linked one wins.
     let mut counts: HashMap<String, usize> = HashMap::new();
     if let Some(s) = sel_cached("a[href]") {
@@ -1474,6 +1497,48 @@ mod tests {
         assert_eq!(m.name, "Demo Scans");
         assert_eq!(m.vars["dir"], "series");
         assert!(recognise("<html><body>hello</body></html>", "https://n.test").unwrap().is_none());
+    }
+
+    #[test]
+    fn foolslide_and_mmrcms() {
+        let f = src(json!({"base": "https://fs.test", "template": "foolslide", "name": "FS", "vars": {"dir": "/slide"}}));
+        assert!(f.def["popular"]["url"].as_str().unwrap().contains("{dir}/directory/"));
+        let list = r#"<div class="group"><div class="title"><a href="https://fs.test/slide/series/alpha/" title="Alpha">Alpha</a></div><img src="https://fs.test/t.jpg"></div><div class="next"><a href="/slide/directory/2/">Next</a></div>"#;
+        let (cards, next) = parse_cards(list, "https://fs.test/slide/directory/1/", &f.def["popular"], &base_vars(&f), "auto");
+        assert_eq!((cards[0].title.as_str(), cards[0].url.as_str(), next), ("Alpha", "https://fs.test/slide/series/alpha/", true));
+        let page = r#"<h1 class="title">Alpha</h1><div class="thumbnail"><img src="/c.jpg"></div><div class="info"><b>Author</b>: Ann<br><b>Artist</b>: Bob<br><b>Synopsis</b>: A tale.<br>Second line.</div>
+            <div class="list"><div class="group"><div class="element"><div class="title"><a href="https://fs.test/slide/read/alpha/en/0/2/" title="Chapter 2">Chapter 2</a></div><div class="meta_r">by Team, 2024.03.05</div></div>
+            <div class="element"><div class="title"><a href="https://fs.test/slide/read/alpha/en/0/1/" title="Chapter 1">Chapter 1</a></div><div class="meta_r">by Team, 2024.03.01</div></div></div></div>"#;
+        let info = parse_info(page, "https://fs.test/slide/series/alpha/", &f.def["manga"], &base_vars(&f), "auto");
+        assert_eq!((info.title.as_str(), info.author.as_str(), info.artist.as_str()), ("Alpha", "Ann", "Bob"));
+        assert!(info.description.starts_with("A tale."), "{}", info.description);
+        let (chs, _) = parse_chapters(page, "https://fs.test/slide/series/alpha/", &defs(f.def.get("chapters"))[0], &base_vars(&f), "auto");
+        assert_eq!(chs.len(), 2);
+        assert!(chs[0].date > 0, "{:?}", chs[0]);
+        let reader = r#"<script>var pages = [{"id":1,"url":"https:\/\/fs.test\/content\/1.jpg"},{"id":2,"url":"https:\/\/fs.test\/content\/2.jpg"}];</script>"#;
+        let (p, _) = parse_pages(reader, &chs[0].url, &defs(f.def.get("pages"))[0], &base_vars(&f), "auto");
+        assert_eq!(p, vec!["https://fs.test/content/1.jpg", "https://fs.test/content/2.jpg"]);
+
+        let m = src(json!({"base": "https://mm.test", "template": "mmrcms", "name": "MM"}));
+        let list = r#"<div class="media"><h5 class="media-heading"><a href="https://mm.test/manga/beta">Beta</a></h5></div><ul class="pagination"><a rel="next" href="?page=2">2</a></ul>"#;
+        let (cards, next) = parse_cards(list, "https://mm.test/filterList?page=1", &m.def["popular"], &base_vars(&m), "auto");
+        assert_eq!((cards[0].title.as_str(), cards[0].cover.as_str(), next), ("Beta", "https://mm.test/uploads/manga/beta/cover/cover_250x350.jpg", true));
+        let (cards, _) = parse_cards(r#"{"suggestions":[{"value":"Beta","data":"beta"}]}"#, "https://mm.test/search?query=be", &m.def["search"], &base_vars(&m), "json");
+        assert_eq!(cards[0].url, "https://mm.test/manga/beta");
+        let page = r#"<h2 class="widget-title">Beta</h2><div class="row"><img class="img-responsive" src="/c.jpg"><dl class="dl-horizontal"><dt>Author(s)</dt><dd><a>Cat</a></dd><dt>Status</dt><dd><span>Ongoing</span></dd><dt>Categories</dt><dd><a>Action</a>, <a>Comedy</a></dd></dl><div class="well"><h5>Summary</h5><p>Story here.</p></div></div>
+            <ul class="chapters"><li><h5 class="chapter-title-rtl"><a href="https://mm.test/manga/beta/2">Beta 2</a> : <em>Two</em></h5><div class="date-chapter-title-rtl">05 Mar. 2024</div></li></ul>"#;
+        let info = parse_info(page, "https://mm.test/manga/beta", &m.def["manga"], &base_vars(&m), "auto");
+        assert_eq!((info.title.as_str(), info.author.as_str(), info.status.as_str()), ("Beta", "Cat", "Ongoing"));
+        assert_eq!(info.genres, vec!["Action", "Comedy"]);
+        assert_eq!(info.description, "Story here.");
+        let (chs, _) = parse_chapters(page, "https://mm.test/manga/beta", &defs(m.def.get("chapters"))[0], &base_vars(&m), "auto");
+        assert_eq!(chs[0].url, "https://mm.test/manga/beta/2");
+        let (p, _) = parse_pages(r#"<div id="all"><img class="img-responsive" data-src=" https://mm.test/u/1.jpg "><img class="img-responsive" data-src="https://mm.test/u/2.jpg"></div>"#, &chs[0].url, &defs(m.def.get("pages"))[0], &base_vars(&m), "auto");
+        assert_eq!(p.len(), 2);
+        let d = recognise(r#"<html><head><title>FS Reader</title></head><body><a href="https://fs.test/slide/directory/">All</a> Powered by FoOlSlide</body></html>"#, "https://fs.test").unwrap().unwrap();
+        assert_eq!((d.template.as_str(), d.vars["dir"].as_str().unwrap()), ("foolslide", "/slide"));
+        let d = recognise(r#"<html><body><a href="/latest-release">Latest</a><img src="/uploads/manga/x/cover/cover_250x350.jpg"></body></html>"#, "https://mm.test").unwrap().unwrap();
+        assert_eq!(d.template, "mmrcms");
     }
 
     #[test]

@@ -138,7 +138,40 @@ async fn nvenc_ok(app: &App) -> bool {
 }
 
 /// Start ffmpeg producing a fragmented MP4 on stdout, beginning at `start` seconds.
-pub async fn spawn_stream(app: &App, input: &str, info: &Value, mode: &str, audio_n: usize, start: f64, caps: &[String]) -> Result<tokio::process::Child> {
+/// Text subtitles ffmpeg can turn into WebVTT while it streams.
+pub fn live_sub_ok(s: &Value) -> bool {
+    s["text"] == true && matches!(s["codec"].as_str().unwrap_or(""), "subrip" | "srt" | "ass" | "ssa" | "webvtt" | "mov_text" | "text")
+}
+
+/// Where a stream's live subtitles go: `<data>/subs/live/<session>-e<n>.vtt`.
+pub fn live_sub_path(app: &App, sid: &str, n: u64) -> PathBuf {
+    app.data.join("subs").join("live").join(format!("{sid}-e{n}.vtt"))
+}
+
+/// Read the cues written so far, starting at byte `from`. Only whole cues are returned,
+/// with the position to continue from.
+pub fn live_cues(path: &Path, from: u64) -> (Vec<Value>, u64, bool) {
+    let Ok(bytes) = std::fs::read(path) else { return (vec![], from, false) };
+    let from = (from as usize).min(bytes.len());
+    let rest = &bytes[from..];
+    // Only up to the last blank line: anything after it may still be being written.
+    let Some(end) = rest.windows(2).rposition(|w| w == b"\n\n") else { return (vec![], from as u64, true) };
+    let done = String::from_utf8_lossy(&rest[..end + 2]).replace('\r', "");
+    let mut cues = vec![];
+    for block in done.split("\n\n") {
+        let mut lines = block.lines().skip_while(|l| !l.contains("-->"));
+        let Some(timing) = lines.next() else { continue };
+        let (a, b) = timing.split_once("-->").unwrap_or(("", ""));
+        let b = b.trim().split_whitespace().next().unwrap_or("");
+        if let (Some(s), Some(e)) = (parse_ts(a), parse_ts(b)) {
+            let t: Vec<&str> = lines.collect();
+            if !t.is_empty() { cues.push(json!({ "s": s, "e": e, "t": t.join("\n") })); }
+        }
+    }
+    (cues, (from + end + 2) as u64, true)
+}
+
+pub async fn spawn_stream(app: &App, input: &str, info: &Value, mode: &str, audio_n: usize, start: f64, caps: &[String], live_sid: Option<&str>) -> Result<tokio::process::Child> {
     let mut a: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "error".into()];
     if input.starts_with("http") {
         a.extend(["-seekable".into(), "1".into()]);
@@ -184,9 +217,31 @@ pub async fn spawn_stream(app: &App, input: &str, info: &Value, mode: &str, audi
         a.splice(3..3, ["-probesize", "2M", "-analyzeduration", "2M"].map(String::from));
     }
     a.extend(["-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", frag, "-flush_packets", "1", "-f", "mp4", "pipe:1"].map(String::from));
+    // Subtitles come out of the same run, written as the picture is read — so they're there
+    // right away, even in a huge file, instead of after reading the whole thing.
+    if let Some(sid) = live_sid {
+        let dir = app.data.join("subs").join("live");
+        let _ = std::fs::create_dir_all(&dir);
+        clean_live(&dir);
+        for s in info["subs"].as_array().into_iter().flatten().filter(|s| live_sub_ok(s)) {
+            let n = s["n"].as_u64().unwrap_or(0);
+            let p = live_sub_path(app, sid, n);
+            let _ = std::fs::remove_file(&p);
+            a.extend(["-map".into(), format!("0:s:{n}"), "-c:s".into(), "webvtt".into(), "-flush_packets".into(), "1".into(), "-f".into(), "webvtt".into(), p.to_string_lossy().to_string()]);
+        }
+    }
     let child = cmd(&tool(app, "ffmpeg")).args(&a).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
         .map_err(|e| anyhow!("Couldn't start ffmpeg: {e}"))?;
     Ok(child)
+}
+
+/// Live subtitle files from streams more than a few hours old.
+fn clean_live(dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d > Duration::from_secs(6 * 3600));
+        if old { let _ = std::fs::remove_file(e.path()); }
+    }
 }
 
 // ---------------- your own videos ----------------
@@ -256,7 +311,9 @@ pub async fn subtitle_list(app: &App, it: &Item, info: Option<&Value>) -> Vec<Va
         for s in info["subs"].as_array().into_iter().flatten().filter(|s| s["text"] == true) {
             let lang = s["lang"].as_str().unwrap_or("").to_string();
             let title = s["title"].as_str().unwrap_or("").to_string();
-            out.push(json!({ "key": format!("e{}", s["n"]), "lang": lang, "label": label(&lang, &title, "in file"), "eng": is_english(&lang, &title), "forced": s["forced"] }));
+            let key = format!("e{}", s["n"]);
+            let ready = cached_vtt(&sub_cache(app, it, &key)).is_some();
+            out.push(json!({ "key": key, "lang": lang, "label": label(&lang, &title, "in file"), "eng": is_english(&lang, &title), "forced": s["forced"], "ready": ready, "live": live_sub_ok(s) }));
         }
     }
     for (n, s) in sidecars(it).iter().enumerate() {
