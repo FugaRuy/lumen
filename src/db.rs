@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS items(
   preset TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS items_source ON items(source_id);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS follows(
+  meta_id TEXT PRIMARY KEY, meta_type TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', poster TEXT NOT NULL DEFAULT '',
+  added_at INTEGER NOT NULL DEFAULT 0, last_check INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS addons(
   id INTEGER PRIMARY KEY, url TEXT UNIQUE NOT NULL, base TEXT NOT NULL, manifest TEXT NOT NULL, added_at INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS devices(
@@ -78,8 +81,19 @@ pub struct Settings {
     pub blocklist_url: String,
     pub upnp: bool,
     pub allow_lan: bool,
+    /// Play the English dub (when a file has one) instead of the original audio.
+    pub prefer_dub: bool,
+    /// Turn English subtitles on automatically.
+    pub auto_subs: bool,
+    /// Quality the one-click buttons aim for: 2160p | 1080p | 720p | 480p
+    pub pref_quality: String,
+    /// Prefer releases with original + English audio ("dual audio").
+    pub prefer_dual: bool,
+    /// Largest size one-click downloads may pick, in GB (0 = no limit).
+    pub max_size_gb: f64,
     /// Set when you remove Cinemeta yourself, so Lumen doesn't add it back.
     pub cinemeta_removed: bool,
+    pub opensubs_removed: bool,
 }
 
 impl Default for Settings {
@@ -124,6 +138,12 @@ impl Default for Settings {
             upnp: false,
             allow_lan: false,
             cinemeta_removed: false,
+            opensubs_removed: false,
+            prefer_dub: false,
+            auto_subs: true,
+            pref_quality: "1080p".into(),
+            prefer_dual: true,
+            max_size_gb: 0.0,
         }
     }
 }
@@ -161,6 +181,9 @@ pub struct Item {
     pub added_at: i64,
     pub preset: String,
     pub error: String,
+    /// Stremio-style id this item came from (e.g. movie "tt0111161", episode "tt0944947:1:2").
+    pub meta_type: Option<String>,
+    pub meta_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -192,7 +215,7 @@ pub struct Source {
     pub watched: i64,
 }
 
-const ITEM_COLS: &str = "i.id,i.source_id,COALESCE(s.title,''),i.url,i.title,i.uploader,i.duration,i.thumb,i.season,i.episode,i.idx,i.status,i.file,i.subs,i.is_audio,i.position,i.watched,i.last_played,i.added_at,i.preset,i.error FROM items i LEFT JOIN sources s ON s.id=i.source_id";
+const ITEM_COLS: &str = "i.id,i.source_id,COALESCE(s.title,''),i.url,i.title,i.uploader,i.duration,i.thumb,i.season,i.episode,i.idx,i.status,i.file,i.subs,i.is_audio,i.position,i.watched,i.last_played,i.added_at,i.preset,i.error,i.meta_type,i.meta_id FROM items i LEFT JOIN sources s ON s.id=i.source_id";
 
 fn row_item(r: &Row) -> rusqlite::Result<Item> {
     let subs: String = r.get(13)?;
@@ -203,6 +226,7 @@ fn row_item(r: &Row) -> rusqlite::Result<Item> {
         file: r.get(12)?, subs: serde_json::from_str(&subs).unwrap_or(Value::Array(vec![])),
         is_audio: r.get::<_, i64>(14)? != 0, position: r.get(15)?, watched: r.get::<_, i64>(16)? != 0,
         last_played: r.get(17)?, added_at: r.get(18)?, preset: r.get(19)?, error: r.get(20)?,
+        meta_type: r.get(21)?, meta_id: r.get(22)?,
     })
 }
 
@@ -221,6 +245,14 @@ impl Db {
     pub fn open(path: &Path) -> Result<Self> {
         let c = Connection::open(path)?;
         c.execute_batch(SCHEMA)?;
+        // Upgrades for libraries created by older versions (errors mean "already there").
+        for sql in [
+            "ALTER TABLE items ADD COLUMN meta_type TEXT",
+            "ALTER TABLE items ADD COLUMN meta_id TEXT",
+        ] {
+            let _ = c.execute(sql, []);
+        }
+        let _ = c.execute("CREATE INDEX IF NOT EXISTS items_meta ON items(meta_id)", []);
         Ok(Db(Mutex::new(c)))
     }
 
@@ -317,6 +349,16 @@ impl Db {
         )?;
         let id = c.query_row("SELECT id FROM items WHERE url=?1", params![e.url], |r| r.get(0))?;
         Ok((id, n > 0))
+    }
+
+    pub fn set_meta(&self, id: i64, meta_type: &str, meta_id: &str) {
+        let _ = self.c().execute("UPDATE items SET meta_type=?2, meta_id=?3 WHERE id=?1", params![id, meta_type, meta_id]);
+    }
+
+    pub fn items_with_meta(&self, meta_id: &str) -> Vec<Item> {
+        let c = self.c();
+        let Ok(mut st) = c.prepare(&format!("SELECT {ITEM_COLS} WHERE i.meta_id=?1")) else { return vec![] };
+        st.query_map(params![meta_id], row_item).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
     }
 
     pub fn item_id_by_url(&self, url: &str) -> Option<i64> {
@@ -530,5 +572,29 @@ impl Db {
     }
     pub fn addon_remove(&self, id: i64) {
         let _ = self.c().execute("DELETE FROM addons WHERE id=?1", params![id]);
+    }
+}
+
+impl Db {
+    pub fn follow_set(&self, meta_type: &str, meta_id: &str, name: &str, poster: &str, on: bool) {
+        let c = self.c();
+        if on {
+            let _ = c.execute("INSERT OR IGNORE INTO follows(meta_id,meta_type,name,poster,added_at) VALUES(?1,?2,?3,?4,?5)", params![meta_id, meta_type, name, poster, now()]);
+        } else {
+            let _ = c.execute("DELETE FROM follows WHERE meta_id=?1", params![meta_id]);
+        }
+    }
+    pub fn follows(&self) -> Vec<(String, String, String, String, i64, i64)> {
+        let c = self.c();
+        let Ok(mut st) = c.prepare("SELECT meta_type,meta_id,name,poster,added_at,last_check FROM follows ORDER BY name") else { return vec![] };
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
+            .map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+    pub fn follow_checked(&self, meta_id: &str) {
+        let _ = self.c().execute("UPDATE follows SET last_check=?2 WHERE meta_id=?1", params![meta_id, now()]);
+    }
+    /// Is there already a usable item for this movie/episode?
+    pub fn have_meta(&self, meta_id: &str) -> bool {
+        self.c().query_row("SELECT 1 FROM items WHERE meta_id=?1 AND status != 'error'", params![meta_id], |_| Ok(())).is_ok()
     }
 }

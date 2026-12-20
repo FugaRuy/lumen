@@ -36,10 +36,19 @@ impl Jobs {
         self.list.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn add(&self, mut j: Job) -> u64 {
+    pub fn add(&self, j: Job) -> u64 {
+        self.add_with_status(j, "queued")
+    }
+
+    /// A job that runs its own task (bulk picking) instead of going through the download queue.
+    pub fn add_running(&self, j: Job) -> u64 {
+        self.add_with_status(j, "running")
+    }
+
+    fn add_with_status(&self, mut j: Job, status: &str) -> u64 {
         j.id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
         j.created = now();
-        j.status = "queued".into();
+        j.status = status.into();
         let id = j.id;
         let mut l = self.lock();
         l.push(j);
@@ -375,6 +384,7 @@ pub async fn follow_loop(app: App) {
                 }
             }
         }
+        crate::addons::check_follows(&app, hours).await;
         tokio::time::sleep(Duration::from_secs(300)).await;
     }
 }

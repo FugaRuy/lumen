@@ -5,6 +5,8 @@ use crate::{db::{now, Entry}, jobs, protect, torrent, App};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::Mutex, time::{Duration, Instant}};
+#[allow(unused_imports)]
+use crate::db::Settings;
 
 #[derive(Default)]
 pub struct Addons {
@@ -32,6 +34,8 @@ pub fn normalize(url: &str) -> Result<(String, String)> {
 }
 
 pub const CINEMETA: &str = "https://v3-cinemeta.strem.io/manifest.json";
+/// Stremio's official subtitle addon (what Stremio itself ships with).
+pub const OPENSUBTITLES: &str = "https://opensubtitles-v3.strem.io/manifest.json";
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Lumen";
 
 fn has_catalogs(m: &Value) -> bool {
@@ -42,6 +46,11 @@ fn has_catalogs(m: &Value) -> bool {
 /// such as Torrentio have titles to work with. Called at startup and after adding an addon.
 pub async fn ensure_catalog(app: &App) -> Option<String> {
     let addons = app.db.addons();
+    let has_subs = addons.iter().any(|a| a.manifest["resources"].as_array().into_iter().flatten()
+        .any(|r| r.as_str() == Some("subtitles") || r["name"] == "subtitles"));
+    if !has_subs && !app.settings().opensubs_removed {
+        if let Err(e) = add(app, OPENSUBTITLES).await { eprintln!("  couldn't add OpenSubtitles: {e}"); }
+    }
     if addons.iter().any(|a| has_catalogs(&a.manifest)) || app.settings().cinemeta_removed {
         return None;
     }
@@ -205,13 +214,90 @@ pub async fn streams(app: &App, typ: &str, id: &str) -> Value {
                     let mut st = st;
                     st["addon"] = json!(addon);
                     st["kind"] = json!(kind);
+                    let at = attrs(&st);
+                    st["score"] = json!(score(&at, &app.settings()));
+                    st["attrs"] = at;
                     out.push(st);
                 }
             }
             Err(e) => errors.push(json!({ "addon": addon, "error": e.to_string() })),
         }
     }
+    out.sort_by(|a, b| b["score"].as_f64().unwrap_or(0.0).total_cmp(&a["score"].as_f64().unwrap_or(0.0)));
     json!({ "streams": out, "errors": errors })
+}
+
+/// Subtitles for a title from every subtitle addon (OpenSubtitles by default).
+pub async fn subtitles(app: &App, typ: &str, id: &str) -> Vec<Value> {
+    let mut out = vec![];
+    for a in app.db.addons() {
+        if !supports(&a.manifest, "subtitles", typ, Some(id)) { continue; }
+        let url = format!("{}/subtitles/{}/{}.json", a.base, enc(typ), enc(id));
+        if let Ok(v) = get_json(app, &url, Duration::from_secs(6 * 3600)).await {
+            out.extend(v["subtitles"].as_array().cloned().unwrap_or_default());
+        }
+    }
+    // English first, then keep at most a few per language so the menu stays short.
+    out.sort_by_key(|x| !crate::media::is_english(x["lang"].as_str().unwrap_or(""), ""));
+    let mut per: HashMap<String, usize> = HashMap::new();
+    out.retain(|x| { let n = per.entry(s(x, "lang")).or_default(); *n += 1; *n <= 3 });
+    out
+}
+
+/// What a stream's name/description says about it (Torrentio-style text).
+pub fn attrs(st: &Value) -> Value {
+    let text = format!("{} {} {}", s(st, "name"), s(st, "title"), s(st, "description"));
+    let low = text.to_lowercase();
+    let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let has = |w: &str| words.iter().any(|x| *x == w);
+    let res = if has("2160p") || has("4k") || has("uhd") { 2160 } else if has("1440p") { 1440 } else if has("1080p") { 1080 }
+        else if has("720p") { 720 } else if has("480p") || has("576p") || has("sd") || has("dvdrip") { 480 } else { 0 };
+    let num_after = |marker: &str| -> Option<String> {
+        let i = text.find(marker)? + marker.len();
+        Some(text[i..].trim_start().chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',').collect::<String>().replace(',', ""))
+    };
+    let seeders = num_after("👤").and_then(|n| n.parse::<i64>().ok());
+    let size_gb = num_after("💾").and_then(|n| n.parse::<f64>().ok()).map(|n| {
+        let after = &text[text.find("💾").unwrap()..];
+        if after.chars().take(16).collect::<String>().to_uppercase().contains("MB") { n / 1024.0 } else { n }
+    }).or_else(|| st["behaviorHints"]["videoSize"].as_f64().map(|b| b / 1_073_741_824.0));
+    let flags = text.matches(|c: char| ('\u{1F1E6}'..='\u{1F1FF}').contains(&c)).count() / 2;
+    let english_flag = text.contains("🇬🇧") || text.contains("🇺🇸");
+    let dual = low.contains("dual audio") || low.contains("dual-audio") || has("dual") || low.contains("multi audio") || has("multi")
+        || (english_flag && flags >= 2);
+    let eng_dub = low.contains("eng dub") || low.contains("english dub") || has("dubbed") || has("dub") || (dual && english_flag);
+    let source = ["bluray", "web", "webrip", "hdtv", "dvdrip"].iter().find(|w| has(w)).copied().unwrap_or("");
+    json!({
+        "res": res, "seeders": seeders, "size_gb": size_gb,
+        "hevc": has("x265") || has("hevc") || has("h265"), "av1": has("av1"), "hdr": has("hdr") || has("dv") || low.contains("dolby vision"),
+        "cam": has("cam") || has("hdcam") || has("telesync") || has("ts") || has("scr") || has("hdts"),
+        "dual": dual, "eng_dub": eng_dub, "remux": has("remux"),
+        "source": source,
+    })
+}
+
+/// Higher is better: your quality first, then dual audio / English dub, then healthy torrents.
+pub fn score(a: &Value, set: &crate::db::Settings) -> f64 {
+    let want: i64 = set.pref_quality.trim_end_matches('p').parse().unwrap_or(1080);
+    let res = a["res"].as_i64().unwrap_or(0);
+    let mut sc = match res {
+        0 => 5.0,
+        r if r == want => 40.0,
+        r if r > want => 28.0 - ((r - want) as f64 / 400.0),
+        r => 22.0 - ((want - r) as f64 / 120.0),
+    };
+    if a["cam"] == true { sc -= 120.0; }
+    if set.prefer_dual && a["dual"] == true { sc += 30.0; }
+    if a["eng_dub"] == true { sc += if set.prefer_dub { 25.0 } else { 8.0 }; }
+    if let Some(sd) = a["seeders"].as_i64() {
+        sc += ((sd.max(0) as f64) + 1.0).log10() * 9.0;
+        if sd == 0 { sc -= 25.0; }
+    }
+    if let (Some(gb), true) = (a["size_gb"].as_f64(), set.max_size_gb > 0.0) {
+        if gb > set.max_size_gb { sc -= 60.0; }
+    }
+    if a["remux"] == true { sc -= 4.0; } // enormous files for little visible gain
+    sc
 }
 
 fn magnet_for(st: &Value, title: &str) -> Option<String> {
@@ -227,7 +313,15 @@ fn magnet_for(st: &Value, title: &str) -> Option<String> {
 }
 
 /// Turn a chosen stream into a library item (and start it). Returns the item to play.
-pub async fn take(app: &App, st: &Value, title: &str, download: bool) -> Result<Value> {
+pub async fn take(app: &App, st: &Value, title: &str, download: bool, meta: Option<(&str, &str)>) -> Result<Value> {
+    let res = take_inner(app, st, title, download).await?;
+    if let (Some((t, id)), Some(item)) = (meta, res["item"].as_i64()) {
+        app.db.set_meta(item, t, id);
+    }
+    Ok(res)
+}
+
+async fn take_inner(app: &App, st: &Value, title: &str, download: bool) -> Result<Value> {
     match s(st, "kind").as_str() {
         "torrent" => {
             let magnet = magnet_for(st, title).ok_or_else(|| anyhow!("Broken torrent stream"))?;
@@ -269,6 +363,154 @@ pub async fn take(app: &App, st: &Value, title: &str, download: bool) -> Result<
     }
 }
 
+// ---------------- one-click & bulk downloads ----------------
+
+#[derive(serde::Deserialize, Default, Clone)]
+pub struct Filters {
+    /// Exact resolution to require (e.g. 1080); None = use your quality preference for ranking only.
+    #[serde(default)] pub res: Option<i64>,
+    #[serde(default)] pub dual_only: bool,
+    #[serde(default)] pub max_gb: Option<f64>,
+}
+
+fn passes(st: &Value, f: &Filters, set: &crate::db::Settings) -> bool {
+    let a = &st["attrs"];
+    if a["cam"] == true { return false; }
+    if let Some(r) = f.res { if a["res"].as_i64() != Some(r) { return false; } }
+    if f.dual_only && a["dual"] != true && a["eng_dub"] != true { return false; }
+    let cap = f.max_gb.or((set.max_size_gb > 0.0).then_some(set.max_size_gb));
+    if let (Some(cap), Some(gb)) = (cap, a["size_gb"].as_f64()) { if gb > cap { return false; } }
+    if a["seeders"].as_i64() == Some(0) { return false; }
+    st["kind"] == "torrent" || st["kind"] == "direct" || st["kind"] == "youtube"
+}
+
+/// Pick the best stream for one movie/episode under the filters and start downloading it.
+pub async fn grab(app: &App, typ: &str, vid: &str, title: &str, f: &Filters) -> Result<Value> {
+    let set = app.settings();
+    let list = streams(app, typ, vid).await;
+    let best = list["streams"].as_array().into_iter().flatten().find(|st| passes(st, f, &set)).cloned()
+        .ok_or_else(|| anyhow!("no stream matched your filters"))?;
+    take(app, &best, title, true, Some((typ, vid))).await
+}
+
+fn ep_title(name: &str, v: &Value) -> String {
+    let (se, ep) = (v["season"].as_i64().unwrap_or(0), v["episode"].as_i64().unwrap_or(0));
+    let t = v["title"].as_str().or(v["name"].as_str()).unwrap_or("");
+    if t.is_empty() { format!("{name} S{se:02}E{ep:02}") } else { format!("{name} S{se:02}E{ep:02} — {t}") }
+}
+
+/// A unix time as "YYYY-MM-DD" (UTC).
+fn ymd(ts: i64) -> String {
+    let z = ts.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn today() -> String {
+    ymd(now())
+}
+
+fn aired(v: &Value, since: Option<&str>) -> bool {
+    let rel = v["released"].as_str().or(v["firstAired"].as_str()).unwrap_or("");
+    let day = rel.get(..10).unwrap_or("");
+    if day.is_empty() { return since.is_none(); }
+    day <= today().as_str() && since.map_or(true, |s| day >= s)
+}
+
+/// One click: a movie, a season, or a whole show. Runs in the background as one job.
+pub fn bulk(app: &App, typ: String, id: String, season: Option<i64>, f: Filters) -> u64 {
+    let job = app.jobs.add_running(jobs::Job { kind: "bulk".into(), title: "Finding the best streams…".into(), ..Default::default() });
+    let app = app.clone();
+    tokio::spawn(async move {
+        let res: Result<(usize, usize, usize)> = async {
+            let m = meta(&app, &typ, &id).await?;
+            let name = s(&m, "name");
+            app.jobs.update(job, |j| j.title = match season { Some(se) => format!("{name} — season {se}"), None if typ == "movie" => name.clone(), None => format!("{name} — all episodes") });
+            let mut targets: Vec<(String, String)> = if typ == "movie" || m["videos"].as_array().map_or(true, |v| v.is_empty()) {
+                vec![(s(&m, "id").chars().next().map(|_| s(&m, "id")).unwrap_or(id.clone()), name.clone())]
+            } else {
+                let mut eps: Vec<Value> = m["videos"].as_array().cloned().unwrap_or_default().into_iter()
+                    .filter(|v| season.map_or(v["season"].as_i64().unwrap_or(0) > 0, |se| v["season"].as_i64() == Some(se)))
+                    .filter(|v| aired(v, None)).collect();
+                eps.sort_by_key(|v| (v["season"].as_i64().unwrap_or(0), v["episode"].as_i64().unwrap_or(0)));
+                eps.iter().map(|v| (s(v, "id"), ep_title(&name, v))).collect()
+            };
+            targets.retain(|(vid, _)| !vid.is_empty());
+            let total = targets.len();
+            let (mut ok, mut skipped, mut failed) = (0, 0, 0);
+            for (n, (vid, title)) in targets.iter().enumerate() {
+                if app.jobs.get(job).is_some_and(|j| j.status == "cancelled") { break; }
+                app.jobs.update(job, |j| { j.stage = format!("{}/{} · {}", n + 1, total, title); j.progress = n as f32 / total.max(1) as f32 * 100.0; });
+                if app.db.have_meta(vid) { skipped += 1; continue; }
+                match grab(&app, &typ, vid, title, &f).await {
+                    Ok(_) => ok += 1,
+                    Err(e) => { failed += 1; protect::log(&app, "info", &format!("{title}: {e}")); }
+                }
+            }
+            Ok((ok, skipped, failed))
+        }.await;
+        app.jobs.update(job, |j| {
+            j.finished = now();
+            j.progress = 100.0;
+            match res {
+                Ok((ok, skipped, failed)) => {
+                    j.status = if ok == 0 && failed > 0 { "error".into() } else { "done".into() };
+                    j.stage = format!("{ok} started · {skipped} already had · {failed} without a matching stream");
+                    if ok == 0 && failed > 0 { j.error = j.stage.clone(); }
+                }
+                Err(e) => { j.status = "error".into(); j.error = e.to_string(); }
+            }
+        });
+    });
+    job
+}
+
+/// While you watch an episode, fetch the next one in advance.
+pub async fn get_next_ahead(app: &App, typ: &str, vid: &str) -> Result<Option<String>> {
+    let show_id = vid.split(':').next().unwrap_or(vid);
+    let m = meta(app, typ, show_id).await?;
+    let mut eps: Vec<Value> = m["videos"].as_array().cloned().unwrap_or_default().into_iter()
+        .filter(|v| v["season"].as_i64().unwrap_or(0) > 0 && aired(v, None)).collect();
+    eps.sort_by_key(|v| (v["season"].as_i64().unwrap_or(0), v["episode"].as_i64().unwrap_or(0)));
+    let Some(pos) = eps.iter().position(|v| v["id"].as_str() == Some(vid)) else { return Ok(None) };
+    let Some(next) = eps.get(pos + 1) else { return Ok(None) };
+    let nid = s(next, "id");
+    if app.db.have_meta(&nid) { return Ok(None); }
+    let title = ep_title(&s(&m, "name"), next);
+    grab(app, typ, &nid, &title, &Filters::default()).await?;
+    Ok(Some(title))
+}
+
+/// Followed shows: download newly aired episodes automatically.
+pub async fn check_follows(app: &App, hours: i64) {
+    for (typ, id, name, _, added_at, last_check) in app.db.follows() {
+        if now() - last_check < hours * 3600 { continue; }
+        app.db.follow_checked(&id);
+        let Ok(m) = meta(app, &typ, &id).await else { continue };
+        // Only episodes that air on or after the day you followed the show.
+        let since = ymd(added_at);
+        let mut eps: Vec<Value> = m["videos"].as_array().cloned().unwrap_or_default().into_iter()
+            .filter(|v| v["season"].as_i64().unwrap_or(0) > 0 && aired(v, Some(&since))).collect();
+        eps.sort_by_key(|v| (v["season"].as_i64().unwrap_or(0), v["episode"].as_i64().unwrap_or(0)));
+        for v in eps {
+            let vid = s(&v, "id");
+            if vid.is_empty() || app.db.have_meta(&vid) { continue; }
+            let title = ep_title(&name, &v);
+            match grab(app, &typ, &vid, &title, &Filters::default()).await {
+                Ok(_) => protect::log(app, "info", &format!("New episode downloading: {title}")),
+                Err(e) => protect::log(app, "info", &format!("{title}: {e}")),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,6 +530,28 @@ mod tests {
         assert!(!supports(&m, "meta", "movie", Some("tt0111161")));
         let m2 = json!({ "types": ["movie"], "resources": [{ "name": "meta", "types": ["series"], "idPrefixes": ["yt"] }] });
         assert!(supports(&m2, "meta", "series", Some("yt:abc")));
+    }
+
+    #[test]
+    fn stream_attrs_and_ranking() {
+        let set = crate::db::Settings::default();
+        let a = attrs(&json!({ "name": "Torrentio\n1080p", "title": "Show.S01E01.1080p.WEB.x265 Dual Audio\n👤 250 💾 1.4 GB ⚙️ Site\n🇯🇵 / 🇬🇧" }));
+        assert_eq!(a["res"], 1080); assert_eq!(a["seeders"], 250); assert_eq!(a["dual"], true); assert_eq!(a["eng_dub"], true);
+        assert!((a["size_gb"].as_f64().unwrap() - 1.4).abs() < 0.01);
+        let b = attrs(&json!({ "name": "Torrentio\n2160p", "title": "Show.S01E01.2160p.WEB\n👤 900 💾 9 GB" }));
+        let c = attrs(&json!({ "name": "Torrentio\n1080p", "title": "Movie.2024.HDCAM\n👤 5000 💾 800 MB" }));
+        assert_eq!(c["cam"], true); assert!((c["size_gb"].as_f64().unwrap() - 0.78).abs() < 0.01);
+        assert!(score(&a, &set) > score(&b, &set), "1080p dual audio beats 4K for a 1080p preference");
+        assert!(score(&b, &set) > score(&c, &set), "cam is last");
+    }
+
+    #[test]
+    fn dates() {
+        assert_eq!(ymd(0), "1970-01-01");
+        assert_eq!(ymd(1_797_724_800), "2026-12-20");
+        assert!(aired(&json!({ "released": "2000-01-01T00:00:00.000Z" }), None));
+        assert!(!aired(&json!({ "released": "2999-01-01T00:00:00.000Z" }), None));
+        assert!(!aired(&json!({ "released": "2020-01-01T00:00:00.000Z" }), Some("2021-01-01")));
     }
 
     #[test]

@@ -19,7 +19,7 @@ button{cursor:pointer;border:0;background:var(--p2);padding:8px 14px;border-radi
 button:hover{background:var(--p3)}
 button.pri{background:var(--ac);color:#1a1300;font-weight:600}
 button.pri:hover{background:var(--ac2)}
-button.ghost{background:transparent;border:1px solid var(--line)}
+button.ghost{background:transparent;border:1px solid var(--line);color:var(--tx)}
 button.sm{padding:5px 10px;font-size:13px}
 button.icon{width:36px;height:36px;padding:0;display:inline-grid;place-items:center;border-radius:50%}
 button:disabled{opacity:.45;cursor:default}
@@ -124,6 +124,10 @@ h2 .more{margin-left:auto;font-size:13px;color:var(--mu);font-weight:400}
 .pbar .sp button{padding:4px 8px;font-size:13px;background:transparent}
 .pbar .sp button.on{background:var(--ac);color:#1a1300;font-weight:700}
 .pload{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+#pctl{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:10px;padding:10px 14px;background:linear-gradient(#0000,#000c);font-size:13px}
+#pctl.hidden{display:none}#pctl #cseek{flex:1;accent-color:var(--ac)}#pctl #cvol{width:90px;accent-color:var(--ac)}
+#pctl button{background:rgba(255,255,255,.12)}
+video::cue{background:rgba(0,0,0,.72);font-size:1.05em}
 .pload .spin{width:42px;height:42px;border-width:3px}
 .shield{display:flex;gap:14px;align-items:center;padding:14px 16px;border-radius:var(--r);border:1px solid var(--line);background:var(--p1);flex-wrap:wrap}
 .shield .dot{width:12px;height:12px;border-radius:50%;flex:none}
@@ -190,12 +194,16 @@ h2 .more{margin-left:auto;font-size:13px;color:var(--mu);font-weight:400}
   <div class="pstage">
     <video id="pv" playsinline controls preload="auto"></video>
     <div class="pload" id="pload"><span class="spin"></span></div>
+    <div id="pctl" class="hidden"><button class="icon" id="cplay">⏸</button><span id="ctime">0:00</span>
+      <input type="range" id="cseek" min="0" max="1000" value="0"><span id="cdur"></span>
+      <input type="range" id="cvol" min="0" max="1" step="0.05" value="1" title="Volume"><button class="icon" id="cfs" title="Fullscreen (F)">⛶</button></div>
   </div>
   <div class="pbar">
     <button class="sm" id="pback" title="Back 10s (←)">⟲ 10</button>
     <button class="sm" id="pfwd" title="Forward 30s (→)">30 ⟳</button>
     <div class="sp" id="pspeed"></div>
-    <select id="psubs" class="sm" title="Subtitles"></select>
+    <select id="paudio" class="sm" title="Audio language"></select>
+    <select id="psubs" class="sm" title="Subtitles (C)"></select>
     <span class="grow"></span>
     <button class="sm hide-m" id="psave">⬇ Save offline</button>
     <button class="sm" id="pwatched">✓ Watched</button>
@@ -735,8 +743,10 @@ async function discoverPage(tok) {
   if (!q) $("#dpanel").innerHTML = `<div class="mu" style="font-size:13px;margin:-6px 0 10px">Pick a movie or show → choose a stream${streamers.length ? ` from <b style="color:var(--tx)">${esc(streamers.join(", "))}</b>` : " (add a stream addon under Addons)"}.</div>`;
   const rows = await api(q ? "/api/discover/search?q=" + encodeURIComponent(q) : "/api/discover").catch(e => { toast(e.message); return []; });
   if (!live(tok)) return;
-  $("#drows").innerHTML = rows.length ? rows.map(r => `<h2>${esc(r.name)} <span class="mu" style="font-weight:400;font-size:13px">${esc(r.type)} · ${esc(r.addon)}</span></h2><div class="posters">${r.metas.map(posterCard).join("")}</div>`).join("")
-    : `<div class="panel mu">${q ? "Nothing found." : "No catalogs loaded yet. Open <b>Addons</b> and make sure Cinemeta is there (it provides the movie & series list), then come back."}</div>`;
+  const follows = q ? [] : await api("/api/discover/follow").catch(() => []);
+  const fRow = follows.length ? `<h2>Following <span class="mu" style="font-weight:400;font-size:13px">new episodes download automatically</span></h2><div class="posters">${follows.map(f => posterCard({ ...f, year: "" })).join("")}</div>` : "";
+  $("#drows").innerHTML = fRow + (rows.length ? rows.map(r => `<h2>${esc(r.name)} <span class="mu" style="font-weight:400;font-size:13px">${esc(r.type)} · ${esc(r.addon)}</span></h2><div class="posters">${r.metas.map(posterCard).join("")}</div>`).join("")
+    : `<div class="panel mu">${q ? "Nothing found." : "No catalogs loaded yet. Open <b>Addons</b> and make sure Cinemeta is there (it provides the movie & series list), then come back."}</div>`);
 }
 function drawAddons(addons, tok) {
   const box = $("#dpanel");
@@ -771,13 +781,36 @@ async function titlePage(tok, typ, id) {
     view.innerHTML = `<div class="tbg" style="background-image:${cssUrl(m.background)}"><div class="ov"><div class="pi" style="background-image:${cssUrl(m.poster)}"></div>
       <div class="grow"><h1 style="margin:0 0 6px">${esc(m.name)}</h1><div class="mu">${esc(m.releaseInfo || m.year || "")}${m.runtime ? " · " + esc(m.runtime) : ""}${m.imdbRating ? " · ★ " + esc(m.imdbRating) : ""}${(m.genres || m.genre || []).length ? " · " + esc((m.genres || m.genre).join(", ")) : ""}</div>
       <p style="max-width:760px;line-height:1.55">${esc(m.description || "")}</p>
-      ${!videos.length ? `<button class="pri" id="tfind">Find streams</button>` : ""}</div></div></div>
+      <div class="row">${!videos.length
+        ? `<button class="pri" id="tbestplay">▶ Play best</button><button id="tbestdl">⬇ Download best</button><button class="ghost" id="tfind">Choose a stream</button>`
+        : `<button class="pri" id="tdlseason">⬇ Download season</button><button id="tdlall">⬇ Download all seasons</button><button class="ghost" id="tfollow">☆ Follow</button>`}</div>
+      <div class="mu" style="font-size:12.5px;margin-top:8px">One click picks the best stream for your settings (${esc(S.settings.pref_quality)}${S.settings.prefer_dual ? ", dual audio / English dub first" : ""}). Change them in Settings.</div></div></div></div>
       ${videos.length ? `<div class="row" style="margin-bottom:10px">${seasons.length > 1 ? `<select id="tseason">${seasons.map(x => `<option value="${x}" ${x === season ? "selected" : ""}>${x ? "Season " + x : "Specials"}</option>`).join("")}</select>` : ""}<span class="mu">${eps.length} episodes</span></div>
         <div class="list">${eps.map(v => `<div class="li" data-ep="${esc(v.id)}" style="cursor:pointer"><span class="n">${v.episode ?? ""}</span><div class="th" style="background-image:${cssUrl(v.thumbnail)}"></div>
           <div class="tt"><b>${esc(v.title || v.name || "Episode " + (v.episode ?? ""))}</b><span>${v.released ? new Date(v.released).toLocaleDateString() : ""}</span></div><button class="sm">Streams</button></div>`).join("")}</div>` : ""}
       <div id="tstreams" style="margin-top:16px"></div>`;
     if ($("#tseason")) $("#tseason").onchange = e => { season = +e.target.value; draw(); };
     if ($("#tfind")) $("#tfind").onclick = () => loadStreams(typ, m.id || id, m.name);
+    const bulk = async (season, label) => { try { await post("/api/discover/bulk", { type: typ, id: m.id || id, season }); toast(`${label} — picking the best streams. Progress is in Downloads.`, 5000); } catch (e) { toast(e.message); } };
+    if ($("#tdlseason")) $("#tdlseason").onclick = () => bulk(season, `Season ${season}`);
+    if ($("#tdlall")) $("#tdlall").onclick = () => confirm(`Download every aired episode of ${m.name}?`) && bulk(null, "All episodes");
+    if ($("#tbestdl")) $("#tbestdl").onclick = () => bulk(null, m.name);
+    if ($("#tbestplay")) $("#tbestplay").onclick = async e => {
+      e.target.disabled = true; e.target.innerHTML = `<span class="spin"></span> Finding the best stream…`;
+      try {
+        const r = await api(`/api/discover/streams/${encodeURIComponent(typ)}/${encodeURIComponent(m.id || id)}`);
+        const best = r.streams.find(x => x.kind !== "external" && x.attrs.cam !== true && x.attrs.seeders !== 0);
+        if (!best) { toast("No playable stream found"); return; }
+        const res = await post("/api/discover/take", { stream: best, title: m.name, meta_type: typ, meta_id: m.id || id });
+        if (res.item) play(res.item);
+      } catch (x) { toast(x.message, 6000); } finally { e.target.disabled = false; e.target.textContent = "▶ Play best"; }
+    };
+    if ($("#tfollow")) {
+      const fb = $("#tfollow");
+      const setF = on => { fb.textContent = on ? "★ Following" : "☆ Follow"; fb.classList.toggle("pri", on); fb.dataset.on = on ? 1 : 0; };
+      api("/api/discover/follow").then(l => setF(l.some(f => f.id === (m.id || id))));
+      fb.onclick = async () => { const on = fb.dataset.on !== "1"; await post("/api/discover/follow", { type: typ, id: m.id || id, name: m.name, poster: m.poster || "", on }); setF(on); toast(on ? "Following — new episodes download automatically" : "Stopped following"); };
+    }
     $$("[data-ep]").forEach(r => r.onclick = () => { const v = videos.find(x => x.id === r.dataset.ep); loadStreams(typ, v.id, `${m.name} S${String(v.season ?? 0).padStart(2, "0")}E${String(v.episode ?? 0).padStart(2, "0")}${v.title ? " — " + v.title : ""}`); });
   };
   draw();
@@ -787,23 +820,54 @@ async function loadStreams(typ, vid, title) {
   const out = $("#tstreams"); out.innerHTML = `<div class="panel mu"><span class="spin"></span> Asking your stream addons…</div>`; out.scrollIntoView({ behavior: "smooth", block: "start" });
   const r = await api(`/api/discover/streams/${encodeURIComponent(typ)}/${encodeURIComponent(vid)}`).catch(e => ({ streams: [], errors: [{ addon: "", error: e.message }] }));
   const kinds = { torrent: "⇅ Torrent", direct: "▶ Direct", youtube: "▶ YouTube", external: "↗ Website" };
-  out.innerHTML = `<h2 style="margin-top:0">${esc(title)}</h2>${r.errors.map(e => `<div class="warn">${esc(e.addon)}: ${esc(e.error)}</div>`).join("")}
-    ${r.streams.length ? `<div class="list">${r.streams.map((st, i) => `<div class="stream"><div class="sn">${esc(st.name || st.addon)}</div>
-      <div class="st2">${esc(st.title || st.description || "")}<div style="font-size:11.5px;margin-top:3px">${kinds[st.kind]} · ${esc(st.addon)}</div></div>
-      ${st.kind === "external" ? `<button class="sm" data-si="${i}" data-act="open">Open site</button>` : `<button class="sm" data-si="${i}" data-act="dl">⬇ Download</button><button class="sm pri" data-si="${i}" data-act="play">▶ Play</button>`}</div>`).join("")}</div>`
-      : `<div class="panel mu">No streams found. Stream addons only answer for the titles they know.</div>`}`;
-  $$("[data-si]", out).forEach(b => b.onclick = async () => {
-    const st = r.streams[+b.dataset.si], act = b.dataset.act;
-    if (act === "open") { open(st.externalUrl, "_blank"); return; }
-    const label = b.textContent; b.disabled = true; b.innerHTML = `<span class="spin"></span>`;
-    try {
-      const res = await post("/api/discover/take", { stream: st, title, download: act === "dl" });
-      (res.warnings || []).forEach(w => toast(w, 6000));
-      S.cache.clear();
-      if (act === "play" && res.item) play(res.item); else toast(st.kind === "torrent" ? "Added to Torrents" : "Added to downloads");
-    } catch (e) { toast(e.message, 6000); }
-    b.disabled = false; b.textContent = label;
-  });
+  const F = JSON.parse(localStorage.getItem("lumen.sfilter") || "{}");
+  F.res ??= "all"; F.dual ??= false; F.cam ??= false; F.size ??= 0; F.sort ??= "best";
+  const resName = x => x >= 2160 ? "4K" : x ? x + "p" : "?";
+  const badge = (t, cls = "") => `<span class="kind ${cls}" style="margin-right:4px">${t}</span>`;
+  const draw = () => {
+    localStorage.setItem("lumen.sfilter", JSON.stringify(F));
+    let list = r.streams.filter(st => {
+      const a = st.attrs || {};
+      if (!F.cam && a.cam) return false;
+      if (F.res !== "all" && !((F.res === "sd" && a.res && a.res < 720) || String(a.res) === F.res)) return false;
+      if (F.dual && !(a.dual || a.eng_dub)) return false;
+      if (F.size && a.size_gb && a.size_gb > F.size) return false;
+      return true;
+    });
+    if (F.sort === "seeders") list = [...list].sort((x, y) => (y.attrs?.seeders || 0) - (x.attrs?.seeders || 0));
+    if (F.sort === "small") list = [...list].sort((x, y) => (x.attrs?.size_gb || 1e9) - (y.attrs?.size_gb || 1e9));
+    const chip = (k, val, label) => `<span class="chip ${F[k] === val ? "on" : ""}" data-f="${k}" data-v="${val}">${label}</span>`;
+    out.innerHTML = `<h2 style="margin-top:0">${esc(title)}</h2>${r.errors.map(e => `<div class="warn">${esc(e.addon)}: ${esc(e.error)}</div>`).join("")}
+      <div class="row" style="margin-bottom:10px">
+        <div class="chips">${chip("res", "all", "All")}${chip("res", "2160", "4K")}${chip("res", "1080", "1080p")}${chip("res", "720", "720p")}${chip("res", "sd", "SD")}</div>
+        <span class="chip ${F.dual ? "on" : ""}" data-t="dual">Dual audio / Dub</span>
+        <select id="sfsize" class="sm"><option value="0">Any size</option>${[2, 5, 10, 20].map(g => `<option value="${g}" ${F.size === g ? "selected" : ""}>Under ${g} GB</option>`).join("")}</select>
+        <select id="sfsort" class="sm"><option value="best">Best match</option><option value="seeders" ${F.sort === "seeders" ? "selected" : ""}>Most seeders</option><option value="small" ${F.sort === "small" ? "selected" : ""}>Smallest</option></select>
+        <span class="chip ${F.cam ? "on" : ""}" data-t="cam">Show CAM</span>
+        <span class="grow"></span><span class="mu">${list.length} of ${r.streams.length}</span></div>
+      ${list.length ? `<div class="list">${list.map(st => { const a = st.attrs || {}, i = r.streams.indexOf(st); return `<div class="stream"><div class="sn">${esc(st.name || st.addon)}</div>
+        <div class="st2">${esc(st.title || st.description || "")}
+          <div style="margin-top:5px">${badge(resName(a.res))}${a.size_gb ? badge(a.size_gb.toFixed(1) + " GB") : ""}${a.seeders != null ? badge("👤 " + a.seeders) : ""}${a.eng_dub ? badge("DUB", "video") : a.dual ? badge("DUAL AUDIO", "video") : ""}${a.hevc ? badge("HEVC") : ""}${a.hdr ? badge("HDR") : ""}${a.cam ? badge("CAM", "risky") : ""}<span style="font-size:11.5px">${kinds[st.kind]} · ${esc(st.addon)}</span></div></div>
+        ${st.kind === "external" ? `<button class="sm" data-si="${i}" data-act="open">Open site</button>` : `<button class="sm" data-si="${i}" data-act="dl">⬇ Download</button><button class="sm pri" data-si="${i}" data-act="play">▶ Play</button>`}</div>`; }).join("")}</div>`
+        : `<div class="panel mu">${r.streams.length ? "No streams match these filters." : "No streams found. Stream addons only answer for the titles they know."}</div>`}`;
+    $$("[data-f]", out).forEach(c => c.onclick = () => { F[c.dataset.f] = c.dataset.v; draw(); });
+    $$("[data-t]", out).forEach(c => c.onclick = () => { F[c.dataset.t] = !F[c.dataset.t]; draw(); });
+    $("#sfsize").onchange = e => { F.size = +e.target.value; draw(); };
+    $("#sfsort").onchange = e => { F.sort = e.target.value; draw(); };
+    $$("[data-si]", out).forEach(b => b.onclick = async () => {
+      const st = r.streams[+b.dataset.si], act = b.dataset.act;
+      if (act === "open") { open(st.externalUrl, "_blank"); return; }
+      const label = b.textContent; b.disabled = true; b.innerHTML = `<span class="spin"></span>`;
+      try {
+        const res = await post("/api/discover/take", { stream: st, title, download: act === "dl", meta_type: typ, meta_id: vid });
+        (res.warnings || []).filter(w => !/small/.test(w)).forEach(w => toast(w, 6000));
+        S.cache.clear();
+        if (act === "play" && res.item) play(res.item); else toast(st.kind === "torrent" ? "Downloading — see Torrents" : "Added to downloads");
+      } catch (e) { toast(e.message, 6000); }
+      b.disabled = false; b.textContent = label;
+    });
+  };
+  draw();
 }
 
 // ---------- settings ----------
@@ -837,6 +901,13 @@ async function settingsPage(tok) {
       <label class="toggle"><input type="checkbox" id="s_sb" ${s.sponsorblock ? "checked" : ""}> Cut out sponsor segments (SponsorBlock)</label>
       <div class="field"><label>Segments to remove</label><input id="s_sbc" value="${esc(s.sb_categories)}"><div class="hint">sponsor, selfpromo, interaction, intro, outro, preview, music_offtopic, filler</div></div></div>
 
+    <div class="panel"><h2 style="margin-top:0">🎬 Movies, shows & anime</h2>
+      <div class="field"><label>One-click quality</label><select id="s_q">${["2160p", "1080p", "720p", "480p"].map(q => `<option ${s.pref_quality === q ? "selected" : ""}>${q}</option>`).join("")}</select></div>
+      <label class="toggle"><input type="checkbox" id="s_dual" ${s.prefer_dual ? "checked" : ""}> Prefer releases with original + English audio (dual audio)</label>
+      <label class="toggle"><input type="checkbox" id="s_dub" ${s.prefer_dub ? "checked" : ""}> Start with the English dub when a file has one (otherwise original audio)</label>
+      <label class="toggle"><input type="checkbox" id="s_asub" ${s.auto_subs ? "checked" : ""}> Turn on English subtitles automatically</label>
+      <div class="field"><label>Largest one-click download (GB, 0 = no limit)</label><input id="s_max" type="number" min="0" step="0.5" value="${s.max_size_gb}"></div></div>
+
     <div class="panel"><h2 style="margin-top:0">▶ Playback & following</h2>
       <label class="toggle"><input type="checkbox" id="s_next" ${s.autoplay_next ? "checked" : ""}> Play the next episode automatically</label>
       <div class="field"><label>Check followed channels & podcasts every (hours)</label><input id="s_hours" type="number" min="1" max="168" value="${s.check_hours}"></div></div>
@@ -857,7 +928,8 @@ async function settingsPage(tok) {
     $$("[data-pn]").forEach(x => presets[+x.dataset.pn].name = x.value); $$("[data-pa]").forEach(x => presets[+x.dataset.pa].args = x.value); $$("[data-pau]").forEach(x => presets[+x.dataset.pau].audio = x.checked);
     const ns = { ...s, media_dir: $("#s_media").value.trim(), default_preset: $("#s_def").value, concurrency: +$("#s_conc").value || 2, rate_limit: $("#s_rate").value.trim(),
       cache_on_play: $("#s_cache").checked, embed_meta: $("#s_meta").checked, subtitles: $("#s_subs").checked, sub_langs: $("#s_langs").value.trim() || "en.*",
-      sponsorblock: $("#s_sb").checked, sb_categories: $("#s_sbc").value.trim(), autoplay_next: $("#s_next").checked, check_hours: +$("#s_hours").value || 6, presets };
+      sponsorblock: $("#s_sb").checked, sb_categories: $("#s_sbc").value.trim(), autoplay_next: $("#s_next").checked, check_hours: +$("#s_hours").value || 6, presets,
+      pref_quality: $("#s_q").value, prefer_dual: $("#s_dual").checked, prefer_dub: $("#s_dub").checked, auto_subs: $("#s_asub").checked, max_size_gb: +$("#s_max").value || 0 };
     try { S.settings = await post("/api/settings", ns); toast("Settings saved"); } catch (e) { toast(e.message, 4000); }
   };
 }
@@ -893,18 +965,36 @@ async function setupPhoneAccess(s) {
 // ---------- player ----------
 const v = $("#pv");
 const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
-const P = { it: null, local: false, lastSave: 0, poll: null, retried: false, startAt: 0 };
+// P.stream = converted playback (ffmpeg): the <video> clock starts at P.offset, so real time = offset + currentTime.
+const P = { it: null, local: false, lastSave: 0, poll: null, retried: false, startAt: 0, stream: null, offset: 0, dur: 0, r: null, sub: "off" };
 const getSpeed = () => +(localStorage.getItem("lumen.speed") || 1);
 $("#pspeed").innerHTML = SPEEDS.map(x => `<button data-sp="${x}">${x}×</button>`).join("");
 function setSpeed(x) { v.playbackRate = x; localStorage.setItem("lumen.speed", x); $$("#pspeed button").forEach(b => b.classList.toggle("on", +b.dataset.sp === x)); }
 $("#pspeed").onclick = e => { const b = e.target.closest("[data-sp]"); if (b) setSpeed(+b.dataset.sp); };
 v.addEventListener("ratechange", () => $$("#pspeed button").forEach(b => b.classList.toggle("on", +b.dataset.sp === v.playbackRate)));
 
+// What this screen can decode — the server only converts what's needed.
+const CAPS = (() => {
+  const t = document.createElement("video"), c = [];
+  const ok = m => { try { return !!(t.canPlayType(m) || (window.MediaSource && MediaSource.isTypeSupported(m))); } catch { return false; } };
+  [["h264", 'video/mp4; codecs="avc1.640028"'], ["hevc", 'video/mp4; codecs="hvc1.1.6.L120.90"'], ["av1", 'video/mp4; codecs="av01.0.08M.08"'],
+   ["vp9", 'video/webm; codecs="vp9"'], ["vp8", 'video/webm; codecs="vp8"'], ["aac", 'audio/mp4; codecs="mp4a.40.2"'], ["mp3", "audio/mpeg"],
+   ["opus", 'audio/mp4; codecs="opus"'], ["flac", 'audio/mp4; codecs="flac"'], ["ac3", 'audio/mp4; codecs="ac-3"'], ["eac3", 'audio/mp4; codecs="ec-3"']]
+    .forEach(([k, m]) => ok(m) && c.push(k));
+  return c;
+})();
+const curTime = () => (P.stream ? P.offset : 0) + (v.currentTime || 0);
+const curDur = () => P.stream ? (P.dur || 0) : (isFinite(v.duration) ? v.duration : 0);
+
 function setMode() {
   const m = $("#pmode");
   m.className = "pmode" + (P.local ? " off" : "");
-  m.textContent = P.local ? "⬇ Offline" : P.torrent ? "⇅ Streaming torrent · saving…" : P.caching ? "Streaming · saving for offline…" : "Streaming";
+  const conv = P.stream ? (P.r?.mode === "transcode" ? " · converting" : " · repackaging") : "";
+  m.textContent = (P.local ? "⬇ Offline" : P.torrent ? "⇅ Streaming torrent · saving…" : P.caching ? "Streaming · saving for offline…" : "Streaming") + conv;
   $("#psave").style.display = P.local || P.caching ? "none" : "";
+}
+async function requestPlay(id, audio) {
+  return post(`/api/items/${id}/play`, { caps: CAPS, audio: audio ?? null });
 }
 async function play(id, autoplay = true) {
   closeMenu();
@@ -913,28 +1003,60 @@ async function play(id, autoplay = true) {
   const it = ITEMS.get(id) || await api("/api/items/" + id);
   ITEMS.set(id, it);
   if (P.it && P.it.id !== id) saveProgress(true);
-  P.it = it; P.retried = false;
+  P.it = it; P.retried = false; P.aheadDone = false;
   $("#ptitle").textContent = it.title;
   $("#pmode").textContent = "Loading…"; $("#pmode").className = "pmode";
   try {
-    const r = await post(`/api/items/${id}/play`);
+    const r = await requestPlay(id);
     await loadSource(r, it.watched ? 0 : (it.position > 5 && (!it.duration || it.position < it.duration - 15) ? it.position : 0), autoplay);
   } catch (e) { $("#pload").style.display = "none"; $("#pmode").textContent = "Error"; toast(e.message, 5000); }
 }
+function subSrc(key) {
+  const s = (P.r.subs || []).find(x => (x.key ?? "") === key || x.src === key);
+  if (!s) return null;
+  return s.src || `/subs/${P.it.id}/${s.key}${P.stream ? "?offset=" + P.offset.toFixed(2) : ""}`;
+}
+function applySub(key) {
+  P.sub = key;
+  $$("track", v).forEach(t => t.remove());
+  if (key && key !== "off") {
+    const src = subSrc(key);
+    if (src) {
+      const t = document.createElement("track"); t.kind = "subtitles"; t.label = "Subtitles"; t.srclang = "en"; t.src = src; t.default = true;
+      // Keep subtitles above Lumen's own control bar.
+      t.addEventListener("load", () => { if (P.stream) [...(t.track.cues || [])].forEach(c => { try { c.line = -4; } catch {} }); });
+      v.append(t);
+      setTimeout(() => { [...v.textTracks].forEach(x => x.mode = "showing"); }, 50);
+    }
+  }
+  $("#psubs").value = key || "off";
+}
 async function loadSource(r, startAt, autoplay = true) {
   const it = P.it;
-  P.local = r.local; P.caching = !!r.caching; P.torrent = !!r.torrent; setMode();
+  P.r = r; P.local = r.local; P.caching = !!r.caching; P.torrent = !!r.torrent;
+  P.stream = r.mode && r.mode !== "direct" ? r.src : null;
+  P.dur = r.duration || it.duration || 0;
+  setMode();
   v.classList.toggle("audio", !!r.audio);
   v.poster = r.audio ? (it.thumb || "/icon.svg") : (it.thumb || "");
-  $$("track", v).forEach(t => t.remove());
-  (r.subs || []).forEach(s => { const t = document.createElement("track"); t.kind = "subtitles"; t.label = s.lang; t.srclang = (s.lang || "en").slice(0, 2); t.src = s.src; v.append(t); });
-  const want = localStorage.getItem("lumen.subs") || "off";
-  $("#psubs").innerHTML = `<option value="off">Subtitles off</option>` + (r.subs || []).map((s, i) => `<option value="${i}">${esc(s.lang)}</option>`).join("");
-  $("#psubs").style.display = (r.subs || []).length ? "" : "none";
-  P.startAt = startAt;
-  v.src = r.src;
+  // Audio tracks (original / dub)
+  const tracks = r.audio_tracks || [];
+  $("#paudio").innerHTML = tracks.map(a => `<option value="${a.n}" ${a.n === r.audio_n ? "selected" : ""}>🔊 ${esc(a.label)}</option>`).join("");
+  $("#paudio").style.display = tracks.length > 1 ? "" : "none";
+  // Subtitles
+  const subs = r.subs || [];
+  $("#psubs").innerHTML = `<option value="off">Subtitles off</option>` + subs.map(s => `<option value="${esc(s.key ?? s.src)}">💬 ${esc(s.label || s.lang)}</option>`).join("");
+  $("#psubs").style.display = subs.length ? "" : "none";
+  const remembered = localStorage.getItem("lumen.subs");
+  const pick = remembered === "off" ? "off" : (P.sub !== "off" && subs.some(s => (s.key ?? s.src) === P.sub) ? P.sub : (r.default_sub || (remembered === "on" && subs[0] ? (subs[0].key ?? subs[0].src) : "off")));
+  // Converted playback: our own controls, seeking restarts the stream at the new time.
+  v.controls = !P.stream;
+  $("#pctl").classList.toggle("hidden", !P.stream);
+  P.startAt = P.stream ? 0 : startAt;
+  P.offset = P.stream ? (startAt || 0) : 0;
+  v.src = P.stream ? `${P.stream}&t=${P.offset.toFixed(2)}` : r.src;
   v.load();
-  setTimeout(() => { const ok = want !== "off" && v.textTracks.length; [...v.textTracks].forEach((t, i) => t.mode = ok && i === 0 ? "showing" : "disabled"); $("#psubs").value = ok ? "0" : "off"; }, 300);
+  applySub(pick);
   if ("mediaSession" in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: it.title, artist: it.source_title || it.uploader, artwork: it.thumb ? [{ src: it.thumb }] : [] });
   if (autoplay) v.play().catch(() => {});
   clearInterval(P.poll);
@@ -944,42 +1066,71 @@ async function loadSource(r, startAt, autoplay = true) {
     if (!f || P.it?.id !== it.id) return;
     if (f.status === "done") {
       clearInterval(P.poll); ITEMS.set(f.id, f);
-      const t = v.currentTime, paused = v.paused;
-      const r2 = await post(`/api/items/${it.id}/play`);
+      const t = curTime(), paused = v.paused;
+      const r2 = await requestPlay(it.id, P.r?.audio_n);
       if (P.it?.id !== it.id) return;
       await loadSource(r2, t, !paused); toast("Now playing your offline copy");
-    } else if (f.status === "error") { clearInterval(P.poll); P.caching = false; setMode(); }
+    } else if (f.status === "error") { clearInterval(P.poll); P.caching = false; setMode(); if (f.error) toast(f.error, 6000); }
   }, 4000);
 }
+function seekTo(t) {
+  t = Math.max(0, Math.min(t, (curDur() || 1e9) - 1));
+  if (!P.stream) { v.currentTime = t; return; }
+  const playing = !v.paused;
+  P.offset = t; v.src = `${P.stream}&t=${t.toFixed(2)}`; v.load();
+  if (P.sub !== "off") applySub(P.sub); // re-time subtitles to the new start
+  if (playing) v.play().catch(() => {});
+  drawCtl();
+}
+function drawCtl() {
+  if (!P.stream) return;
+  const t = curTime(), d = curDur();
+  $("#ctime").textContent = fmtDur(t) || "0:00"; $("#cdur").textContent = fmtDur(d);
+  if (!$("#cseek").matches(":active")) $("#cseek").value = d ? Math.round(t / d * 1000) : 0;
+  $("#cplay").textContent = v.paused ? "▶" : "⏸";
+}
+$("#cseek").onchange = e => seekTo(+e.target.value / 1000 * curDur());
+$("#cplay").onclick = () => v.paused ? v.play() : v.pause();
+$("#cvol").oninput = e => { v.volume = +e.target.value; v.muted = false; };
+$("#cfs").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $("#player").requestFullscreen()).catch(() => {});
+v.addEventListener("play", drawCtl); v.addEventListener("pause", drawCtl);
 v.addEventListener("loadedmetadata", () => { setSpeed(getSpeed()); if (P.startAt > 0 && P.startAt < v.duration - 5) v.currentTime = P.startAt; P.startAt = 0; });
 v.addEventListener("waiting", () => $("#pload").style.display = "");
 v.addEventListener("playing", () => $("#pload").style.display = "none");
 v.addEventListener("canplay", () => $("#pload").style.display = "none");
 v.addEventListener("error", async () => {
   if (!P.it || !v.src) return;
-  if (!P.local && !P.retried) { // stream links expire — fetch a fresh one once
-    P.retried = true; const t = v.currentTime;
-    try { const r = await post(`/api/items/${P.it.id}/play?refresh=true`); await loadSource(r, t); return; } catch {}
+  if (!P.retried) { // links expire, or the screen can't play it directly — ask again once
+    P.retried = true; const t = curTime();
+    try { const r = await requestPlay(P.it.id, P.r?.audio_n); await loadSource(r, t); return; } catch {}
   }
   $("#pload").style.display = "none";
-  toast(P.torrent ? "This file type can't play in the browser (often .mkv/.avi). It keeps downloading — open it from the folder when done." : "This can't be played here. Try downloading it first.", 6000);
+  toast("This couldn't be played. If it's still downloading, try again in a minute.", 6000);
 });
 function saveProgress(force) {
-  const it = P.it; if (!it || !v.duration || !isFinite(v.duration)) return;
+  const it = P.it; const d = curDur(); if (!it || !d) return;
   const now = Date.now(); if (!force && now - P.lastSave < 5000) return; P.lastSave = now;
-  const watched = v.currentTime / v.duration > 0.92 ? true : undefined;
+  const t = curTime();
+  const watched = t / d > 0.92 ? true : undefined;
   if (watched) it.watched = true;
-  it.position = v.currentTime; it.duration = v.duration;
-  const body = JSON.stringify({ position: v.currentTime, duration: v.duration, watched });
+  it.position = t; it.duration = d;
+  const body = JSON.stringify({ position: t, duration: d, watched });
   if (force && navigator.sendBeacon) navigator.sendBeacon(`/api/items/${it.id}/progress`, new Blob([body], { type: "application/json" }));
   else fetch(`/api/items/${it.id}/progress`, { method: "POST", headers: { "Content-Type": "application/json" }, body }).catch(() => {});
 }
-v.addEventListener("timeupdate", () => saveProgress(false));
+v.addEventListener("timeupdate", () => {
+  saveProgress(false); drawCtl();
+  const it = P.it, d = curDur();
+  if (it && it.meta_type === "series" && !P.aheadDone && d && curTime() / d > 0.5) {
+    P.aheadDone = true;
+    post("/api/discover/next-ahead", { item: it.id }).then(r => r.next && toast("Next episode is downloading: " + r.next, 4000)).catch(() => {});
+  }
+});
 v.addEventListener("pause", () => saveProgress(true));
 document.addEventListener("visibilitychange", () => document.hidden && saveProgress(true));
 addEventListener("pagehide", () => saveProgress(true));
 v.addEventListener("ended", async () => {
-  saveProgress(true); if (P.it) { P.it.watched = true; await post(`/api/items/${P.it.id}/progress`, { position: v.duration || 0, duration: v.duration, watched: true }).catch(() => {}); }
+  saveProgress(true); if (P.it) { P.it.watched = true; await post(`/api/items/${P.it.id}/progress`, { position: curDur(), duration: curDur(), watched: true }).catch(() => {}); }
   if (S.settings?.autoplay_next) playNext();
 });
 async function playNext() {
@@ -993,32 +1144,37 @@ function closePlayer() {
 addEventListener("popstate", () => { if (!$("#player").classList.contains("hidden") && !history.state?.lumenPlayer) hidePlayer(); });
 function hidePlayer(rerender = true) {
   if ($("#player").classList.contains("hidden")) return;
-  saveProgress(true); clearInterval(P.poll); v.pause(); v.removeAttribute("src"); v.load(); P.it = null;
+  saveProgress(true); clearInterval(P.poll); v.pause(); v.removeAttribute("src"); v.load(); P.it = null; P.stream = null; P.sub = "off";
   $("#player").classList.add("hidden"); if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   S.cache.clear(); if (rerender) setTimeout(route, 0);
 }
 $("#pclose").onclick = closePlayer;
-$("#pback").onclick = () => v.currentTime = Math.max(0, v.currentTime - 10);
-$("#pfwd").onclick = () => v.currentTime = Math.min(v.duration || 1e9, v.currentTime + 30);
+$("#pback").onclick = () => seekTo(curTime() - 10);
+$("#pfwd").onclick = () => seekTo(curTime() + 30);
 $("#pnext").onclick = playNext;
-$("#pwatched").onclick = async () => { if (!P.it) return; await post(`/api/items/${P.it.id}/progress`, { position: v.currentTime, duration: v.duration, watched: true }); P.it.watched = true; toast("Marked as watched"); };
-$("#psave").onclick = async () => { if (!P.it) return; await post(`/api/items/${P.it.id}/download`); P.caching = true; setMode(); toast("Saving for offline"); loadSource({ local: false, src: v.currentSrc, subs: [], audio: v.classList.contains("audio"), caching: true }, v.currentTime, !v.paused); };
-$("#psubs").onchange = e => { const val = e.target.value; [...v.textTracks].forEach((t, i) => t.mode = String(i) === val ? "showing" : "disabled"); localStorage.setItem("lumen.subs", val === "off" ? "off" : "on"); };
+$("#pwatched").onclick = async () => { if (!P.it) return; await post(`/api/items/${P.it.id}/progress`, { position: curTime(), duration: curDur(), watched: true }); P.it.watched = true; toast("Marked as watched"); };
+$("#psave").onclick = async () => { if (!P.it) return; await post(`/api/items/${P.it.id}/download`); P.caching = true; setMode(); toast("Saving for offline"); };
+$("#psubs").onchange = e => { applySub(e.target.value); localStorage.setItem("lumen.subs", e.target.value === "off" ? "off" : "on"); };
+$("#paudio").onchange = async e => {
+  if (!P.it) return; const t = curTime(), playing = !v.paused;
+  try { const r = await requestPlay(P.it.id, +e.target.value); await loadSource(r, t, playing); } catch (x) { toast(x.message); }
+};
 document.addEventListener("keydown", e => {
   if ($("#player").classList.contains("hidden") || e.target.matches("input,select,textarea")) return;
   const k = e.key;
   if (k === "Escape") closePlayer();
   else if (k === " " || k === "k") { e.preventDefault(); v.paused ? v.play() : v.pause(); }
-  else if (k === "ArrowLeft" || k === "j") { e.preventDefault(); v.currentTime -= k === "j" ? 10 : 5; }
-  else if (k === "ArrowRight" || k === "l") { e.preventDefault(); v.currentTime += k === "l" ? 30 : 5; }
+  else if (k === "ArrowLeft" || k === "j") { e.preventDefault(); seekTo(curTime() - (k === "j" ? 10 : 5)); }
+  else if (k === "ArrowRight" || k === "l") { e.preventDefault(); seekTo(curTime() + (k === "l" ? 30 : 5)); }
   else if (k === "f") (document.fullscreenElement ? document.exitFullscreen() : $("#player").requestFullscreen()).catch(() => {});
   else if (k === "]" || k === ">") setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(v.playbackRate) + 1)] || 1);
   else if (k === "[" || k === "<") setSpeed(SPEEDS[Math.max(0, SPEEDS.indexOf(v.playbackRate) - 1)] || 1);
   else if (k === "n") playNext();
+  else if (k === "c") { const opts = [...$("#psubs").options].map(o => o.value); const i = opts.indexOf($("#psubs").value); const nx = opts[(i + 1) % opts.length]; applySub(nx); }
 });
 if ("mediaSession" in navigator) {
-  navigator.mediaSession.setActionHandler("seekbackward", () => v.currentTime -= 10);
-  navigator.mediaSession.setActionHandler("seekforward", () => v.currentTime += 30);
+  navigator.mediaSession.setActionHandler("seekbackward", () => seekTo(curTime() - 10));
+  navigator.mediaSession.setActionHandler("seekforward", () => seekTo(curTime() + 30));
   navigator.mediaSession.setActionHandler("nexttrack", playNext);
 }
 // Hide the top bar while watching; show it on movement.

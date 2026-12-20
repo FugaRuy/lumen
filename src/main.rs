@@ -8,6 +8,7 @@ mod auth;
 mod desktop;
 mod db;
 mod jobs;
+mod media;
 mod protect;
 mod torrent;
 mod tools;
@@ -28,6 +29,7 @@ pub struct Inner {
     pub torrents: torrent::Torrents,
     pub auth: auth::Auth,
     pub addons: addons::Addons,
+    pub media: media::Media,
 }
 pub type App = Arc<Inner>;
 
@@ -129,6 +131,7 @@ async fn server_inner(notify: &Notify) -> anyhow::Result<()> {
         torrents: torrent::Torrents::default(),
         auth: auth::Auth::default(),
         addons: addons::Addons::default(),
+        media: media::Media::default(),
         http: reqwest::Client::builder().user_agent("Lumen/0.1").timeout(std::time::Duration::from_secs(20)).build()?,
     });
 

@@ -1,5 +1,5 @@
 //! HTTP API and file serving for the web interface.
-use crate::{addons, auth::{self, Local}, db::{Entry, ItemQuery, Settings}, jobs, protect, tools, torrent, ytdlp, App};
+use crate::{addons, auth::{self, Local}, media, db::{Entry, ItemQuery, Settings}, jobs, protect, tools, torrent, ytdlp, App};
 use axum::{
     body::Body,
     extract::{Extension, Path, Query, Request, State},
@@ -64,6 +64,8 @@ pub fn router(app: App) -> Router {
         .route("/api/net/ip", get(net_ip))
         .route("/api/scan/test", post(scan_test))
         .route("/torrent/{hash}/{idx}", get(torrent_stream))
+        .route("/stream/{id}", get(stream_media))
+        .route("/subs/{id}/{key}", get(subs_vtt))
         .route("/media/{id}", get(media))
         .route("/media/{id}/sub/{n}", get(subtitle))
         .route("/api/addons", get(addons_list).post(addons_add))
@@ -73,6 +75,10 @@ pub fn router(app: App) -> Router {
         .route("/api/discover/meta/{typ}/{id}", get(discover_meta))
         .route("/api/discover/streams/{typ}/{id}", get(discover_streams))
         .route("/api/discover/take", post(discover_take))
+        .route("/api/discover/bulk", post(discover_bulk))
+        .route("/api/discover/subtitles/{typ}/{id}", get(discover_subs))
+        .route("/api/discover/follow", get(follows_list).post(discover_follow))
+        .route("/api/discover/next-ahead", post(discover_next_ahead))
         .route("/api/whoami", get(whoami))
         .route("/api/app/show", post(app_show))
         .route("/api/pair", post(pair))
@@ -115,6 +121,7 @@ async fn save_settings(State(app): State<App>, Extension(Local(local)): Extensio
             sponsorblock: s.sponsorblock, sb_categories: s.sb_categories, embed_meta: s.embed_meta,
             concurrency: s.concurrency, cache_on_play: s.cache_on_play, check_hours: s.check_hours,
             autoplay_next: s.autoplay_next, seed_mode: s.seed_mode, seed_ratio: s.seed_ratio,
+            prefer_dub: s.prefer_dub, auto_subs: s.auto_subs, pref_quality: s.pref_quality, prefer_dual: s.prefer_dual, max_size_gb: s.max_size_gb,
             ..keep
         };
     }
@@ -155,15 +162,64 @@ async fn next_item(State(app): State<App>, Path(id): Path<i64>) -> R {
 #[derive(Deserialize)]
 struct PlayQ { refresh: Option<bool> }
 
-async fn play(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<PlayQ>) -> R {
+#[derive(Deserialize, Default)]
+struct PlayB {
+    /// Codecs this screen can play (sent by the player).
+    #[serde(default)] caps: Vec<String>,
+    /// Audio track chosen in the player (None = your preference).
+    #[serde(default)] audio: Option<usize>,
+}
+
+/// Local files and torrents: look inside, pick audio + subtitles, and decide how to play.
+async fn smart_play(app: &App, it: &crate::db::Item, input: &str, b: &PlayB) -> anyhow::Result<Value> {
+    let info = media::probe(app, input).await?;
+    let set = app.settings();
+    let caps: Vec<String> = if b.caps.is_empty() { ["h264", "aac", "mp3"].map(String::from).to_vec() } else { b.caps.clone() };
+    let audio_n = b.audio.unwrap_or_else(|| media::pick_audio(&info, set.prefer_dub));
+    let mode = media::decide(&info, &caps, audio_n, input);
+    let direct_src = if it.status == "done" { format!("/media/{}", it.id) } else { format!("/torrent/{}", it.url.trim_start_matches("torrent:")) };
+    let src = if mode == "direct" { direct_src } else {
+        format!("/stream/{}?a={audio_n}&m={mode}&caps={}", it.id, caps.join(","))
+    };
+    let subs = media::subtitle_list(app, it, Some(&info)).await;
+    let default_sub = if set.auto_subs { subs.iter().find(|s| s["eng"] == true && s["forced"] != true).or(subs.iter().find(|s| s["eng"] == true)).map(|s| s["key"].clone()) } else { None };
+    let audio: Vec<Value> = info["audio"].as_array().cloned().unwrap_or_default().into_iter().map(|a| {
+        let lang = a["lang"].as_str().unwrap_or("").to_string();
+        let title = a["title"].as_str().unwrap_or("").to_string();
+        let lname = media::lang_name(&lang);
+        let name = if title.is_empty() { if lang.is_empty() { format!("Track {}", a["n"].as_u64().unwrap_or(0) + 1) } else { lname } } else { format!("{title} · {lname}") };
+        json!({ "n": a["n"], "label": name, "eng": media::is_english(&lang, &title), "codec": a["codec"] })
+    }).collect();
+    Ok(json!({
+        "local": it.status == "done", "torrent": it.url.starts_with("torrent:"), "caching": it.status != "done",
+        "src": src, "mode": mode, "duration": info["duration"], "audio": it.is_audio || info["video"].is_null(),
+        "audio_tracks": audio, "audio_n": audio_n, "subs": subs, "default_sub": default_sub, "video": info["video"],
+    }))
+}
+
+async fn play(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<PlayQ>, body: Option<Json<PlayB>>) -> R {
+    let b = body.map(|j| j.0).unwrap_or_default();
     let it = app.db.item(id).ok_or_else(|| anyhow::anyhow!("Not found"))?;
     app.db.touch_played(id);
-    if it.status == "done" && std::path::Path::new(&it.file).exists() {
-        let subs: Vec<Value> = it.subs.as_array().cloned().unwrap_or_default().iter().enumerate()
-            .map(|(n, s)| json!({ "lang": s["lang"], "src": format!("/media/{id}/sub/{n}") }))
-            .collect();
+    let torrent_blocked = it.url.starts_with("torrent:") && it.status != "done" && app.torrents.blocked.load(std::sync::atomic::Ordering::Relaxed);
+    if torrent_blocked {
+        return Err(anyhow::anyhow!("Kill switch: connect your VPN to stream torrents").into());
+    }
+    if it.status == "error" && it.url.starts_with("torrent:") {
+        return Err(anyhow::anyhow!(it.error.clone()).into());
+    }
+    if let Some(input) = media::input_for(&app, &it) {
         prefetch_next(&app, id);
-        return Ok(Json(json!({ "local": true, "src": format!("/media/{id}"), "subs": subs, "audio": it.is_audio })));
+        match smart_play(&app, &it, &input, &b).await {
+            Ok(v) => return Ok(Json(v)),
+            Err(e) => eprintln!("smart play failed for {id}: {e:#}"),
+        }
+        // Fall back to the plain behaviour below.
+        if it.status == "done" && std::path::Path::new(&it.file).exists() {
+            let subs: Vec<Value> = it.subs.as_array().cloned().unwrap_or_default().iter().enumerate()
+                .map(|(n, s)| json!({ "lang": s["lang"], "src": format!("/media/{id}/sub/{n}") })).collect();
+            return Ok(Json(json!({ "local": true, "src": format!("/media/{id}"), "subs": subs, "audio": it.is_audio, "mode": "direct" })));
+        }
     }
     if it.status == "done" {
         app.db.clear_file(id); // file was moved or deleted outside the app
@@ -176,7 +232,7 @@ async fn play(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<PlayQ
             return Err(anyhow::anyhow!(it.error.clone()).into());
         }
         prefetch_next(&app, id);
-        return Ok(Json(json!({ "local": false, "src": format!("/torrent/{rest}"), "subs": [], "audio": it.is_audio, "caching": true, "torrent": true })));
+        return Ok(Json(json!({ "local": false, "src": format!("/torrent/{rest}"), "subs": [], "audio": it.is_audio, "caching": true, "torrent": true, "mode": "direct" })));
     }
     let src = stream_url(&app, id, &it.url, it.is_audio, q.refresh.unwrap_or(false)).await?;
     let s = app.settings();
@@ -188,7 +244,7 @@ async fn play(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<PlayQ
         caching = true;
     }
     prefetch_next(&app, id);
-    Ok(Json(json!({ "local": false, "src": src, "subs": [], "audio": it.is_audio, "caching": caching })))
+    Ok(Json(json!({ "local": false, "src": src, "subs": [], "audio": it.is_audio, "caching": caching, "mode": "direct" })))
 }
 
 /// Resolved stream links are kept for a few hours so reopening a video is instant.
@@ -719,9 +775,9 @@ async fn addons_add(State(app): State<App>, Extension(Local(local)): Extension<L
 
 async fn addons_remove(State(app): State<App>, Extension(Local(local)): Extension<Local>, Path(id): Path<i64>) -> R {
     pc_only(local)?;
-    if app.db.addons().iter().any(|a| a.id == id && a.url.contains("cinemeta")) {
+    if let Some(a) = app.db.addons().into_iter().find(|a| a.id == id && (a.url.contains("cinemeta") || a.url.contains("opensubtitles"))) {
         let mut st = app.settings();
-        st.cinemeta_removed = true;
+        if a.url.contains("cinemeta") { st.cinemeta_removed = true; } else { st.opensubs_removed = true; }
         app.db.save_settings(&st)?;
         *app.settings.write().unwrap() = st;
     }
@@ -746,8 +802,104 @@ async fn discover_streams(State(app): State<App>, Path((typ, id)): Path<(String,
 }
 
 #[derive(Deserialize)]
-struct TakeB { stream: Value, title: String, #[serde(default)] download: bool }
+struct TakeB {
+    stream: Value,
+    title: String,
+    #[serde(default)] download: bool,
+    #[serde(default)] meta_type: Option<String>,
+    #[serde(default)] meta_id: Option<String>,
+}
 
 async fn discover_take(State(app): State<App>, Json(b): Json<TakeB>) -> R {
-    Ok(Json(addons::take(&app, &b.stream, &b.title, b.download).await?))
+    let meta = match (&b.meta_type, &b.meta_id) { (Some(t), Some(i)) => Some((t.as_str(), i.as_str())), _ => None };
+    Ok(Json(addons::take(&app, &b.stream, &b.title, b.download, meta).await?))
+}
+
+// ---------------- play anything ----------------
+
+#[derive(Deserialize)]
+struct StreamQ { a: Option<usize>, m: Option<String>, t: Option<f64>, caps: Option<String> }
+
+/// Repackaged / converted playback (fragmented MP4 straight from ffmpeg). Seeking restarts at `t`.
+async fn stream_media(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<StreamQ>) -> Response {
+    let Some(it) = app.db.item(id) else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(input) = media::input_for(&app, &it) else { return StatusCode::NOT_FOUND.into_response() };
+    let info = match media::probe(&app, &input).await { Ok(i) => i, Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response() };
+    let caps: Vec<String> = q.caps.unwrap_or_default().split(',').filter(|c| !c.is_empty()).map(String::from).collect();
+    let mode = q.m.unwrap_or_else(|| "remux".into());
+    let mut child = match media::spawn_stream(&app, &input, &info, &mode, q.a.unwrap_or(0), q.t.unwrap_or(0.0), &caps).await {
+        Ok(c) => c,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    let Some(out) = child.stdout.take() else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
+    // Keep ffmpeg alive exactly as long as the player is reading; it's killed when playback stops.
+    let child = std::sync::Arc::new(tokio::sync::Mutex::new(child));
+    let stream = tokio_util::io::ReaderStream::with_capacity(out, 256 * 1024);
+    let guard = child.clone();
+    let body = Body::from_stream(futures_lite_map(stream, guard));
+    let mut res = Response::new(body);
+    res.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("video/mp4"));
+    res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
+}
+
+fn futures_lite_map<S>(s: S, guard: std::sync::Arc<tokio::sync::Mutex<tokio::process::Child>>) -> impl futures_core::Stream<Item = std::io::Result<bytes::Bytes>> + Send + 'static
+where S: futures_core::Stream<Item = std::io::Result<bytes::Bytes>> + Send + Unpin + 'static {
+    GuardedStream { inner: s, _guard: guard }
+}
+
+struct GuardedStream<S> { inner: S, _guard: std::sync::Arc<tokio::sync::Mutex<tokio::process::Child>> }
+
+impl<S: futures_core::Stream<Item = std::io::Result<bytes::Bytes>> + Unpin> futures_core::Stream for GuardedStream<S> {
+    type Item = std::io::Result<bytes::Bytes>;
+    fn poll_next(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Option<Self::Item>> {
+        std::pin::Pin::new(&mut self.inner).poll_next(cx)
+    }
+}
+
+#[derive(Deserialize)]
+struct SubQ { offset: Option<f64> }
+
+async fn subs_vtt(State(app): State<App>, Path((id, key)): Path<(i64, String)>, Query(q): Query<SubQ>) -> Response {
+    let Some(it) = app.db.item(id) else { return StatusCode::NOT_FOUND.into_response() };
+    match media::subtitle_vtt(&app, &it, &key).await {
+        Ok(v) => ([(header::CONTENT_TYPE, "text/vtt; charset=utf-8")], media::shift_vtt(&v, q.offset.unwrap_or(0.0))).into_response(),
+        Err(e) => (StatusCode::NOT_FOUND, e.to_string()).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct BulkDl { #[serde(rename = "type")] typ: String, id: String, season: Option<i64>, #[serde(default)] filters: addons::Filters }
+
+async fn discover_bulk(State(app): State<App>, Json(b): Json<BulkDl>) -> R {
+    Ok(Json(json!({ "job": addons::bulk(&app, b.typ, b.id, b.season, b.filters) })))
+}
+
+#[derive(Deserialize)]
+struct FollowB { #[serde(rename = "type")] typ: String, id: String, name: String, #[serde(default)] poster: String, on: bool }
+
+async fn discover_follow(State(app): State<App>, Json(b): Json<FollowB>) -> R {
+    app.db.follow_set(&b.typ, &b.id, &b.name, &b.poster, b.on);
+    Ok(Json(json!({ "following": b.on })))
+}
+
+async fn follows_list(State(app): State<App>) -> R {
+    let v: Vec<Value> = app.db.follows().into_iter().map(|(t, id, name, poster, added, checked)|
+        json!({ "type": t, "id": id, "name": name, "poster": poster, "added_at": added, "last_check": checked })).collect();
+    Ok(Json(Value::Array(v)))
+}
+
+#[derive(Deserialize)]
+struct AheadB { item: i64 }
+
+/// Called by the player while you watch an episode: start downloading the next one.
+async fn discover_next_ahead(State(app): State<App>, Json(b): Json<AheadB>) -> R {
+    let it = app.db.item(b.item).ok_or_else(|| anyhow::anyhow!("Not found"))?;
+    let (Some(t), Some(id)) = (it.meta_type, it.meta_id) else { return Ok(Json(json!({ "next": null }))) };
+    if t != "series" { return Ok(Json(json!({ "next": null }))); }
+    Ok(Json(json!({ "next": addons::get_next_ahead(&app, &t, &id).await.unwrap_or(None) })))
+}
+
+async fn discover_subs(State(app): State<App>, Path((typ, id)): Path<(String, String)>) -> R {
+    Ok(Json(Value::Array(addons::subtitles(&app, &typ, &id).await)))
 }
