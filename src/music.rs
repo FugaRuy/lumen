@@ -49,6 +49,14 @@ fn artists_of(e: &Value) -> String {
 pub async fn search(app: &App, q: &str, kind: &str) -> Result<Value> {
     let q = q.trim();
     if q.is_empty() { return Ok(json!([])); }
+    // YouTube Music's own search gives artist, album, length and cover art; yt-dlp is the fallback.
+    if kind != "soundcloud" {
+        match ytm_search(app, q, kind).await {
+            Ok(list) if !list.is_empty() => return Ok(Value::Array(list)),
+            Ok(_) => {}
+            Err(e) => eprintln!("YouTube Music search: {e:#}"),
+        }
+    }
     let urls: Vec<String> = match kind {
         "albums" => vec![format!("https://music.youtube.com/search?q={}#albums", enc(q))],
         "soundcloud" => vec![format!("scsearch20:{q}")],
@@ -92,6 +100,93 @@ pub fn parse_search(v: &Value, kind: &str) -> Vec<Value> {
             "kind": if album_like { "album" } else { "song" },
         }))
     }).collect()
+}
+
+const YTM_VERSION: &str = "1.20260707.12.00";
+const YTM_SONGS: &str = "EgWKAQIIAWoKEAoQAxAEEAkQBQ==";
+const YTM_ALBUMS: &str = "EgWKAQIYAWoKEAoQAxAEEAkQBQ==";
+
+async fn ytm_search(app: &App, q: &str, kind: &str) -> Result<Vec<Value>> {
+    let body = json!({
+        "context": { "client": { "clientName": "WEB_REMIX", "clientVersion": YTM_VERSION, "hl": "en", "gl": "US" } },
+        "query": q,
+        "params": if kind == "albums" { YTM_ALBUMS } else { YTM_SONGS },
+    });
+    let v: Value = app.http.post("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
+        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+        .header("Origin", "https://music.youtube.com")
+        .header("X-Youtube-Client-Name", "67")
+        .header("X-Youtube-Client-Version", YTM_VERSION)
+        .json(&body).send().await?.error_for_status()?.json().await?;
+    Ok(parse_ytm(&v, kind))
+}
+
+fn collect<'a>(v: &'a Value, key: &str, out: &mut Vec<&'a Value>, depth: u32) {
+    if depth > 30 { return; }
+    match v {
+        Value::Object(m) => {
+            for (k, x) in m {
+                if k == key { out.push(x); } else { collect(x, key, out, depth + 1); }
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|x| collect(x, key, out, depth + 1)),
+        _ => {}
+    }
+}
+
+fn is_dur(t: &str) -> Option<f64> {
+    let parts: Vec<&str> = t.trim().split(':').collect();
+    if parts.len() < 2 || parts.len() > 3 || !parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())) { return None; }
+    Some(parts.iter().fold(0.0, |acc, p| acc * 60.0 + p.parse::<f64>().unwrap_or(0.0)))
+}
+
+/// Bigger cover art from Google's image server (sizes are part of the URL).
+fn big_thumb(u: &str) -> String {
+    match u.rfind('=') {
+        Some(i) if u.contains("googleusercontent.com") && u[i..].starts_with("=w") => format!("{}=w544-h544-l90-rj", &u[..i]),
+        _ => u.to_string(),
+    }
+}
+
+pub fn parse_ytm(v: &Value, kind: &str) -> Vec<Value> {
+    let mut items = vec![];
+    collect(v, "musicResponsiveListItemRenderer", &mut items, 0);
+    let mut out = vec![];
+    for r in items {
+        let col = |n: usize| r["flexColumns"][n]["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"].as_array().cloned().unwrap_or_default();
+        let title: String = col(0).iter().filter_map(|x| x["text"].as_str()).collect();
+        if title.is_empty() { continue; }
+        let (mut artists, mut album, mut duration, mut plain) = (vec![], String::new(), None, vec![]);
+        for run in col(1) {
+            let t = run["text"].as_str().unwrap_or("").trim().to_string();
+            if t.is_empty() || t == "•" || t == "&" || t == "," { continue; }
+            let nav = &run["navigationEndpoint"]["browseEndpoint"];
+            let page = nav["browseEndpointContextSupportedConfigs"]["browseEndpointContextMusicConfig"]["pageType"].as_str().unwrap_or("");
+            let bid = nav["browseId"].as_str().unwrap_or("");
+            if page.contains("ARTIST") || page.contains("USER_CHANNEL") || bid.starts_with("UC") { artists.push(t); }
+            else if page.contains("ALBUM") || bid.starts_with("MPRE") { album = t; }
+            else if let Some(d) = is_dur(&t) { duration = Some(d); }
+            else { plain.push(t); }
+        }
+        // Text-only runs look like "Song • Artist • Album • 3:12" or "Album • Artist • 2001".
+        let label = ["Song", "Video", "Album", "Single", "EP", "Playlist", "Episode"];
+        let rest: Vec<String> = plain.into_iter().filter(|t| !label.contains(&t.as_str()) && !(t.len() == 4 && t.chars().all(|c| c.is_ascii_digit()))).collect();
+        if artists.is_empty() { if let Some(a) = rest.first() { artists.push(a.clone()); } }
+        let thumbs = r["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"].as_array();
+        let thumb = thumbs.and_then(|t| t.last()).and_then(|t| t["url"].as_str()).map(big_thumb).unwrap_or_default();
+        let vid = r["playlistItemData"]["videoId"].as_str()
+            .or(r["overlay"]["musicItemThumbnailOverlayRenderer"]["content"]["musicPlayButtonRenderer"]["playNavigationEndpoint"]["watchEndpoint"]["videoId"].as_str());
+        let browse = r["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str().unwrap_or("");
+        let (url, k) = if kind == "albums" && !browse.is_empty() {
+            (format!("https://music.youtube.com/browse/{browse}"), "album")
+        } else if let Some(id) = vid {
+            (format!("https://music.youtube.com/watch?v={id}"), "song")
+        } else if !browse.is_empty() {
+            (format!("https://music.youtube.com/browse/{browse}"), "album")
+        } else { continue };
+        out.push(json!({ "url": url, "title": title, "artist": artists.join(", "), "album": album, "duration": duration, "thumb": thumb, "kind": k }));
+    }
+    out
 }
 
 // ---------------- Spotify (track lists only) ----------------
@@ -198,9 +293,13 @@ pub struct Added {
 
 /// Add a link (song, album, playlist, artist page, Spotify list) to the music library,
 /// optionally downloading everything right away.
-pub async fn add(app: &App, url: &str, download: bool, fmt: &str) -> Result<Added> {
+pub async fn add(app: &App, url: &str, download: bool, fmt: &str, hint: Option<Track>) -> Result<Added> {
     let url = url.trim();
-    let (source_url, title, kind, thumb, tracks) = if let Some((kind, id)) = spotify_ref(url) {
+    // A song picked from search already has its details: no need to look it up again.
+    let hint = hint.filter(|h| !h.title.is_empty() && url.contains("watch?v=") && !url.contains("list="));
+    let (source_url, title, kind, thumb, tracks) = if let Some(h) = hint {
+        ("lumen:songs".to_string(), "Songs".to_string(), "playlist".to_string(), String::new(), vec![Track { url: url.to_string(), ..h }])
+    } else if let Some((kind, id)) = spotify_ref(url) {
         let (title, cover, tracks) = spotify_tracks(app, &kind, &id).await?;
         let src = if kind == "track" { "lumen:songs".to_string() } else { format!("https://open.spotify.com/{kind}/{id}") };
         (src, if kind == "track" { "Songs".to_string() } else { title }, if kind == "album" { "album" } else { "playlist" }.to_string(), cover, tracks)
@@ -432,6 +531,34 @@ mod tests {
         assert_eq!(guess_artist_title("DaftPunkVEVO", "Daft Punk - One More Time (Official Video)"), ("Daft Punk".into(), "One More Time".into()));
         assert_eq!(preset_for("FLAC"), "music-flac");
         assert_eq!(preset_for("wav?"), "music-mp3");
+    }
+
+    #[test]
+    fn ytm_parse() {
+        let run = |t: &str, page: &str, id: &str| if page.is_empty() { json!({"text": t}) } else {
+            json!({"text": t, "navigationEndpoint": {"browseEndpoint": {"browseId": id, "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": page}}}}}) };
+        let song = json!({"musicResponsiveListItemRenderer": {
+            "flexColumns": [
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "One More Time"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [run("Daft Punk", "MUSIC_PAGE_TYPE_ARTIST", "UCx"), run(" • ", "", ""), run("Discovery", "MUSIC_PAGE_TYPE_ALBUM", "MPREb_1"), run(" • ", "", ""), run("5:21", "", "")]}}}],
+            "thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": "https://lh3.googleusercontent.com/abc=w60-h60-l90-rj"}, {"url": "https://lh3.googleusercontent.com/abc=w120-h120-l90-rj"}]}}},
+            "playlistItemData": {"videoId": "FGBhQbmPwH8"}}});
+        let album = json!({"musicResponsiveListItemRenderer": {
+            "flexColumns": [
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Discovery"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [run("Album", "", ""), run(" • ", "", ""), run("Daft Punk", "MUSIC_PAGE_TYPE_ARTIST", "UCx"), run(" • ", "", ""), run("2001", "", "")]}}}],
+            "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_abc"}}}});
+        let v = json!({"contents": {"tabs": [{"x": {"contents": [song, album]}}]}});
+        let s = parse_ytm(&v, "songs");
+        assert_eq!(s[0]["artist"], "Daft Punk");
+        assert_eq!(s[0]["album"], "Discovery");
+        assert_eq!(s[0]["duration"], 321.0);
+        assert_eq!(s[0]["url"], "https://music.youtube.com/watch?v=FGBhQbmPwH8");
+        assert_eq!(s[0]["thumb"], "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj");
+        let a = parse_ytm(&v, "albums");
+        assert_eq!(a[1]["kind"], "album");
+        assert_eq!(a[1]["url"], "https://music.youtube.com/browse/MPREb_abc");
+        assert_eq!(a[1]["artist"], "Daft Punk");
     }
 
     #[test]

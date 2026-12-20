@@ -131,6 +131,7 @@ async fn save_settings(State(app): State<App>, Extension(Local(local)): Extensio
             concurrency: s.concurrency, cache_on_play: s.cache_on_play, check_hours: s.check_hours,
             autoplay_next: s.autoplay_next, seed_mode: s.seed_mode, seed_ratio: s.seed_ratio,
             prefer_dub: s.prefer_dub, auto_subs: s.auto_subs, stream_profile: s.stream_profile, pref_quality: s.pref_quality, prefer_dual: s.prefer_dual, max_size_gb: s.max_size_gb,
+            music_format: s.music_format,
             ..keep
         };
     }
@@ -938,11 +939,17 @@ async fn music_search(State(app): State<App>, Query(q): Query<HashMap<String, St
 }
 
 #[derive(Deserialize)]
-struct MusicAddB { url: String, #[serde(default)] download: bool, #[serde(default)] format: Option<String> }
+struct MusicAddB {
+    url: String,
+    #[serde(default)] download: bool,
+    #[serde(default)] format: Option<String>,
+    /// Details from a search result (title, artist, album, duration, thumb).
+    #[serde(default)] hint: Option<crate::db::Track>,
+}
 
 async fn music_add(State(app): State<App>, Json(b): Json<MusicAddB>) -> R {
     let fmt = b.format.unwrap_or_else(|| app.settings().music_format);
-    let a = crate::music::add(&app, &b.url, b.download, &fmt).await?;
+    let a = crate::music::add(&app, &b.url, b.download, &fmt, b.hint).await?;
     Ok(Json(json!({ "source_id": a.source_id, "title": a.title, "tracks": a.tracks, "queued": a.queued, "ids": a.ids })))
 }
 

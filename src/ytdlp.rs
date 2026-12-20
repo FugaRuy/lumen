@@ -19,7 +19,7 @@ pub struct Probe {
 const AUDIO_EXT: [&str; 8] = ["mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "oga"];
 
 pub(crate) async fn run_json(app: &App, args: &[String]) -> Result<Value> {
-    let mut c = app.tools.ytdlp_cmd();
+    let mut c = app.ytdlp();
     c.args(["--no-warnings", "--ignore-config", "--no-check-formats"]);
     if let Some(ff) = &app.tools.ffmpeg_dir {
         c.arg("--ffmpeg-location").arg(ff);
@@ -36,7 +36,9 @@ pub(crate) async fn run_json(app: &App, args: &[String]) -> Result<Value> {
         None => {
             let err = String::from_utf8_lossy(&out.stderr);
             let msg = err.lines().filter(|l| l.contains("ERROR")).last().unwrap_or(err.trim());
-            bail!("{}", msg.replace("ERROR: ", "").chars().take(400).collect::<String>())
+            let msg = msg.replace("ERROR: ", "");
+            if msg.trim().is_empty() { bail!("yt-dlp couldn't read that (exit code {})", out.status.code().unwrap_or(-1)); }
+            bail!("{}", friendly(&msg.chars().take(400).collect::<String>()))
         }
     }
 }
@@ -185,7 +187,7 @@ pub async fn resolve(app: &App, url: &str, audio: bool) -> Result<String> {
         return Ok(url.to_string());
     }
     let fmt = if audio { "ba[acodec^=mp4a]/ba/b" } else { "b[vcodec!=none][acodec!=none][ext=mp4]/b[vcodec!=none][acodec!=none]/b" };
-    let mut c = app.tools.ytdlp_cmd();
+    let mut c = app.ytdlp();
     c.args(["--no-warnings", "--ignore-config", "--no-playlist", "-g", "-f", fmt, url]);
     let out = tokio::time::timeout(Duration::from_secs(90), c.output())
         .await
@@ -196,7 +198,7 @@ pub async fn resolve(app: &App, url: &str, audio: bool) -> Result<String> {
         Some(u) => Ok(u.trim().to_string()),
         None => {
             let err = String::from_utf8_lossy(&out.stderr);
-            bail!("{}", err.lines().filter(|l| l.contains("ERROR")).last().unwrap_or("Could not stream this").replace("ERROR: ", ""))
+            bail!("{}", friendly(&err.lines().filter(|l| l.contains("ERROR")).last().unwrap_or("Could not stream this").replace("ERROR: ", "")))
         }
     }
 }
@@ -229,4 +231,17 @@ pub async fn podcast_search(app: &App, q: &str) -> Result<Value> {
         }))
         .collect();
     Ok(json!({ "term": term, "note": note, "results": results }))
+}
+
+/// Turn yt-dlp's most common YouTube refusal into something you can act on.
+pub fn friendly(msg: &str) -> String {
+    let l = msg.to_lowercase();
+    if l.contains("not a bot") || l.contains("sign in to confirm") {
+        return "YouTube wants a sign-in check for this connection. Turn on Advanced → Downloads & formats → \"YouTube sign-in\" \
+                (uses your browser's YouTube login) and try again.".to_string();
+    }
+    if l.contains("could not copy") && l.contains("cookie") {
+        return "Couldn't read your browser's cookies — close that browser completely and try again, or pick Firefox / a cookies.txt file in Advanced → Downloads & formats.".to_string();
+    }
+    msg.to_string()
 }

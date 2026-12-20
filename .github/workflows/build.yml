@@ -135,10 +135,11 @@ jobs:
           # Online music services (warnings only: CI machines are sometimes blocked)
           try {
             $sr = Invoke-RestMethod "$B/api/music/search?q=daft%20punk%20one%20more%20time&kind=songs"
-            "YouTube Music search: $($sr.Count) results; first: $($sr[0].title) - $($sr[0].artist)"
+            "YouTube Music search: $($sr.Count) results; first: $($sr[0].title) - $($sr[0].artist) [$($sr[0].album), $($sr[0].duration)s] $($sr[0].thumb)"
             $al = Invoke-RestMethod "$B/api/music/search?q=daft%20punk%20discovery&kind=albums"
-            "YouTube Music album search: $($al.Count) results; first: $($al[0].title)"
-            $ya = Invoke-RestMethod -Method Post -ContentType application/json -Body (J @{ url = $sr[0].url; download = $true; format = "m4a" }) "$B/api/music/add"
+            "YouTube Music album search: $($al.Count) results; first: $($al[0].title) - $($al[0].artist) $($al[0].url)"
+            $ya = Invoke-RestMethod -Method Post -ContentType application/json -Body (J @{ url = $sr[0].url; download = $true; format = "m4a"; hint = @{ title = $sr[0].title; artist = $sr[0].artist; album = $sr[0].album; duration = $sr[0].duration; thumb = $sr[0].thumb } }) "$B/api/music/add"
+            "Saved from search: $($ya.title) ids=$($ya.ids -join ',')"
             $ys = $null
             for ($i = 0; $i -lt 60 -and -not $ys; $i++) { Start-Sleep 3; $ys = (Invoke-RestMethod "$B/api/music").songs | Where-Object { $_.id -eq $ya.ids[0] -and $_.status -ne "queued" -and $_.status -ne "downloading" } }
             "YouTube Music download: $($ys.status) $($ys.file) $($ys.error)"

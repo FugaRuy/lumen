@@ -38,6 +38,17 @@ impl Inner {
     pub fn settings(&self) -> db::Settings {
         self.settings.read().unwrap().clone()
     }
+    /// yt-dlp, ready to run: JS runtime, plus your browser's sign-in if you turned that on.
+    pub fn ytdlp(&self) -> tokio::process::Command {
+        let mut c = self.tools.ytdlp_cmd();
+        let s = self.settings();
+        match s.yt_cookies.as_str() {
+            "" => {}
+            "file" => { if !s.yt_cookies_file.trim().is_empty() { c.arg("--cookies").arg(s.yt_cookies_file.trim()); } }
+            b => { c.arg("--cookies-from-browser").arg(b); }
+        }
+        c
+    }
     /// This PC's address on the home network (the one the default route uses).
     pub fn lan_ip(&self) -> Option<std::net::IpAddr> {
         let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;

@@ -173,7 +173,7 @@ async fn run(app: App, id: u64) {
         }),
         Ok(()) => {}
         Err(e) => {
-            let msg = e.to_string();
+            let msg = crate::ytdlp::friendly(&e.to_string());
             if let Some(item) = job.item_id {
                 if cancelled {
                     app.db.set_status(item, "remote", None, "");
@@ -310,7 +310,7 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
     let mut attempt_subs = true;
     let mut cancel = Some(cancel);
     loop {
-        let mut c = app.tools.ytdlp_cmd();
+        let mut c = app.ytdlp();
         c.args(build(attempt_subs));
         let mut file: Option<String> = None;
         let mut parts = 0u32;

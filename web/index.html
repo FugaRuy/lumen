@@ -1077,6 +1077,10 @@ async function advancedPage(tok) {
       <div class="field"><label>Speed limit (e.g. 5M, empty = none)</label><input id="s_rate" value="${esc(s.rate_limit)}"></div>
       ${swRow("s_cache", "Save everything I play", "Instant replay later, no reloading.", s.cache_on_play)}
       ${swRow("s_meta", "Embed info in files", "Title, chapters and details inside each file.", s.embed_meta)}</div>
+      <div class="card2"><h3>YouTube sign-in</h3>
+      <div class="mu" style="font-size:13px;margin:8px 0 10px">Only needed if YouTube says “Sign in to confirm you're not a bot”. Lumen then borrows your browser's YouTube login. Firefox works best; Chrome and Edge must be fully closed while Lumen reads them.</div>
+      <div class="field"><label>Use the YouTube login from</label><select id="s_ck" ${S.who.local ? "" : "disabled"}>${[["", "Off"], ["firefox", "Firefox"], ["chrome", "Chrome"], ["edge", "Edge"], ["brave", "Brave"], ["opera", "Opera"], ["vivaldi", "Vivaldi"], ["file", "A cookies.txt file"]].map(([k, n]) => `<option value="${k}" ${k === (s.yt_cookies || "") ? "selected" : ""}>${n}</option>`).join("")}</select></div>
+      <div class="field" id="s_ckf_row" style="${s.yt_cookies === "file" ? "" : "display:none"}"><label>cookies.txt file</label><input id="s_ckf" value="${esc(s.yt_cookies_file || "")}" placeholder="C:\\Users\\you\\Downloads\\cookies.txt" ${S.who.local ? "" : "disabled"}></div></div>
       <div class="card2"><h3>Formats (yt-dlp options)</h3><div id="s_presets" style="margin-top:12px"></div><button class="sm" id="s_addp" style="margin-bottom:14px">+ Add format</button></div>${saveBtn}`;
     const presets = s.presets.map(p => ({ ...p }));
     const drawP = () => { $("#s_presets").innerHTML = presets.map((p, i) => `<div class="row" style="margin-bottom:8px"><input data-pn="${i}" value="${esc(p.name)}" style="width:200px"><input data-pa="${i}" value="${esc(p.args)}" class="grow">
@@ -1086,8 +1090,9 @@ async function advancedPage(tok) {
     $("#s_addp").onclick = () => { presets.push({ id: "p" + Date.now().toString(36), name: "New format", args: "-f bv*+ba/b -S res:1080 --merge-output-format mp4", audio: false }); drawP(); };
     $("#advsave").onclick = () => {
       $$("[data-pn]").forEach(x => presets[+x.dataset.pn].name = x.value); $$("[data-pa]").forEach(x => presets[+x.dataset.pa].args = x.value); $$("[data-pau]").forEach(x => presets[+x.dataset.pau].audio = x.checked);
-      saveSet({ default_preset: $("#s_def").value, concurrency: +$("#s_conc").value || 2, rate_limit: $("#s_rate").value.trim(), cache_on_play: $("#s_cache").checked, embed_meta: $("#s_meta").checked, presets });
+      saveSet({ default_preset: $("#s_def").value, concurrency: +$("#s_conc").value || 2, rate_limit: $("#s_rate").value.trim(), cache_on_play: $("#s_cache").checked, embed_meta: $("#s_meta").checked, presets, yt_cookies: $("#s_ck").value, yt_cookies_file: $("#s_ckf").value.trim() });
     };
+    $("#s_ck").onchange = e => $("#s_ckf_row").style.display = e.target.value === "file" ? "" : "none";
   } else if (cat === "subtitles") {
     body.innerHTML = `<div class="card2"><h3>Subtitles for downloads</h3>
       ${swRow("s_subs", "Download subtitles", "Including auto-generated ones.", s.subtitles)}
@@ -1342,7 +1347,8 @@ async function musicSearch(tok, tabs) {
   const add = async (i, dl, btn) => {
     const r = res[i]; if (btn) btn.disabled = true;
     try {
-      const a = await post("/api/music/add", { url: r.url, download: dl, format: $("#msfmt").value });
+      const hint = r.kind === "song" ? { title: r.title, artist: r.artist || "", album: r.album || "", duration: r.duration ?? null, thumb: r.thumb || "" } : null;
+      const a = await post("/api/music/add", { url: r.url, download: dl, format: $("#msfmt").value, hint });
       S.cache.clear();
       if (btn) { btn.textContent = dl ? "✓" : "✓"; toast(dl ? (a.queued ? `Downloading ${a.queued} song${a.queued === 1 ? "" : "s"}` : "Already downloaded") : "Saved to your library"); }
       return a;

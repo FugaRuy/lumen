@@ -97,6 +97,10 @@ pub struct Settings {
     pub stream_profile: String,
     /// Default format for music downloads: mp3 | m4a | opus | flac
     pub music_format: String,
+    /// Sign YouTube requests in with your browser's cookies ("" off, or firefox/chrome/edge/brave/opera/vivaldi/file).
+    pub yt_cookies: String,
+    /// cookies.txt path when yt_cookies == "file".
+    pub yt_cookies_file: String,
     /// Set when you remove Cinemeta yourself, so Lumen doesn't add it back.
     pub cinemeta_removed: bool,
     pub opensubs_removed: bool,
@@ -152,6 +156,8 @@ impl Default for Settings {
             max_size_gb: 0.0,
             stream_profile: "fast".into(),
             music_format: "mp3".into(),
+            yt_cookies: String::new(),
+            yt_cookies_file: String::new(),
         }
     }
 }
@@ -644,8 +650,8 @@ impl Db {
 
 #[derive(Deserialize, Default, Clone)]
 pub struct Track {
-    pub url: String,
-    pub title: String,
+    #[serde(default)] pub url: String,
+    #[serde(default)] pub title: String,
     #[serde(default)] pub artist: String,
     #[serde(default)] pub album: String,
     #[serde(default)] pub track: Option<i64>,
