@@ -144,7 +144,7 @@ pub async fn guard(State(app): State<App>, ConnectInfo(peer): ConnectInfo<Socket
         return deny(StatusCode::FORBIDDEN, "Phone access is turned off on the PC (Settings → Phone access).", false);
     }
     let path = req.uri().path();
-    let open = matches!(path, "/" | "/manga.js" | "/manifest.json" | "/icon.svg" | "/api/pair" | "/api/whoami");
+    let open = matches!(path, "/" | "/manga.js" | "/track.js" | "/manifest.json" | "/icon.svg" | "/api/pair" | "/api/whoami");
     let token = cookie_token(&req);
     if open || app.auth.valid(&token) {
         if !token.is_empty() && app.auth.valid(&token) {

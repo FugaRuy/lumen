@@ -12,6 +12,7 @@ use tokio::sync::OnceCell;
 pub struct Media {
     probes: Mutex<HashMap<String, (Value, Instant)>>,
     nvenc: OnceCell<bool>,
+    pub hw264: OnceCell<Option<&'static str>>,
 }
 
 pub fn tool(app: &App, name: &str) -> PathBuf {
@@ -78,6 +79,8 @@ pub fn summarize(raw: &Value) -> Value {
     json!({
         "duration": raw["format"]["duration"].as_str().and_then(|d| d.parse::<f64>().ok()),
         "container": raw["format"]["format_name"], "video": video, "audio": audio, "subs": subs,
+        // Cover art inside a music file (a picture "stream").
+        "cover": streams.iter().any(|st| st["codec_type"] == "video" && st["disposition"]["attached_pic"].as_i64() == Some(1)),
     })
 }
 
@@ -141,7 +144,9 @@ pub async fn spawn_stream(app: &App, input: &str, info: &Value, mode: &str, audi
         a.extend(["-seekable".into(), "1".into()]);
     }
     if start > 0.5 {
-        a.extend(["-ss".into(), format!("{start:.3}")]);
+        // Rounded up to the millisecond: `start` is often a keyframe time, and rounding down
+        // would make ffmpeg go back to the keyframe before it.
+        a.extend(["-ss".into(), format!("{:.3}", (start * 1000.0).ceil() / 1000.0)]);
     }
     a.extend(["-i".into(), input.into()]);
     if !info["video"].is_null() {
@@ -182,6 +187,64 @@ pub async fn spawn_stream(app: &App, input: &str, info: &Value, mode: &str, audi
     let child = cmd(&tool(app, "ffmpeg")).args(&a).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
         .map_err(|e| anyhow!("Couldn't start ffmpeg: {e}"))?;
     Ok(child)
+}
+
+// ---------------- your own videos ----------------
+
+const VIDEO_EXT: &[&str] = &["mkv", "mp4", "m4v", "avi", "webm", "mov", "wmv", "ts", "m2ts", "mpg", "mpeg", "flv", "3gp", "ogv"];
+
+/// Season/episode from a file name: "S01E02", "1x02", "Episode 5", "- 05 -".
+pub fn episode_of(name: &str) -> (Option<i64>, Option<i64>) {
+    let n = name.to_lowercase();
+    if let Some(c) = regex::Regex::new(r"s(\d{1,2})[ ._-]?e(\d{1,4})").unwrap().captures(&n) { return (c[1].parse().ok(), c[2].parse().ok()); }
+    if let Some(c) = regex::Regex::new(r"(?:^|[^\d])(\d{1,2})x(\d{2,3})(?:[^\d]|$)").unwrap().captures(&n) { return (c[1].parse().ok(), c[2].parse().ok()); }
+    if let Some(c) = regex::Regex::new(r"(?:^|[^a-z])(?:episode|ep\.?|e)[ ._-]?(\d{1,4})(?:[^\d]|$)").unwrap().captures(&n) { return (None, c[1].parse().ok()); }
+    if let Some(c) = regex::Regex::new(r" - (\d{1,4})(?: |\[|\(|v\d|$)").unwrap().captures(&n) { return (None, c[1].parse().ok()); }
+    (None, None)
+}
+
+fn walk_videos(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+    if depth > 6 || out.len() > 20000 { return; }
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut entries: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
+    entries.sort();
+    for p in entries {
+        if p.is_dir() { walk_videos(&p, depth + 1, out); }
+        else if p.extension().and_then(|x| x.to_str()).is_some_and(|x| VIDEO_EXT.contains(&x.to_lowercase().as_str()))
+            && !p.to_string_lossy().to_lowercase().contains("sample") { out.push(p); }
+    }
+}
+
+/// Bring in videos you already have (movies, shows, courses). Files stay where they are;
+/// each folder becomes a group in your library, and Lumen never deletes them.
+pub async fn import_folder(app: &App, folder: &str) -> Result<Value> {
+    let root = PathBuf::from(folder.trim().trim_matches('"'));
+    if !root.is_dir() { bail!("That folder doesn't exist"); }
+    let mut files = vec![];
+    walk_videos(&root, 0, &mut files);
+    if files.is_empty() { bail!("No video files found in that folder"); }
+    let (mut added, mut groups) = (0usize, std::collections::HashSet::new());
+    for (n, f) in files.iter().enumerate() {
+        let parent = f.parent().unwrap_or(&root);
+        // "Show/Season 1/ep.mkv" groups under "Show".
+        let mut group_dir = parent.to_path_buf();
+        let pname = parent.file_name().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if (pname.starts_with("season") || pname.starts_with("s0") || pname == "specials") && parent != root { if let Some(g) = parent.parent() { group_dir = g.to_path_buf(); } }
+        let title = group_dir.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "My videos".into());
+        let sid = app.db.upsert_source(&format!("local:{}", group_dir.display()), &title, "local", "")?;
+        groups.insert(sid);
+        let stem = f.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+        let (mut season, episode) = episode_of(&stem);
+        if season.is_none() && episode.is_some() {
+            season = regex::Regex::new(r"(?i)season[ ._-]?(\d{1,2})").unwrap().captures(&pname).and_then(|c| c[1].parse().ok());
+        }
+        let duration = probe(app, &f.to_string_lossy()).await.ok().and_then(|v| v["duration"].as_f64());
+        let e = crate::db::Entry { url: format!("file:{}", f.display()), title: stem.replace(['.', '_'], " ").trim().to_string(), duration, season, episode, idx: n as i64, ..Default::default() };
+        let (id, new) = app.db.insert_item(sid, &e)?;
+        app.db.set_local_done(id, &f.to_string_lossy());
+        if new { added += 1; }
+    }
+    Ok(json!({ "files": files.len(), "added": added, "groups": groups.len() }))
 }
 
 // ---------------- subtitles ----------------
@@ -226,7 +289,7 @@ pub fn lang_name(lang: &str) -> String {
 }
 
 /// .srt / .vtt / .ass files next to the video that start with the same name.
-fn sidecars(it: &Item) -> Vec<(PathBuf, String)> {
+pub fn sidecars(it: &Item) -> Vec<(PathBuf, String)> {
     let mut v: Vec<(PathBuf, String)> = it.subs.as_array().into_iter().flatten()
         .filter_map(|s| Some((PathBuf::from(s["path"].as_str()?), s["lang"].as_str().unwrap_or("").to_string())))
         .collect();
@@ -259,14 +322,60 @@ fn cache_dir(app: &App) -> PathBuf {
 }
 
 /// Produce WebVTT for one subtitle key (cached on disk after the first time).
+/// One lock per subtitle file being made, so two requests never write the same file at once.
+fn sub_lock(key: &Path) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    static L: std::sync::OnceLock<Mutex<HashMap<PathBuf, std::sync::Arc<tokio::sync::Mutex<()>>>>> = std::sync::OnceLock::new();
+    L.get_or_init(Default::default).lock().unwrap().entry(key.to_path_buf()).or_default().clone()
+}
+
+fn cached_vtt(p: &Path) -> Option<String> {
+    let t = std::fs::read_to_string(p).ok()?;
+    t.trim_start_matches('\u{feff}').starts_with("WEBVTT").then_some(t)
+}
+
+fn sub_cache(app: &App, it: &Item, key: &str) -> PathBuf {
+    // ".v2": older versions could leave half-made files behind; those are ignored.
+    cache_dir(app).join(format!("{}-{key}.v2.vtt", it.id))
+}
+
+/// Pull every text subtitle out of a file in one read (big movies take a while to read through),
+/// in the background — a player that stops waiting doesn't stop it.
+pub async fn extract_embedded(app: &App, it: &Item, input: &str, info: &Value) -> Result<()> {
+    let first = sub_cache(app, it, "e");
+    let lock = sub_lock(&first);
+    let _g = lock.lock().await;
+    let todo: Vec<u64> = info["subs"].as_array().into_iter().flatten()
+        .filter(|s| s["text"] == true).filter_map(|s| s["n"].as_u64())
+        .filter(|n| cached_vtt(&sub_cache(app, it, &format!("e{n}"))).is_none()).collect();
+    if todo.is_empty() { return Ok(()); }
+    let mut c = cmd(&tool(app, "ffmpeg"));
+    c.args(["-hide_banner", "-loglevel", "error", "-y", "-i", input]);
+    let mut parts = vec![];
+    for n in &todo {
+        let out = sub_cache(app, it, &format!("e{n}"));
+        let part = out.with_extension("part");
+        c.args(["-map", &format!("0:s:{n}"), "-f", "webvtt"]).arg(&part);
+        parts.push((part, out));
+    }
+    let job = tokio::spawn(async move { tokio::time::timeout(Duration::from_secs(900), c.output()).await });
+    let o = job.await?.map_err(|_| anyhow!("Reading the subtitles took too long"))??;
+    for (part, out) in &parts {
+        if o.status.success() && cached_vtt(part).is_some() { let _ = std::fs::rename(part, out); } else { let _ = std::fs::remove_file(part); }
+    }
+    if !o.status.success() { bail!("Couldn't read the subtitles in this file: {}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("")); }
+    Ok(())
+}
+
 pub async fn subtitle_vtt(app: &App, it: &Item, key: &str) -> Result<String> {
-    let cached = cache_dir(app).join(format!("{}-{key}.vtt", it.id));
-    if let Ok(t) = std::fs::read_to_string(&cached) { return Ok(t); }
-    let n: usize = key[1..].parse().unwrap_or(0);
-    let source: String = match &key[..1] {
+    let cached = sub_cache(app, it, key);
+    if let Some(t) = cached_vtt(&cached) { return Ok(t); }
+    let n: usize = key.get(1..).and_then(|x| x.parse().ok()).unwrap_or(0);
+    let source: String = match key.get(..1).unwrap_or("") {
         "e" => {
             let input = input_for(app, it).ok_or_else(|| anyhow!("file not available"))?;
-            return extract(app, &input, Some(n), &cached).await;
+            let info = probe(app, &input).await?;
+            extract_embedded(app, it, &input, &info).await?;
+            return cached_vtt(&cached).ok_or_else(|| anyhow!("This subtitle couldn't be read"));
         }
         "f" => sidecars(it).get(n).map(|s| s.0.to_string_lossy().to_string()).ok_or_else(|| anyhow!("subtitle not found"))?,
         "o" => {
@@ -277,26 +386,83 @@ pub async fn subtitle_vtt(app: &App, it: &Item, key: &str) -> Result<String> {
             std::fs::write(&tmp, &bytes)?;
             tmp.to_string_lossy().to_string()
         }
+        "y" => {
+            let list = crate::ytdlp::subtitles(app, it).await?;
+            let url = list.get(n).and_then(|s| s["url"].as_str()).ok_or_else(|| anyhow!("subtitle not found"))?.to_string();
+            let t = app.http.get(&url).timeout(Duration::from_secs(30)).send().await?.error_for_status()?.text().await?;
+            let t = clean_youtube_vtt(&t);
+            if !t.starts_with("WEBVTT") { bail!("YouTube sent no subtitles"); }
+            let _ = std::fs::write(&cached, &t);
+            return Ok(t);
+        }
         _ => bail!("bad subtitle key"),
     };
+    let lock = sub_lock(&cached);
+    let _g = lock.lock().await;
+    if let Some(t) = cached_vtt(&cached) { return Ok(t); }
     if source.to_lowercase().ends_with(".vtt") {
         let t = std::fs::read_to_string(&source)?;
+        let t = if t.contains("<c>") || t.contains("<c.") { clean_youtube_vtt(&t) } else { t };
         let _ = std::fs::write(&cached, &t);
         return Ok(t);
     }
-    extract(app, &source, None, &cached).await
+    let mut c = cmd(&tool(app, "ffmpeg"));
+    let part = cached.with_extension("part");
+    c.args(["-hide_banner", "-loglevel", "error", "-y", "-i", &source, "-f", "webvtt"]).arg(&part);
+    let o = tokio::spawn(async move { tokio::time::timeout(Duration::from_secs(120), c.output()).await }).await?
+        .map_err(|_| anyhow!("subtitle took too long"))??;
+    if !o.status.success() || cached_vtt(&part).is_none() { let _ = std::fs::remove_file(&part); bail!("Couldn't convert this subtitle"); }
+    std::fs::rename(&part, &cached)?;
+    cached_vtt(&cached).ok_or_else(|| anyhow!("Couldn't convert this subtitle"))
 }
 
-async fn extract(app: &App, input: &str, stream: Option<usize>, out: &Path) -> Result<String> {
-    let mut c = cmd(&tool(app, "ffmpeg"));
-    c.args(["-hide_banner", "-loglevel", "error", "-y", "-i", input]);
-    if let Some(n) = stream { c.args(["-map", &format!("0:s:{n}")]); }
-    c.args(["-f", "webvtt"]).arg(out);
-    let o = tokio::time::timeout(Duration::from_secs(300), c.output()).await.map_err(|_| anyhow!("subtitle took too long"))??;
-    if !o.status.success() {
-        bail!("Couldn't convert this subtitle");
+/// YouTube's automatic captions repeat each line as the next one rolls in, with word-timing tags.
+/// Keep each line once, without the tags.
+pub fn clean_youtube_vtt(vtt: &str) -> String {
+    let tag = regex::Regex::new(r"<[^>]+>").unwrap();
+    let mut out = String::from("WEBVTT\n\n");
+    let mut prev: Vec<String> = vec![];
+    let mut block: Vec<&str> = vec![];
+    let flush = |block: &mut Vec<&str>, prev: &mut Vec<String>, out: &mut String| {
+        if let Some(pos) = block.iter().position(|l| l.contains("-->")) {
+            let timing = block[pos];
+            let timing = timing.split_whitespace().take(3).collect::<Vec<_>>().join(" ");
+            let lines: Vec<String> = block[pos + 1..].iter().map(|l| tag.replace_all(l, "").trim().to_string()).filter(|l| !l.is_empty()).collect();
+            let fresh: Vec<String> = lines.iter().filter(|l| !prev.contains(l)).cloned().collect();
+            if !fresh.is_empty() {
+                out.push_str(&timing); out.push('\n');
+                out.push_str(&fresh.join("\n")); out.push_str("\n\n");
+            }
+            if !lines.is_empty() { *prev = lines; }
+        }
+        block.clear();
+    };
+    for line in vtt.lines() {
+        if line.trim().is_empty() { flush(&mut block, &mut prev, &mut out); } else { block.push(line); }
     }
-    Ok(std::fs::read_to_string(out)?)
+    flush(&mut block, &mut prev, &mut out);
+    out
+}
+
+/// The keyframe at or just before `t`: a repackaged stream can only start the picture there,
+/// so starting exactly there keeps sound, picture, clock and subtitles together.
+pub async fn keyframe_before(app: &App, input: &str, t: f64) -> f64 {
+    if t <= 0.5 { return 0.0; }
+    for back in [12.0, 40.0, 150.0] {
+        let from = (t - back).max(0.0);
+        let out = tokio::time::timeout(Duration::from_secs(20), cmd(&tool(app, "ffprobe"))
+            .args(["-v", "error", "-select_streams", "v:0", "-read_intervals", &format!("{from:.3}%{:.3}", t + 0.05),
+                   "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", input]).output()).await;
+        let Ok(Ok(o)) = out else { return t };
+        let best = String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| {
+            let mut p = l.split(',');
+            let pts: f64 = p.next()?.trim().parse().ok()?;
+            p.next()?.contains('K').then_some(pts)
+        }).filter(|p| *p <= t + 0.02).fold(None, |m: Option<f64>, p| Some(m.map_or(p, |m| m.max(p))));
+        if let Some(k) = best { return k.max(0.0); }
+        if from <= 0.0 { break; }
+    }
+    t
 }
 
 fn parse_ts(t: &str) -> Option<f64> {
@@ -372,6 +538,22 @@ mod tests {
         assert_eq!(pick_audio(&i, true), 1, "dub when preferred");
     }
 
+    #[test]
+    fn youtube_captions() {
+        let raw = "WEBVTT\nKind: captions\n\n00:00:00.000 --> 00:00:02.000 align:start position:0%\nhello<00:00:00.500><c> world</c>\n\n00:00:02.000 --> 00:00:02.010 align:start position:0%\nhello world\n\n00:00:02.010 --> 00:00:04.000 align:start position:0%\nhello world\nhow<c> are</c> you\n";
+        let c = clean_youtube_vtt(raw);
+        assert_eq!(c.matches("hello world").count(), 1, "{c}");
+        assert!(c.contains("00:00:02.010 --> 00:00:04.000\nhow are you"), "{c}");
+        assert!(!c.contains("<c>"));
+    }
+    #[test]
+    fn episodes() {
+        assert_eq!(episode_of("Show.Name.S02E05.1080p"), (Some(2), Some(5)));
+        assert_eq!(episode_of("show 1x07 title"), (Some(1), Some(7)));
+        assert_eq!(episode_of("[Group] Anime - 12 [1080p]"), (None, Some(12)));
+        assert_eq!(episode_of("Episode 3 - Start"), (None, Some(3)));
+        assert_eq!(episode_of("The Movie 2019"), (None, None));
+    }
     #[test]
     fn vtt_shift() {
         let v = "WEBVTT\n\n00:00:05.000 --> 00:00:07.000\nGone\n\n00:01:05.500 --> 00:01:08.000 line:90%\nHello\n";

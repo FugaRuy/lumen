@@ -1,0 +1,408 @@
+//! Export: turn what you downloaded into files that play anywhere — a phone, Windows, a TV,
+//! a USB stick — as jobs in Downloads (progress, pause, cancel, retry). Plus the storage
+//! manager: what takes space, and safe ways to free it.
+use crate::{db::Item, jobs::Job, media, tools::{cmd, safe_name}, App};
+use anyhow::{anyhow, bail, Result};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use tokio::sync::oneshot;
+
+pub struct Profile {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub hint: &'static str,
+    pub audio: bool,
+    pub ext: &'static str,
+    pub folder: &'static str,
+}
+
+pub const PROFILES: &[Profile] = &[
+    Profile { id: "phone", name: "Phone (MP4)", hint: "Plays on any phone, tablet, Windows and TV. Keeps the quality up to 1080p; subtitles included.", audio: false, ext: "mp4", folder: "Phone" },
+    Profile { id: "phone-small", name: "Phone, small file (720p)", hint: "About a third of the size — good for lots of episodes on the phone.", audio: false, ext: "mp4", folder: "Phone (small)" },
+    Profile { id: "windows", name: "Windows & TV (MKV, all tracks)", hint: "Every audio track and subtitle kept, nothing re-encoded — quick. For VLC, Windows Media Player, TVs.", audio: false, ext: "mkv", folder: "Windows" },
+    Profile { id: "mp3", name: "MP3 (320 kbps)", hint: "Works on everything, with cover art and tags.", audio: true, ext: "mp3", folder: "Music (MP3)" },
+    Profile { id: "m4a", name: "AAC / M4A (256 kbps)", hint: "Smaller than MP3 at the same quality; great on phones.", audio: true, ext: "m4a", folder: "Music (M4A)" },
+    Profile { id: "opus", name: "Opus (small)", hint: "Smallest files that still sound good. Android, VLC, browsers.", audio: true, ext: "opus", folder: "Music (Opus)" },
+    Profile { id: "flac", name: "FLAC (lossless)", hint: "No quality lost from the file you have. Big files.", audio: true, ext: "flac", folder: "Music (FLAC)" },
+    Profile { id: "original", name: "Original file (copy)", hint: "The file exactly as downloaded, copied to your export folder.", audio: false, ext: "", folder: "Files" },
+];
+
+pub fn profile(id: &str) -> Option<&'static Profile> { PROFILES.iter().find(|p| p.id == id) }
+
+pub fn profiles_json() -> Value {
+    Value::Array(PROFILES.iter().map(|p| json!({ "id": p.id, "name": p.name, "hint": p.hint, "audio": p.audio })).collect())
+}
+
+/// Where exports go: your chosen folder, or Exports inside the library folder.
+pub fn root(app: &App) -> PathBuf {
+    let s = app.settings();
+    if !s.export_dir.trim().is_empty() { PathBuf::from(s.export_dir.trim()) } else { PathBuf::from(&s.media_dir).join("Exports") }
+}
+
+pub fn is_audio_item(it: &Item) -> bool {
+    it.section == "music" || it.section == "audiobook" || it.is_audio
+}
+
+/// Queue exports for these items. Returns how many were queued.
+pub fn enqueue(app: &App, ids: &[i64], profile_id: &str) -> Result<usize> {
+    let p = profile(profile_id).ok_or_else(|| anyhow!("Unknown export format"))?;
+    let mut n = 0;
+    for id in ids {
+        let Some(it) = app.db.item(*id) else { continue };
+        if it.status != "done" || it.file.is_empty() || !Path::new(&it.file).is_file() { continue; }
+        // Video formats for videos, audio formats for anything (a video can become an MP3).
+        if !p.audio && p.id != "original" && is_audio_item(&it) { continue; }
+        let title = format!("{} → {}", it.title, p.name);
+        app.jobs.add(Job { kind: "export".into(), url: format!("item:{}", it.id), preset: p.id.into(), title, ..Default::default() });
+        n += 1;
+    }
+    if n == 0 { bail!("Nothing to export — download these first (picture and book formats are under the Read section)"); }
+    Ok(n)
+}
+
+fn out_path(app: &App, it: &Item, p: &Profile) -> PathBuf {
+    let src = PathBuf::from(&it.file);
+    let stem = src.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| it.title.clone());
+    let group = if is_audio_item(it) && !it.album.is_empty() { it.album.clone() } else if !it.source_title.is_empty() { it.source_title.clone() } else { String::new() };
+    let mut dir = root(app).join(p.folder);
+    if !group.is_empty() && !group.starts_with("lumen:") { dir = dir.join(safe_name(&group)); }
+    let ext = if p.ext.is_empty() { src.extension().map(|x| x.to_string_lossy().to_string()).unwrap_or_default() } else { p.ext.to_string() };
+    // Songs are named "Artist - Title", like most music apps expect.
+    let name = if it.section == "music" && p.audio && !it.title.is_empty() {
+        if it.artist.is_empty() || it.title.contains(&it.artist) { it.title.clone() } else { format!("{} - {}", it.artist, it.title) }
+    } else { stem };
+    dir.join(format!("{}.{ext}", safe_name(&name)))
+}
+
+/// Which H.264 hardware encoder this PC has (NVIDIA, Intel, AMD), if any.
+async fn hw_h264(app: &App) -> Option<&'static str> {
+    *app.media.hw264.get_or_init(|| async {
+        for enc in ["h264_nvenc", "h264_qsv", "h264_amf"] {
+            let out = cmd(&media::tool(app, "ffmpeg"))
+                .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=256x256:d=0.2", "-c:v", enc, "-f", "null", "-"])
+                .output().await;
+            if matches!(out, Ok(o) if o.status.success()) { return Some(enc); }
+        }
+        None
+    }).await
+}
+
+/// The ffmpeg arguments for one export (after `-i input` and any subtitle inputs).
+pub fn plan(p: &Profile, info: &Value, sidecars: usize, hw: Option<&str>) -> Vec<String> {
+    let s = |x: &[&str]| x.iter().map(|y| y.to_string()).collect::<Vec<_>>();
+    let has_video = !info["video"].is_null();
+    let audio_n = info["audio"].as_array().map_or(0, |a| a.len());
+    let mut a: Vec<String> = vec![];
+    if p.audio {
+        a.extend(s(&["-map", "0:a:0"]));
+        let cover = info["cover"] == true && p.id != "opus";
+        if cover { a.extend(s(&["-map", "0:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"])); } else { a.push("-vn".into()); }
+        a.extend(match p.id {
+            "mp3" => s(&["-c:a", "libmp3lame", "-b:a", "320k", "-id3v2_version", "3"]),
+            "m4a" => s(&["-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]),
+            "opus" => s(&["-c:a", "libopus", "-b:a", "128k"]),
+            _ => s(&["-c:a", "flac"]),
+        });
+        a.extend(s(&["-map_metadata", "0"]));
+        return a;
+    }
+    if p.id == "windows" {
+        // Everything, untouched, in a container that holds anything.
+        a.extend(s(&["-map", "0", "-c", "copy"]));
+        for i in 0..sidecars { a.extend(["-map".into(), format!("{}:s:0", i + 1)]); }
+        a.extend(s(&["-map_metadata", "0"]));
+        return a;
+    }
+    // phone / phone-small: H.264 + AAC in MP4.
+    let max_h: i64 = if p.id == "phone-small" { 720 } else { 1080 };
+    let codec = info["video"]["codec"].as_str().unwrap_or("");
+    let bits = info["video"]["bits"].as_i64().unwrap_or(8);
+    let h = info["video"]["height"].as_i64().unwrap_or(0);
+    if has_video { a.extend(s(&["-map", "0:v:0"])); }
+    // Every audio track, so dubbed and original both come along.
+    if audio_n > 0 { a.extend(s(&["-map", "0:a"])); }
+    let text_subs: Vec<u64> = info["subs"].as_array().map(|x| x.iter().filter(|t| t["text"] == true).filter_map(|t| t["n"].as_u64()).collect()).unwrap_or_default();
+    for n in &text_subs { a.extend(["-map".into(), format!("0:s:{n}")]); }
+    for i in 0..sidecars { a.extend(["-map".into(), format!("{}:s:0", i + 1)]); }
+    if has_video {
+        if codec == "h264" && bits <= 8 && h <= max_h {
+            a.extend(s(&["-c:v", "copy"]));
+        } else {
+            let scale = format!("scale=-2:'min({max_h},ih)'");
+            match hw {
+                Some("h264_nvenc") => a.extend(s(&["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", if max_h == 720 { "27" } else { "23" }, "-b:v", "0"])),
+                Some("h264_qsv") => a.extend(s(&["-c:v", "h264_qsv", "-global_quality", if max_h == 720 { "27" } else { "23" }])),
+                Some("h264_amf") => a.extend(s(&["-c:v", "h264_amf", "-quality", "balanced", "-rc", "cqp", "-qp_i", "23", "-qp_p", "25"])),
+                _ => a.extend(s(&["-c:v", "libx264", "-preset", "faster", "-crf", if max_h == 720 { "26" } else { "21" }])),
+            }
+            a.extend(["-vf".into(), scale, "-pix_fmt".into(), "yuv420p".into(), "-profile:v".into(), "high".into()]);
+        }
+    }
+    if audio_n > 0 {
+        let all_aac = info["audio"].as_array().is_some_and(|x| x.iter().all(|t| t["codec"] == "aac"));
+        if all_aac && p.id == "phone" { a.extend(s(&["-c:a", "copy"])); }
+        else { a.extend(s(&["-c:a", "aac", "-b:a", if p.id == "phone-small" { "128k" } else { "192k" }, "-ac", "2"])); }
+    }
+    if !text_subs.is_empty() || sidecars > 0 { a.extend(s(&["-c:s", "mov_text"])); }
+    a.extend(s(&["-map_metadata", "0", "-movflags", "+faststart"]));
+    a
+}
+
+fn sidecar_subs(it: &Item) -> Vec<(PathBuf, String)> {
+    media::sidecars(it).into_iter().filter(|(p, _)| p.is_file()).collect()
+}
+
+/// Run one export job.
+pub async fn run(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<()> {
+    let id: i64 = job.url.strip_prefix("item:").and_then(|x| x.parse().ok()).ok_or_else(|| anyhow!("missing item"))?;
+    let it = app.db.item(id).ok_or_else(|| anyhow!("It was removed from your library"))?;
+    if it.status != "done" || !Path::new(&it.file).is_file() { bail!("The downloaded file is gone — download it again first"); }
+    let p = profile(&job.preset).ok_or_else(|| anyhow!("Unknown export format"))?;
+    let dest = out_path(app, &it, p);
+    if let Some(d) = dest.parent() { std::fs::create_dir_all(d).map_err(|e| anyhow!("Couldn't make the export folder {}: {e}", d.display()))?; }
+    let jid = job.id;
+    if p.id == "original" {
+        app.jobs.update(jid, |j| j.stage = "copying".into());
+        let (src, d) = (PathBuf::from(&it.file), dest.clone());
+        tokio::select! {
+            r = tokio::task::spawn_blocking(move || std::fs::copy(&src, &d)) => { r??; }
+            _ = cancel => { let _ = std::fs::remove_file(&dest); bail!("Cancelled"); }
+        }
+        for (s, _) in sidecar_subs(&it) {
+            if let Some(n) = s.file_name() { let _ = std::fs::copy(&s, dest.with_file_name(n)); }
+        }
+        finish(app, jid, &dest);
+        return Ok(());
+    }
+    let info = media::probe(app, &it.file).await?;
+    if p.audio && info["audio"].as_array().map_or(true, |a| a.is_empty()) { bail!("This file has no sound to export"); }
+    let duration = info["duration"].as_f64().unwrap_or(0.0);
+    let subs = if p.audio { vec![] } else { sidecar_subs(&it) };
+    let hw = if p.audio || p.id == "windows" { None } else { hw_h264(app).await };
+    // Write to a temporary name first, so a stopped export never leaves a broken file behind.
+    let part = dest.with_file_name(format!("{}.part.{}", dest.file_stem().unwrap_or_default().to_string_lossy(), dest.extension().unwrap_or_default().to_string_lossy()));
+    let attempt = |with_cover: bool| {
+        let mut c = cmd(&media::tool(app, "ffmpeg"));
+        c.args(["-hide_banner", "-nostats", "-loglevel", "error", "-y", "-progress", "pipe:1", "-i"]).arg(&it.file);
+        for (s, _) in &subs { c.arg("-i").arg(s); }
+        let mut info2 = info.clone();
+        if !with_cover { info2["video"] = Value::Null; info2["cover"] = Value::Bool(false); }
+        c.args(plan(p, &info2, subs.len(), hw));
+        for (i, (_, lang)) in subs.iter().enumerate() {
+            if !lang.is_empty() {
+                let n = info["subs"].as_array().map_or(0, |x| x.iter().filter(|t| p.id == "windows" || t["text"] == true).count()) + i;
+                c.arg(format!("-metadata:s:s:{n}")).arg(format!("language={lang}"));
+            }
+        }
+        c.arg(&part);
+        c
+    };
+    let on_line = |l: &str| {
+        if let Some(us) = l.strip_prefix("out_time_us=").or_else(|| l.strip_prefix("out_time_ms=")) {
+            if let (Ok(us), true) = (us.trim().parse::<f64>(), duration > 0.0) {
+                let pct = (us / 1e6 / duration * 100.0).clamp(0.0, 99.5) as f32;
+                app.jobs.update(jid, |j| { j.progress = pct; j.stage = "converting".into(); });
+            }
+        } else if let Some(sp) = l.strip_prefix("speed=") {
+            let sp = sp.trim().to_string();
+            if sp != "N/A" { app.jobs.update(jid, |j| j.speed = sp); }
+        }
+    };
+    app.jobs.update(jid, |j| j.stage = if hw.is_some() { format!("converting ({})", hw.unwrap_or("").trim_start_matches("h264_")) } else { "converting".into() });
+    // One cancel for whichever ffmpeg run is going (there can be a second try without a cover).
+    let token = tokio_util::sync::CancellationToken::new();
+    let t2 = token.clone();
+    let fwd = tokio::spawn(async move { if cancel.await.is_ok() { t2.cancel(); } });
+    let rx = || {
+        let (tx, rx) = oneshot::channel::<()>();
+        let t = token.clone();
+        tokio::spawn(async move { t.cancelled().await; let _ = tx.send(()); });
+        rx
+    };
+    let res = crate::jobs::run_tool_pub(attempt(true), rx(), on_line).await;
+    let res = match res {
+        // Some cover pictures can't go into some formats — try again without the picture.
+        Ok((false, _)) if p.audio && info["cover"] == true && !token.is_cancelled() => crate::jobs::run_tool_pub(attempt(false), rx(), on_line).await,
+        r => r,
+    };
+    fwd.abort();
+    token.cancel(); // lets the little helper tasks finish
+    match res {
+        Ok((true, _)) => {
+            if dest.exists() { let _ = std::fs::remove_file(&dest); }
+            std::fs::rename(&part, &dest)?;
+            // Also keep subtitle files next to the video: many phone players look for them.
+            if !p.audio {
+                for (s, lang) in &subs {
+                    let ext = s.extension().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "srt".into());
+                    let stem = dest.file_stem().unwrap_or_default().to_string_lossy().to_string();
+                    let name = if lang.is_empty() { format!("{stem}.{ext}") } else { format!("{stem}.{lang}.{ext}") };
+                    let _ = std::fs::copy(s, dest.with_file_name(name));
+                }
+            }
+            finish(app, jid, &dest);
+            Ok(())
+        }
+        Ok((false, errs)) => { let _ = std::fs::remove_file(&part); bail!("{}", errs.first().cloned().unwrap_or_else(|| "ffmpeg couldn't convert this file".into())) }
+        Err(e) => { let _ = std::fs::remove_file(&part); Err(e) }
+    }
+}
+
+fn finish(app: &App, jid: u64, dest: &Path) {
+    let size = std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+    let shown = dest.to_string_lossy().to_string();
+    app.jobs.update(jid, |j| { j.out = shown.clone(); j.stage = format!("saved · {}", crate::export::human(size)); });
+}
+
+pub fn human(b: u64) -> String {
+    let f = b as f64;
+    if f >= 1e9 { format!("{:.1} GB", f / 1e9) } else if f >= 1e6 { format!("{:.0} MB", f / 1e6) } else { format!("{:.0} KB", f / 1e3) }
+}
+
+/// A finished export's file, if it's still inside an export folder (for downloading it to a phone).
+pub fn job_file(app: &App, job: &Job) -> Option<PathBuf> {
+    if job.kind != "export" || job.out.is_empty() { return None; }
+    let p = PathBuf::from(&job.out);
+    let r = root(app);
+    (p.is_file() && p.starts_with(&r)).then_some(p)
+}
+
+// ======================= storage =======================
+
+fn dir_size(p: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(p) else { return 0 };
+    rd.flatten().map(|e| match e.file_type() {
+        Ok(t) if t.is_dir() => dir_size(&e.path()),
+        Ok(t) if t.is_file() => e.metadata().map(|m| m.len()).unwrap_or(0),
+        _ => 0,
+    }).sum()
+}
+
+fn file_size(p: &str) -> u64 {
+    let pb = Path::new(p);
+    if pb.is_dir() { dir_size(pb) } else { std::fs::metadata(pb).map(|m| m.len()).unwrap_or(0) }
+}
+
+pub fn section_label(s: &str) -> &'static str {
+    match s { "music" => "Music", "book" => "Books", "manga" => "Manga & comics", "novel" => "Novels", "audiobook" => "Audiobooks", _ => "Videos & podcasts" }
+}
+
+/// Free and total space on the drive that holds this folder.
+pub fn disk_space(p: &Path) -> Option<(u64, u64)> {
+    let mut q = p.to_path_buf();
+    while !q.exists() { q = q.parent()?.to_path_buf(); }
+    Some((fs4::available_space(&q).ok()?, fs4::total_space(&q).ok()?))
+}
+
+/// What's using space: per section, the biggest items, caches and exports.
+pub fn report(app: &App) -> Value {
+    let s = app.settings();
+    let items = app.db.downloaded_items();
+    let mut by: std::collections::BTreeMap<&'static str, (u64, usize)> = Default::default();
+    let mut list: Vec<Value> = vec![];
+    let (mut watched_bytes, mut watched_n) = (0u64, 0usize);
+    let (mut read_bytes, mut read_n) = (0u64, 0usize);
+    for it in &items {
+        let sz = file_size(&it.file);
+        let label = section_label(&it.section);
+        let e = by.entry(label).or_default();
+        e.0 += sz; e.1 += 1;
+        let own = owned(app, it);
+        if own && it.watched && (it.section.is_empty() || it.section == "audiobook") { watched_bytes += sz; watched_n += 1; }
+        if own && it.watched && it.section == "manga" { read_bytes += sz; read_n += 1; }
+        list.push(json!({ "id": it.id, "title": it.title, "group": it.source_title, "section": it.section, "label": label, "size": sz, "watched": it.watched, "own": own }));
+    }
+    list.sort_by_key(|v| std::cmp::Reverse(v["size"].as_u64().unwrap_or(0)));
+    list.truncate(60);
+    let tdir = if s.torrent_dir.is_empty() { PathBuf::from(&s.media_dir).join("Torrents") } else { PathBuf::from(&s.torrent_dir) };
+    let caches = json!([
+        { "id": "manga", "name": "Manga picture cache", "hint": "Pages and covers kept for online reading", "size": dir_size(&app.data.join("mcache")) },
+        { "id": "subs", "name": "Subtitle cache", "hint": "Converted subtitles", "size": dir_size(&app.data.join("subs")) },
+        { "id": "tmp", "name": "Temporary files", "hint": "Leftovers from conversions", "size": dir_size(&app.data.join("tmp")) },
+    ]);
+    let exports = root(app);
+    let (free, total) = disk_space(Path::new(&s.media_dir)).unwrap_or((0, 0));
+    json!({
+        "media_dir": s.media_dir, "free": free, "total": total,
+        "sections": by.iter().map(|(k, (b, n))| json!({ "name": k, "size": b, "count": n })).collect::<Vec<_>>(),
+        "library": by.values().map(|x| x.0).sum::<u64>(),
+        "torrents": { "path": tdir, "size": dir_size(&tdir) },
+        "exports": { "path": exports, "size": dir_size(&exports) },
+        "caches": caches, "biggest": list,
+        "cleanup": { "watched": { "count": watched_n, "size": watched_bytes }, "read_manga": { "count": read_n, "size": read_bytes } },
+    })
+}
+
+/// Files Lumen downloaded itself (never your own imported files).
+pub fn owned(app: &App, it: &Item) -> bool {
+    if it.url.starts_with("file:") || it.preset == "file" || it.file.is_empty() { return false; }
+    let s = app.settings();
+    let f = Path::new(&it.file);
+    let tdir = if s.torrent_dir.is_empty() { PathBuf::from(&s.media_dir).join("Torrents") } else { PathBuf::from(&s.torrent_dir) };
+    f.starts_with(&s.media_dir) || f.starts_with(&tdir) || f.starts_with(&app.data)
+}
+
+/// Free space. Returns (files removed, bytes freed).
+pub fn cleanup(app: &App, what: &str) -> Result<(usize, u64)> {
+    let mut n = 0usize;
+    let mut bytes = 0u64;
+    match what {
+        "watched" | "read_manga" => {
+            for it in app.db.downloaded_items() {
+                let fits = if what == "watched" { it.section.is_empty() || it.section == "audiobook" } else { it.section == "manga" };
+                if !fits || !it.watched || !owned(app, &it) { continue; }
+                // Bookmarked manga chapters are kept.
+                if what == "read_manga" && app.db.is_bookmarked(it.id) { continue; }
+                bytes += file_size(&it.file);
+                crate::api::remove_files_pub(&it);
+                app.db.clear_file(it.id);
+                n += 1;
+            }
+        }
+        "exports" => {
+            let r = root(app);
+            bytes = dir_size(&r);
+            if r.exists() { std::fs::remove_dir_all(&r)?; n = 1; }
+        }
+        "manga" | "subs" | "tmp" => {
+            let d = app.data.join(if what == "manga" { "mcache" } else { what });
+            bytes = dir_size(&d);
+            if d.exists() { let _ = std::fs::remove_dir_all(&d); n = 1; }
+        }
+        _ => bail!("Unknown clean-up"),
+    }
+    Ok((n, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn info(codec: &str, h: i64, audio: &[&str], subs: &[(&str, bool)]) -> Value {
+        json!({ "duration": 60.0, "video": { "codec": codec, "width": h * 16 / 9, "height": h, "bits": 8 },
+            "audio": audio.iter().enumerate().map(|(n, c)| json!({ "n": n, "codec": c })).collect::<Vec<_>>(),
+            "subs": subs.iter().enumerate().map(|(n, (c, t))| json!({ "n": n, "codec": c, "text": t })).collect::<Vec<_>>() })
+    }
+    #[test]
+    fn phone_plans() {
+        let ph = profile("phone").unwrap();
+        // Already phone-friendly: nothing re-encoded.
+        let a = plan(ph, &info("h264", 1080, &["aac"], &[]), 0, None).join(" ");
+        assert!(a.contains("-c:v copy") && a.contains("-c:a copy"), "{a}");
+        // HEVC 4K with AC3 and a picture subtitle: converted, scaled, picture subs left out.
+        let a = plan(ph, &info("hevc", 2160, &["ac3", "aac"], &[("subrip", true), ("hdmv_pgs_subtitle", false)]), 1, Some("h264_nvenc")).join(" ");
+        assert!(a.contains("h264_nvenc") && a.contains("min(1080,ih)") && a.contains("-c:a aac"), "{a}");
+        assert!(a.contains("-map 0:s:0") && !a.contains("-map 0:s:1") && a.contains("-map 1:s:0") && a.contains("mov_text"), "{a}");
+        let small = plan(profile("phone-small").unwrap(), &info("h264", 1080, &["aac"], &[]), 0, None).join(" ");
+        assert!(small.contains("libx264") && small.contains("min(720,ih)") && small.contains("128k"), "{small}");
+    }
+    #[test]
+    fn other_plans() {
+        let w = plan(profile("windows").unwrap(), &info("hevc", 2160, &["dts"], &[("hdmv_pgs_subtitle", false)]), 2, None).join(" ");
+        assert!(w.contains("-map 0 -c copy") && w.contains("-map 2:s:0"), "{w}");
+        let mut mi = info("mjpeg", 500, &["opus"], &[]); mi["video"] = Value::Null; mi["cover"] = json!(true);
+        let m = plan(profile("mp3").unwrap(), &mi, 0, None).join(" ");
+        assert!(m.contains("libmp3lame") && m.contains("attached_pic"), "{m}");
+        let o = plan(profile("opus").unwrap(), &json!({ "video": null, "audio": [{ "n": 0, "codec": "aac" }], "subs": [] }), 0, None).join(" ");
+        assert!(o.contains("libopus") && o.contains("-vn"), "{o}");
+    }
+}

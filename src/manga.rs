@@ -603,6 +603,7 @@ fn delete_download(app: &App, id: i64) -> bool {
 
 /// Called when a chapter is marked read: delete its download if you asked for that.
 pub fn after_read(app: &App, id: i64) {
+    crate::track::watched(app, &[id]);
     if !app.settings().manga_delete_read { return; }
     let bm = one::<i64>(app, "SELECT bookmark FROM items WHERE id=?1 AND section='manga'", &[&id]);
     if bm == Some(0) { delete_download(app, id); }

@@ -7,6 +7,7 @@ mod auth;
 #[cfg(feature = "app")]
 mod desktop;
 mod db;
+mod export;
 mod jobs;
 mod media;
 mod music;
@@ -16,6 +17,7 @@ mod reader;
 mod books;
 mod protect;
 mod torrent;
+mod track;
 mod tools;
 mod ytdlp;
 
@@ -184,10 +186,14 @@ async fn server_inner(notify: &Notify) -> anyhow::Result<()> {
     app.auth.load(app.db.device_hashes());
     tokio::spawn(torrent::start(app.clone()));
     tokio::spawn(torrent::sync_loop(app.clone()));
+    jobs::restore(&app);
     jobs::resume(&app);
+    tokio::spawn(jobs::save_loop(app.clone()));
     tokio::spawn(jobs::dispatcher(app.clone()));
     tokio::spawn(jobs::follow_loop(app.clone()));
     manga::init(&app);
+    track::init(&app);
+    tokio::spawn(track::sync_loop(app.clone()));
     tokio::spawn(manga::update_loop(app.clone()));
 
     // Only this PC can connect by default. Phone access is a separate listener on the

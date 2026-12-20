@@ -28,6 +28,7 @@ const MICON = {
   check: svg('<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>'),
   gear: svg('<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
+  track: svg('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/>'),
   x: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
   fs: svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
   list: svg('<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>'),
@@ -548,6 +549,7 @@ function drawManga(tok, d) {
           ${total ? `<button class="pri" id="mresume">${MICON.play} ${started ? "Continue" : "Start"} · ${esc(next?.title || "")}</button>` : ""}
           <button id="mlib" class="${d.in_library ? "on2" : ""}">${d.in_library ? MICON.heartOn + " In library" : MICON.heart + " Add to library"}</button>
           <button class="icon" id="mref" title="Refresh from the site">${MICON.refresh}</button>
+          <button class="icon" id="mtrk" title="Tracking (AniList, MyAnimeList)">${MICON.track}</button>
           ${d.url.startsWith("http") ? `<a href="${esc(d.url)}" target="_blank" title="Open the site"><button class="icon">${MICON.globe}</button></a>` : ""}
           <button class="icon" id="mmore" title="More">${MICON.more}</button>
         </div>
@@ -579,6 +581,7 @@ function drawManga(tok, d) {
     toast("Added to your library"); reload();
   };
   if ($("#mfollow")) $("#mfollow").onchange = async e => { await post(`/api/manga/m/${id}/set`, { follow: e.target.checked }); toast(e.target.checked ? "New chapters will download by themselves" : "Off"); };
+  $("#mtrk").onclick = () => trackDialog(id);
   $("#mref").onclick = async () => { const b = $("#mref"); b.innerHTML = `<span class="spin"></span>`; try { const r = await post(`/api/manga/m/${id}/refresh`); toast(r.new ? `${r.new} new chapter${r.new > 1 ? "s" : ""}` : `Up to date · ${r.total} chapters`); } catch (e) { toast(e.message, 6000); } reload(); };
   $("#mmore").onclick = e => { e.stopPropagation(); popMenu($("#mmore"), [
     ...(d.src !== "local" && d.src !== "link" ? [["⇄ Migrate to another source…", () => location.hash = "#/manga/migrate/" + id]] : []),

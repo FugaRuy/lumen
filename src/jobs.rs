@@ -1,12 +1,13 @@
 //! Download queue: runs yt-dlp / gallery-dl, tracks progress, and checks followed sources.
 use crate::{db::now, tools::{cmd, safe_name, split_args}, ytdlp, App};
 use anyhow::{anyhow, bail, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::{Path, PathBuf}, process::Stdio, sync::{atomic::{AtomicU64, Ordering}, Mutex}, time::Duration};
 use tokio::{io::{AsyncBufReadExt, BufReader}, sync::oneshot};
 
-#[derive(Clone, Serialize, Default)]
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct Job {
     pub id: u64,
     pub item_id: Option<i64>,
@@ -22,6 +23,8 @@ pub struct Job {
     pub error: String,
     pub created: i64,
     pub finished: i64,
+    /// The file an export made.
+    pub out: String,
 }
 
 #[derive(Default)]
@@ -145,6 +148,55 @@ impl Jobs {
     pub fn clear_finished(&self) {
         self.lock().retain(|j| j.finished == 0);
     }
+
+    /// Finished jobs (done, failed, cancelled) as text, so they survive a restart.
+    fn history_json(&self) -> String {
+        let l = self.lock();
+        let h: Vec<&Job> = l.iter().filter(|j| j.finished > 0 && ["done", "error", "cancelled"].contains(&j.status.as_str())).collect();
+        serde_json::to_string(&h).unwrap_or_else(|_| "[]".into())
+    }
+}
+
+/// Bring back the finished/failed list from last time, so failed downloads can still be retried.
+/// Items that failed before this list was kept are added too.
+pub fn restore(app: &App) {
+    let mut old: Vec<Job> = app.db.kv("job_history").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let known: std::collections::HashSet<i64> = old.iter().filter_map(|j| j.item_id).collect();
+    for it in app.db.failed_items() {
+        if known.contains(&it.id) { continue; }
+        let title = if it.section == "manga" && !it.source_title.is_empty() && !it.title.contains(&it.source_title) { format!("{} · {}", it.source_title, it.title) } else { it.title.clone() };
+        old.push(Job { item_id: Some(it.id), kind: "download".into(), url: it.url.clone(), preset: it.preset.clone(), title, status: "error".into(),
+            error: if it.error.is_empty() { "Download failed".into() } else { it.error.clone() }, created: it.added_at, finished: it.added_at.max(1), ..Default::default() });
+    }
+    old.sort_by_key(|j| j.finished);
+    let mut l = app.jobs.lock();
+    for mut j in old {
+        // A failed item that has since been downloaded or queued again doesn't need its old error.
+        if let Some(item) = j.item_id {
+            match app.db.item(item) {
+                None => continue,
+                Some(it) if j.status == "error" && it.status != "error" => continue,
+                _ => {}
+            }
+        }
+        j.id = app.jobs.next.fetch_add(1, Ordering::SeqCst) + 1;
+        j.speed.clear();
+        j.eta.clear();
+        l.push(j);
+    }
+}
+
+/// Keeps the saved history in step with the list (checked every couple of seconds).
+pub async fn save_loop(app: App) {
+    let mut last = String::new();
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let now = app.jobs.history_json();
+        if now != last {
+            app.db.set_kv("job_history", &now);
+            last = now;
+        }
+    }
 }
 
 pub fn enqueue_download(app: &App, item_id: i64, preset: &str) -> Option<u64> {
@@ -220,6 +272,7 @@ async fn run(app: App, id: u64) {
     app.jobs.cancels.lock().unwrap().insert(id, tx);
     let res = match job.kind.as_str() {
         "gallery" => run_gallery(&app, &job, rx).await,
+        "export" => crate::export::run(&app, &job, rx).await,
         _ => run_download(&app, &job, rx).await,
     };
     app.jobs.cancels.lock().unwrap().remove(&id);

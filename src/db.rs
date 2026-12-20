@@ -123,6 +123,9 @@ pub struct Settings {
     pub manga_cache_mb: u32,
     /// Show sources marked 18+.
     pub manga_nsfw: bool,
+    /// Where exports go (empty = Exports inside the library folder).
+    #[serde(default)]
+    pub export_dir: String,
 }
 
 impl Default for Settings {
@@ -186,6 +189,7 @@ impl Default for Settings {
             manga_local_dir: String::new(),
             manga_cache_mb: 400,
             manga_nsfw: false,
+            export_dir: String::new(),
         }
     }
 }
@@ -500,7 +504,8 @@ impl Db {
         if q.source.is_none() {
             // section: "" = videos (default), or music / book / manga / novel / audiobook
             let sec: String = q.section.clone().unwrap_or_default().chars().filter(|c| c.is_ascii_lowercase()).collect();
-            sql += &format!(" AND i.section='{sec}'");
+            // "*" = every section (storage page).
+            if q.section.as_deref() != Some("*") { sql += &format!(" AND i.section='{sec}'"); }
         }
         let mut args: Vec<rusqlite::types::Value> = vec![];
         if let Some(t) = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
@@ -587,6 +592,25 @@ impl Db {
 
     pub fn delete_item(&self, id: i64) {
         let _ = self.c().execute("DELETE FROM items WHERE id=?1", params![id]);
+    }
+
+    /// Everything with a downloaded file (for the storage page).
+    pub fn downloaded_items(&self) -> Vec<Item> {
+        self.items(&ItemQuery { status: Some("downloaded".into()), section: Some("*".into()), limit: Some(1_000_000), ..Default::default() }).unwrap_or_default()
+    }
+    pub fn is_bookmarked(&self, id: i64) -> bool {
+        self.c().query_row("SELECT bookmark FROM items WHERE id=?1", params![id], |r| r.get::<_, i64>(0)).map(|b| b == 1).unwrap_or(false)
+    }
+
+    /// Downloads that failed (shown in Downloads so they can be retried).
+    pub fn failed_items(&self) -> Vec<Item> {
+        let ids: Vec<i64> = {
+            let c = self.c();
+            let mut st = match c.prepare("SELECT id FROM items WHERE status='error' ORDER BY added_at DESC LIMIT 300") { Ok(s) => s, Err(_) => return vec![] };
+            let v = st.query_map([], |r| r.get(0)).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default();
+            v
+        };
+        ids.into_iter().filter_map(|i| self.item(i)).collect()
     }
 
     pub fn pending(&self) -> Vec<Item> {

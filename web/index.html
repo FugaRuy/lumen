@@ -384,6 +384,13 @@ body.msel main{padding-bottom:140px}
 .mdlg{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.55);display:grid;place-items:center;padding:16px}
 .mdlg .box{background:var(--p1);border:1px solid var(--line);border-radius:18px;padding:18px 20px;width:min(480px,100%);max-height:85vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.6)}
 .mdlg h3{margin:0 0 12px;font-size:18px}
+.trkcard{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:10px}
+.trklink{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
+.trklink:first-of-type{border-top:0}.trklink.pick{cursor:pointer;border-radius:10px;padding:8px}.trklink.pick:hover{background:var(--p2)}
+.trklink .ci{width:46px;height:66px;border-radius:8px;background:var(--p2) center/cover;flex:none}
+.trklink select,.trklink input{padding:4px 6px;font-size:13px}
+.trkhelp{margin:4px 0 8px 18px;padding:0;font-size:13.5px;line-height:1.6}.trkhelp a{color:var(--ac)}
+code.cp{background:var(--p2);padding:2px 6px;border-radius:6px;cursor:pointer;word-break:break-all;font-size:12.5px}
 /* manga reader */
 #reader.manga .rbody{background:var(--rbg)}
 #reader .mview{position:absolute;inset:0;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
@@ -448,7 +455,7 @@ body.msel main{padding-bottom:140px}
     <div class="pload" id="pload"><span class="spin"></span></div>
     <div id="pctl" class="hidden"><button class="icon" id="cplay">⏸</button><span id="ctime">0:00</span>
       <input type="range" id="cseek" min="0" max="1000" value="0"><span id="cdur"></span>
-      <input type="range" id="cvol" min="0" max="1" step="0.05" value="1" title="Volume"><button class="icon" id="cfs" title="Fullscreen (F)">⛶</button></div>
+      <button class="icon" id="cmute" title="Mute (M)">🔊</button><input type="range" id="cvol" min="0" max="1" step="0.01" value="1" title="Volume"><button class="icon" id="cfs" title="Fullscreen (F)">⛶</button></div>
   </div>
   <div class="pbar">
     <button class="sm" id="pback" title="Back 10s (←)">⟲ 10</button>
@@ -652,8 +659,9 @@ function itemMenu(id, anchor) {
   opts.push([it.watched ? "↺ Mark unwatched" : "✓ Mark watched", async () => { await post("/api/items/bulk", { ids: [id], action: it.watched ? "unwatched" : "watched" }); refreshSoon(); }]);
   if (it.source_id) opts.push(["▦ Open " + (it.source_title || "source"), () => location.hash = "#/source/" + it.source_id]);
   if (it.status === "done") opts.push(["📱 Save to this device", () => { location.href = `/media/${id}?dl=1`; }]);
+  if (it.status === "done") opts.push(["⤓ Export for phone / Windows…", () => exportDialog({ ids: [id] }, !!it.is_audio)]);
   opts.push(["🔗 Open original page", () => open(it.url, "_blank")]);
-  if (it.status === "done") opts.push(["🗑 Delete downloaded file", async () => { await post(`/api/items/${id}/remove-file`); toast("File deleted"); refreshSoon(); }, true]);
+  if (it.status === "done" && !it.url.startsWith("file:")) opts.push(["🗑 Delete downloaded file", async () => { await post(`/api/items/${id}/remove-file`); toast("File deleted"); refreshSoon(); }, true]);
   opts.push(["✕ Remove from library", async () => { if (confirm("Remove this from your library" + (it.status === "done" ? " and delete its file?" : "?"))) { await api(`/api/items/${id}`, { method: "DELETE" }); refreshSoon(); } }, true]);
   opts.forEach(([label, fn, danger]) => { const b = document.createElement("button"); b.textContent = label; if (danger) b.className = "danger"; b.onclick = async () => { closeMenu(); try { await fn(); } catch (e) { toast(e.message); } }; m.append(b); });
   document.body.append(m);
@@ -700,13 +708,24 @@ async function library(tok) {
       <div class="row" style="margin-bottom:14px"><div class="chips">${chips.map(([k, n]) => `<span class="chip ${k === status ? "on" : ""}" data-st="${k}">${n}</span>`).join("")}</div>
       <span class="grow"></span>
       <select id="lsrc"><option value="">All sources</option>${srcs.map(s => `<option value="${s.id}" ${String(s.id) === src ? "selected" : ""}>${esc(s.title)}</option>`).join("")}</select>
-      <select id="lsort"><option value="added">Newest added</option><option value="played" ${sort === "played" ? "selected" : ""}>Recently played</option><option value="title" ${sort === "title" ? "selected" : ""}>Title A–Z</option></select></div>
+      <select id="lsort"><option value="added">Newest added</option><option value="played" ${sort === "played" ? "selected" : ""}>Recently played</option><option value="title" ${sort === "title" ? "selected" : ""}>Title A–Z</option></select>
+      ${S.who.local ? `<button class="sm" id="limp" title="Add videos you already have on this PC">📁 Import a folder</button>` : ""}</div><div id="limpbox"></div>
       ${items.length ? `<div class="grid">${items.map(card).join("")}</div>` : `<div class="empty"><b>Nothing here</b>Try another filter or add something new.</div>`}
       ${srcs.length ? `<h2>Sources</h2><div class="grid">${srcs.map(srcCard).join("")}</div>` : ""}`;
     const set = (k, v) => { const np = params(); v ? np.set(k, v) : np.delete(k); location.hash = "#/library?" + np; };
     $$("[data-st]").forEach(c => c.onclick = () => set("status", c.dataset.st === "all" ? "" : c.dataset.st));
     $("#lsrc").onchange = e => set("source", e.target.value);
     $("#lsort").onchange = e => set("sort", e.target.value === "added" ? "" : e.target.value);
+    if ($("#limp")) $("#limp").onclick = () => {
+      $("#limpbox").innerHTML = `<div class="addbar" style="margin-bottom:14px"><input id="lfold" class="grow" placeholder="Folder with your videos, e.g. D:\\Movies or C:\\Users\\you\\Videos"><button class="pri" id="lfgo">Import</button></div>
+        <div class="mu" style="font-size:12.5px;margin:-8px 0 14px">Files stay where they are and Lumen never deletes them. Each folder becomes a group; S01E02-style names become episodes.</div>`;
+      $("#lfold").focus();
+      $("#lfgo").onclick = async () => {
+        const b = $("#lfgo"); b.disabled = true; b.textContent = "Reading files…";
+        try { const r = await post("/api/import/videos", { folder: $("#lfold").value.trim() }); toast(`Found ${r.files} videos · ${r.added} new in ${r.groups} group${r.groups === 1 ? "" : "s"}`, 5000); S.cache.clear(); route(); }
+        catch (x) { toast(x.message, 5000); b.disabled = false; b.textContent = "Import"; }
+      };
+    };
   };
   draw(res.now); res.fresh?.then(draw).catch(() => {});
 }
@@ -751,17 +770,17 @@ async function sourcePage(tok, id) {
         <span class="mu" id="sauto" style="${s.follow ? "" : "display:none"}">auto-download <input id="smax" type="number" min="0" max="500" value="${s.auto_max}" style="width:64px"> new per check as
           <select id="spreset"><option value="">Default</option>${presetOptions(s.preset)}</select></span>
       </div>
-      <div class="row" style="margin-top:10px"><button class="sm ghost" id="scheck">↻ Check for new now</button><button class="sm ghost" id="sopen">🔗 Open original</button><button class="sm ghost" id="sdel" style="color:var(--er)">Delete source</button></div>
+      <div class="row" style="margin-top:10px"><button class="sm ghost" id="scheck">↻ Check for new now</button><button class="sm ghost" id="sopen">🔗 Open original</button>${/^(show|movie|local|torrent):/.test(s.url) ? `<button class="sm ghost" id="strack">◎ Tracking</button>` : ""}<button class="sm ghost" id="sdel" style="color:var(--er)">Delete source</button></div>
     </div></div>
     <div class="toolbar">
       <button class="sm" id="sall">Select all</button><button class="sm" id="snone">None</button>
       <span class="mu">First</span><input id="sfirst" type="number" min="1" value="10" style="width:68px"><button class="sm" id="sfirstgo">unwatched</button>
       <span class="grow"></span><span class="mu" id="scount">0 selected</span>
       <select id="bpreset" class="sm">${presetOptions(S.settings.default_preset)}</select>
-      <button class="sm pri" id="bdl" disabled>⬇ Download</button><button class="sm" id="bw" disabled>✓ Watched</button><button class="sm" id="buw" disabled>↺ Unwatched</button><button class="sm" id="brf" disabled>🗑 Delete files</button>
+      <button class="sm pri" id="bdl" disabled>⬇ Download</button><button class="sm" id="bw" disabled>✓ Watched</button><button class="sm" id="buw" disabled>↺ Unwatched</button><button class="sm" id="bex" disabled>⤓ Export</button><button class="sm" id="brf" disabled>🗑 Delete files</button>
     </div>
     <div class="list">${html || `<div class="empty">No items yet.</div>`}</div>`;
-  const upd = () => { $("#scount").textContent = sel.size + " selected"; ["#bdl", "#bw", "#buw", "#brf"].forEach(b => $(b).disabled = !sel.size); $$("[data-sel]").forEach(c => c.checked = sel.has(+c.dataset.sel)); };
+  const upd = () => { $("#scount").textContent = sel.size + " selected"; ["#bdl", "#bw", "#buw", "#brf", "#bex"].forEach(b => $(b).disabled = !sel.size); $$("[data-sel]").forEach(c => c.checked = sel.has(+c.dataset.sel)); };
   view.onchange = e => { const c = e.target.closest("[data-sel]"); if (c) { c.checked ? sel.add(+c.dataset.sel) : sel.delete(+c.dataset.sel); upd(); } };
   $$("[data-play]").forEach(el => el.onclick = () => play(+el.dataset.play));
   $("#sall").onclick = () => { items.forEach(i => sel.add(i.id)); upd(); };
@@ -771,6 +790,7 @@ async function sourcePage(tok, id) {
   const bulk = async (action, extra = {}) => { const r = await post("/api/items/bulk", { ids: [...sel], action, ...extra }); toast(`${r.count} updated`); refreshSoon(); };
   $("#bdl").onclick = () => bulk("download", { preset: $("#bpreset").value });
   $("#bw").onclick = () => bulk("watched"); $("#buw").onclick = () => bulk("unwatched");
+  $("#bex").onclick = () => { const ids = [...sel].filter(i => ITEMS.get(i)?.status === "done"); if (!ids.length) return toast("Only downloaded items can be exported — download them first"); exportDialog({ ids }, ids.every(i => ITEMS.get(i)?.is_audio)); };
   $("#brf").onclick = () => confirm(`Delete downloaded files for ${sel.size} items? They stay in your library.`) && bulk("remove-file");
   if (nextUp) $("#sresume").onclick = () => play(nextUp.id);
   const saveSrc = async patch => { await post(`/api/sources/${id}`, patch); S.cache.clear(); };
@@ -779,6 +799,7 @@ async function sourcePage(tok, id) {
   $("#spreset").onchange = e => saveSrc({ preset: e.target.value });
   $("#scheck").onclick = async e => { e.target.disabled = true; e.target.innerHTML = `<span class="spin"></span> Checking…`; try { const r = await post(`/api/sources/${id}/check`); toast(r.new ? `${r.new} new item(s) found` : "Nothing new"); refreshSoon(); } catch (x) { toast(x.message); e.target.disabled = false; e.target.textContent = "↻ Check for new now"; } };
   $("#sopen").onclick = () => s.url.startsWith("http") && open(s.url, "_blank");
+  if ($("#strack")) $("#strack").onclick = () => trackDialog(id);
   $("#sdel").onclick = async () => { if (!confirm(`Remove “${s.title}” and its ${s.total} items from your library?`)) return; const files = s.downloaded && confirm(`Also delete the ${s.downloaded} downloaded file(s)? Cancel keeps them on disk.`); await api(`/api/sources/${id}?files=${!!files}`, { method: "DELETE" }); S.cache.clear(); location.hash = "#/library"; };
   // Keep download states fresh while something from this source is downloading.
   if (items.some(i => i.status === "queued" || i.status === "downloading")) pollTimer = setInterval(async () => {
@@ -893,8 +914,9 @@ function drawProbe() {
 // ---------- downloads ----------
 async function downloads(tok) {
   const tab = params().get("tab") || "queue";
-  view.innerHTML = `<h1>Downloads</h1>${tabBar("#/downloads", tab, [["queue", "Downloads"], ["torrents", "Torrents"]])}<div id="dlbody"></div>`;
+  view.innerHTML = `<h1>Downloads</h1>${tabBar("#/downloads", tab, [["queue", "Downloads"], ["torrents", "Torrents"], ["storage", "Storage"]])}<div id="dlbody"></div>`;
   if (tab === "torrents") return torrentList($("#dlbody"), tok);
+  if (tab === "storage") return storagePage($("#dlbody"), tok);
   const draw = jobs => {
     if (!live(tok)) return;
     const by = st => jobs.filter(j => st.includes(j.status));
@@ -906,12 +928,13 @@ async function downloads(tok) {
       const btns = j.kind === "bulk" ? (live ? btn("cancel", j.id, "✕ Cancel", "ghost") : "")
         : live ? btn("pause", j.id, "⏸ Pause") + btn("cancel", j.id, "✕ Cancel", "ghost")
         : j.status === "paused" ? btn("resume", j.id, "▶ Resume", "pri") + btn("cancel", j.id, "✕ Cancel", "ghost")
-        : j.status === "error" || j.status === "cancelled" ? btn("retry", j.id, "↻ Retry") : "";
+        : j.status === "error" || j.status === "cancelled" ? btn("retry", j.id, "↻ Retry")
+        : j.kind === "export" && j.status === "done" && j.out ? (S.who.local ? `<button class="sm" data-reveal="${esc(j.out)}">Show in folder</button>` : `<a class="sm" href="/api/export/job/${j.id}/file" style="text-decoration:underline">⤓ Save to this device</a>`) : "";
       const line = j.kind === "bulk" ? esc(j.status === "error" ? j.error : j.stage || "Working…") : ({
         queued: "Waiting…",
         paused: `Paused${j.progress > 0 ? ` at ${j.progress.toFixed(0)}%` : ""}`,
-        running: (j.stage === "processing" ? "Finishing up…" : `${j.progress.toFixed(1)}%${j.stage && j.stage.startsWith("part") ? " · " + j.stage : ""}${j.speed ? " · " + esc(j.speed) : ""}${j.eta && j.eta !== "NA" ? " · " + esc(j.eta) + " left" : ""}`),
-        done: j.kind === "gallery" ? esc(j.stage) : "Saved — ready offline", error: `<span class="err">${esc(j.error)}</span>`, cancelled: "Cancelled" }[j.status] || j.status);
+        running: j.kind === "export" && !j.progress ? esc(j.stage || "Starting…") : (j.stage === "processing" ? "Finishing up…" : `${j.progress.toFixed(1)}%${j.stage && j.stage.startsWith("part") ? " · " + j.stage : ""}${j.speed ? " · " + esc(j.speed) : ""}${j.eta && j.eta !== "NA" ? " · " + esc(j.eta) + " left" : ""}`),
+        done: j.kind === "gallery" ? esc(j.stage) : j.kind === "export" ? `Exported · ${esc(j.stage.replace(/^saved · /, ""))}` : "Saved — ready offline", error: `<span class="err">${esc(j.error)}</span>`, cancelled: "Cancelled" }[j.status] || j.status);
       const bar = j.status === "running" || j.status === "paused" ? `<div class="pb"><i style="width:${j.progress}%"></i></div>` : "";
       return `<div class="job ${j.status}"><div class="row" style="flex-wrap:nowrap"><b class="grow" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(j.title)}</b>${btns}</div>
         <div class="mu" style="font-size:13px">${line}</div>${bar}</div>`;
@@ -933,10 +956,61 @@ async function downloads(tok) {
       tick();
     });
     if ($("#jclear")) $("#jclear").onclick = async () => { await post("/api/jobs/clear"); tick(); };
+    $$("#dlbody [data-reveal]").forEach(b => b.onclick = () => post("/api/reveal", { path: b.dataset.reveal }).catch(e => toast(e.message)));
   };
   const tick = () => api("/api/jobs").then(j => { draw(j); updateBadge(j); }).catch(() => {});
   await tick(); pollTimer = setInterval(tick, 1000);
 }
+// ---------- export ----------
+async function exportDialog(target, audioOnly) {
+  const d = await api("/api/export");
+  const list = d.profiles.filter(p => audioOnly ? (p.audio || p.id === "original") : true);
+  const pick = localStorage.getItem(audioOnly ? "lumen.exa" : "lumen.exv") || list[0].id;
+  const body = `<div class="mu" style="font-size:13px;margin-bottom:10px">Makes a copy that plays on your phone, Windows or a TV. Your library file stays as it is.</div>
+    ${!audioOnly ? `<div class="mu" style="font-size:12px;margin:4px 0">Video</div>` : ""}
+    ${list.map((p, i) => `${!audioOnly && p.audio && !list[i - 1]?.audio ? `<div class="mu" style="font-size:12px;margin:10px 0 4px">Sound only</div>` : ""}<label class="li" style="cursor:pointer;align-items:flex-start"><input type="radio" name="exp" value="${p.id}" ${p.id === pick ? "checked" : ""} style="margin-top:4px"><div class="tt"><b>${esc(p.name)}</b><span style="white-space:normal">${esc(p.hint)}</span></div></label>`).join("")}
+    <div class="mu" style="font-size:12px;margin-top:12px;word-break:break-all">Saved in ${esc(d.folder)}${S.who.local ? ` · <a href="#/advanced?cat=downloads" style="color:var(--ac)">change folder</a>` : " · then tap “Save to this device” in Downloads"}</div>`;
+  await mDialog("Export", body, [["Cancel", null], ["⤓ Export", async box => {
+    const prof = $("input[name=exp]:checked", box)?.value; if (!prof) return false;
+    localStorage.setItem(audioOnly ? "lumen.exa" : "lumen.exv", prof);
+    try { const r = await post("/api/export", { ...target, profile: prof }); toast(`Exporting ${r.count} file${r.count === 1 ? "" : "s"} — see Downloads`); }
+    catch (e) { toast(e.message, 6000); return false; }
+  }, true]]);
+}
+
+// ---------- storage ----------
+async function storagePage(box, tok) {
+  const draw = async () => {
+    const d = await api("/api/storage"); if (!live(tok)) return;
+    const used = d.total ? (d.total - d.free) : 0, pct = d.total ? used / d.total * 100 : 0, mine = d.total ? (d.library + d.torrents.size + d.exports.size) / d.total * 100 : 0;
+    const row = (name, hint, size, btn = "") => `<div class="setrow"><div class="lbl"><b>${esc(name)}</b><span>${hint}</span></div><span class="mu" style="white-space:nowrap">${fmtBytes(size)}</span>${btn}</div>`;
+    const cl = (what, label, size, extra = "") => S.who.local && size > 0 ? `<button class="sm ghost" data-clean="${what}" data-sz="${size}" ${extra}>${label}</button>` : "";
+    box.innerHTML = `<div class="card2"><h3>This drive</h3>
+        ${d.total ? `<div style="height:12px;margin:10px 0 8px;position:relative;background:var(--p2);border-radius:6px;overflow:hidden" title="Grey: used by everything on this drive · orange: Lumen"><i style="position:absolute;left:0;top:0;bottom:0;width:${pct}%;background:var(--p3)"></i><i style="position:absolute;left:0;top:0;bottom:0;width:${Math.max(mine, mine > 0 ? 0.5 : 0)}%;background:var(--ac)"></i></div>
+        <div class="mu" style="font-size:13px"><b style="color:var(--tx)">${fmtBytes(d.free)} free</b> of ${fmtBytes(d.total)} · Lumen uses ${fmtBytes(d.library + d.torrents.size + d.exports.size)}</div>` : ""}
+        <div class="mu" style="font-size:12px;margin-top:6px;word-break:break-all">${esc(d.media_dir)}</div></div>
+      <div class="card2"><h3>Your library</h3>
+        ${d.sections.length ? d.sections.map(x => row(x.name, `${x.count} downloaded`, x.size)).join("") : `<div class="setrow mu">Nothing downloaded yet.</div>`}
+        ${row("Torrents", esc(d.torrents.path), d.torrents.size)}
+        ${row("Exports", esc(d.exports.path), d.exports.size, cl("exports", "Delete exports", d.exports.size))}</div>
+      <div class="card2"><h3>Free up space</h3>
+        ${row("Watched videos & podcasts", `${d.cleanup.watched.count} files — they stay in your library and can be downloaded again`, d.cleanup.watched.size, cl("watched", "Delete files", d.cleanup.watched.size))}
+        ${row("Read manga chapters", `${d.cleanup.read_manga.count} chapters (bookmarked ones are kept)`, d.cleanup.read_manga.size, cl("read_manga", "Delete files", d.cleanup.read_manga.size))}
+        ${d.caches.map(c => row(c.name, esc(c.hint), c.size, cl(c.id, "Clear", c.size))).join("")}
+        ${S.who.local ? "" : `<div class="setrow mu">Cleaning up can only be done on the PC.</div>`}</div>
+      <div class="card2"><h3>Biggest downloads</h3>${d.biggest.length ? `<div class="list">${d.biggest.map(x => `<div class="li"><div class="tt"><b>${esc(x.title)}</b><span>${esc(x.label)}${x.group ? " · " + esc(x.group) : ""}${x.watched ? " · " + (x.section === "manga" || x.section === "book" || x.section === "novel" ? "read" : "watched") : ""}</span></div><span class="mu" style="white-space:nowrap">${fmtBytes(x.size)}</span>${S.who.local && x.own ? `<button class="sm ghost" data-rmf="${x.id}" title="Delete the file (it stays in your library)">🗑</button>` : ""}</div>`).join("")}</div>` : `<div class="setrow mu">Nothing yet.</div>`}</div>`;
+    $$("[data-clean]", box).forEach(b => b.onclick = async () => {
+      if (!confirm(`${b.textContent} — frees about ${fmtBytes(+b.dataset.sz)}. Continue?`)) return;
+      b.disabled = true;
+      try { const r = await post("/api/storage/clean", { what: b.dataset.clean }); toast(`Freed ${fmtBytes(r.freed)}`); S.cache.clear(); } catch (e) { toast(e.message); }
+      draw();
+    });
+    $$("[data-rmf]", box).forEach(b => b.onclick = async () => { if (!confirm("Delete this downloaded file? It stays in your library and can be downloaded again.")) return; await post(`/api/items/${b.dataset.rmf}/remove-file`); S.cache.clear(); draw(); });
+  };
+  box.innerHTML = `<div class="empty"><span class="spin"></span></div>`;
+  await draw();
+}
+
 function updateBadge(jobs) { const n = jobs.filter(j => j.status === "running" || j.status === "queued").length; if (n !== S.jobsActive) { S.jobsActive = n; drawNav(); } }
 setInterval(() => { if (!location.hash.startsWith("#/downloads")) api("/api/jobs").then(updateBadge).catch(() => {}); }, 5000);
 
@@ -1333,7 +1407,7 @@ async function settingsPage(tok) {
 }
 
 // ---------- advanced ----------
-const ADV = [["downloads", "Downloads & formats"], ["subtitles", "Subtitles & SponsorBlock"], ["watching", "Movies & shows"], ["manga", "Manga & comics"], ["torrents", "Torrents & privacy"], ["devices", "Phone & devices"], ["addons", "Addons"], ["tools", "Tools & storage"], ["log", "Security log"]];
+const ADV = [["downloads", "Downloads & formats"], ["subtitles", "Subtitles & SponsorBlock"], ["watching", "Movies & shows"], ["manga", "Manga & comics"], ["tracking", "Tracking (AniList, MAL, Trakt)"], ["torrents", "Torrents & privacy"], ["devices", "Phone & devices"], ["addons", "Addons"], ["tools", "Tools & storage"], ["log", "Security log"]];
 async function advancedPage(tok) {
   const cat = params().get("cat") || "downloads";
   const s = await loadSettings();
@@ -1349,6 +1423,8 @@ async function advancedPage(tok) {
       <div class="field"><label>Speed limit (e.g. 5M, empty = none)</label><input id="s_rate" value="${esc(s.rate_limit)}"></div>
       ${swRow("s_cache", "Save everything I play", "Instant replay later, no reloading.", s.cache_on_play)}
       ${swRow("s_meta", "Embed info in files", "Title, chapters and details inside each file.", s.embed_meta)}</div>
+      <div class="card2"><h3>Export</h3>
+      <div class="field" style="margin-top:12px"><label>Export folder (empty = Exports in your library folder). A USB stick or your phone's sync folder works too.</label><input id="s_exd" value="${esc(s.export_dir || "")}" placeholder="${esc(s.media_dir)}\Exports" ${S.who.local ? "" : "disabled"}></div></div>
       <div class="card2"><h3>YouTube sign-in</h3>
       <div class="mu" style="font-size:13px;margin:8px 0 10px">Only needed if YouTube says “Sign in to confirm you're not a bot”. Lumen then borrows your browser's YouTube login. Firefox works best; Chrome and Edge must be fully closed while Lumen reads them.</div>
       <div class="field"><label>Use the YouTube login from</label><select id="s_ck" ${S.who.local ? "" : "disabled"}>${[["", "Off"], ["firefox", "Firefox"], ["chrome", "Chrome"], ["edge", "Edge"], ["brave", "Brave"], ["opera", "Opera"], ["vivaldi", "Vivaldi"], ["file", "A cookies.txt file"]].map(([k, n]) => `<option value="${k}" ${k === (s.yt_cookies || "") ? "selected" : ""}>${n}</option>`).join("")}</select></div>
@@ -1364,7 +1440,7 @@ async function advancedPage(tok) {
     $("#s_addp").onclick = () => { presets.push({ id: "p" + Date.now().toString(36), name: "New format", args: "-f bv*+ba/b -S res:1080 --merge-output-format mp4", audio: false }); drawP(); };
     $("#advsave").onclick = () => {
       $$("[data-pn]").forEach(x => presets[+x.dataset.pn].name = x.value); $$("[data-pa]").forEach(x => presets[+x.dataset.pa].args = x.value); $$("[data-pau]").forEach(x => presets[+x.dataset.pau].audio = x.checked);
-      saveSet({ default_preset: $("#s_def").value, concurrency: +$("#s_conc").value || 2, rate_limit: $("#s_rate").value.trim(), cache_on_play: $("#s_cache").checked, embed_meta: $("#s_meta").checked, presets, yt_cookies: $("#s_ck").value, yt_cookies_file: $("#s_ckf").value.trim() });
+      saveSet({ default_preset: $("#s_def").value, concurrency: +$("#s_conc").value || 2, rate_limit: $("#s_rate").value.trim(), cache_on_play: $("#s_cache").checked, embed_meta: $("#s_meta").checked, presets, yt_cookies: $("#s_ck").value, yt_cookies_file: $("#s_ckf").value.trim(), export_dir: $("#s_exd").value.trim() });
     };
     $("#s_ck").onchange = e => $("#s_ckf_row").style.display = e.target.value === "file" ? "" : "none";
     if ($("#s_ckup")) $("#s_ckup").onchange = async e => {
@@ -1376,6 +1452,8 @@ async function advancedPage(tok) {
     if ($("#s_ckrm")) $("#s_ckrm").onclick = async () => { await api("/api/cookies", { method: "DELETE" }); toast("YouTube sign-in removed"); S.settings = null; route(); };
   } else if (cat === "manga") {
     body.innerHTML = mangaAdvanced(s); mangaAdvancedWire();
+  } else if (cat === "tracking") {
+    await trackSettings(body);
   } else if (cat === "subtitles") {
     body.innerHTML = `<div class="card2"><h3>Subtitles for downloads</h3>
       ${swRow("s_subs", "Download subtitles", "Including auto-generated ones.", s.subtitles)}
@@ -1406,7 +1484,7 @@ async function advancedPage(tok) {
   } else if (cat === "tools") {
     const info = await api("/api/info");
     const tools = Object.entries(info.tools || {}).map(([k, v]) => `<div class="setrow"><div class="lbl"><b>${esc(k)}</b><span>${esc(v)}${info.bundled.includes(k) ? " · built in" : ""}</span></div></div>`).join("");
-    body.innerHTML = `<div class="card2"><h3>Storage</h3><div class="setrow"><div class="lbl"><b>${fmtBytes(info.storage_bytes)}</b><span>downloaded in your library</span></div></div>
+    body.innerHTML = `<div class="card2"><h3>Storage</h3><div class="setrow"><div class="lbl"><b>${fmtBytes(info.storage_bytes)}</b><span>downloaded in your library</span></div><a href="#/downloads?tab=storage"><button class="sm">Manage storage</button></a></div>
       <div class="setrow"><div class="lbl"><b>App data</b><span style="word-break:break-all">${esc(info.data_dir)}</span></div></div></div>
       <div class="card2"><h3>Built-in tools</h3>${tools || `<div class="setrow mu">Checking…</div>`}
       ${S.who.local ? `<div style="padding:12px 0"><button class="sm" id="s_ytchk">Check for a yt-dlp update</button><div id="s_ytres" class="mu" style="font-size:13px;margin-top:8px"></div></div>` : ""}</div>`;
@@ -1531,6 +1609,7 @@ function songMenu(id, ctx, anchor) {
     ["♫ Add to playlist…", () => setTimeout(() => pickPlaylist(anchor, [id]), 0)]];
   if (it.status !== "done") MFORMATS.forEach(([k, n]) => opts.push([`⬇ Download as ${n}${k === fmt ? " (default)" : ""}`, async () => { await post("/api/music/download", { ids: [id], format: k }); toast("Downloading"); refreshSoon(); }]));
   if (it.status === "done") opts.push(["📱 Save file to this device", () => { location.href = `/media/${id}?dl=1`; }]);
+  if (it.status === "done") opts.push(["⤓ Export as MP3, M4A…", () => exportDialog({ ids: [id] }, true)]);
   if (it.source_id) opts.push(["💿 Go to album / list", () => location.hash = "#/album/" + it.source_id]);
   const pl = /^pl(\d+)$/.exec(ctx || "");
   if (pl) opts.push(["− Remove from this playlist", async () => { await post(`/api/playlists/${pl[1]}`, { remove: id }); refreshSoon(); }, true]);
@@ -1669,6 +1748,7 @@ async function albumPage(tok, id) {
   $("#amore").onclick = e => { e.stopPropagation(); popMenu($("#amore"), [
     ["＋ Add all to queue", () => { mQueue(songs); toast("Added to queue"); }],
     ["♫ Add all to a playlist…", () => setTimeout(() => pickPlaylist($("#amore"), songs.map(s => s.id)), 0)],
+    ...(songs.length > left ? [["⤓ Export downloaded songs…", () => exportDialog({ source: id }, true)]] : []),
     ...(src.url.startsWith("http") ? [["↻ Check for new songs", async () => { const r = await post("/api/music/add", { url: src.url, download: false }); toast(`${r.tracks} songs in the list`); refreshSoon(); }]] : []),
     ["✕ Remove from library", async () => { if (!confirm(`Remove “${src.title}” and its ${songs.length} songs from your library?`)) return; const files = src.downloaded && !src.url.startsWith("local:") && confirm(`Also delete the ${src.downloaded} downloaded file(s)? Cancel keeps them on disk.`); await api(`/api/sources/${id}?files=${!!files}`, { method: "DELETE" }); S.cache.clear(); location.hash = "#/music"; }, true]]); };
   pollWhile(tok, songs);
@@ -1692,6 +1772,7 @@ async function playlistPage(tok, id) {
   $("#pmore").onclick = e => { e.stopPropagation(); popMenu($("#pmore"), [
     ["✎ Rename", async () => { const n = prompt("New name", d.playlist.name); if (n?.trim()) { await post(`/api/playlists/${id}`, { name: n }); refreshSoon(); } }],
     ["＋ Add all to queue", () => { mQueue(songs); toast("Added to queue"); }],
+    ...(songs.length > left ? [["⤓ Export downloaded songs…", () => exportDialog({ ids: songs.filter(x => x.status === "done").map(x => x.id) }, true)]] : []),
     ["✕ Delete playlist", async () => { if (confirm(`Delete the playlist “${d.playlist.name}”? The songs stay in your library.`)) { await api(`/api/playlists/${id}`, { method: "DELETE" }); location.hash = "#/music?tab=playlists"; } }, true]]); };
   pollWhile(tok, songs);
 }
@@ -2370,20 +2451,56 @@ function subSrc(key) {
   if (!s) return null;
   return s.src || `/subs/${P.it.id}/${s.key}${P.stream ? "?offset=" + P.offset.toFixed(2) : ""}`;
 }
-function applySub(key) {
+function applySub(key, tries = 0) {
   P.sub = key;
   $$("track", v).forEach(t => t.remove());
+  clearTimeout(P.subT);
   if (key && key !== "off") {
     const src = subSrc(key);
     if (src) {
       const t = document.createElement("track"); t.kind = "subtitles"; t.label = "Subtitles"; t.srclang = "en"; t.src = src; t.default = true;
-      // Keep subtitles above Lumen's own control bar.
-      t.addEventListener("load", () => { if (P.stream) [...(t.track.cues || [])].forEach(c => { try { c.line = -4; } catch {} }); });
+      let loaded = false;
+      // Reading subtitles out of a big movie file can take a moment the first time.
+      P.subT = setTimeout(() => { if (!loaded && P.sub === key) toast("Loading subtitles…", 2500); }, 1500);
+      t.addEventListener("load", () => {
+        loaded = true; clearTimeout(P.subT);
+        // Keep subtitles above Lumen's own control bar.
+        if (P.stream) [...(t.track.cues || [])].forEach(c => { try { c.line = -4; } catch {} });
+        t.track.mode = "showing";
+      });
+      t.addEventListener("error", () => {
+        loaded = true; clearTimeout(P.subT);
+        if (P.sub !== key || !t.isConnected) return;
+        if (tries < 2) setTimeout(() => { if (P.sub === key) applySub(key, tries + 1); }, 2000);
+        else toast("These subtitles couldn't be loaded — try another one", 5000);
+      });
       v.append(t);
+      t.track.mode = "showing";
       setTimeout(() => { [...v.textTracks].forEach(x => x.mode = "showing"); }, 50);
     }
   }
   $("#psubs").value = key || "off";
+}
+// Subtitles the video's site offers (YouTube), looked up after the video starts.
+async function addSiteSubs(it) {
+  if (!it.url || !it.url.startsWith("http") || (P.r.subs || []).some(s => s.eng && !s.auto)) return;
+  const list = await api(`/api/items/${it.id}/sitesubs`).catch(() => []);
+  if (P.it?.id !== it.id || !list.length) return;
+  P.r.subs = [...(P.r.subs || []), ...list];
+  $("#psubs").innerHTML = `<option value="off">Subtitles off</option>` + P.r.subs.map(s => `<option value="${esc(s.key ?? s.src)}">💬 ${esc(s.label || s.lang)}</option>`).join("");
+  $("#psubs").style.display = "";
+  $("#psubs").value = P.sub || "off";
+  if ((P.sub === "off" || !P.sub) && (localStorage.getItem("lumen.subs") === "on" || (S.settings?.auto_subs && localStorage.getItem("lumen.subs") !== "off"))) {
+    const pick = list.find(s => s.eng && !s.auto) || list.find(s => s.eng) || list[0];
+    if (pick) applySub(pick.key);
+  }
+}
+// A repackaged stream starts its picture at a keyframe; start exactly there so sound,
+// picture, the clock and subtitles stay together.
+async function snapStart(t) {
+  if (!P.stream || P.r?.mode !== "remux" || t <= 0.5) return t;
+  const r = await api(`/api/items/${P.it.id}/keyframe?t=${t.toFixed(2)}`).catch(() => null);
+  return r && isFinite(r.t) && r.t <= t + 0.05 && r.t >= t - 300 ? r.t : t;
 }
 async function loadSource(r, startAt, autoplay = true) {
   const it = P.it;
@@ -2407,10 +2524,12 @@ async function loadSource(r, startAt, autoplay = true) {
   v.controls = !P.stream;
   $("#pctl").classList.toggle("hidden", !P.stream);
   P.startAt = P.stream ? 0 : startAt;
-  P.offset = P.stream ? (startAt || 0) : 0;
-  v.src = P.stream ? `${P.stream}&t=${P.offset.toFixed(2)}` : r.src;
-  v.load();
+  P.offset = P.stream ? await snapStart(startAt || 0) : 0;
+  if (P.it !== it) return;
+  v.src = P.stream ? `${P.stream}&t=${P.offset.toFixed(3)}` : r.src;
+  v.load(); applyVolume();
   applySub(pick);
+  addSiteSubs(it);
   if ("mediaSession" in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: it.title, artist: it.source_title || it.uploader, artwork: it.thumb ? [{ src: it.thumb }] : [] });
   if (autoplay) v.play().catch(() => {});
   clearInterval(P.poll);
@@ -2427,11 +2546,15 @@ async function loadSource(r, startAt, autoplay = true) {
     } else if (f.status === "error") { clearInterval(P.poll); P.caching = false; setMode(); if (f.error) toast(f.error, 6000); }
   }, 4000);
 }
-function seekTo(t) {
+let seekN = 0;
+async function seekTo(t) {
   t = Math.max(0, Math.min(t, (curDur() || 1e9) - 1));
   if (!P.stream) { v.currentTime = t; return; }
-  const playing = !v.paused;
-  P.offset = t; v.src = `${P.stream}&t=${t.toFixed(2)}`; v.load();
+  const playing = !v.paused, n = ++seekN;
+  P.offset = t; drawCtl();
+  t = await snapStart(t);
+  if (n !== seekN || !P.stream) return; // a newer seek came in meanwhile
+  P.offset = t; v.src = `${P.stream}&t=${t.toFixed(3)}`; v.load(); applyVolume();
   if (P.sub !== "off") applySub(P.sub); // re-time subtitles to the new start
   if (playing) v.play().catch(() => {});
   drawCtl();
@@ -2445,7 +2568,24 @@ function drawCtl() {
 }
 $("#cseek").onchange = e => seekTo(+e.target.value / 1000 * curDur());
 $("#cplay").onclick = () => v.paused ? v.play() : v.pause();
-$("#cvol").oninput = e => { v.volume = +e.target.value; v.muted = false; };
+// Volume: one value for every video, remembered, and the slider always shows what you hear.
+function applyVolume() {
+  const vol = Math.min(1, Math.max(0, +(localStorage.getItem("lumen.pvol") ?? 1)));
+  v.volume = isFinite(vol) ? vol : 1;
+  v.muted = localStorage.getItem("lumen.pmute") === "1";
+  drawVol();
+}
+function drawVol() {
+  const shown = v.muted ? 0 : v.volume;
+  $("#cvol").value = shown;
+  $("#cvol").title = v.muted ? "Muted" : `Volume ${Math.round(v.volume * 100)}%`;
+  $("#cmute").textContent = v.muted || !v.volume ? "🔇" : v.volume < 0.5 ? "🔉" : "🔊";
+}
+$("#cvol").oninput = e => { v.volume = +e.target.value; v.muted = +e.target.value === 0 ? v.muted : false; };
+$("#cmute").onclick = () => { if (v.muted || !v.volume) { v.muted = false; if (!v.volume) v.volume = 0.5; } else v.muted = true; drawVol(); };
+v.addEventListener("volumechange", () => {
+  localStorage.setItem("lumen.pvol", v.volume); localStorage.setItem("lumen.pmute", v.muted ? "1" : "0"); drawVol();
+});
 $("#cfs").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $("#player").requestFullscreen()).catch(() => {});
 v.addEventListener("play", drawCtl); v.addEventListener("pause", drawCtl);
 v.addEventListener("loadedmetadata", () => { setSpeed(getSpeed()); if (P.startAt > 0 && P.startAt < v.duration - 5) v.currentTime = P.startAt; P.startAt = 0; });
@@ -2520,6 +2660,8 @@ document.addEventListener("keydown", e => {
   else if (k === " " || k === "k") { e.preventDefault(); v.paused ? v.play() : v.pause(); }
   else if (k === "ArrowLeft" || k === "j") { e.preventDefault(); seekTo(curTime() - (k === "j" ? 10 : 5)); }
   else if (k === "ArrowRight" || k === "l") { e.preventDefault(); seekTo(curTime() + (k === "l" ? 30 : 5)); }
+  else if (k === "m") { v.muted = !v.muted; drawVol(); }
+  else if (k === "ArrowUp" || k === "ArrowDown") { e.preventDefault(); v.muted = false; v.volume = Math.min(1, Math.max(0, Math.round((v.volume + (k === "ArrowUp" ? 0.05 : -0.05)) * 100) / 100)); drawVol(); toast(`Volume ${Math.round(v.volume * 100)}%`, 800); }
   else if (k === "f") (document.fullscreenElement ? document.exitFullscreen() : $("#player").requestFullscreen()).catch(() => {});
   else if (k === "]" || k === ">") setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(v.playbackRate) + 1)] || 1);
   else if (k === "[" || k === "<") setSpeed(SPEEDS[Math.max(0, SPEEDS.indexOf(v.playbackRate) - 1)] || 1);
@@ -2546,5 +2688,6 @@ let hideT; $("#player").addEventListener("pointermove", () => { $("#ptop").style
 api("/api/whoami").then(w => { S.who = w; if (!w.paired) showPair(); else route(); }).catch(e => { if (!$("#pairbox")) view.innerHTML = `<div class="empty"><b>Can't reach Lumen</b>${esc(e.message)}</div>`; });
 </script>
 <script src="/manga.js"></script>
+<script src="/track.js"></script>
 </body>
 </html>

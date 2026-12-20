@@ -245,3 +245,38 @@ pub fn friendly(msg: &str) -> String {
     }
     msg.to_string()
 }
+
+/// Subtitles a video site offers (YouTube: uploaded ones, plus automatic captions in the
+/// video's own language and English). Remembered for a few hours per video.
+pub async fn subtitles(app: &App, it: &crate::db::Item) -> Result<Vec<Value>> {
+    use std::{collections::HashMap, sync::{Mutex, OnceLock}, time::Instant};
+    static CACHE: OnceLock<Mutex<HashMap<i64, (Vec<Value>, Instant)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some((v, t)) = cache.lock().unwrap().get(&it.id) {
+        if t.elapsed() < Duration::from_secs(3 * 3600) { return Ok(v.clone()); }
+    }
+    if !it.url.starts_with("http") { return Ok(vec![]); }
+    let mut c = app.ytdlp();
+    c.args(["--no-warnings", "--ignore-config", "--no-playlist", "--skip-download", "-J", &crate::music::stream_target(&it.url)]);
+    let out = tokio::time::timeout(Duration::from_secs(60), c.output()).await.map_err(|_| anyhow!("Timed out"))??;
+    let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| anyhow!("No subtitle list"))?;
+    let want: Vec<String> = app.settings().sub_langs.split(',').map(|x| x.trim().trim_end_matches(".*").to_lowercase()).filter(|x| !x.is_empty()).collect();
+    let pick = |m: &Value, auto: bool| -> Vec<Value> {
+        let mut r = vec![];
+        for (lang, fmts) in m.as_object().into_iter().flatten() {
+            let l = lang.to_lowercase();
+            if l == "live_chat" { continue; }
+            // Automatic captions come translated into ~150 languages: keep the original and the ones you read.
+            if auto && !(l.ends_with("-orig") || l == "en" || want.iter().any(|w| l == *w || l.starts_with(&format!("{w}-")))) { continue; }
+            let Some(f) = fmts.as_array().and_then(|a| a.iter().find(|f| f["ext"] == "vtt")) else { continue };
+            let name = f["name"].as_str().unwrap_or(lang).to_string();
+            let code = l.trim_end_matches("-orig").to_string();
+            r.push(json!({ "lang": code, "url": f["url"], "label": if auto && !name.contains("auto") { format!("{name} (auto-generated)") } else { name }, "auto": auto }));
+        }
+        r
+    };
+    let mut list = pick(&v["subtitles"], false);
+    list.extend(pick(&v["automatic_captions"], true));
+    cache.lock().unwrap().insert(it.id, (list.clone(), Instant::now()));
+    Ok(list)
+}

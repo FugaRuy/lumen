@@ -245,6 +245,22 @@ jobs:
           python tests\manga_e2e.py
           if ($LASTEXITCODE -ne 0) { Get-Content mock-err.txt -ErrorAction SilentlyContinue; throw "Manga end-to-end test failed" }
           Stop-Process -Id $mock.Id -Force
+          # Your own videos/music: import, export to phone/Windows formats, storage page.
+          python tests\export_e2e.py
+          if ($LASTEXITCODE -ne 0) { throw "Export end-to-end test failed" }
+          # Tracking (AniList, MyAnimeList, Trakt) against pretend services, on a second Lumen.
+          $tm = Start-Process python -ArgumentList "tests\track_mock.py", "9950", "8687" -PassThru -RedirectStandardOutput tm-out.txt -RedirectStandardError tm-err.txt
+          $saved = @{ D = $env:LUMEN_DATA }
+          $env:LUMEN_DATA = "$env:RUNNER_TEMP\lumen-track"; $env:LUMEN_PORT = "8687"; $env:LUMEN_TRACK_MOCK = "http://127.0.0.1:9950"
+          $p2 = Start-Process -FilePath target\release\lumen.exe -PassThru -RedirectStandardOutput out2.txt -RedirectStandardError err2.txt
+          for ($i = 0; $i -lt 30; $i++) { Start-Sleep 2; try { $null = Invoke-RestMethod http://127.0.0.1:8687/api/info; break } catch {} }
+          $env:LUMEN_URL = "http://localhost:8687"; $env:MOCK_URL = "http://127.0.0.1:9950"
+          python tests\track_e2e.py
+          $code = $LASTEXITCODE
+          Stop-Process -Id $p2.Id -Force; Stop-Process -Id $tm.Id -Force
+          Remove-Item Env:LUMEN_PORT, Env:LUMEN_TRACK_MOCK
+          $env:LUMEN_DATA = $saved.D; $env:LUMEN_URL = $B
+          if ($code -ne 0) { Get-Content err2.txt, tm-err.txt -ErrorAction SilentlyContinue; throw "Tracking end-to-end test failed" }
           # The built-in Webtoons source against the real site (warnings only: sites change, CI may be blocked).
           try {
             $wp = Invoke-RestMethod "$B/api/manga/src/webtoons-en/browse?mode=popular&page=1"

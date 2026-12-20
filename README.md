@@ -77,6 +77,20 @@ Open **Read** in the sidebar. Each kind has its own tab.
 
 CBR/RAR comics and Kindle (MOBI/AZW) files can't be opened yet — convert them to CBZ/EPUB first.
 
+## Export, storage and your own files
+
+- **Import a folder** (Library → 📁 Import a folder): videos you already have. Files stay where they are and Lumen never deletes them; `S01E02`-style names become episodes.
+- **Export** (⋯ on a video or song, or ⤓ Export in a list): makes a copy that plays anywhere — *Phone (MP4)*, *Phone, small (720p)*, *Windows & TV (MKV, all tracks)*, or *MP3 / M4A / Opus / FLAC* for sound. Uses your NVIDIA/Intel/AMD graphics card when it can. Exports are normal downloads (progress, pause, cancel, retry) and land in `Exports` (or a folder you choose in Advanced → Downloads & formats). On the phone, tap *Save to this device* when it's done.
+- **Storage** (Downloads → Storage): free space, what each section uses, biggest downloads, and one-tap clean-ups (watched videos, read chapters, caches, exports).
+- Failed downloads stay in Downloads after a restart, so you can still retry them.
+
+## Tracking (AniList, MyAnimeList, Trakt)
+
+Advanced → Tracking. Each site needs a free app key you make yourself (the page shows the steps and the exact address to paste). Then:
+- **AniList / MyAnimeList:** on a manga page (◎ button) or a show's page (◎ Tracking), link the title once. Reading chapters / watching episodes moves your progress forward (never backwards); finishing marks it completed. Linking also marks here what you already read there.
+- **Trakt:** movies and episodes from Discover go into your Trakt history automatically; *Mark what I watched on Trakt* does the reverse.
+- Offline? Updates wait and are sent when you're back online.
+
 ## Torrents & protection
 
 The **Torrents** tab takes a magnet link, a .torrent link or file, or an info hash. You see the full file list *before* anything downloads, then pick files, download, or **Download & play**. Videos stream while they download, and finished files show up in your Library like a course, sorted Lecture 1, 2 … 10.

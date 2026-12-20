@@ -29,12 +29,14 @@ const INDEX: &str = include_str!("../web/index.html");
 const MANIFEST: &str = include_str!("../web/manifest.json");
 const ICON: &str = include_str!("../web/icon.svg");
 const MANGA_JS: &str = include_str!("../web/manga.js");
+const TRACK_JS: &str = include_str!("../web/track.js");
 
 pub fn router(app: App) -> Router {
     Router::new()
         .route("/", get(|| async { Html(INDEX) }))
         .route("/manifest.json", get(|| async { ([(header::CONTENT_TYPE, "application/manifest+json")], MANIFEST) }))
         .route("/manga.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], MANGA_JS) }))
+        .route("/track.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], TRACK_JS) }))
         .route("/icon.svg", get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "max-age=86400")], ICON) }))
         .route("/api/info", get(info))
         .route("/api/settings", get(get_settings).post(save_settings))
@@ -46,6 +48,8 @@ pub fn router(app: App) -> Router {
         .route("/api/items/{id}/progress", post(progress))
         .route("/api/items/{id}/download", post(download_item))
         .route("/api/items/{id}/remove-file", post(remove_file))
+        .route("/api/items/{id}/sitesubs", get(site_subs))
+        .route("/api/items/{id}/keyframe", get(keyframe))
         .route("/api/sources", get(list_sources))
         .route("/api/sources/{id}", post(update_source).delete(delete_source))
         .route("/api/sources/{id}/check", post(check_source))
@@ -60,6 +64,24 @@ pub fn router(app: App) -> Router {
         .route("/api/jobs/{id}/resume", post(resume_job))
         .route("/api/jobs/{id}/retry", post(retry_job))
         .route("/api/jobs/all/{action}", post(jobs_all))
+        .route("/api/export", get(export_profiles).post(export_start))
+        .route("/api/export/job/{id}/file", get(export_file))
+        .route("/api/storage", get(storage))
+        .route("/api/track", get(track_home))
+        .route("/api/track/search", get(track_search))
+        .route("/api/track/links/{source}", get(track_links))
+        .route("/api/track/links", post(track_link_add))
+        .route("/api/track/link/{id}", post(track_link_edit).delete(track_link_del))
+        .route("/api/track/link/{id}/refresh", post(track_link_refresh))
+        .route("/api/track/anilist/token", post(track_anilist_token))
+        .route("/api/track/trakt/pull", post(track_trakt_pull))
+        .route("/api/track/sync", post(track_sync))
+        .route("/api/track/{svc}/keys", post(track_keys))
+        .route("/api/track/{svc}/connect", post(track_connect))
+        .route("/api/track/{svc}/disconnect", post(track_disconnect))
+        .route("/api/track/{svc}/callback", get(track_callback))
+        .route("/api/import/videos", post(import_videos))
+        .route("/api/storage/clean", post(storage_clean))
         .route("/api/cookies", post(cookies_set).delete(cookies_clear))
         .route("/api/read/home", get(read_home))
         .route("/api/read/search", get(read_search))
@@ -220,6 +242,11 @@ async fn smart_play(app: &App, it: &crate::db::Item, input: &str, b: &PlayB) -> 
         format!("/stream/{}?a={audio_n}&m={mode}&caps={}", it.id, caps.join(","))
     };
     let subs = media::subtitle_list(app, it, Some(&info)).await;
+    // Start reading subtitles out of the file now, so they're ready when you turn them on.
+    if it.status == "done" && subs.iter().any(|s| s["key"].as_str().is_some_and(|k| k.starts_with('e'))) {
+        let (app2, it2, input2, info2) = (app.clone(), it.clone(), input.to_string(), info.clone());
+        tokio::spawn(async move { if let Err(e) = media::extract_embedded(&app2, &it2, &input2, &info2).await { eprintln!("subtitles for {}: {e:#}", it2.id); } });
+    }
     let default_sub = if set.auto_subs { subs.iter().find(|s| s["eng"] == true && s["forced"] != true).or(subs.iter().find(|s| s["eng"] == true)).map(|s| s["key"].clone()) } else { None };
     let audio: Vec<Value> = info["audio"].as_array().cloned().unwrap_or_default().into_iter().map(|a| {
         let lang = a["lang"].as_str().unwrap_or("").to_string();
@@ -319,7 +346,10 @@ async fn progress(State(app): State<App>, Path(id): Path<i64>, Json(b): Json<Pro
     app.db.set_progress(id, b.position, b.duration);
     if let Some(w) = b.watched {
         app.db.set_watched(&[id], w);
-        if w { crate::manga::after_read(&app, id); }
+        if w {
+            // (manga::after_read tells the trackers for manga chapters)
+            if app.db.item(id).is_some_and(|i| i.section == "manga") { crate::manga::after_read(&app, id); } else { crate::track::watched(&app, &[id]); }
+        }
     }
     Ok(Json(json!({ "ok": true })))
 }
@@ -332,7 +362,10 @@ async fn download_item(State(app): State<App>, Path(id): Path<i64>, body: Option
     Ok(Json(json!({ "job": jobs::enqueue_download(&app, id, &p) })))
 }
 
+pub(crate) fn remove_files_pub(it: &crate::db::Item) { remove_files(it) }
 fn remove_files(it: &crate::db::Item) {
+    // Files you brought in yourself (imported folders) are never deleted — only Lumen's own downloads.
+    if it.url.starts_with("file:") || it.preset == "file" { return; }
     if !it.file.is_empty() {
         let _ = std::fs::remove_file(&it.file);
     }
@@ -343,8 +376,11 @@ fn remove_files(it: &crate::db::Item) {
     }
 }
 
+fn imported(it: &crate::db::Item) -> bool { it.url.starts_with("file:") || it.preset == "file" }
+
 async fn remove_file(State(app): State<App>, Path(id): Path<i64>) -> R {
     if let Some(it) = app.db.item(id) {
+        if imported(&it) { return Err(anyhow::anyhow!("That's one of your own files — Lumen never deletes those").into()); }
         remove_files(&it);
         app.db.clear_file(id);
     }
@@ -373,11 +409,12 @@ async fn bulk(State(app): State<App>, Json(b): Json<BulkB>) -> R {
         }
         "watched" | "unwatched" => {
             app.db.set_watched(&b.ids, b.action == "watched");
+            if b.action == "watched" { crate::track::watched(&app, &b.ids); }
             n = b.ids.len();
         }
         "remove-file" => {
             for id in &b.ids {
-                if let Some(it) = app.db.item(*id) { remove_files(&it); app.db.clear_file(*id); n += 1; }
+                if let Some(it) = app.db.item(*id).filter(|i| !imported(i)) { remove_files(&it); app.db.clear_file(*id); n += 1; }
             }
         }
         "delete" => {
@@ -914,6 +951,25 @@ impl<S: futures_core::Stream<Item = std::io::Result<bytes::Bytes>> + Unpin> futu
 #[derive(Deserialize)]
 struct SubQ { offset: Option<f64> }
 
+/// Subtitles offered by the video's site (YouTube), for videos you stream or downloaded without subtitles.
+async fn site_subs(State(app): State<App>, Path(id): Path<i64>) -> R {
+    let it = app.db.item(id).ok_or_else(|| anyhow::anyhow!("Not found"))?;
+    let list = crate::ytdlp::subtitles(&app, &it).await.unwrap_or_default();
+    Ok(Json(Value::Array(list.iter().enumerate().map(|(n, s)| {
+        let lang = s["lang"].as_str().unwrap_or("");
+        json!({ "key": format!("y{n}"), "lang": lang, "label": format!("{} ({})", s["label"].as_str().unwrap_or(lang), if s["auto"] == true { "site, automatic" } else { "site" }), "eng": media::is_english(lang, ""), "auto": s["auto"] })
+    }).collect())))
+}
+
+#[derive(Deserialize)]
+struct KfQ { t: f64 }
+/// Where a repackaged stream really starts for a requested time (the keyframe before it).
+async fn keyframe(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<KfQ>) -> R {
+    let it = app.db.item(id).ok_or_else(|| anyhow::anyhow!("Not found"))?;
+    let input = media::input_for(&app, &it).ok_or_else(|| anyhow::anyhow!("Not available"))?;
+    Ok(Json(json!({ "t": media::keyframe_before(&app, &input, q.t).await })))
+}
+
 async fn subs_vtt(State(app): State<App>, Path((id, key)): Path<(i64, String)>, Query(q): Query<SubQ>) -> Response {
     let Some(it) = app.db.item(id) else { return StatusCode::NOT_FOUND.into_response() };
     match media::subtitle_vtt(&app, &it, &key).await {
@@ -1088,6 +1144,7 @@ fn retry_one(app: &App, id: u64) -> bool {
     app.jobs.remove(id);
     match (j.kind.as_str(), j.item_id) {
         ("gallery", _) => { jobs::enqueue_gallery(app, &j.url); true }
+        ("export", _) => j.url.strip_prefix("item:").and_then(|x| x.parse().ok()).is_some_and(|i| crate::export::enqueue(app, &[i], &j.preset).is_ok()),
         (_, Some(item)) => jobs::enqueue_download(app, item, &j.preset).is_some(),
         _ => false,
     }
@@ -1229,6 +1286,115 @@ async fn read_export(State(app): State<App>, Json(b): Json<Value>) -> R {
         else { format!("/media/{}?dl=1", ids.first().copied().unwrap_or(0)) };
     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     Ok(Json(json!({ "path": path, "name": name, "url": url, "size": size })))
+}
+
+async fn export_profiles(State(app): State<App>) -> R {
+    Ok(Json(json!({ "profiles": crate::export::profiles_json(), "folder": crate::export::root(&app) })))
+}
+async fn export_start(State(app): State<App>, Json(b): Json<Value>) -> R {
+    let mut ids: Vec<i64> = b["ids"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+    if let Some(sid) = b["source"].as_i64() {
+        ids.extend(app.db.items(&ItemQuery { source: Some(sid), sort: Some("idx".into()), limit: Some(100_000), ..Default::default() })?.into_iter().filter(|i| i.status == "done").map(|i| i.id));
+    }
+    let n = crate::export::enqueue(&app, &ids, b["profile"].as_str().unwrap_or("phone"))?;
+    Ok(Json(json!({ "count": n, "folder": crate::export::root(&app) })))
+}
+async fn export_file(State(app): State<App>, Path(id): Path<u64>, req: Request) -> Response {
+    let Some(p) = app.jobs.get(id).and_then(|j| crate::export::job_file(&app, &j)) else { return StatusCode::NOT_FOUND.into_response() };
+    let name = p.file_name().map(|x| x.to_string_lossy().to_string());
+    serve(&p.to_string_lossy(), req, name).await
+}
+async fn import_videos(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(b): Json<Value>) -> R {
+    pc_only(local)?;
+    Ok(Json(crate::media::import_folder(&app, b["folder"].as_str().unwrap_or("")).await?))
+}
+// ---------- tracking ----------
+async fn track_home(State(app): State<App>) -> R {
+    Ok(Json(json!({ "services": crate::track::services(&app), "waiting": crate::track::waiting(&app) })))
+}
+async fn track_keys(State(app): State<App>, Extension(Local(local)): Extension<Local>, Path(svc): Path<String>, Json(b): Json<Value>) -> R {
+    pc_only(local)?;
+    crate::track::set_keys(&app, &svc, b["client_id"].as_str().unwrap_or(""), b["client_secret"].as_str().unwrap_or(""))?;
+    Ok(Json(json!({ "ok": true })))
+}
+async fn track_connect(State(app): State<App>, Extension(Local(local)): Extension<Local>, Path(svc): Path<String>) -> R {
+    pc_only(local)?;
+    let r = crate::track::connect(&app, &svc).await?;
+    if let Some(u) = r["url"].as_str().filter(|_| svc != "trakt" && std::env::var("LUMEN_TRACK_MOCK").is_err()) { let _ = open::that_detached(u); }
+    Ok(Json(r))
+}
+async fn track_disconnect(State(app): State<App>, Extension(Local(local)): Extension<Local>, Path(svc): Path<String>) -> R {
+    pc_only(local)?;
+    crate::track::disconnect(&app, &svc);
+    Ok(Json(json!({ "ok": true })))
+}
+async fn track_anilist_token(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(b): Json<Value>) -> R {
+    pc_only(local)?;
+    Ok(Json(json!({ "user": crate::track::anilist_token(&app, b["token"].as_str().unwrap_or("")).await? })))
+}
+#[derive(Deserialize)]
+struct CbQ { code: Option<String>, state: Option<String>, error: Option<String> }
+async fn track_callback(State(app): State<App>, Path(svc): Path<String>, Query(q): Query<CbQ>) -> Response {
+    let page = |title: &str, msg: &str, script: &str| axum::response::Html(format!(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Lumen</title><body style='font:16px system-ui;background:#14121a;color:#eee;display:grid;place-items:center;height:90vh;text-align:center'><div><h2 id=t>{}</h2><p id=m>{}</p></div><script>{script}</script>",
+        html_esc(title), html_esc(msg))).into_response();
+    if let Some(e) = q.error { return page("Not connected", &format!("The site said: {e}"), ""); }
+    match svc.as_str() {
+        // The token comes after # in the address, which only this page can see.
+        "anilist" => page("Connecting AniList…", "One moment.", "const p=new URLSearchParams(location.hash.slice(1));const t=p.get('access_token');            if(!t){document.getElementById('t').textContent='Not connected';document.getElementById('m').textContent='AniList sent no sign-in. Try Connect again in Lumen.';}            else fetch('/api/track/anilist/token',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token:t})}).then(r=>r.json()).then(r=>{history.replaceState(null,'',location.pathname);            document.getElementById('t').textContent=r.user?'AniList connected':'Not connected';document.getElementById('m').textContent=r.user?('Signed in as '+r.user+'. You can close this tab and go back to Lumen.'):(r.error||'Something went wrong.');});"),
+        "mal" => match crate::track::mal_callback(&app, q.code.as_deref().unwrap_or(""), q.state.as_deref().unwrap_or("")).await {
+            Ok(u) => page("MyAnimeList connected", &format!("Signed in as {u}. You can close this tab and go back to Lumen."), ""),
+            Err(e) => page("Not connected", &e.to_string(), ""),
+        },
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+fn html_esc(s: &str) -> String { s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;") }
+#[derive(Deserialize)]
+struct TrackSearchQ { svc: String, kind: String, q: String }
+async fn track_search(State(app): State<App>, Query(q): Query<TrackSearchQ>) -> R {
+    Ok(Json(crate::track::search(&app, &q.svc, &q.kind, &q.q).await?))
+}
+async fn track_links(State(app): State<App>, Path(source): Path<i64>) -> R {
+    let src = app.db.source(source).ok_or_else(|| anyhow::anyhow!("Not found"))?;
+    let kind = crate::track::source_kind(&app, source);
+    let imdb = src.url.split(':').find(|p| p.starts_with("tt")).is_some();
+    let seasons: Vec<i64> = { let mut v: Vec<i64> = app.db.items(&ItemQuery { source: Some(source), limit: Some(100_000), ..Default::default() })?.iter().filter_map(|i| i.season).filter(|s| *s > 0).collect(); v.sort(); v.dedup(); v };
+    Ok(Json(json!({ "title": src.title, "kind": kind, "imdb": imdb, "seasons": seasons, "links": crate::track::links_json(&app, source), "services": crate::track::services(&app) })))
+}
+async fn track_link_add(State(app): State<App>, Json(b): Json<Value>) -> R {
+    Ok(Json(crate::track::add_link(&app, b["source"].as_i64().unwrap_or(0), b["season"].as_i64().unwrap_or(-1), b["service"].as_str().unwrap_or(""), &b["remote"]).await?))
+}
+async fn track_link_edit(State(app): State<App>, Path(id): Path<i64>, Json(b): Json<Value>) -> R {
+    crate::track::edit(&app, id, b["status"].as_str(), b["progress"].as_f64(), b["score"].as_f64()).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+async fn track_link_del(State(app): State<App>, Path(id): Path<i64>) -> R {
+    crate::track::remove_link(&app, id);
+    Ok(Json(json!({ "ok": true })))
+}
+async fn track_link_refresh(State(app): State<App>, Path(id): Path<i64>) -> R {
+    Ok(Json(json!({ "marked": crate::track::refresh_link(&app, id, true).await? })))
+}
+async fn track_sync(State(app): State<App>) -> R {
+    crate::track::flush(&app).await;
+    Ok(Json(json!({ "waiting": crate::track::waiting(&app) })))
+}
+async fn track_trakt_pull(State(app): State<App>) -> R {
+    crate::track::flush(&app).await;
+    Ok(Json(json!({ "marked": crate::track::trakt_pull(&app).await? })))
+}
+
+async fn storage(State(app): State<App>) -> R {
+    let a = app.clone();
+    Ok(Json(tokio::task::spawn_blocking(move || crate::export::report(&a)).await?))
+}
+async fn storage_clean(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(b): Json<Value>) -> R {
+    pc_only(local)?;
+    let what = b["what"].as_str().unwrap_or("").to_string();
+    let a = app.clone();
+    let (n, bytes) = tokio::task::spawn_blocking(move || crate::export::cleanup(&a, &what)).await??;
+    Ok(Json(json!({ "count": n, "freed": bytes })))
 }
 
 async fn read_export_file(State(app): State<App>, Path(name): Path<String>, req: Request) -> Response {
