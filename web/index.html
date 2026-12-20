@@ -512,8 +512,30 @@ async function api(path, opt = {}) {
 const post = (p, body) => api(p, { method: "POST", body: body || {} });
 
 function toast(msg, ms = 2600) {
-  const t = $("#toast"); t.textContent = msg; t.classList.add("on"); t.style.pointerEvents = "";
+  const t = $("#toast"); t.style.pointerEvents = "";
+  const site = checkSite(msg);
+  if (site) { t.innerHTML = errHtml(msg); t.style.pointerEvents = "auto"; wireChecks(t); ms = Math.max(ms, 9000); } else t.textContent = msg;
+  t.classList.add("on");
   clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), ms);
+}
+// Sites behind an "are you human?" check: errors carry [check:https://site] → a "Pass the check" button.
+function checkSite(msg) { const m = /\[check:([^\]]+)\]/.exec(String(msg || "")); return m ? m[1] : null; }
+function errHtml(msg) {
+  const site = checkSite(msg), text = String(msg || "").replace(/\s*\[check:[^\]]+\]/, "");
+  return esc(text) + (site ? ` <button class="sm pri" data-pass="${esc(site)}" style="margin-left:6px">Pass the check</button>` : "");
+}
+function wireChecks(root) {
+  $$("[data-pass]", root).forEach(b => b.onclick = async () => {
+    const url = b.dataset.pass;
+    try { await post("/api/manga/check", { url }); } catch (e) { return toast(e.message, 6000); }
+    b.disabled = true; b.textContent = "Waiting for you…";
+    toast("A window with the site opened — pass the check there. Lumen carries on by itself.", 8000);
+    for (let i = 0; i < 150; i++) {
+      await new Promise(r => setTimeout(r, 2000));
+      const s = await api("/api/manga/check?url=" + encodeURIComponent(url)).catch(() => null);
+      if (s?.passed) { toast("Thanks — reading the site now"); S.cache.clear(); route(); return; }
+    }
+  });
 }
 function fmtDur(s) {
   if (!s || s < 0) return "";

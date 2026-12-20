@@ -319,6 +319,7 @@ pub fn report(app: &App) -> Value {
         { "id": "manga", "name": "Manga picture cache", "hint": "Pages and covers kept for online reading", "size": dir_size(&app.data.join("mcache")) },
         { "id": "subs", "name": "Subtitle cache", "hint": "Converted subtitles", "size": dir_size(&app.data.join("subs")) },
         { "id": "tmp", "name": "Temporary files", "hint": "Leftovers from conversions", "size": dir_size(&app.data.join("tmp")) },
+        { "id": "converted", "name": "Opened CBR / CB7 comics", "hint": "Readable copies of RAR and 7z comics (made again when needed)", "size": dir_size(&app.data.join("converted")) },
     ]);
     let exports = root(app);
     let (free, total) = disk_space(Path::new(&s.media_dir)).unwrap_or((0, 0));
@@ -364,7 +365,7 @@ pub fn cleanup(app: &App, what: &str) -> Result<(usize, u64)> {
             bytes = dir_size(&r);
             if r.exists() { std::fs::remove_dir_all(&r)?; n = 1; }
         }
-        "manga" | "subs" | "tmp" => {
+        "manga" | "subs" | "tmp" | "converted" => {
             let d = app.data.join(if what == "manga" { "mcache" } else { what });
             bytes = dir_size(&d);
             if d.exists() { let _ = std::fs::remove_dir_all(&d); n = 1; }

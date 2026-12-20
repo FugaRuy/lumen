@@ -153,10 +153,65 @@ fn jar() -> &'static Mutex<HashMap<String, Vec<(String, String)>>> {
     J.get_or_init(Default::default)
 }
 
+/// Sites you passed a "verify you're human" check for, in Lumen's own window: their cookies and
+/// the browser identity they were given to (Cloudflare wants both to match). Saved on disk.
+fn passed() -> &'static Mutex<HashMap<String, (Vec<(String, String)>, String)>> {
+    static P: OnceLock<Mutex<HashMap<String, (Vec<(String, String)>, String)>>> = OnceLock::new();
+    P.get_or_init(Default::default)
+}
+static PASSED_FILE: OnceLock<std::path::PathBuf> = OnceLock::new();
+
+/// Load the saved site checks (call once at start-up).
+pub fn load_passed(file: std::path::PathBuf) {
+    if let Ok(t) = std::fs::read_to_string(&file) {
+        if let Ok(v) = serde_json::from_str::<HashMap<String, (Vec<(String, String)>, String)>>(&t) { *passed().lock().unwrap() = v; }
+    }
+    let _ = PASSED_FILE.set(file);
+}
+
+/// The window reports a passed check: remember the cookies and browser identity for this host
+/// (and the site's sub-domains).
+#[cfg_attr(not(feature = "app"), allow(dead_code))]
+pub fn site_passed(url: &str, cookies: Vec<(String, String)>, ua: &str) {
+    let host = host_of(url);
+    if host.is_empty() || cookies.is_empty() { return; }
+    {
+        let mut p = passed().lock().unwrap_or_else(|e| e.into_inner());
+        p.insert(host.clone(), (cookies, ua.to_string()));
+        if let Some(f) = PASSED_FILE.get() { let _ = std::fs::write(f, serde_json::to_string(&*p).unwrap_or_default()); }
+    }
+    forget_host(&host);
+}
+
+fn site_of(host: &str) -> String {
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.len() > 2 { parts[parts.len() - 2..].join(".") } else { host.to_string() }
+}
+
+/// (cookies, user agent) saved for this host or its parent site.
+fn passed_for(host: &str) -> Option<(Vec<(String, String)>, String)> {
+    let p = passed().lock().unwrap_or_else(|e| e.into_inner());
+    p.get(host).cloned().or_else(|| p.iter().find(|(h, _)| site_of(h) == site_of(host)).map(|x| x.1.clone()))
+}
+
+pub fn has_passed(url: &str) -> bool { passed_for(&host_of(url)).is_some() }
+
+#[cfg_attr(not(feature = "app"), allow(dead_code))]
+fn forget_host(host: &str) {
+    let mut c = cache().lock().unwrap_or_else(|e| e.into_inner());
+    c.retain(|e| !e.0.contains(host));
+}
+
 fn cookie_header(host: &str, extra: &str) -> String {
     let j = jar().lock().unwrap_or_else(|e| e.into_inner());
     let mut parts: Vec<String> = extra.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     if let Some(list) = j.get(host) {
+        for (k, v) in list {
+            if !parts.iter().any(|p| p.split('=').next() == Some(k.as_str())) { parts.push(format!("{k}={v}")); }
+        }
+    }
+    drop(j);
+    if let Some((list, _)) = passed_for(host) {
         for (k, v) in list {
             if !parts.iter().any(|p| p.split('=').next() == Some(k.as_str())) { parts.push(format!("{k}={v}")); }
         }
@@ -234,6 +289,7 @@ async fn fetch(src: &Src, r: &Req) -> Result<(String, String)> {
     }
     let ck = cookie_header(&host, &extra_cookie);
     if !ck.is_empty() { put("Cookie", &ck); }
+    if let Some((_, ua)) = passed_for(&host).filter(|x| !x.1.is_empty()) { put("User-Agent", &ua); }
     let mut rb = client().request(method, &r.url).headers(h);
     if let Some(b) = &r.body { rb = rb.body(b.clone()); }
     let res = rb.send().await.map_err(|e| anyhow!("Couldn't reach {host}: {}", short_err(&e)))?;
@@ -244,7 +300,8 @@ async fn fetch(src: &Src, r: &Req) -> Result<(String, String)> {
     let text = res.text().await.unwrap_or_default();
     if !status.is_success() {
         if (status.as_u16() == 403 || status.as_u16() == 503 || status.as_u16() == 429) && (cf || text.contains("challenge-platform") || text.contains("Just a moment")) {
-            bail!("{host} is behind a “are you human?” check (Cloudflare) that Lumen can't pass yet");
+            if has_passed(&r.url) { bail!("{host} wants the “are you human?” check (Cloudflare) again — press Pass the check once more [check:{}]", origin_of(&r.url)); }
+            bail!("{host} is behind an “are you human?” check (Cloudflare). On the PC, press Pass the check: the site opens in a Lumen window, you pass it once, and Lumen can read the site after that [check:{}]", origin_of(&r.url));
         }
         if status.as_u16() == 404 { bail!("{host} says this page doesn't exist (404) — the site may have moved it"); }
         bail!("{host} answered with an error ({status})");
@@ -604,6 +661,10 @@ fn tpl(t: &str, v: &V, cx: &Cx) -> String {
         }
     });
     fill(&out, cx.vars)
+}
+
+fn origin_of(url: &str) -> String {
+    reqwest::Url::parse(url).map(|u| u.origin().ascii_serialization()).unwrap_or_default()
 }
 
 pub fn absolute(base: &str, href: &str) -> String {
@@ -1260,6 +1321,7 @@ pub async fn fetch_image(headers: &[(String, String)], url: &str) -> Result<(Vec
     }
     let ck = cookie_header(&host, &extra_cookie);
     if !ck.is_empty() { put("Cookie", &ck); }
+    if let Some((_, ua)) = passed_for(&host).filter(|x| !x.1.is_empty()) { put("User-Agent", &ua); }
     let mut last = None;
     for attempt in 0..3 {
         if attempt > 0 { tokio::time::sleep(Duration::from_millis(700 * attempt)).await; }
@@ -1539,6 +1601,16 @@ mod tests {
         assert_eq!((d.template.as_str(), d.vars["dir"].as_str().unwrap()), ("foolslide", "/slide"));
         let d = recognise(r#"<html><body><a href="/latest-release">Latest</a><img src="/uploads/manga/x/cover/cover_250x350.jpg"></body></html>"#, "https://mm.test").unwrap().unwrap();
         assert_eq!(d.template, "mmrcms");
+    }
+
+    #[test]
+    fn passed_checks_send_cookies() {
+        site_passed("https://www.cf.test/manga/x", vec![("cf_clearance".into(), "abc".into())], "Mozilla/5.0 Edg/140");
+        assert!(cookie_header("www.cf.test", "adult=1").contains("cf_clearance=abc"));
+        assert!(cookie_header("img.cf.test", "").contains("cf_clearance=abc"), "sub-domains of the same site too");
+        assert!(!cookie_header("other.test", "").contains("cf_clearance"));
+        assert_eq!(passed_for("www.cf.test").unwrap().1, "Mozilla/5.0 Edg/140");
+        assert!(has_passed("https://www.cf.test/"));
     }
 
     #[test]

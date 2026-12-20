@@ -34,6 +34,12 @@ regex = "1"
 futures = "0.3"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 fs4 = "1"
+flate2 = "1"
+unrar = "0.5"
+sevenz-rust2 = { version = "0.20", default-features = false }
+
+[dev-dependencies]
+sevenz-rust2 = { version = "0.20", default-features = false, features = ["compress"] }
 
 [patch.crates-io]
 # Small fix so torrents also work on PCs with IPv6 turned off.

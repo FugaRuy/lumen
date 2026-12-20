@@ -144,7 +144,7 @@ async function mLibrary(tok) {
       <button class="sm icon" id="mlmore" title="More">${MICON.more}</button>
     </div>
     <div id="mupdbanner"></div>
-    ${!d.manga.length ? `<div class="empty"><b>Your manga library is empty</b>Find manga in <a href="#/manga/browse" style="color:var(--ac)">Browse</a> — the built-in sources, a site you add by its address, or your own folder — and tap ♡ to keep it here.</div>`
+    ${!d.manga.length ? `<div class="empty"><b>Your manga library is empty</b>Find manga in <a href="#/manga/browse" style="color:var(--ac)">Browse</a> — the built-in sources, a site you add by its address, or your own folder — and tap ♡ to keep it here.<br><br><label class="btnlike"><input type="file" id="mbak0" accept=".tachibk,.gz,.proto" hidden><span class="sm" style="display:inline-block;background:var(--p2);padding:8px 14px;border-radius:10px;cursor:pointer">Coming from Mihon? Import your backup</span></label></div>`
       : !list.length ? `<div class="empty"><b>Nothing matches</b>Try another category or turn filters off.</div>`
       : disp === "list" ? `<div class="list mlist">${list.map(mRow).join("")}</div>` : `<div class="mgrid ${disp === "compact" ? "compact" : ""}">${list.map(mCard).join("")}</div>`}`;
   $$("[data-cat]").forEach(c => c.onclick = () => { const v = c.dataset.cat; setMP("cat", v === "all" || v === "none" ? v : +v); route(); });
@@ -153,7 +153,8 @@ async function mLibrary(tok) {
   $("#msort").onclick = e => { e.stopPropagation(); popMenu($("#msort"), [...SORTS.map(([k, l]) => [`${mp("sort", "read") === k ? "● " : "○ "}${l}`, () => { setMP("sort", k); setMP("dir", k === "title" ? 1 : -1); route(); }]), [dir > 0 ? "↓ Descending" : "↑ Ascending", () => { setMP("dir", -dir); route(); }]]); };
   $("#mdisp").onclick = e => { e.stopPropagation(); popMenu($("#mdisp"), [["▦ Covers", () => { setMP("display", "grid"); route(); }], ["▪ Compact covers", () => { setMP("display", "compact"); route(); }], ["☰ List", () => { setMP("display", "list"); route(); }],
     [`${mp("bUnread", true) ? "☑" : "☐"} Unread badge`, () => { setMP("bUnread", !mp("bUnread", true)); route(); }], [`${mp("bDl", true) ? "☑" : "☐"} Downloaded badge`, () => { setMP("bDl", !mp("bDl", true)); route(); }], [`${mp("bGo", true) ? "☑" : "☐"} “Continue reading” button`, () => { setMP("bGo", !mp("bGo", true)); route(); }]]); };
-  $("#mlmore").onclick = e => { e.stopPropagation(); popMenu($("#mlmore"), [["☑ Select…", () => { MG.sel = new Set(); drawLibSel(); }], ["🗂 Edit categories", editCats], ["⚙ Manga settings", () => location.hash = "#/settings?s=manga"], ["🧩 Sources & extensions", () => location.hash = "#/manga/ext"]]); };
+  $("#mlmore").onclick = e => { e.stopPropagation(); popMenu($("#mlmore"), [["☑ Select…", () => { MG.sel = new Set(); drawLibSel(); }], ["🗂 Edit categories", editCats], ["⚙ Manga settings", () => location.hash = "#/settings?s=manga"], ["🧩 Sources & extensions", () => location.hash = "#/manga/ext"], ["⇪ Import a Mihon backup…", () => { const i = document.createElement("input"); i.type = "file"; i.accept = ".tachibk,.gz,.proto"; i.onchange = () => i.files[0] && mihonImport(i.files[0]); i.click(); }]]); };
+  if ($("#mbak0")) $("#mbak0").onchange = e => { const f = e.target.files[0]; if (f) mihonImport(f); };
   $("#mupd").onclick = async () => { const r = await post("/api/manga/updates/run", typeof cat === "number" ? { cat } : {}); if (!r.started) toast("Already checking"); watchUpdate(tok); };
   const grid = $(".mgrid") || $(".mlist");
   if (grid) {
@@ -407,9 +408,10 @@ async function mSource(tok, id) {
   const grid = $("#mres"), more = $("#mmore");
   let busy = false, picked = null;
   const drawMore = err => {
-    more.innerHTML = err ? `<div class="err" style="margin-bottom:8px">${esc(err)}</div><button id="mretry">Try again</button>${src0.base ? ` <a href="${esc(src0.base)}" target="_blank"><button>Open the site</button></a>` : ""}`
+    more.innerHTML = err ? `<div class="err" style="margin-bottom:8px">${errHtml(err)}</div><button id="mretry">Try again</button>${src0.base ? ` <a href="${esc(src0.base)}" target="_blank"><button>Open the site</button></a>` : ""}`
       : busy ? `<span class="spin"></span>` : st.next ? `<button id="mload">Load more</button>` : st.items.length ? `<span class="mu">That's everything</span>` : `<div class="empty"><b>Nothing found</b>${q ? "Try other words." : ""}</div>`;
     const b = $("#mload") || $("#mretry"); if (b) b.onclick = load;
+    wireChecks(more);
   };
   const load = async () => {
     if (busy || !st.next || !live(tok)) return; busy = true; drawMore();
@@ -483,7 +485,7 @@ async function mGlobalSearch(tok) {
         if (!live(tok) || !box) return;
         results.push([s.id, r.items.length]);
         box.innerHTML = r.items.length ? r.items.slice(0, 20).map(resultCard).join("") : `<span class="mu">No results</span>`;
-      } catch (e) { if (box) box.innerHTML = `<span class="err" style="font-size:13px">${esc(e.message)}</span>`; }
+      } catch (e) { if (box) { box.innerHTML = `<span class="err" style="font-size:13px">${errHtml(e.message)}</span>`; wireChecks(box); } }
     }
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
@@ -515,7 +517,7 @@ async function mManga(tok, id) {
   const cachedM = MG.manga.get(id);
   if (cachedM) drawManga(tok, cachedM); else view.innerHTML = `<div class="row" style="margin-bottom:6px"><a href="javascript:history.back()" class="mu">‹ Back</a></div><div class="empty"><span class="spin"></span><br><br>Reading the manga's page…</div>`;
   let d;
-  try { d = await api(`/api/manga/m/${id}`); } catch (e) { if (live(tok)) view.innerHTML = `<div class="empty"><b>Couldn't open it</b>${esc(e.message)}<br><br><a href="#/manga">Back to the library</a></div>`; return; }
+  try { d = await api(`/api/manga/m/${id}`); } catch (e) { if (live(tok)) { view.innerHTML = `<div class="empty"><b>Couldn't open it</b>${errHtml(e.message)}<br><br><a href="#/manga">Back to the library</a></div>`; wireChecks(view); } return; }
   if (!live(tok)) return;
   MG.manga.set(id, d);
   drawManga(tok, d);
@@ -555,6 +557,7 @@ function drawManga(tok, d) {
         </div>
         ${d.in_library ? `<label class="toggle" style="margin:12px 0 0;font-size:13.5px"><input type="checkbox" class="sw" id="mfollow" ${d.follow ? "checked" : ""}> Download new chapters automatically</label>` : ""}
       </div></div>
+    ${d.mihon_site ? `<div class="warn" style="margin:10px 0">${esc(d.warning)} <a href="#/manga/migrate/${id}" style="color:var(--ac)">Migrate now</a></div>` : ""}
     ${d.summary ? `<div class="mdesc" id="mdesc">${esc(d.summary)}</div>` : ""}
     ${genres.length ? `<div class="genres">${genres.map(g => `<span>${esc(g)}</span>`).join("")}</div>` : ""}
     <div class="mtool" style="margin-top:14px"><h2 style="margin:0">${total} chapter${total === 1 ? "" : "s"}</h2><span class="grow"></span>
@@ -685,7 +688,7 @@ async function mMigrate(tok, id) {
     if (!live(tok)) return;
     const box = $(`[data-gs="${CSS.escape(s.id)}"] .gstrip`);
     try { const r = await api(`/api/manga/src/${encodeURIComponent(s.id)}/browse?mode=search&q=${encodeURIComponent(q)}`); if (box) box.innerHTML = r.items.length ? r.items.slice(0, 20).map(resultCard).join("") : `<span class="mu">No results</span>`; }
-    catch (e) { if (box) box.innerHTML = `<span class="err" style="font-size:13px">${esc(e.message)}</span>`; }
+    catch (e) { if (box) { box.innerHTML = `<span class="err" style="font-size:13px">${errHtml(e.message)}</span>`; wireChecks(box); } }
   }
 }
 
@@ -713,7 +716,7 @@ async function mExt(tok) {
             : `<div class="warn">The layout matches, but its list came back empty${r.error ? `: ${esc(r.error)}` : ""}. It may still work for search and pasted links.</div>`}
           <div class="row" style="margin-top:14px"><button class="pri" id="msadd">＋ Add source</button></div></div>`;
         $("#msadd").onclick = async () => { try { const a = await post("/api/manga/sites/add", { def: r.def, name: $("#msname").value, nsfw: $("#ms18").checked }); MG.sources = null; toast(`Added “${a.name}”`); location.hash = `#/manga/src/${encodeURIComponent(a.installed)}`; } catch (e) { toast(e.message, 6000); } };
-      } catch (e) { res.innerHTML = `<div class="panel"><b>Not this time</b><div class="mu" style="margin-top:4px">${esc(e.message)}</div><div class="mu" style="font-size:13px;margin-top:8px">You can still paste links to manga pages from that site in Browse — Lumen will try to read them.</div></div>`; }
+      } catch (e) { res.innerHTML = `<div class="panel"><b>Not this time</b><div class="mu" style="margin-top:4px">${errHtml(e.message)}</div><div class="mu" style="font-size:13px;margin-top:8px">You can still paste links to manga pages from that site in Browse — Lumen will try to read them.</div></div>`; wireChecks(res); }
     };
     $("#msitego").onclick = check; $("#msite").onkeydown = e => { if (e.key === "Enter") check(); };
   } else if (tab === "lists") {
@@ -751,9 +754,21 @@ function mangaSettingsCard(s) {
     ${swRow("s_mdel", "Delete chapters after reading", "Frees space. Bookmarked chapters are kept.", s.manga_delete_read)}
     ${swRow("s_mskip", "Skip finished manga when checking", "Completed and cancelled titles aren't checked.", s.manga_skip_completed)}
     ${swRow("s_m18", "Show 18+ sources", "", s.manga_nsfw)}
+    <div class="setrow"><div class="lbl"><b>Import a Mihon or Tachiyomi backup</b><span>Your library, categories, read and bookmarked chapters, history and AniList/MyAnimeList links (.tachibk or .proto.gz).</span></div>
+      <label class="btnlike"><input type="file" id="s_mbak" accept=".tachibk,.gz,.proto,application/gzip,application/octet-stream" hidden><span class="sm" style="display:inline-block;background:var(--p2);padding:6px 12px;border-radius:10px;cursor:pointer">Choose file…</span></label></div>
   </div>`;
 }
+async function mihonImport(file) {
+  toast("Reading your backup…", 3000);
+  try {
+    const r = await fetch("/api/manga/import/mihon", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+    const d = await r.json(); if (!r.ok) throw new Error(d.error || "Import failed");
+    const un = d.unmatched.length ? `<p><b>Sites Lumen doesn't have yet</b> — add them in Browse → Add a site, then open each manga and use Migrate:</p><ul>${d.unmatched.map(u => `<li>${esc(u.source)} · ${u.count} manga</li>`).join("")}</ul>` : "";
+    await mDialog("Backup imported", `<p>${d.manga} manga in your library (${d.added} new) · ${d.read} chapters marked read · ${d.categories} categories${d.links ? ` · ${d.links} AniList/MyAnimeList links` : ""}.</p>${d.matched ? `<p>${d.matched} work right away with sources you have.</p>` : ""}${un}`, [["Open library", () => { location.hash = "#/manga"; }, true]]);
+  } catch (e) { toast(e.message, 6000); }
+}
 function mangaSettingsWire() {
+  if ($("#s_mbak")) $("#s_mbak").onchange = e => { const f = e.target.files[0]; if (f) mihonImport(f); e.target.value = ""; };
   const seg = (id, key) => $$(`#${id} button`).forEach(b => b.onclick = async () => { if (await saveSet({ [key]: +b.dataset.v })) $$(`#${id} button`).forEach(x => x.classList.toggle("on", x === b)); });
   seg("s_mup", "manga_update_hours"); seg("s_mahead", "manga_ahead");
   wireSw("s_mauto", "manga_auto_dl"); wireSw("s_mdel", "manga_delete_read"); wireSw("s_mskip", "manga_skip_completed"); wireSw("s_m18", "manga_nsfw");

@@ -41,12 +41,11 @@ pub fn kind_of(path: &Path) -> &'static str {
     match ext_of(path).as_str() {
         "epub" => "epub",
         "pdf" => "pdf",
-        "cbz" | "zip" => "images",
+        "cbz" | "zip" | "cbr" | "rar" | "cb7" | "7z" => "images",
         "txt" | "md" => "text",
         "html" | "htm" | "xhtml" => "html",
         e if AUDIO_EXT.contains(&e) => "audio",
         e if IMG_EXT.contains(&e) => "image",
-        "cbr" | "rar" | "cb7" | "7z" => "unsupported-archive",
         "mobi" | "azw" | "azw3" => "unsupported-kindle",
         _ => "unknown",
     }
@@ -183,7 +182,65 @@ pub fn epub_info(path: &Path) -> Result<Value> {
 
 // ---------------- images (CBZ / folders) ----------------
 
+/// Where RAR / 7z comics are turned into CBZ copies (set once at start-up).
+pub static CONVERTED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// RAR (.cbr) and 7z (.cb7) comics: read once into a CBZ copy kept in Lumen's data folder,
+/// then read like any CBZ. Your own file is never changed.
+pub fn as_zip(path: &Path) -> Result<PathBuf> {
+    let e = ext_of(path);
+    if !matches!(e.as_str(), "cbr" | "rar" | "cb7" | "7z") { return Ok(path.to_path_buf()); }
+    let meta = std::fs::metadata(path).with_context(|| format!("Can't open {}", path.display()))?;
+    let stamp = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+    use sha2::Digest;
+    let key = crate::auth::hex(&sha2::Sha256::digest(format!("{}|{}|{stamp}", path.display(), meta.len()).as_bytes()))[..24].to_string();
+    let dir = CONVERTED.get().cloned().unwrap_or_else(std::env::temp_dir);
+    let out = dir.join(format!("{key}.cbz"));
+    if out.exists() { return Ok(out); }
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if out.exists() { return Ok(out); }
+    std::fs::create_dir_all(&dir)?;
+    let mut pages: Vec<(String, Vec<u8>)> = vec![];
+    if e == "cbr" || e == "rar" {
+        let mut a = unrar::Archive::new(path).open_for_processing().map_err(|x| anyhow::anyhow!("This RAR comic can't be read: {x}"))?;
+        while let Some(h) = a.read_header().map_err(|x| anyhow::anyhow!("This RAR comic is damaged: {x}"))? {
+            let name = h.entry().filename.to_string_lossy().replace('\\', "/");
+            a = if h.entry().is_file() && (is_image(&name) || name.to_lowercase().ends_with("comicinfo.xml")) {
+                let (data, rest) = h.read().map_err(|x| anyhow::anyhow!("This RAR comic is damaged: {x}"))?;
+                pages.push((name, data));
+                rest
+            } else { h.skip().map_err(|x| anyhow::anyhow!("This RAR comic is damaged: {x}"))? };
+        }
+    } else {
+        let mut r = sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty()).map_err(|x| anyhow::anyhow!("This 7z comic can't be read: {x}"))?;
+        r.for_each_entries(|en, rd| {
+            let name = en.name().replace('\\', "/");
+            if !en.is_directory() && (is_image(&name) || name.to_lowercase().ends_with("comicinfo.xml")) {
+                let mut b = vec![];
+                std::io::Read::read_to_end(rd, &mut b)?;
+                pages.push((name, b));
+            }
+            Ok(true)
+        }).map_err(|x| anyhow::anyhow!("This 7z comic is damaged: {x}"))?;
+    }
+    if !pages.iter().any(|p| is_image(&p.0)) { bail!("No pictures in this comic file"); }
+    let part = out.with_extension("part");
+    {
+        let f = std::fs::File::create(&part)?;
+        let mut z = zip::ZipWriter::new(f);
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        use std::io::Write;
+        for (n, b) in &pages { z.start_file(n.as_str(), opts)?; z.write_all(b)?; }
+        z.finish()?;
+    }
+    std::fs::rename(&part, &out)?;
+    Ok(out)
+}
+
 pub fn image_list(path: &Path) -> Result<Vec<String>> {
+    let conv = as_zip(path)?;
+    let path = conv.as_path();
     let mut names: Vec<String> = if path.is_dir() {
         let mut v = vec![];
         for e in std::fs::read_dir(path)?.flatten() {
@@ -210,7 +267,7 @@ pub fn image_list(path: &Path) -> Result<Vec<String>> {
 
 pub fn read_page(path: &Path, name: &str) -> Result<Vec<u8>> {
     if name.split(['/', '\\']).any(|s| s == "..") { bail!("bad page"); }
-    if path.is_dir() { Ok(std::fs::read(path.join(name))?) } else { zip_read(path, name) }
+    if path.is_dir() { Ok(std::fs::read(path.join(name))?) } else { zip_read(&as_zip(path)?, name) }
 }
 
 pub fn mime_of(name: &str) -> &'static str {
@@ -409,6 +466,54 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn crc32(b: &[u8]) -> u32 {
+        let mut c = !0u32;
+        for x in b { c ^= *x as u32; for _ in 0..8 { c = if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 }; } }
+        !c
+    }
+    /// A RAR (v4) archive with the files stored, like many .cbr comics.
+    fn rar(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut o = vec![0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00];
+        let head = |o: &mut Vec<u8>, body: Vec<u8>| { let c = (crc32(&body) & 0xffff) as u16; o.extend_from_slice(&c.to_le_bytes()); o.extend(body); };
+        let mut main = vec![0x73]; main.extend_from_slice(&0u16.to_le_bytes()); main.extend_from_slice(&13u16.to_le_bytes()); main.extend_from_slice(&[0; 6]);
+        head(&mut o, main);
+        for (name, data) in files {
+            let mut h = vec![0x74]; h.extend_from_slice(&0x8000u16.to_le_bytes()); h.extend_from_slice(&((32 + name.len()) as u16).to_le_bytes());
+            h.extend_from_slice(&(data.len() as u32).to_le_bytes()); h.extend_from_slice(&(data.len() as u32).to_le_bytes()); h.push(2);
+            h.extend_from_slice(&crc32(data).to_le_bytes()); h.extend_from_slice(&0x5A21_0000u32.to_le_bytes()); h.push(20); h.push(0x30);
+            h.extend_from_slice(&(name.len() as u16).to_le_bytes()); h.extend_from_slice(&0x20u32.to_le_bytes()); h.extend_from_slice(name.as_bytes());
+            head(&mut o, h);
+            o.extend_from_slice(data);
+        }
+        let mut end = vec![0x7b]; end.extend_from_slice(&0x4000u16.to_le_bytes()); end.extend_from_slice(&7u16.to_le_bytes());
+        head(&mut o, end);
+        o
+    }
+
+    #[test]
+    fn rar_and_7z_comics() {
+        let dir = std::env::temp_dir().join(format!("lumen-arch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _ = CONVERTED.set(dir.join("conv"));
+        let png1 = b"\x89PNG\r\n\x1a\nfirst page".to_vec();
+        let png2 = b"\x89PNG\r\n\x1a\nsecond page".to_vec();
+        let cbr = dir.join("Chapter 1.cbr");
+        std::fs::write(&cbr, rar(&[("p10.png", &png2), ("p2.png", &png1), ("notes.txt", b"hi")])).unwrap();
+        assert_eq!(kind_of(&cbr), "images");
+        assert_eq!(image_list(&cbr).unwrap(), vec!["p2.png", "p10.png"]);
+        assert_eq!(read_page(&cbr, "p10.png").unwrap(), png2);
+        let cb7 = dir.join("Chapter 2.cb7");
+        {
+            let mut w = sevenz_rust2::ArchiveWriter::create(&cb7).unwrap();
+            w.push_archive_entry(sevenz_rust2::ArchiveEntry::new_file("a/01.png"), Some(&png1[..])).unwrap();
+            w.push_archive_entry(sevenz_rust2::ArchiveEntry::new_file("a/02.png"), Some(&png2[..])).unwrap();
+            w.finish().unwrap();
+        }
+        assert_eq!(image_list(&cb7).unwrap().len(), 2);
+        assert_eq!(read_page(&cb7, "a/01.png").unwrap(), png1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn natural_order() {

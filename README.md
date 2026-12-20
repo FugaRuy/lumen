@@ -77,6 +77,13 @@ Open **Read** in the sidebar. Each kind has its own tab.
 
 CBR/RAR comics and Kindle (MOBI/AZW) files can't be opened yet — convert them to CBZ/EPUB first.
 
+## Manga extras
+
+- **Coming from Mihon / Tachiyomi?** Manga → ⋯ → *Import a Mihon backup* (or Settings → Manga & comics): your library, categories, read and bookmarked chapters, history and AniList/MyAnimeList links. Manga from a site Lumen already has a source for work right away; the rest keep their read marks and show a *Migrate now* button once you've added that site.
+- **CBR and CB7 comics** open like CBZ (a readable copy is made once; your file is never changed).
+- **Sites with an “are you human?” check (Cloudflare):** press *Pass the check* in the error. The site opens in a small Lumen window; pass it once and Lumen reads the site with the same browser identity afterwards. PC app only.
+- **Site layouts recognised by “Add a site”:** Madara, MangaThemesia, FoOlSlide and My Manga Reader CMS.
+
 ## Export, storage and your own files
 
 - **Import a folder** (Library → 📁 Import a folder): videos you already have. Files stay where they are and Lumen never deletes them; `S01E02`-style names become episodes.

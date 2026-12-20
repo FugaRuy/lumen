@@ -17,6 +17,9 @@ use wry::{NewWindowResponse, WebViewBuilder};
 enum UserEvent {
     Server(Ready),
     Show,
+    /// Open a site in its own window so you can pass its "are you human?" check.
+    Solve(String),
+    SolveUa(String),
     Tray(TrayIconEvent),
     Menu(MenuEvent),
 }
@@ -81,6 +84,10 @@ pub fn run(rt: tokio::runtime::Runtime) -> anyhow::Result<()> {
         let _ = crate::SHOW_WINDOW.set(Box::new(move || { let _ = p.lock().unwrap().send_event(UserEvent::Show); }));
     }
     {
+        let p: Mutex<EventLoopProxy<UserEvent>> = Mutex::new(proxy.clone());
+        let _ = crate::SOLVE_SITE.set(Box::new(move |u: String| { let _ = p.lock().unwrap().send_event(UserEvent::Solve(u)); }));
+    }
+    {
         let p = Mutex::new(proxy.clone());
         TrayIconEvent::set_event_handler(Some(move |e| { let _ = p.lock().unwrap().send_event(UserEvent::Tray(e)); }));
         let p = Mutex::new(proxy.clone());
@@ -121,9 +128,26 @@ pub fn run(rt: tokio::runtime::Runtime) -> anyhow::Result<()> {
     let open_item = MenuItem::new("Open Lumen", true, None);
     let quit_item = MenuItem::new("Quit Lumen", true, None);
     let mut tray = None;
+    // The "pass the check" window, while it's open: (window, webview, site address, browser identity).
+    let mut solve: Option<(tao::window::Window, wry::WebView, String, String)> = None;
+    let ua_proxy = Mutex::new(proxy.clone());
+    let ua_proxy = std::sync::Arc::new(ua_proxy);
 
-    event_loop.run(move |event, _, control_flow| {
-        *control_flow = ControlFlow::Wait;
+    event_loop.run(move |event, target, control_flow| {
+        *control_flow = if solve.is_some() {
+            ControlFlow::WaitUntil(std::time::Instant::now() + std::time::Duration::from_millis(1000))
+        } else { ControlFlow::Wait };
+        // Has the site handed out its "you passed" cookie yet? Then keep the cookies and close.
+        let mut finish_solve = |solve: &mut Option<(tao::window::Window, wry::WebView, String, String)>, closing: bool| -> bool {
+            let Some((_, wv, url, ua)) = solve.as_ref() else { return false };
+            let cookies: Vec<(String, String)> = wv.cookies_for_url(url).unwrap_or_default().iter().map(|c| (c.name().to_string(), c.value().to_string())).collect();
+            let passed = cookies.iter().any(|c| c.0 == "cf_clearance");
+            if passed || (closing && !cookies.is_empty()) {
+                let ua = if ua.is_empty() { crate::msrc::UA.to_string() } else { ua.clone() };
+                crate::msrc::site_passed(url, cookies, &ua);
+            }
+            if passed || closing { solve.take(); true } else { false }
+        };
         let show = |w: &tao::window::Window| {
             w.set_visible(true);
             w.set_minimized(false);
@@ -142,6 +166,47 @@ pub fn run(rt: tokio::runtime::Runtime) -> anyhow::Result<()> {
                         .build()
                         .ok()
                 });
+            }
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
+                if finish_solve(&mut solve, false) { show(&window); }
+            }
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if solve.as_ref().is_some_and(|s| s.0.id() == window_id) => {
+                finish_solve(&mut solve, true);
+                show(&window);
+            }
+            Event::UserEvent(UserEvent::SolveUa(ua)) => {
+                if let Some(s) = solve.as_mut() { s.3 = ua; }
+            }
+            Event::UserEvent(UserEvent::Solve(url)) => {
+                if let Some(s) = solve.as_ref() {
+                    let _ = s.1.load_url(&url);
+                    s.0.set_focus();
+                    if let Some(s) = solve.as_mut() { s.2 = url; }
+                } else if let Ok(w) = WindowBuilder::new()
+                    .with_title(format!("Pass the check — {}", crate::msrc::host_of(&url)))
+                    .with_inner_size(LogicalSize::new(900.0, 760.0))
+                    .with_window_icon(Icon::from_rgba(logo_rgba(64), 64, 64).ok())
+                    .build(target)
+                {
+                    let p = ua_proxy.clone();
+                    let b = WebViewBuilder::new()
+                        .with_url(&url)
+                        .with_initialization_script("window.addEventListener('DOMContentLoaded',()=>{try{window.ipc.postMessage(navigator.userAgent)}catch(e){}})")
+                        .with_ipc_handler(move |req| { let _ = p.lock().unwrap().send_event(UserEvent::SolveUa(req.body().clone())); })
+                        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny);
+                    #[cfg(any(target_os = "windows", target_os = "macos"))]
+                    let wv = b.build(&w);
+                    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+                    let wv = {
+                        use tao::platform::unix::WindowExtUnix;
+                        use wry::WebViewBuilderExtUnix;
+                        b.build_gtk(w.default_vbox().expect("gtk window"))
+                    };
+                    if let Ok(wv) = wv {
+                        solve = Some((w, wv, url, String::new()));
+                        *control_flow = ControlFlow::WaitUntil(std::time::Instant::now() + std::time::Duration::from_millis(1000));
+                    }
+                }
             }
             // Closing the window keeps Lumen running in the tray (downloads continue).
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {

@@ -902,6 +902,13 @@ fn manga_json(app: &App, id: i64) -> Option<Value> {
         LINK | "" => ("Pasted link".to_string(), String::new(), String::new()),
         s => get_source(app, s).map(|x| (x.name, x.reading, x.base)).unwrap_or((format!("{s} (not installed)"), String::new(), String::new())),
     };
+    // From a Mihon backup, for a site Lumen doesn't have (yet).
+    if let Some(site) = v["url"].as_str().and_then(|u| u.strip_prefix("mihon:")).and_then(|r| r.split_once(':')).map(|x| x.0.to_string()) {
+        v["mihon_site"] = json!(site);
+        v["src_name"] = json!(format!("{site} (from your Mihon backup)"));
+        v["warning"] = json!(format!("This came from your Mihon backup, from “{site}”, which isn't added in Lumen yet. Add that site (Browse → Add a site), or use ⋯ → Migrate to find it on a source you have — your read chapters come along."));
+        return Some(v);
+    }
     v["src_name"] = json!(name);
     v["src_reading"] = json!(reading);
     v["src_base"] = json!(base);
@@ -912,12 +919,12 @@ fn manga_json(app: &App, id: i64) -> Option<Value> {
 async fn manga_get(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<HashMap<String, String>>) -> R {
     let m = manga(&app, id).ok_or_else(|| anyhow!("That manga isn't in Lumen any more"))?;
     let mut warn = Value::Null;
-    if m.fetched_at == 0 || q.contains_key("refresh") {
+    if (m.fetched_at == 0 || q.contains_key("refresh")) && !m.url.starts_with("mihon:") {
         if let Err(e) = refresh(&app, id, true, true).await { warn = json!(e.to_string()); }
     }
     let mut v = manga_json(&app, id).ok_or_else(|| anyhow!("Not found"))?;
     v["chapters"] = json!(chapter_rows(&app, id));
-    v["warning"] = warn;
+    if !warn.is_null() || v["mihon_site"].is_null() { v["warning"] = warn; }
     Ok(Json(v))
 }
 

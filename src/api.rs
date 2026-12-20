@@ -67,6 +67,8 @@ pub fn router(app: App) -> Router {
         .route("/api/export", get(export_profiles).post(export_start))
         .route("/api/export/job/{id}/file", get(export_file))
         .route("/api/storage", get(storage))
+        .route("/api/manga/check", get(site_check_state).post(site_check_open))
+        .route("/api/manga/import/mihon", post(mihon_import).layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024)))
         .route("/api/track", get(track_home))
         .route("/api/track/search", get(track_search))
         .route("/api/track/links/{source}", get(track_links))
@@ -1397,6 +1399,30 @@ async fn track_trakt_pull(State(app): State<App>) -> R {
     Ok(Json(json!({ "marked": crate::track::trakt_pull(&app).await? })))
 }
 
+/// A Mihon / Tachiyomi backup file, sent as the request body.
+async fn mihon_import(State(app): State<App>, body: bytes::Bytes) -> R {
+    let a = app.clone();
+    let r = tokio::task::spawn_blocking(move || crate::mihon::import(&a, &body)).await??;
+    // Links to AniList / MyAnimeList from the backup go out when online.
+    let a = app.clone();
+    tokio::spawn(async move { crate::track::flush(&a).await; });
+    Ok(Json(r))
+}
+#[derive(Deserialize)]
+struct CheckQ { url: String }
+/// Open a site in Lumen's own window to pass its "are you human?" check (desktop app only).
+async fn site_check_open(Extension(Local(local)): Extension<Local>, Json(b): Json<Value>) -> R {
+    pc_only(local)?;
+    let url = b["url"].as_str().unwrap_or("").to_string();
+    if !url.starts_with("http") { return Err(anyhow::anyhow!("No site address").into()); }
+    match crate::SOLVE_SITE.get() {
+        Some(f) => { f(url); Ok(Json(json!({ "ok": true }))) }
+        None => Err(anyhow::anyhow!("This works in the Lumen app on your PC (not in a browser tab)").into()),
+    }
+}
+async fn site_check_state(Query(q): Query<CheckQ>) -> R {
+    Ok(Json(json!({ "passed": crate::msrc::has_passed(&q.url) })))
+}
 async fn storage(State(app): State<App>) -> R {
     let a = app.clone();
     Ok(Json(tokio::task::spawn_blocking(move || crate::export::report(&a)).await?))
@@ -1430,7 +1456,6 @@ async fn read_info(State(app): State<App>, Path(id): Path<i64>) -> R {
         "text" | "html" => json!({ "type": "html", "spine": ["chapter"] }),
         "pdf" => json!({ "type": "pdf", "src": format!("/media/{id}") }),
         "audio" => json!({ "type": "audio" }),
-        "unsupported-archive" => return Err(anyhow::anyhow!("CBR/RAR/7z comics can't be opened yet — convert them to CBZ (zip) first").into()),
         "unsupported-kindle" => return Err(anyhow::anyhow!("Kindle files (MOBI/AZW) can't be opened — get the EPUB version instead").into()),
         _ => return Err(anyhow::anyhow!("Lumen can't open this kind of file").into()),
     };

@@ -13,6 +13,7 @@ mod media;
 mod music;
 mod msrc;
 mod manga;
+mod mihon;
 mod reader;
 mod books;
 mod protect;
@@ -95,6 +96,9 @@ pub enum Ready {
     Failed(String),
 }
 pub type Notify = Box<dyn Fn(Ready) + Send + Sync>;
+
+/// Set by the desktop app: opens a site in its own window to pass an "are you human?" check.
+pub static SOLVE_SITE: std::sync::OnceLock<Box<dyn Fn(String) + Send + Sync>> = std::sync::OnceLock::new();
 
 /// Set by the desktop window so `/api/app/show` can bring it to the front.
 pub static SHOW_WINDOW: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
@@ -191,6 +195,8 @@ async fn server_inner(notify: &Notify) -> anyhow::Result<()> {
     tokio::spawn(jobs::save_loop(app.clone()));
     tokio::spawn(jobs::dispatcher(app.clone()));
     tokio::spawn(jobs::follow_loop(app.clone()));
+    let _ = reader::CONVERTED.set(app.data.join("converted"));
+    msrc::load_passed(app.data.join("site-checks.json"));
     manga::init(&app);
     track::init(&app);
     tokio::spawn(track::sync_loop(app.clone()));

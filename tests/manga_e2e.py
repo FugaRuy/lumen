@@ -146,4 +146,41 @@ call("/api/manga/chapters", {"ids": [ch[1]["id"]], "action": "delete"})
 ok(not os.path.exists(item["file"]), "delete download removed the CBZ")
 call(f"/api/manga/cats/{cat}", {"name": "Now reading"})
 ok(call("/api/manga/cats")[0]["name"] == "Now reading", "rename category")
+# 13. a Mihon / Tachiyomi backup
+import gzip, struct
+def var(x):
+    o = b""
+    while True:
+        b = x & 0x7f; x >>= 7
+        if x: o += bytes([b | 0x80])
+        else: return o + bytes([b])
+def fv(n, v): return var(n << 3) + var(v)
+def fb(n, v): v = v.encode() if isinstance(v, str) else v; return var(n << 3 | 2) + var(len(v)) + v
+def ff(n, v): return var(n << 3 | 5) + struct.pack("<f", v)
+chs = b"".join(fb(16, fb(1, f"/series/beta/chapter-{k}/") + fb(2, f"Chapter {k}") + (fv(4, 1) if k <= 3 else b"") + (fv(5, 1) if k == 5 else b"") + ff(9, float(k)) + fv(10, 5 - k)) for k in range(1, 6))
+m1 = fv(1, 777) + fb(2, "/series/beta/") + fb(3, "Beta Quest") + fb(5, "Someone") + chs + fv(17, 1) + fb(18, fv(1, 2) + fb(5, "Beta Quest") + fv(100, 5555)) + fv(100, 1)
+m2 = fv(1, 888) + fb(2, "/comic/far-away") + fb(3, "Far Away") + fb(16, fb(1, "/comic/far-away/1") + fb(2, "Ch. 1") + fv(4, 1) + ff(9, 1.0)) + fv(100, 1)
+top = fb(1, m1) + fb(1, m2) + fb(2, fb(1, "From Mihon") + fv(2, 1)) + fb(101, fb(1, "Mock Scans") + fv(2, 777)) + fb(101, fb(1, "Nowhere Comics") + fv(2, 888))
+req = urllib.request.Request(B + "/api/manga/import/mihon", data=gzip.compress(top), method="POST", headers={"Content-Type": "application/octet-stream"})
+imp = json.loads(urllib.request.urlopen(req, timeout=60).read())
+ok(imp["manga"] == 2 and imp["matched"] == 1 and imp["read"] == 4 and imp["links"] == 1, f"backup imported: {imp}")
+ok(imp["unmatched"] == [{"source": "Nowhere Comics", "count": 1}], "unmatched site listed")
+libm = call("/api/manga/library")
+items = libm["manga"]
+beta = next(x for x in items if x["title"] == "Beta Quest")
+bm = call(f"/api/manga/m/{beta['id']}")
+ok(sum(c["read"] for c in bm["chapters"]) == 3 and any(c["bookmark"] for c in bm["chapters"]), "read and bookmarked chapters came along")
+call(f"/api/manga/m/{beta['id']}/refresh", {})
+bm = call(f"/api/manga/m/{beta['id']}")
+ok(len(bm["chapters"]) == 5 and sum(c["read"] for c in bm["chapters"]) == 3, "still 3 read after refreshing from the site (no duplicates)")
+cats = call("/api/manga/cats")
+ok(any(c["name"] == "From Mihon" for c in cats), "category from the backup")
+ok(any(x["title"] == "Far Away" for x in items), "manga from an unknown site kept, ready to migrate")
+# 14. a site behind an "are you human?" check says so, with a way to pass it
+try:
+    urllib.request.urlopen(urllib.request.Request(B + "/api/manga/sites/detect", data=json.dumps({"url": "http://127.0.0.1:9943/"}).encode(), headers={"Content-Type": "application/json"}), timeout=60)
+    ok(False, "challenged site should fail")
+except urllib.error.HTTPError as e:
+    msg = e.read().decode()
+    ok("[check:http://127.0.0.1:9943]" in msg and "Cloudflare" in msg, "challenge recognised, offers Pass the check")
 print("ALL GOOD")

@@ -138,9 +138,19 @@ class Themesia(BaseHTTPRequestHandler):
             return self.send(f'<html><body><div id="readerarea"></div><script>ts_reader.run({{"prevUrl":"","nextUrl":"","sources":[{{"source":"Server 1","images":{imgs}}}]}});</script></body></html>')
         self.send("not found", "text/plain", 404)
 
+class Challenged(BaseHTTPRequestHandler):
+    """A site behind a Cloudflare-style "are you human?" page."""
+    def log_message(self, *a): pass
+    def do_GET(self):
+        body = b"<html><head><title>Just a moment...</title></head><body><script src='/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1'></script></body></html>"
+        self.send_response(403); self.send_header("cf-mitigated", "challenge"); self.send_header("server", "cloudflare")
+        self.send_header("content-type", "text/html"); self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
+
 if __name__ == "__main__":
     a = ThreadingHTTPServer(("127.0.0.1", 9941), Madara)
     b = ThreadingHTTPServer(("127.0.0.2", 9942), Themesia)
     threading.Thread(target=b.serve_forever, daemon=True).start()
+    c = ThreadingHTTPServer(("127.0.0.1", 9943), Challenged)
+    threading.Thread(target=c.serve_forever, daemon=True).start()
     print("mock sites up", flush=True)
     a.serve_forever()
