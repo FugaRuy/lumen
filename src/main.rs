@@ -9,6 +9,7 @@ mod desktop;
 mod db;
 mod jobs;
 mod media;
+mod music;
 mod protect;
 mod torrent;
 mod tools;

@@ -14,7 +14,7 @@ pub struct Media {
     nvenc: OnceCell<bool>,
 }
 
-fn tool(app: &App, name: &str) -> PathBuf {
+pub fn tool(app: &App, name: &str) -> PathBuf {
     let exe = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
     match &app.tools.ffmpeg_dir {
         Some(d) => d.join(exe),

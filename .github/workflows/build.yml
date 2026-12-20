@@ -112,6 +112,50 @@ jobs:
           $codecs = & vendor\windows\ffprobe.exe -v error -show_entries stream=codec_name -of csv=p=0 "$env:RUNNER_TEMP\out.mp4"
           "Converted stream codecs: $($codecs -join ', ') ($((Get-Item "$env:RUNNER_TEMP\out.mp4").Length) bytes)"
           if (-not ($codecs -contains "h264")) { throw "Conversion did not produce H.264" }
+          # ---- Music ----
+          $B = "http://127.0.0.1:8686"
+          function J($o) { $o | ConvertTo-Json -Depth 6 -Compress }
+          & vendor\windows\ffmpeg.exe -loglevel error -y -f lavfi -i sine=frequency=500 -t 6 -c:a aac "$env:RUNNER_TEMP\song.m4a"
+          $a = Invoke-RestMethod -Method Post -ContentType application/json -Body (J @{ url = "http://127.0.0.1:9911/song.m4a"; download = $true; format = "mp3" }) "$B/api/music/add"
+          $song = $null
+          for ($i = 0; $i -lt 45 -and -not $song; $i++) { Start-Sleep 2; $song = (Invoke-RestMethod "$B/api/music").songs | Where-Object { $_.id -eq $a.ids[0] -and $_.status -eq "done" } }
+          if (-not $song) { throw "Music download (MP3) did not finish" }
+          if ($song.file -notlike "*.mp3") { throw "Music download is not an MP3: $($song.file)" }
+          "Music MP3 download OK: $($song.file)"
+          $null = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\mymusic\Some Album"
+          & vendor\windows\ffmpeg.exe -loglevel error -y -f lavfi -i sine=frequency=700 -t 4 -c:a flac -metadata title="Track One" -metadata artist="Test Artist" -metadata album="Some Album" -metadata track=1 "$env:RUNNER_TEMP\mymusic\Some Album\01.flac"
+          $imp = Invoke-RestMethod -Method Post -ContentType application/json -Body (J @{ folder = "$env:RUNNER_TEMP\mymusic" }) "$B/api/music/import"
+          "Folder import: $($imp.files) files, $($imp.added) new, $($imp.albums) albums"
+          if ($imp.added -lt 1) { throw "Music folder import found nothing" }
+          $pl = Invoke-RestMethod -Method Post -ContentType application/json -Body (J @{ name = "CI mix"; add = @($a.ids[0]) }) "$B/api/playlists"
+          $pg = Invoke-RestMethod "$B/api/playlists/$($pl.id)"
+          if ($pg.songs.Count -ne 1) { throw "Playlist did not keep its song" }
+          $mp = Invoke-RestMethod -Method Post -ContentType application/json -Body '{"caps":["aac","mp3","flac","opus"]}' "$B/api/items/$($a.ids[0])/play"
+          "Music play: $($mp.mode) $($mp.src)"
+          # Online music services (warnings only: CI machines are sometimes blocked)
+          try {
+            $sr = Invoke-RestMethod "$B/api/music/search?q=daft%20punk%20one%20more%20time&kind=songs"
+            "YouTube Music search: $($sr.Count) results; first: $($sr[0].title) - $($sr[0].artist)"
+            $al = Invoke-RestMethod "$B/api/music/search?q=daft%20punk%20discovery&kind=albums"
+            "YouTube Music album search: $($al.Count) results; first: $($al[0].title)"
+            $ya = Invoke-RestMethod -Method Post -ContentType application/json -Body (J @{ url = $sr[0].url; download = $true; format = "m4a" }) "$B/api/music/add"
+            $ys = $null
+            for ($i = 0; $i -lt 60 -and -not $ys; $i++) { Start-Sleep 3; $ys = (Invoke-RestMethod "$B/api/music").songs | Where-Object { $_.id -eq $ya.ids[0] -and $_.status -ne "queued" -and $_.status -ne "downloading" } }
+            "YouTube Music download: $($ys.status) $($ys.file) $($ys.error)"
+            if ($ys.file) { & vendor\windows\ffprobe.exe -v error -show_entries format_tags=title,artist,album -of compact $ys.file }
+          } catch { Write-Warning "YouTube Music check failed: $_" }
+          try {
+            $sp = Invoke-RestMethod -Method Post -ContentType application/json -Body (J @{ url = "https://open.spotify.com/album/2noRn2Aes5aoNVsU6iWThc"; download = $false }) "$B/api/music/add"
+            "Spotify album import: $($sp.title), $($sp.tracks) tracks"
+            $first = (Invoke-RestMethod "$B/api/items?source=$($sp.source_id)&limit=3")[0]
+            "  first: $($first.track). $($first.artist) - $($first.title) [$($first.url)]"
+            $ly = Invoke-RestMethod "$B/api/music/lyrics/$($first.id)"
+            "Lyrics (LRCLIB): found=$($ly.found) synced=$([bool]$ly.synced)"
+          } catch { Write-Warning "Spotify/lyrics check failed: $_" }
+          try {
+            $sc = Invoke-RestMethod "$B/api/music/search?q=lofi%20beats&kind=soundcloud"
+            "SoundCloud search: $($sc.Count) results; first: $($sc[0].title)"
+          } catch { Write-Warning "SoundCloud check failed: $_" }
           Stop-Process -Id $srv.Id -Force
           Stop-Process -Id $p.Id -Force
 

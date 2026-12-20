@@ -54,6 +54,15 @@ pub fn router(app: App) -> Router {
         .route("/api/jobs", get(list_jobs))
         .route("/api/jobs/clear", post(clear_jobs))
         .route("/api/jobs/{id}/cancel", post(cancel_job))
+        .route("/api/music", get(music_home))
+        .route("/api/music/search", get(music_search))
+        .route("/api/music/add", post(music_add))
+        .route("/api/music/download", post(music_download))
+        .route("/api/music/import", post(music_import))
+        .route("/api/music/lyrics/{id}", get(music_lyrics))
+        .route("/api/music/cover/{id}", get(music_cover))
+        .route("/api/playlists", get(playlists_list).post(playlist_new))
+        .route("/api/playlists/{id}", get(playlist_get).post(playlist_edit).delete(playlist_del))
         .route("/api/torrents", get(torrents_list))
         .route("/api/torrents/status", get(torrents_status))
         .route("/api/torrents/inspect", post(torrents_inspect))
@@ -239,7 +248,9 @@ async fn play(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<PlayQ
     let s = app.settings();
     let mut caching = false;
     if s.cache_on_play && !app.jobs.active_for(id) {
-        let preset = if !it.preset.is_empty() { it.preset.clone() } else if it.is_audio { "audio".into() } else { s.default_preset.clone() };
+        let preset = if !it.preset.is_empty() { it.preset.clone() }
+            else if it.section == "music" { crate::music::preset_for(&s.music_format) }
+            else if it.is_audio { "audio".into() } else { s.default_preset.clone() };
         caching = jobs::enqueue_download(&app, id, &preset).is_some();
     } else if app.jobs.active_for(id) {
         caching = true;
@@ -257,7 +268,7 @@ async fn stream_url(app: &App, id: i64, url: &str, audio: bool, refresh: bool) -
             }
         }
     }
-    let u = ytdlp::resolve(app, url, audio).await?;
+    let u = ytdlp::resolve(app, &crate::music::stream_target(url), audio).await?;
     app.streams.lock().unwrap().insert(id, (u.clone(), Instant::now()));
     Ok(u)
 }
@@ -903,4 +914,104 @@ async fn discover_next_ahead(State(app): State<App>, Json(b): Json<AheadB>) -> R
 
 async fn discover_subs(State(app): State<App>, Path((typ, id)): Path<(String, String)>) -> R {
     Ok(Json(Value::Array(addons::subtitles(&app, &typ, &id).await)))
+}
+
+// ---------------- music ----------------
+
+async fn music_home(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> R {
+    let query = q.get("q").cloned().unwrap_or_default();
+    if q.get("only").map(String::as_str) == Some("albums") {
+        return Ok(Json(json!({ "albums": app.db.music_sources() })));
+    }
+    Ok(Json(json!({
+        "albums": app.db.music_sources(),
+        "playlists": app.db.playlists(),
+        "songs": app.db.music_items(&query, 500),
+        "format": app.settings().music_format,
+    })))
+}
+
+async fn music_search(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> R {
+    let query = q.get("q").cloned().unwrap_or_default();
+    let kind = q.get("kind").cloned().unwrap_or_else(|| "songs".into());
+    Ok(Json(crate::music::search(&app, &query, &kind).await?))
+}
+
+#[derive(Deserialize)]
+struct MusicAddB { url: String, #[serde(default)] download: bool, #[serde(default)] format: Option<String> }
+
+async fn music_add(State(app): State<App>, Json(b): Json<MusicAddB>) -> R {
+    let fmt = b.format.unwrap_or_else(|| app.settings().music_format);
+    let a = crate::music::add(&app, &b.url, b.download, &fmt).await?;
+    Ok(Json(json!({ "source_id": a.source_id, "title": a.title, "tracks": a.tracks, "queued": a.queued, "ids": a.ids })))
+}
+
+#[derive(Deserialize, Default)]
+struct MusicDlB {
+    #[serde(default)] ids: Vec<i64>,
+    #[serde(default)] source: Option<i64>,
+    #[serde(default)] playlist: Option<i64>,
+    #[serde(default)] format: Option<String>,
+}
+
+async fn music_download(State(app): State<App>, Json(b): Json<MusicDlB>) -> R {
+    let preset = crate::music::preset_for(&b.format.unwrap_or_else(|| app.settings().music_format));
+    let mut ids = b.ids;
+    if let Some(sid) = b.source {
+        ids.extend(app.db.items(&ItemQuery { source: Some(sid), limit: Some(5000), ..Default::default() })?.into_iter().map(|i| i.id));
+    }
+    if let Some(pid) = b.playlist {
+        ids.extend(app.db.playlist_items(pid).into_iter().map(|i| i.id));
+    }
+    let queued = ids.iter().filter(|id| jobs::enqueue_download(&app, **id, &preset).is_some()).count();
+    Ok(Json(json!({ "queued": queued, "total": ids.len() })))
+}
+
+async fn music_import(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(b): Json<Value>) -> R {
+    pc_only(local)?;
+    let folder = b["folder"].as_str().unwrap_or("").to_string();
+    Ok(Json(crate::music::import_folder(&app, &folder).await?))
+}
+
+async fn music_lyrics(State(app): State<App>, Path(id): Path<i64>) -> R {
+    Ok(Json(crate::music::lyrics(&app, id).await?))
+}
+
+async fn music_cover(State(app): State<App>, Path(id): Path<i64>) -> Response {
+    let Some(it) = app.db.item(id).filter(|i| !i.file.is_empty()) else { return StatusCode::NOT_FOUND.into_response() };
+    match crate::music::cover_of(&app, id, &it.file).await {
+        Some(b) => ([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "max-age=86400")], b).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn playlists_list(State(app): State<App>) -> R {
+    Ok(Json(json!(app.db.playlists())))
+}
+
+async fn playlist_new(State(app): State<App>, Json(b): Json<Value>) -> R {
+    let name = b["name"].as_str().unwrap_or("").trim().to_string();
+    if name.is_empty() { return Err(anyhow::anyhow!("Give the playlist a name").into()); }
+    let id = app.db.playlist_create(&name)?;
+    let items: Vec<i64> = b["add"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+    app.db.playlist_add(id, &items);
+    Ok(Json(json!({ "id": id })))
+}
+
+async fn playlist_get(State(app): State<App>, Path(id): Path<i64>) -> R {
+    let p = app.db.playlists().into_iter().find(|p| p["id"].as_i64() == Some(id)).ok_or_else(|| anyhow::anyhow!("No such playlist"))?;
+    Ok(Json(json!({ "playlist": p, "songs": app.db.playlist_items(id) })))
+}
+
+async fn playlist_edit(State(app): State<App>, Path(id): Path<i64>, Json(b): Json<Value>) -> R {
+    if let Some(n) = b["name"].as_str().filter(|n| !n.trim().is_empty()) { app.db.playlist_rename(id, n); }
+    let add: Vec<i64> = b["add"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+    let added = app.db.playlist_add(id, &add);
+    if let Some(r) = b["remove"].as_i64() { app.db.playlist_remove(id, r); }
+    Ok(Json(json!({ "ok": true, "added": added })))
+}
+
+async fn playlist_del(State(app): State<App>, Path(id): Path<i64>) -> R {
+    app.db.playlist_delete(id);
+    Ok(Json(json!({ "ok": true })))
 }

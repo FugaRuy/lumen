@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS items(
   preset TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS items_source ON items(source_id);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS playlists(id INTEGER PRIMARY KEY, name TEXT NOT NULL, created INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS playlist_items(playlist_id INTEGER NOT NULL, item_id INTEGER NOT NULL, pos INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(playlist_id, item_id));
 CREATE TABLE IF NOT EXISTS follows(
   meta_id TEXT PRIMARY KEY, meta_type TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', poster TEXT NOT NULL DEFAULT '',
   added_at INTEGER NOT NULL DEFAULT 0, last_check INTEGER NOT NULL DEFAULT 0);
@@ -93,6 +95,8 @@ pub struct Settings {
     pub max_size_gb: f64,
     /// Streaming speed profile, like Stremio's: balanced | fast | ultra
     pub stream_profile: String,
+    /// Default format for music downloads: mp3 | m4a | opus | flac
+    pub music_format: String,
     /// Set when you remove Cinemeta yourself, so Lumen doesn't add it back.
     pub cinemeta_removed: bool,
     pub opensubs_removed: bool,
@@ -147,18 +151,35 @@ impl Default for Settings {
             prefer_dual: true,
             max_size_gb: 0.0,
             stream_profile: "fast".into(),
+            music_format: "mp3".into(),
         }
     }
 }
 
 impl Settings {
     pub fn preset(&self, id: &str) -> Preset {
+        if let Some(p) = music_preset(id) {
+            return p;
+        }
         self.presets.iter().find(|p| p.id == id)
             .or_else(|| self.presets.iter().find(|p| p.id == self.default_preset))
             .or(self.presets.first())
             .cloned()
             .unwrap_or_else(|| Settings::default().presets[0].clone())
     }
+}
+
+/// Built-in music formats (always available, whatever presets you've edited).
+pub fn music_preset(id: &str) -> Option<Preset> {
+    let tags = "--embed-metadata --embed-thumbnail --convert-thumbnails jpg";
+    let (name, args) = match id {
+        "music-mp3" => ("MP3 320 kbps", format!("-f ba/b -x --audio-format mp3 --audio-quality 320K {tags}")),
+        "music-m4a" => ("M4A (AAC)", format!("-f ba[acodec^=mp4a]/ba/b -x --audio-format m4a {tags}")),
+        "music-opus" => ("Opus (best original)", format!("-f ba/b -x --audio-format opus {tags}")),
+        "music-flac" => ("FLAC", format!("-f ba/b -x --audio-format flac {tags}")),
+        _ => return None,
+    };
+    Some(Preset { id: id.into(), name: name.into(), args, audio: true })
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -187,6 +208,11 @@ pub struct Item {
     /// Stremio-style id this item came from (e.g. movie "tt0111161", episode "tt0944947:1:2").
     pub meta_type: Option<String>,
     pub meta_id: Option<String>,
+    /// "" for videos, "music" for songs.
+    pub section: String,
+    pub artist: String,
+    pub album: String,
+    pub track: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -218,7 +244,7 @@ pub struct Source {
     pub watched: i64,
 }
 
-const ITEM_COLS: &str = "i.id,i.source_id,COALESCE(s.title,''),i.url,i.title,i.uploader,i.duration,i.thumb,i.season,i.episode,i.idx,i.status,i.file,i.subs,i.is_audio,i.position,i.watched,i.last_played,i.added_at,i.preset,i.error,i.meta_type,i.meta_id FROM items i LEFT JOIN sources s ON s.id=i.source_id";
+const ITEM_COLS: &str = "i.id,i.source_id,COALESCE(s.title,''),i.url,i.title,i.uploader,i.duration,i.thumb,i.season,i.episode,i.idx,i.status,i.file,i.subs,i.is_audio,i.position,i.watched,i.last_played,i.added_at,i.preset,i.error,i.meta_type,i.meta_id,i.section,i.artist,i.album,i.track FROM items i LEFT JOIN sources s ON s.id=i.source_id";
 
 fn row_item(r: &Row) -> rusqlite::Result<Item> {
     let subs: String = r.get(13)?;
@@ -230,11 +256,14 @@ fn row_item(r: &Row) -> rusqlite::Result<Item> {
         is_audio: r.get::<_, i64>(14)? != 0, position: r.get(15)?, watched: r.get::<_, i64>(16)? != 0,
         last_played: r.get(17)?, added_at: r.get(18)?, preset: r.get(19)?, error: r.get(20)?,
         meta_type: r.get(21)?, meta_id: r.get(22)?,
+        section: r.get(23)?, artist: r.get(24)?, album: r.get(25)?, track: r.get(26)?,
     })
 }
 
 #[derive(Deserialize, Default)]
 pub struct ItemQuery {
+    /// "music" = only songs; anything else = videos & everything that isn't music.
+    pub section: Option<String>,
     pub q: Option<String>,
     pub source: Option<i64>,
     pub status: Option<String>,
@@ -252,6 +281,11 @@ impl Db {
         for sql in [
             "ALTER TABLE items ADD COLUMN meta_type TEXT",
             "ALTER TABLE items ADD COLUMN meta_id TEXT",
+            "ALTER TABLE items ADD COLUMN section TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE items ADD COLUMN artist TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE items ADD COLUMN album TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE items ADD COLUMN track INTEGER",
+            "ALTER TABLE sources ADD COLUMN section TEXT NOT NULL DEFAULT ''",
         ] {
             let _ = c.execute(sql, []);
         }
@@ -321,7 +355,7 @@ impl Db {
                (SELECT COUNT(*) FROM items i WHERE i.source_id=s.id),
                (SELECT COUNT(*) FROM items i WHERE i.source_id=s.id AND i.status='done'),
                (SELECT COUNT(*) FROM items i WHERE i.source_id=s.id AND i.watched=1)
-             FROM sources s ORDER BY s.title COLLATE NOCASE")?;
+             FROM sources s WHERE s.section != 'music' ORDER BY s.title COLLATE NOCASE")?;
         let rows = st.query_map([], |r| Ok(Source {
             id: r.get(0)?, url: r.get(1)?, title: r.get(2)?, kind: r.get(3)?,
             follow: r.get::<_, i64>(4)? != 0, auto_max: r.get(5)?, preset: r.get(6)?,
@@ -378,6 +412,10 @@ impl Db {
 
     pub fn items(&self, q: &ItemQuery) -> Result<Vec<Item>> {
         let mut sql = format!("SELECT {ITEM_COLS} WHERE 1=1");
+        // A source page shows whatever is in it; otherwise videos and music are kept apart.
+        if q.source.is_none() {
+            sql += if q.section.as_deref() == Some("music") { " AND i.section='music'" } else { " AND i.section!='music'" };
+        }
         let mut args: Vec<rusqlite::types::Value> = vec![];
         if let Some(t) = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
             args.push(format!("%{t}%").into());
@@ -599,5 +637,117 @@ impl Db {
     /// Is there already a usable item for this movie/episode?
     pub fn have_meta(&self, meta_id: &str) -> bool {
         self.c().query_row("SELECT 1 FROM items WHERE meta_id=?1 AND status != 'error'", params![meta_id], |_| Ok(())).is_ok()
+    }
+}
+
+// ---------------- music ----------------
+
+#[derive(Deserialize, Default, Clone)]
+pub struct Track {
+    pub url: String,
+    pub title: String,
+    #[serde(default)] pub artist: String,
+    #[serde(default)] pub album: String,
+    #[serde(default)] pub track: Option<i64>,
+    #[serde(default)] pub duration: Option<f64>,
+    #[serde(default)] pub thumb: String,
+}
+
+impl Db {
+    pub fn upsert_music_source(&self, url: &str, title: &str, kind: &str, thumb: &str) -> Result<i64> {
+        let id = self.upsert_source(url, title, kind, thumb)?;
+        let _ = self.c().execute("UPDATE sources SET section='music' WHERE id=?1", params![id]);
+        Ok(id)
+    }
+
+    /// Insert (or find) a song. Returns (id, is_new).
+    pub fn insert_track(&self, source_id: i64, t: &Track, idx: i64) -> Result<(i64, bool)> {
+        let e = Entry { url: t.url.clone(), title: t.title.clone(), uploader: t.artist.clone(), duration: t.duration,
+                        thumb: t.thumb.clone(), idx, audio: true, ..Default::default() };
+        let (id, new) = self.insert_item(source_id, &e)?;
+        let _ = self.c().execute(
+            "UPDATE items SET section='music', is_audio=1, artist=CASE WHEN ?2='' THEN artist ELSE ?2 END,
+             album=CASE WHEN ?3='' THEN album ELSE ?3 END, track=COALESCE(?4, track) WHERE id=?1",
+            params![id, t.artist, t.album, t.track],
+        );
+        Ok((id, new))
+    }
+
+    pub fn set_local_done(&self, id: i64, file: &str) {
+        let _ = self.c().execute("UPDATE items SET status='done', file=?2 WHERE id=?1", params![id, file]);
+    }
+
+    pub fn music_items(&self, q: &str, limit: i64) -> Vec<Item> {
+        let c = self.c();
+        let like = format!("%{}%", q.trim());
+        let Ok(mut st) = c.prepare(&format!(
+            "SELECT {ITEM_COLS} WHERE i.section='music' AND (?1='%%' OR i.title LIKE ?1 OR i.artist LIKE ?1 OR i.album LIKE ?1)
+             ORDER BY i.added_at DESC, i.album, COALESCE(i.track, i.idx) LIMIT ?2")) else { return vec![] };
+        st.query_map(params![like, limit], row_item).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+
+    /// Albums & playlists in the music section, with counts.
+    pub fn music_sources(&self) -> Vec<Value> {
+        let c = self.c();
+        let Ok(mut st) = c.prepare(
+            "SELECT s.id, s.title, s.kind, s.thumb, s.url,
+               (SELECT COUNT(*) FROM items i WHERE i.source_id=s.id),
+               (SELECT COUNT(*) FROM items i WHERE i.source_id=s.id AND i.status='done'),
+               (SELECT i.artist FROM items i WHERE i.source_id=s.id AND i.artist!='' GROUP BY i.artist ORDER BY COUNT(*) DESC LIMIT 1),
+               (SELECT i.thumb FROM items i WHERE i.source_id=s.id AND i.thumb!='' LIMIT 1),
+               s.added_at,
+               (SELECT i.id FROM items i WHERE i.source_id=s.id ORDER BY COALESCE(i.track, i.idx) LIMIT 1)
+             FROM sources s WHERE s.section='music' ORDER BY s.added_at DESC") else { return vec![] };
+        st.query_map([], |r| {
+            let t: String = r.get(3)?;
+            let thumb = if t.is_empty() { r.get::<_, Option<String>>(8)?.unwrap_or_default() } else { t };
+            Ok(serde_json::json!({
+            "id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "kind": r.get::<_, String>(2)?,
+            "thumb": thumb,
+            "url": r.get::<_, String>(4)?, "tracks": r.get::<_, i64>(5)?, "downloaded": r.get::<_, i64>(6)?,
+            "artist": r.get::<_, Option<String>>(7)?.unwrap_or_default(), "added_at": r.get::<_, i64>(9)?,
+            "first_id": r.get::<_, Option<i64>>(10)?,
+        }))}).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+
+    pub fn playlists(&self) -> Vec<Value> {
+        let c = self.c();
+        let Ok(mut st) = c.prepare("SELECT p.id, p.name, (SELECT COUNT(*) FROM playlist_items x WHERE x.playlist_id=p.id),
+            (SELECT i.thumb FROM playlist_items x JOIN items i ON i.id=x.item_id WHERE x.playlist_id=p.id AND i.thumb!='' ORDER BY x.pos LIMIT 1),
+            (SELECT x.item_id FROM playlist_items x WHERE x.playlist_id=p.id ORDER BY x.pos LIMIT 1)
+            FROM playlists p ORDER BY p.name COLLATE NOCASE") else { return vec![] };
+        st.query_map([], |r| Ok(serde_json::json!({ "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "tracks": r.get::<_, i64>(2)?, "thumb": r.get::<_, Option<String>>(3)?.unwrap_or_default(), "first_id": r.get::<_, Option<i64>>(4)? })))
+            .map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+    pub fn playlist_create(&self, name: &str) -> Result<i64> {
+        let c = self.c();
+        c.execute("INSERT INTO playlists(name,created) VALUES(?1,?2)", params![name.trim(), now()])?;
+        Ok(c.last_insert_rowid())
+    }
+    pub fn playlist_rename(&self, id: i64, name: &str) {
+        let _ = self.c().execute("UPDATE playlists SET name=?2 WHERE id=?1", params![id, name.trim()]);
+    }
+    pub fn playlist_delete(&self, id: i64) {
+        let c = self.c();
+        let _ = c.execute("DELETE FROM playlist_items WHERE playlist_id=?1", params![id]);
+        let _ = c.execute("DELETE FROM playlists WHERE id=?1", params![id]);
+    }
+    pub fn playlist_add(&self, id: i64, items: &[i64]) -> usize {
+        let c = self.c();
+        let mut pos: i64 = c.query_row("SELECT COALESCE(MAX(pos),0) FROM playlist_items WHERE playlist_id=?1", params![id], |r| r.get(0)).unwrap_or(0);
+        let mut n = 0;
+        for it in items {
+            pos += 1;
+            n += c.execute("INSERT OR IGNORE INTO playlist_items(playlist_id,item_id,pos) VALUES(?1,?2,?3)", params![id, it, pos]).unwrap_or(0);
+        }
+        n
+    }
+    pub fn playlist_remove(&self, id: i64, item: i64) {
+        let _ = self.c().execute("DELETE FROM playlist_items WHERE playlist_id=?1 AND item_id=?2", params![id, item]);
+    }
+    pub fn playlist_items(&self, id: i64) -> Vec<Item> {
+        let c = self.c();
+        let Ok(mut st) = c.prepare(&format!("SELECT {ITEM_COLS} JOIN playlist_items x ON x.item_id=i.id WHERE x.playlist_id=?1 ORDER BY x.pos")) else { return vec![] };
+        st.query_map(params![id], row_item).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
     }
 }

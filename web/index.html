@@ -211,6 +211,58 @@ video::cue{background:rgba(0,0,0,.72);font-size:1.05em}
   .pbar .hide-m{display:none}
   .job .row>b{flex-basis:100%}
 }
+/* ---------- music ---------- */
+.covers{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:18px}
+.cov{cursor:pointer;min-width:0}.cov .ci{aspect-ratio:1;border-radius:12px;background:var(--p2) center/cover;display:grid;place-items:center;font-size:40px;color:var(--mu);transition:transform .15s,box-shadow .15s;position:relative}
+.cov:hover .ci{transform:translateY(-3px);box-shadow:0 10px 24px rgba(0,0,0,.4)}
+.cov .cn{font-weight:600;font-size:14px;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cov .cs{font-size:12.5px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cov .ci .tag{position:absolute;left:8px;bottom:8px;top:auto;right:auto;height:auto}
+.songs{display:flex;flex-direction:column;background:var(--p1);border-radius:var(--r);overflow:hidden}
+.song{display:flex;align-items:center;gap:12px;padding:7px 12px;cursor:pointer;border-bottom:1px solid var(--line);min-width:0}
+.song:last-child{border-bottom:0}.song:hover{background:var(--p2)}
+.song.now{background:#2a2118}.song.now .stx b{color:var(--ac)}
+.song .sn{width:22px;text-align:right;color:var(--mu);font-size:13px;flex:none}
+.song .sc{width:42px;height:42px;border-radius:7px;background:var(--p3) center/cover;flex:none;display:grid;place-items:center;color:var(--mu)}
+.song .stx{flex:1;min-width:0;display:flex;flex-direction:column}.song .stx b{font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.song .stx span{font-size:12.5px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.song .sd{font-size:12.5px;color:var(--mu);flex:none}.song .ss{width:18px;flex:none;text-align:center;font-size:13px}
+.song .ss.ok{color:var(--ok)}.song .ss.dl{color:var(--ac)}.song .ss.er{color:var(--er)}
+.song button{background:transparent;flex:none}.song button:hover{background:var(--p3)}
+.ahead{display:flex;gap:24px;align-items:flex-end;margin:6px 0 22px}
+.ahead .ci{width:210px;aspect-ratio:1;border-radius:16px;background:var(--p2) center/cover;flex:none;display:grid;place-items:center;font-size:64px;color:var(--mu);box-shadow:0 14px 40px rgba(0,0,0,.45)}
+.ahead h1{margin:4px 0 6px;font-size:32px}
+.addbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:var(--p1);border-radius:var(--r);padding:14px 16px;margin-bottom:8px}
+#mp{position:fixed;left:228px;right:0;bottom:0;z-index:35;display:none;align-items:center;gap:14px;padding:10px 18px;background:rgba(16,17,22,.97);backdrop-filter:blur(12px);border-top:1px solid var(--line)}
+body.hasmp #mp{display:flex}body.hasmp main{padding-bottom:120px}
+#mp .mc{width:52px;height:52px;border-radius:9px;background:var(--p2) center/cover;flex:none;cursor:pointer}
+#mp .mt{min-width:0;width:230px;cursor:pointer}#mp .mt b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#mp .mt span{font-size:12.5px;color:var(--mu);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#mp .mid{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0}
+#mp .btns{display:flex;gap:6px;align-items:center}#mp .btns button{background:transparent;width:38px;height:38px;padding:0;border-radius:50%;display:grid;place-items:center;color:var(--mu)}
+#mp .btns button:hover{color:var(--tx);background:var(--p2)}#mp .btns button.on{color:var(--ac)}
+#mp .btns #mplay{background:var(--tx);color:#111;width:42px;height:42px}
+#mp .btns svg{width:20px;height:20px}
+#mp .seek{display:flex;align-items:center;gap:8px;width:100%;max-width:620px;font-size:12px;color:var(--mu)}#mp .seek input{flex:1;accent-color:var(--ac)}
+#mp .right{display:flex;gap:4px;align-items:center}#mp .right button{background:transparent;color:var(--mu);width:38px;height:38px;padding:0;border-radius:50%;display:grid;place-items:center}
+#mp .right button.on{color:var(--ac)}#mp .right svg{width:19px;height:19px}#mp .right input{width:90px;accent-color:var(--ac)}
+#mpanel{position:fixed;right:0;top:0;bottom:73px;width:400px;z-index:34;background:var(--side);border-left:1px solid var(--line);display:none;flex-direction:column}
+#mpanel.open{display:flex}#mpanel .ph{display:flex;align-items:center;gap:8px;padding:14px 16px;border-bottom:1px solid var(--line)}
+#mpanel .pbody{flex:1;overflow:auto;padding:14px 16px}
+#mpanel .big{width:100%;aspect-ratio:1;border-radius:14px;background:var(--p2) center/cover;margin-bottom:12px}
+.lyr{font-size:19px;line-height:1.6;font-weight:600;color:var(--mu)}.lyr p{margin:0 0 10px;cursor:pointer;transition:color .2s}.lyr p.cur{color:var(--tx)}
+.lyr.plain{white-space:pre-wrap;font-size:16px;font-weight:500;color:var(--tx)}
+#hset{display:none}
+@media (max-width:760px){
+  #mp{left:0;bottom:calc(57px + env(safe-area-inset-bottom));padding:8px 10px;gap:10px;flex-wrap:wrap}
+  #mp .mt{flex:1;width:auto}#mp .mid{order:3;flex-basis:100%}#mp .mid .btns{display:none}#mp .seek{max-width:none}
+  #mp .right .vol,#mp .right input{display:none}#mp .mobbtn{display:grid!important}
+  body.hasmp main{padding-bottom:180px}body.hasmp .fab{bottom:calc(160px + env(safe-area-inset-bottom))}
+  #mpanel{width:auto;left:0;top:0;bottom:0;z-index:40}
+  .ahead{flex-direction:column;align-items:flex-start}.ahead .ci{width:170px}
+  .covers{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:12px}
+  .song .sn,.song .sd{display:none}
+  #hset{display:grid}
+}
+#mp .right .mobbtn{display:none}
 </style>
 </head>
 <body>
@@ -225,6 +277,7 @@ video::cue{background:rgba(0,0,0,.72);font-size:1.05em}
 <header>
   <a class="logo" href="#/"><img src="/icon.svg" alt=""><span>Lumen</span></a>
   <input id="search" type="search" placeholder="Search your library…" autocomplete="off" style="flex:1;max-width:520px">
+  <a href="#/settings" id="hset" title="Settings" style="margin-left:auto;flex:none;width:38px;height:38px;place-items:center;border-radius:50%;background:var(--p2)"></a>
 </header>
 <main id="view"></main>
 </div>
@@ -256,6 +309,18 @@ video::cue{background:rgba(0,0,0,.72);font-size:1.05em}
     <button class="sm pri" id="pnext">Next ▶</button>
   </div>
 </div>
+<audio id="ma" preload="auto"></audio>
+<div id="mp">
+  <div class="mc" id="mpc" title="Now playing"></div>
+  <div class="mt" id="mpt"><b></b><span></span></div>
+  <div class="right"><button class="mobbtn" id="mplay2"></button><button class="mobbtn" id="mnext2"></button></div>
+  <div class="mid">
+    <div class="btns"><button id="mshuf" title="Shuffle"></button><button id="mprev" title="Previous"></button><button id="mplay" title="Play / pause"></button><button id="mnext" title="Next"></button><button id="mrep" title="Repeat"></button></div>
+    <div class="seek"><span id="mtime">0:00</span><input type="range" id="mseek" min="0" max="1000" value="0"><span id="mdur">0:00</span></div>
+  </div>
+  <div class="right"><button id="mlyr" title="Lyrics"></button><button id="mque" title="Queue"></button><button class="vol" id="mmute" title="Mute"></button><input type="range" id="mvol" min="0" max="1" step="0.02" value="1" title="Volume"></div>
+</div>
+<div id="mpanel"><div class="ph"><div class="tabs" style="margin:0;border:0;flex:1" id="mptabs"></div><button class="icon" id="mpx" title="Close">✕</button></div><div class="pbody" id="mpbody"></div></div>
 <div id="toast"></div>
 
 <script>
@@ -264,7 +329,8 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $("#view");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const cssUrl = u => u ? `url("${String(u).replace(/["\\\n]/g, "")}")` : "none";
+// Single quotes: these go inside style="…" attributes.
+const cssUrl = u => u ? `url('${String(u).replace(/["'\\\n()]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"))}')` : "none";
 
 async function api(path, opt = {}) {
   const o = { ...opt, headers: { "Content-Type": "application/json" } };
@@ -327,18 +393,21 @@ const ICON = {
   advanced: svg('<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
 };
-const NAV = [["#/", "home", "Home"], ["#/discover", "discover", "Discover"], ["#/library", "library", "Library"], ["#/downloads", "downloads", "Downloads"]];
+const NAV = [["#/", "home", "Home"], ["#/discover", "discover", "Discover"], ["#/music", "music", "Music"], ["#/library", "library", "Library"], ["#/downloads", "downloads", "Downloads"]];
 const NAV2 = [["#/settings", "settings", "Settings"], ["#/advanced", "advanced", "Advanced"]];
 function drawNav() {
   const route = location.hash.split("?")[0] || "#/";
-  const isOn = h => route === h || (h === "#/library" && route.startsWith("#/source")) || (h === "#/discover" && route.startsWith("#/title"));
+  const isOn = h => route === h || (h === "#/library" && route.startsWith("#/source")) || (h === "#/discover" && route.startsWith("#/title")) || (h === "#/music" && /^#\/(album|playlist)\//.test(route));
   const link = ([h, ic, n]) => {
     const b = h === "#/downloads" && S.jobsActive ? `<span class="badge">${S.jobsActive}</span>` : "";
     return `<a href="${h}" class="${isOn(h) ? "on" : ""}">${ICON[ic]}<span>${n}</span>${b}</a>`;
   };
   $("#navSide").innerHTML = NAV.map(link).join("");
   $("#navSide2").innerHTML = NAV2.map(link).join("");
-  $("#navBottom").innerHTML = [...NAV, NAV2[0]].map(link).join("");
+  $("#navBottom").innerHTML = NAV.map(link).join("");
+  $("#hset").innerHTML = ICON.settings; $("#hset").querySelector("svg").style.cssText = "width:20px;height:20px";
+  const music = /^#\/(music|album|playlist)/.test(route);
+  $("#search").placeholder = music ? "Search your music…" : "Search your library…";
   $("#addbtn").innerHTML = `${ICON.plus}<span>Add</span>`; $("#fab").innerHTML = ICON.plus;
   $("#fab").style.visibility = /^#\/(settings|advanced|add)/.test(route) ? "hidden" : "";
 }
@@ -358,6 +427,9 @@ async function route() {
     else if (r === "#/torrents") { location.replace("#/downloads?tab=torrents"); return; }
     else if (r === "#/advanced") await advancedPage(tok);
     else if (r === "#/discover") await discoverPage(tok);
+    else if (r === "#/music") await musicPage(tok);
+    else if (r.startsWith("#/album/")) await albumPage(tok, +r.split("/")[2]);
+    else if (r.startsWith("#/playlist/")) await playlistPage(tok, +r.split("/")[2]);
     else if (r.startsWith("#/title/")) { const [, , typ, ...rest] = r.split("/"); await titlePage(tok, typ, decodeURIComponent(rest.join("/"))); }
     else if (r === "#/settings") await settingsPage(tok);
     else location.hash = "#/";
@@ -470,7 +542,9 @@ async function library(tok) {
 let searchT;
 $("#search").addEventListener("input", e => {
   clearTimeout(searchT);
-  searchT = setTimeout(() => { const np = location.hash.startsWith("#/library") ? params() : new URLSearchParams(); e.target.value ? np.set("q", e.target.value) : np.delete("q"); location.hash = "#/library?" + np; }, 250);
+  searchT = setTimeout(() => {
+    if (/^#\/(music|album|playlist)/.test(location.hash)) { const np = new URLSearchParams({ tab: "songs" }); if (e.target.value) np.set("q", e.target.value); location.hash = "#/music?" + np; return; }
+    const np = location.hash.startsWith("#/library") ? params() : new URLSearchParams(); e.target.value ? np.set("q", e.target.value) : np.delete("q"); location.hash = "#/library?" + np; }, 250);
 });
 
 // ---------- source (channel / course / series / podcast) ----------
@@ -965,6 +1039,9 @@ async function settingsPage(tok) {
       <div class="row" style="padding-bottom:14px"><input id="s_media" class="grow" value="${esc(s.media_dir)}" ${S.who.local ? "" : "disabled"}>${S.who.local ? `<button id="s_media_save">Save</button>` : ""}</div>
       ${segRow("s_q", "Quality", "What one-click downloads aim for.", s.pref_quality, [["2160p", "4K"], ["1080p", "1080p"], ["720p", "720p"], ["480p", "Small"]])}
     </div>
+    <div class="card2"><h3>Music</h3>
+      ${segRow("s_mf", "Music format", "What songs are saved as. You can still pick another per download.", s.music_format || "mp3", MFORMATS)}
+    </div>
     <div class="card2"><h3>Watching</h3>
       ${swRow("s_dual", "Prefer dual audio", "Pick releases with the original language and English.", s.prefer_dual)}
       ${swRow("s_dub", "Start with the English dub", "When a file has one. Otherwise the original audio plays.", s.prefer_dub)}
@@ -978,7 +1055,7 @@ async function settingsPage(tok) {
     <div class="panel" style="display:flex;align-items:center;gap:14px"><div class="grow"><b>Looking for more?</b><div class="mu" style="font-size:13px">Formats, torrents & privacy, subtitles, addons, tools and more live in Advanced.</div></div><a href="#/advanced"><button>Open Advanced</button></a></div>
   </div>`;
   if ($("#s_media_save")) $("#s_media_save").onclick = () => saveSet({ media_dir: $("#s_media").value.trim() });
-  wireSeg("s_q", "pref_quality"); wireSeg("s_prof", "stream_profile");
+  wireSeg("s_q", "pref_quality"); wireSeg("s_prof", "stream_profile"); wireSeg("s_mf", "music_format");
   wireSw("s_dual", "prefer_dual"); wireSw("s_dub", "prefer_dub"); wireSw("s_asub", "auto_subs"); wireSw("s_next", "autoplay_next");
   if (S.who.local) setupPhoneAccess(s);
 }
@@ -1082,6 +1159,417 @@ function setupYtUpdater() {
   };
 }
 
+// ---------- music ----------
+const MFORMATS = [["mp3", "MP3 320"], ["m4a", "M4A"], ["opus", "Opus"], ["flac", "FLAC"]];
+const fmtSel = (id, val) => `<select id="${id}" title="Format">${MFORMATS.map(([k, n]) => `<option value="${k}" ${k === val ? "selected" : ""}>${n}</option>`).join("")}</select>`;
+const MI = {
+  play: svg('<path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/>'),
+  pause: svg('<rect x="6" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none"/>'),
+  next: svg('<path d="M5 5l10 7-10 7z" fill="currentColor" stroke="none"/><path d="M19 5v14"/>'),
+  prev: svg('<path d="M19 5L9 12l10 7z" fill="currentColor" stroke="none"/><path d="M5 5v14"/>'),
+  shuffle: svg('<path d="M3 7h3c4 0 6 10 10 10h5"/><path d="M3 17h3c1.6 0 2.8-1.5 3.9-3.4M13.6 9.5C14.6 8.2 15.6 7 17 7h4"/><path d="M18 4l3 3-3 3M18 14l3 3-3 3"/>'),
+  repeat: svg('<path d="M4 11V9a3 3 0 0 1 3-3h13"/><path d="M17 3l3 3-3 3"/><path d="M20 13v2a3 3 0 0 1-3 3H4"/><path d="M7 21l-3-3 3-3"/>'),
+  repeat1: svg('<path d="M4 11V9a3 3 0 0 1 3-3h13"/><path d="M17 3l3 3-3 3"/><path d="M20 13v2a3 3 0 0 1-3 3H4"/><path d="M7 21l-3-3 3-3"/><path d="M11.5 10.5l1-.5v4.5"/>'),
+  lyrics: svg('<path d="M4 6h16M4 11h10M4 16h7"/><circle cx="17.5" cy="16.5" r="2.5"/><path d="M20 16.5V9"/>'),
+  queue: svg('<path d="M4 6h12M4 11h12M4 16h7"/><path d="M15 14v6l5-3z" fill="currentColor" stroke="none"/>'),
+  vol: svg('<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/>'),
+  mute: svg('<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 9l5 6M22 9l-5 6"/>'),
+};
+ICON.music = svg('<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>');
+
+// Everything the <audio> element here can play without the server converting it.
+const MCAPS = (() => {
+  const a = document.createElement("audio"), c = ["h264"];
+  const ok = m => { try { return !!a.canPlayType(m); } catch { return false; } };
+  if (ok("audio/flac") || ok('audio/ogg; codecs="flac"')) c.push("flac");
+  if (ok('audio/ogg; codecs="opus"') || ok('audio/webm; codecs="opus"')) c.push("opus");
+  if (ok('audio/ogg; codecs="vorbis"')) c.push("vorbis");
+  if (ok("audio/wav") || ok('audio/wav; codecs="1"')) c.push("pcm_s16le", "pcm_s24le", "pcm_f32le", "pcm_u8");
+  if (ok("audio/mpeg")) c.push("mp3");
+  if (ok('audio/mp4; codecs="mp4a.40.2"')) c.push("aac");
+  return [...new Set(c)];
+})();
+
+const coverOf = it => it.thumb || (it.status === "done" && it.file ? `/api/music/cover/${it.id}` : "");
+const songSub = it => [it.artist || it.uploader, it.album].filter(Boolean).join(" · ");
+const sStat = it => it.status === "done" ? `<span class="ss ok" title="Offline">⬇</span>` : (it.status === "queued" || it.status === "downloading") ? `<span class="ss dl" title="Downloading">…</span>` : it.status === "error" ? `<span class="ss er" title="${esc(it.error || "Failed")}">!</span>` : `<span class="ss"></span>`;
+const CTX = new Map(); // list key → songs, so a click plays the right list
+function songRows(key, list, opt = {}) {
+  CTX.set(key, list); remember(list);
+  if (!list.length) return `<div class="empty"><b>${opt.empty || "No songs yet"}</b>${opt.emptySub || ""}</div>`;
+  return `<div class="songs">${list.map((it, i) => `<div class="song ${M.cur()?.id === it.id ? "now" : ""}" data-song="${it.id}" data-ctx="${key}" data-i="${i}">
+    <span class="sn">${opt.numbers ? (it.track || i + 1) : i + 1}</span>
+    <div class="sc" style="background-image:${cssUrl(coverOf(it))}">${coverOf(it) ? "" : "♪"}</div>
+    <div class="stx"><b>${esc(it.title)}</b><span>${esc(songSub(it))}</span></div>
+    ${sStat(it)}<span class="sd">${fmtDur(it.duration) || ""}</span>
+    <button class="icon" data-smenu="${it.id}" data-ctx="${key}" title="More">⋯</button></div>`).join("")}</div>`;
+}
+function covCard(a, href) {
+  const img = a.thumb || (a.first_id ? `/api/music/cover/${a.first_id}` : "");
+  const dl = a.tracks && a.downloaded === a.tracks ? `<span class="tag ok">⬇ Offline</span>` : "";
+  return `<a class="cov" href="${href}"><div class="ci" style="background-image:${cssUrl(img)}">${img ? "" : "♪"}${dl}</div>
+    <div class="cn">${esc(a.title || a.name)}</div><div class="cs">${esc(a.artist ? a.artist + " · " : "")}${a.tracks} song${a.tracks === 1 ? "" : "s"}</div></a>`;
+}
+view.addEventListener("click", e => {
+  const mb = e.target.closest("[data-smenu]");
+  if (mb) { e.stopPropagation(); songMenu(+mb.dataset.smenu, mb.dataset.ctx, mb); return; }
+  const r = e.target.closest(".song[data-song]");
+  if (r) { const list = CTX.get(r.dataset.ctx) || [ITEMS.get(+r.dataset.song)]; mPlayList(list, +r.dataset.i || 0); }
+});
+function pendingIn(list) { return list.some(i => i.status === "queued" || i.status === "downloading"); }
+function pollWhile(tok, list) { if (pendingIn(list)) pollTimer = setInterval(() => { if (live(tok)) { S.cache.clear(); route(); } }, 5000); }
+
+function popMenu(anchor, opts) {
+  closeMenu();
+  const m = document.createElement("div"); m.className = "menu";
+  opts.forEach(([label, fn, danger]) => { const b = document.createElement("button"); b.textContent = label; if (danger) b.className = "danger"; b.onclick = async ev => { ev.stopPropagation(); closeMenu(); try { await fn(); } catch (x) { toast(x.message, 5000); } }; m.append(b); });
+  document.body.append(m);
+  const r = anchor.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + "px";
+  m.style.top = (r.bottom + h + 8 > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + "px";
+}
+async function pickPlaylist(anchor, ids) {
+  const pls = await api("/api/playlists");
+  const add = async (pid, name) => { const r = await post(`/api/playlists/${pid}`, { add: ids }); toast(r.added ? `Added to “${name}”` : `Already in “${name}”`); };
+  popMenu(anchor, [["＋ New playlist…", async () => { const name = prompt("Name for the new playlist"); if (!name?.trim()) return; await post("/api/playlists", { name, add: ids }); toast(`Made “${name.trim()}”`); S.cache.clear(); }],
+    ...pls.map(p => ["♫ " + p.name, () => add(p.id, p.name)])]);
+}
+function songMenu(id, ctx, anchor) {
+  const it = ITEMS.get(id); if (!it) return;
+  const fmt = S.settings.music_format || "mp3";
+  const opts = [["▶ Play", () => mPlayList(CTX.get(ctx) || [it], Math.max(0, (CTX.get(ctx) || []).findIndex(x => x.id === id)))],
+    ["⏭ Play next", () => { mQueue([it], true); toast("Plays next"); }],
+    ["＋ Add to queue", () => { mQueue([it]); toast("Added to queue"); }],
+    ["♫ Add to playlist…", () => setTimeout(() => pickPlaylist(anchor, [id]), 0)]];
+  if (it.status !== "done") MFORMATS.forEach(([k, n]) => opts.push([`⬇ Download as ${n}${k === fmt ? " (default)" : ""}`, async () => { await post("/api/music/download", { ids: [id], format: k }); toast("Downloading"); refreshSoon(); }]));
+  if (it.status === "done") opts.push(["📱 Save file to this device", () => { location.href = `/media/${id}?dl=1`; }]);
+  if (it.source_id) opts.push(["💿 Go to album / list", () => location.hash = "#/album/" + it.source_id]);
+  const pl = /^pl(\d+)$/.exec(ctx || "");
+  if (pl) opts.push(["− Remove from this playlist", async () => { await post(`/api/playlists/${pl[1]}`, { remove: id }); refreshSoon(); }, true]);
+  if (it.url.startsWith("http")) opts.push(["🔗 Open original page", () => open(it.url, "_blank")]);
+  if (it.status === "done" && !it.url.startsWith("file:")) opts.push(["🗑 Delete downloaded file", async () => { await post(`/api/items/${id}/remove-file`); toast("File deleted"); refreshSoon(); }, true]);
+  opts.push(["✕ Remove from library", async () => { if (confirm("Remove this song from your library" + (it.status === "done" && !it.url.startsWith("file:") ? " and delete its file?" : "?"))) { await api(`/api/items/${id}`, { method: "DELETE" }); refreshSoon(); } }, true]);
+  popMenu(anchor, opts);
+}
+
+async function musicPage(tok) {
+  const p = params(), tab = p.get("tab") || "home";
+  const tabs = tabBar("#/music", tab, [["home", "For you"], ["search", "Search"], ["songs", "Songs"], ["playlists", "Playlists"]]);
+  if (tab === "search") return musicSearch(tok, tabs);
+  const q = tab === "songs" ? (p.get("q") || "") : "";
+  const d = await api("/api/music" + (q ? "?q=" + encodeURIComponent(q) : ""));
+  if (!live(tok)) return;
+  const fmt = S.settings.music_format || d.format || "mp3";
+  if (tab === "playlists") {
+    view.innerHTML = `<h1>Music</h1>${tabs}<div class="row" style="margin-bottom:16px"><button class="pri" id="plnew">＋ New playlist</button></div>
+      ${d.playlists.length ? `<div class="covers">${d.playlists.map(x => covCard(x, "#/playlist/" + x.id)).join("")}</div>` : `<div class="empty"><b>No playlists yet</b>Make one here, or use ⋯ → Add to playlist on any song.</div>`}`;
+    $("#plnew").onclick = async () => { const name = prompt("Name for the new playlist"); if (!name?.trim()) return; const r = await post("/api/playlists", { name }); location.hash = "#/playlist/" + r.id; };
+    return;
+  }
+  if (tab === "songs") {
+    const filt = p.get("f") || "all";
+    const list = d.songs.filter(s => filt === "all" || (filt === "offline" ? s.status === "done" : s.status !== "done"));
+    view.innerHTML = `<h1>Music</h1>${tabs}<div class="row" style="margin-bottom:14px">
+      <input id="msq" type="search" placeholder="Filter songs, artists, albums…" value="${esc(q)}" style="flex:1 1 240px;max-width:380px">
+      <div class="chips">${[["all", "All"], ["offline", "Offline"], ["online", "Not downloaded"]].map(([k, n]) => `<span class="chip ${k === filt ? "on" : ""}" data-f="${k}">${n}</span>`).join("")}</div>
+      <span class="grow"></span><button id="mpa" ${list.length ? "" : "disabled"}>▶ Play all</button><button id="msh" ${list.length ? "" : "disabled"}>${MI.shuffle.replace("<svg", '<svg width="16" height="16" style="vertical-align:-3px"')} Shuffle</button></div>
+      ${songRows("songs", list, { empty: q ? "No matches" : "No songs yet", emptySub: q ? "" : "Search, paste a link or import your music folder on the For you tab." })}`;
+    let t; $("#msq").oninput = e => { clearTimeout(t); t = setTimeout(() => { const np = params(); e.target.value ? np.set("q", e.target.value) : np.delete("q"); location.replace("#/music?" + np); }, 300); };
+    $$("[data-f]").forEach(c => c.onclick = () => { const np = params(); c.dataset.f === "all" ? np.delete("f") : np.set("f", c.dataset.f); location.hash = "#/music?" + np; });
+    $("#mpa").onclick = () => mPlayList(list, 0); $("#msh").onclick = () => mPlayList(list, 0, true);
+    pollWhile(tok, list);
+    return;
+  }
+  // For you
+  const recent = d.songs.slice(0, 30);
+  view.innerHTML = `<h1>Music</h1>${tabs}
+    <div class="addbar"><input id="murl" class="grow" placeholder="Paste a YouTube Music, Spotify, SoundCloud or Bandcamp link (song, album, playlist, artist)…" style="min-width:220px">
+      ${fmtSel("mfmt", fmt)}<button id="madd">Add</button><button class="pri" id="mdl">⬇ Add & download</button></div>
+    <div class="mu" style="font-size:12.5px;margin:0 4px 6px">Spotify links bring in the track list; each song is then found on YouTube Music and saved in your format, with artist, album and cover.${S.who.local ? ` · <a href="#" id="mimp" style="color:var(--ac)">Import my music folder</a>` : ""}</div>
+    <div id="mimpbox"></div>
+    ${d.albums.length ? `<h2>Albums & playlists</h2><div class="covers">${d.albums.map(a => covCard(a, "#/album/" + a.id)).join("")}</div>` : ""}
+    ${d.playlists.length ? `<h2>Your playlists <a class="more" href="#/music?tab=playlists">See all →</a></h2><div class="covers">${d.playlists.slice(0, 12).map(x => covCard(x, "#/playlist/" + x.id)).join("")}</div>` : ""}
+    <h2>Recently added ${d.songs.length > 30 ? `<a class="more" href="#/music?tab=songs">All ${d.songs.length} songs →</a>` : ""}</h2>
+    ${songRows("recent", recent, { empty: "Your music library is empty", emptySub: "Search for something on the Search tab, paste a link above, or import your own music folder." })}`;
+  const addIt = async dl => {
+    const url = $("#murl").value.trim(); if (!url) return $("#murl").focus();
+    const b = dl ? $("#mdl") : $("#madd"); const label = b.textContent; b.disabled = true; b.textContent = "Looking it up…";
+    try {
+      const r = await post("/api/music/add", { url, download: dl, format: $("#mfmt").value });
+      toast(dl ? `${r.title}: ${r.queued} song${r.queued === 1 ? "" : "s"} downloading` : `Added ${r.tracks} song${r.tracks === 1 ? "" : "s"} to ${r.title}`, 4000);
+      S.cache.clear(); location.hash = "#/album/" + r.source_id;
+    } catch (e) { toast(e.message, 6000); }
+    b.disabled = false; b.textContent = label;
+  };
+  $("#madd").onclick = () => addIt(false); $("#mdl").onclick = () => addIt(true);
+  $("#murl").onkeydown = e => { if (e.key === "Enter") addIt(false); };
+  $("#mfmt").onchange = e => saveSet({ music_format: e.target.value }, true);
+  if ($("#mimp")) $("#mimp").onclick = e => {
+    e.preventDefault();
+    $("#mimpbox").innerHTML = `<div class="addbar"><input id="mfold" class="grow" placeholder="Folder with your music, e.g. C:\\Users\\you\\Music"><button class="pri" id="mfgo">Import</button></div>`;
+    $("#mfold").focus();
+    $("#mfgo").onclick = async () => {
+      const b = $("#mfgo"); b.disabled = true; b.textContent = "Reading files…";
+      try { const r = await post("/api/music/import", { folder: $("#mfold").value.trim() }); toast(`Found ${r.files} files · ${r.added} new songs in ${r.albums} albums`, 5000); S.cache.clear(); route(); }
+      catch (x) { toast(x.message, 5000); b.disabled = false; b.textContent = "Import"; }
+    };
+  };
+  pollWhile(tok, recent);
+}
+
+async function musicSearch(tok, tabs) {
+  const p = params(), q = p.get("q") || "", kind = p.get("kind") || "songs";
+  const fmt = S.settings.music_format || "mp3";
+  view.innerHTML = `<h1>Music</h1>${tabs}<div class="row" style="margin-bottom:16px">
+    <input id="mq" type="search" placeholder="Search songs, artists, albums…" value="${esc(q)}" style="flex:1 1 240px;max-width:480px">
+    <div class="seg" id="mkind">${[["songs", "Songs"], ["albums", "Albums"], ["soundcloud", "SoundCloud"]].map(([k, n]) => `<button data-v="${k}" class="${k === kind ? "on" : ""}">${n}</button>`).join("")}</div>
+    ${fmtSel("msfmt", fmt)}</div><div id="mres">${q ? `<div class="empty"><span class="spin"></span></div>` : `<div class="empty"><b>Find music</b>Search YouTube Music or SoundCloud. Play straight away, or download in the format you choose.</div>`}</div>`;
+  const go = (nq, nk) => { const np = new URLSearchParams({ tab: "search" }); if (nq) np.set("q", nq); if (nk && nk !== "songs") np.set("kind", nk); location.hash = "#/music?" + np; };
+  $("#mq").onkeydown = e => { if (e.key === "Enter") go(e.target.value.trim(), kind); };
+  $$("#mkind button").forEach(b => b.onclick = () => go($("#mq").value.trim(), b.dataset.v));
+  $("#msfmt").onchange = e => saveSet({ music_format: e.target.value }, true);
+  if (!q) { $("#mq").focus(); return; }
+  let res;
+  try { res = await api(`/api/music/search?q=${encodeURIComponent(q)}&kind=${kind}`); }
+  catch (e) { if (live(tok)) $("#mres").innerHTML = `<div class="empty"><b>Search didn't work</b>${esc(e.message)}</div>`; return; }
+  if (!live(tok)) return;
+  if (!res.length) { $("#mres").innerHTML = `<div class="empty"><b>Nothing found</b>Try other words, or another tab.</div>`; return; }
+  $("#mres").innerHTML = `<div class="songs">${res.map((r, i) => `<div class="song" data-r="${i}">
+    <span class="sn">${i + 1}</span><div class="sc" style="background-image:${cssUrl(r.thumb)}">${r.thumb ? "" : (r.kind === "album" ? "💿" : "♪")}</div>
+    <div class="stx"><b>${esc(r.title)}</b><span>${r.kind === "album" ? "Album · " : ""}${esc([r.artist, r.album].filter(Boolean).join(" · "))}</span></div>
+    <span class="sd">${fmtDur(r.duration) || ""}</span>
+    <button class="sm" data-ra="${i}" title="Save to library">＋</button><button class="sm" data-rd="${i}" title="Download">⬇</button></div>`).join("")}</div>`;
+  const add = async (i, dl, btn) => {
+    const r = res[i]; if (btn) btn.disabled = true;
+    try {
+      const a = await post("/api/music/add", { url: r.url, download: dl, format: $("#msfmt").value });
+      S.cache.clear();
+      if (btn) { btn.textContent = dl ? "✓" : "✓"; toast(dl ? (a.queued ? `Downloading ${a.queued} song${a.queued === 1 ? "" : "s"}` : "Already downloaded") : "Saved to your library"); }
+      return a;
+    } catch (e) { toast(e.message, 5000); if (btn) btn.disabled = false; }
+  };
+  $$("#mres [data-ra]").forEach(b => b.onclick = e => { e.stopPropagation(); add(+b.dataset.ra, false, b); });
+  $$("#mres [data-rd]").forEach(b => b.onclick = e => { e.stopPropagation(); add(+b.dataset.rd, true, b); });
+  $$("#mres [data-r]").forEach(row => row.onclick = async () => {
+    const r = res[+row.dataset.r]; row.style.opacity = .6;
+    const a = await add(+row.dataset.r, false); row.style.opacity = "";
+    if (!a) return;
+    if (r.kind === "album") { location.hash = "#/album/" + a.source_id; return; }
+    const it = await api("/api/items/" + a.ids[0]); mPlayList([it], 0);
+  });
+}
+
+async function albumPage(tok, id) {
+  const [src, songs] = await Promise.all([api("/api/music?only=albums").then(d => d.albums.find(a => a.id === id)), api(`/api/items?source=${id}&limit=5000&sort=idx`)]);
+  if (!live(tok)) return;
+  if (!src) { view.innerHTML = `<div class="empty"><b>Not found</b><a href="#/music">Back to Music</a></div>`; return; }
+  songs.sort((a, b) => (a.track ?? a.idx) - (b.track ?? b.idx));
+  const img = src.thumb || (songs[0] && coverOf(songs[0]));
+  const left = songs.filter(s => s.status !== "done").length;
+  const fmt = S.settings.music_format || "mp3";
+  const ext = src.url.startsWith("http") ? `<a href="${esc(src.url)}" target="_blank" class="mu" style="font-size:13px">Open original ↗</a>` : "";
+  view.innerHTML = `<div class="ahead"><div class="ci" style="background-image:${cssUrl(img)}">${img ? "" : "💿"}</div>
+    <div style="min-width:0"><div class="mu" style="font-size:12px;text-transform:uppercase;letter-spacing:.6px">${esc(src.kind === "album" ? "Album" : "Playlist")}</div>
+    <h1>${esc(src.title)}</h1><div class="mu">${esc(src.artist ? src.artist + " · " : "")}${songs.length} songs · ${songs.length - left} offline ${ext}</div>
+    <div class="row" style="margin-top:14px"><button class="pri" id="apl" ${songs.length ? "" : "disabled"}>▶ Play</button><button id="ash" ${songs.length ? "" : "disabled"}>Shuffle</button>
+      ${left ? `${fmtSel("afmt", fmt)}<button id="adl">⬇ Download ${left === songs.length ? "all" : left + " more"}</button>` : `<span class="tag ok" style="position:static">⬇ All offline</span>`}
+      <button class="icon" id="amore" title="More">⋯</button></div></div></div>
+    ${songRows("al" + id, songs, { numbers: src.kind === "album" })}`;
+  $("#apl").onclick = () => mPlayList(songs, 0); $("#ash").onclick = () => mPlayList(songs, 0, true);
+  if ($("#adl")) $("#adl").onclick = async () => { const r = await post("/api/music/download", { source: id, format: $("#afmt").value }); toast(`Downloading ${r.queued} song${r.queued === 1 ? "" : "s"}`); refreshSoon(); };
+  $("#amore").onclick = e => { e.stopPropagation(); popMenu($("#amore"), [
+    ["＋ Add all to queue", () => { mQueue(songs); toast("Added to queue"); }],
+    ["♫ Add all to a playlist…", () => setTimeout(() => pickPlaylist($("#amore"), songs.map(s => s.id)), 0)],
+    ...(src.url.startsWith("http") ? [["↻ Check for new songs", async () => { const r = await post("/api/music/add", { url: src.url, download: false }); toast(`${r.tracks} songs in the list`); refreshSoon(); }]] : []),
+    ["✕ Remove from library", async () => { if (!confirm(`Remove “${src.title}” and its ${songs.length} songs from your library?`)) return; const files = src.downloaded && !src.url.startsWith("local:") && confirm(`Also delete the ${src.downloaded} downloaded file(s)? Cancel keeps them on disk.`); await api(`/api/sources/${id}?files=${!!files}`, { method: "DELETE" }); S.cache.clear(); location.hash = "#/music"; }, true]]); };
+  pollWhile(tok, songs);
+}
+
+async function playlistPage(tok, id) {
+  const d = await api("/api/playlists/" + id).catch(() => null);
+  if (!live(tok)) return;
+  if (!d) { view.innerHTML = `<div class="empty"><b>Playlist not found</b><a href="#/music?tab=playlists">Back</a></div>`; return; }
+  const songs = d.songs, left = songs.filter(s => s.status !== "done").length, fmt = S.settings.music_format || "mp3";
+  const img = songs[0] && coverOf(songs[0]);
+  view.innerHTML = `<div class="ahead"><div class="ci" style="background-image:${cssUrl(img)}">${img ? "" : "♫"}</div>
+    <div style="min-width:0"><div class="mu" style="font-size:12px;text-transform:uppercase;letter-spacing:.6px">Your playlist</div><h1>${esc(d.playlist.name)}</h1>
+    <div class="mu">${songs.length} songs · ${songs.length - left} offline</div>
+    <div class="row" style="margin-top:14px"><button class="pri" id="ppl" ${songs.length ? "" : "disabled"}>▶ Play</button><button id="psh" ${songs.length ? "" : "disabled"}>Shuffle</button>
+      ${left ? `${fmtSel("pfmt", fmt)}<button id="pdl">⬇ Download ${left === songs.length ? "all" : left + " more"}</button>` : songs.length ? `<span class="tag ok" style="position:static">⬇ All offline</span>` : ""}
+      <button class="icon" id="pmore" title="More">⋯</button></div></div></div>
+    ${songRows("pl" + id, songs, { empty: "This playlist is empty", emptySub: "Use ⋯ → Add to playlist on any song or album." })}`;
+  if (songs.length) { $("#ppl").onclick = () => mPlayList(songs, 0); $("#psh").onclick = () => mPlayList(songs, 0, true); }
+  if ($("#pdl")) $("#pdl").onclick = async () => { const r = await post("/api/music/download", { playlist: id, format: $("#pfmt").value }); toast(`Downloading ${r.queued} song${r.queued === 1 ? "" : "s"}`); refreshSoon(); };
+  $("#pmore").onclick = e => { e.stopPropagation(); popMenu($("#pmore"), [
+    ["✎ Rename", async () => { const n = prompt("New name", d.playlist.name); if (n?.trim()) { await post(`/api/playlists/${id}`, { name: n }); refreshSoon(); } }],
+    ["＋ Add all to queue", () => { mQueue(songs); toast("Added to queue"); }],
+    ["✕ Delete playlist", async () => { if (confirm(`Delete the playlist “${d.playlist.name}”? The songs stay in your library.`)) { await api(`/api/playlists/${id}`, { method: "DELETE" }); location.hash = "#/music?tab=playlists"; } }, true]]); };
+  pollWhile(tok, songs);
+}
+
+// ---------- music player ----------
+const ma = $("#ma");
+const M = {
+  q: [], i: -1, orig: null, shuffle: localStorage.getItem("lumen.shuffle") === "1", repeat: localStorage.getItem("lumen.repeat") || "off",
+  stream: null, offset: 0, dur: 0, lyr: null, lyrFor: null, panel: null, retried: false,
+  cur() { return this.q[this.i]; },
+};
+const mTime = () => (M.stream ? M.offset : 0) + (ma.currentTime || 0);
+const mDur = () => M.stream ? (M.dur || 0) : (isFinite(ma.duration) ? ma.duration : (M.cur()?.duration || 0));
+function shuffled(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+function mPlayList(list, i, shuffle) {
+  if (!list?.length) return;
+  if (shuffle) { M.shuffle = true; localStorage.setItem("lumen.shuffle", "1"); }
+  M.orig = list.slice(); M.q = list.slice(); M.i = i;
+  if (M.shuffle) { const first = M.q[i]; M.q = [first, ...shuffled(M.q.filter((_, k) => k !== i))]; M.i = 0; }
+  mLoad();
+}
+function mQueue(items, next) {
+  if (M.i < 0) { mPlayList(items, 0); return; }
+  if (next) M.q.splice(M.i + 1, 0, ...items); else M.q.push(...items);
+  M.orig?.push(...items); mDrawPanel();
+}
+async function mLoad(startAt = 0, autoplay = true) {
+  const it = M.cur(); if (!it) return;
+  if (!$("#player").classList.contains("hidden")) closePlayer();
+  document.body.classList.add("hasmp"); M.retried = false;
+  mDrawBar(); markNow();
+  try {
+    const r = await post(`/api/items/${it.id}/play`, { caps: MCAPS });
+    if (M.cur() !== it) return;
+    M.stream = r.mode && r.mode !== "direct" ? r.src : null; M.dur = r.duration || it.duration || 0; M.offset = M.stream ? startAt : 0;
+    ma.src = M.stream ? `${M.stream}&t=${startAt.toFixed(2)}` : r.src;
+    if (!M.stream && startAt) ma.addEventListener("loadedmetadata", () => { ma.currentTime = startAt; }, { once: true });
+    if (autoplay) ma.play().catch(() => {});
+    if ("mediaSession" in navigator) {
+      const art = coverOf(it); navigator.mediaSession.metadata = new MediaMetadata({ title: it.title, artist: it.artist || it.uploader, album: it.album, artwork: art ? [{ src: new URL(art, location.href).href, sizes: "512x512" }] : [] });
+    }
+    if (M.panel === "lyrics") mLoadLyrics();
+    // Prepare the next song so it starts instantly.
+    const n = M.q[M.i + 1]; if (n && n.status !== "done") post(`/api/items/${n.id}/play`, { caps: MCAPS }).catch(() => {});
+  } catch (e) { toast(e.message, 5000); if (M.i < M.q.length - 1) setTimeout(() => { if (M.cur() === it) mNext(true); }, 1500); }
+}
+function mNext(auto) {
+  if (!M.q.length) return;
+  if (auto && M.repeat === "one") { mSeek(0); ma.play().catch(() => {}); return; }
+  if (M.i < M.q.length - 1) M.i++;
+  else if (M.repeat === "all" || !auto) { M.i = 0; if (M.shuffle) M.q = shuffled(M.q); }
+  else { ma.pause(); mDrawBar(); return; }
+  mLoad();
+}
+function mPrev() { if (mTime() > 3 || M.i === 0) { mSeek(0); return; } M.i--; mLoad(); }
+function mSeek(t) {
+  t = Math.max(0, Math.min(t, (mDur() || 1e9) - 0.5));
+  if (!M.stream) { ma.currentTime = t; return; }
+  const playing = !ma.paused; M.offset = t; ma.src = `${M.stream}&t=${t.toFixed(2)}`; if (playing) ma.play().catch(() => {});
+}
+function mToggle() { if (!M.cur()) return; ma.paused ? ma.play().catch(() => {}) : ma.pause(); }
+function markNow() { const id = M.cur()?.id; $$(".song[data-song]").forEach(r => r.classList.toggle("now", +r.dataset.song === id)); }
+function mDrawBar() {
+  const it = M.cur(); if (!it) return;
+  const c = coverOf(it);
+  $("#mpc").style.backgroundImage = cssUrl(c || "/icon.svg");
+  $("#mpt b").textContent = it.title; $("#mpt span").textContent = songSub(it);
+  const pi = ma.paused ? MI.play : MI.pause;
+  $("#mplay").innerHTML = pi; $("#mplay2").innerHTML = pi;
+  $("#mshuf").classList.toggle("on", M.shuffle); $("#mrep").classList.toggle("on", M.repeat !== "off");
+  $("#mrep").innerHTML = M.repeat === "one" ? MI.repeat1 : MI.repeat;
+  $("#mrep").title = { off: "Repeat: off", all: "Repeat: all", one: "Repeat: this song" }[M.repeat];
+  $("#mlyr").classList.toggle("on", M.panel === "lyrics"); $("#mque").classList.toggle("on", M.panel === "queue");
+  $("#mmute").innerHTML = ma.muted || !ma.volume ? MI.mute : MI.vol;
+}
+function mDrawTime() {
+  const t = mTime(), d = mDur();
+  $("#mtime").textContent = fmtDur(t) || "0:00"; $("#mdur").textContent = fmtDur(d) || "0:00";
+  if (!$("#mseek").matches(":active")) $("#mseek").value = d ? Math.round(t / d * 1000) : 0;
+  if (M.panel === "lyrics" && M.lyr?.lines) {
+    let k = -1; M.lyr.lines.forEach((l, i) => { if (l.t <= t + 0.25) k = i; });
+    if (k !== M.lyr.at) {
+      M.lyr.at = k; const ps = $$("#mpbody .lyr p"); ps.forEach((p, i) => p.classList.toggle("cur", i === k));
+      if (ps[k]) ps[k].scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  }
+}
+function parseLrc(s) {
+  const out = [];
+  for (const line of s.split(/\r?\n/)) {
+    const tags = [...line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)]; const text = line.replace(/\[[^\]]*\]/g, "").trim();
+    tags.forEach(m => out.push({ t: +m[1] * 60 + +m[2], text }));
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+async function mLoadLyrics() {
+  const it = M.cur(); if (!it) return;
+  if (M.lyrFor === it.id) { mDrawPanel(); return; }
+  M.lyrFor = it.id; M.lyr = { loading: true }; mDrawPanel();
+  try {
+    const r = await api(`/api/music/lyrics/${it.id}`);
+    if (M.cur()?.id !== it.id) return;
+    M.lyr = r.synced ? { lines: parseLrc(r.synced), at: -1 } : r.plain ? { plain: r.plain } : r.instrumental ? { none: "Instrumental — no lyrics" } : { none: "No lyrics found for this song" };
+  } catch (e) { M.lyr = { none: "Couldn't load lyrics: " + e.message }; M.lyrFor = null; }
+  mDrawPanel();
+}
+function mDrawPanel() {
+  const pn = $("#mpanel"); pn.classList.toggle("open", !!M.panel); mDrawBar();
+  if (!M.panel) return;
+  $("#mptabs").innerHTML = [["now", "Now playing"], ["lyrics", "Lyrics"], ["queue", "Up next"]].map(([k, n]) => `<a href="#" data-mp="${k}" class="${k === M.panel ? "on" : ""}">${n}</a>`).join("");
+  const it = M.cur(), body = $("#mpbody");
+  if (!it) { body.innerHTML = `<div class="empty">Nothing playing</div>`; return; }
+  if (M.panel === "now") {
+    body.innerHTML = `<div class="big" style="background-image:${cssUrl(coverOf(it) || "/icon.svg")}"></div><h2 style="margin:4px 0 2px">${esc(it.title)}</h2><div class="mu">${esc(songSub(it))}</div>
+      <div class="row" style="margin-top:14px">${it.status === "done" ? `<span class="tag ok" style="position:static">⬇ Offline</span>` : `<button class="sm" id="npdl">⬇ Download</button>`}<button class="sm" id="nppl">♫ Add to playlist</button>${it.source_id ? `<a href="#/album/${it.source_id}"><button class="sm">💿 Album</button></a>` : ""}</div>`;
+    if ($("#npdl")) $("#npdl").onclick = async () => { await post("/api/music/download", { ids: [it.id] }); it.status = "queued"; toast("Downloading"); mDrawPanel(); };
+    $("#nppl").onclick = e => { e.stopPropagation(); pickPlaylist($("#nppl"), [it.id]); };
+  } else if (M.panel === "lyrics") {
+    const L = M.lyr || {};
+    body.innerHTML = L.loading ? `<div class="empty"><span class="spin"></span></div>` : L.lines ? `<div class="lyr">${L.lines.map((l, i) => `<p data-lt="${l.t}">${esc(l.text) || "♪"}</p>`).join("")}</div>`
+      : L.plain ? `<div class="lyr plain">${esc(L.plain)}</div>` : `<div class="empty">${esc(L.none || "")}</div>`;
+    if (L.lines) { L.at = -2; mDrawTime(); }
+    $$("#mpbody [data-lt]").forEach(p => p.onclick = () => mSeek(+p.dataset.lt));
+  } else {
+    body.innerHTML = `<div class="mu" style="font-size:12.5px;margin-bottom:8px">${M.q.length} songs${M.shuffle ? " · shuffled" : ""}${M.repeat !== "off" ? " · repeat " + M.repeat : ""}</div>` +
+      M.q.map((s, i) => `<div class="song ${i === M.i ? "now" : ""}" data-qi="${i}" style="padding:6px 4px"><div class="sc" style="background-image:${cssUrl(coverOf(s))}">${coverOf(s) ? "" : "♪"}</div>
+        <div class="stx"><b>${esc(s.title)}</b><span>${esc(songSub(s))}</span></div>${i === M.i ? "" : `<button class="icon" data-qx="${i}" title="Remove">✕</button>`}</div>`).join("");
+    $$("#mpbody [data-qi]").forEach(r => r.onclick = e => { if (e.target.closest("[data-qx]")) return; M.i = +r.dataset.qi; mLoad(); mDrawPanel(); });
+    $$("#mpbody [data-qx]").forEach(b => b.onclick = () => { const k = +b.dataset.qx; M.q.splice(k, 1); if (k < M.i) M.i--; mDrawPanel(); });
+    $("#mpbody .song.now")?.scrollIntoView({ block: "nearest" });
+  }
+}
+function mPanel(which) { M.panel = M.panel === which ? null : which; if (M.panel === "lyrics") mLoadLyrics(); else mDrawPanel(); }
+$("#mptabs").onclick = e => { const a = e.target.closest("[data-mp]"); if (!a) return; e.preventDefault(); M.panel = a.dataset.mp; if (M.panel === "lyrics") mLoadLyrics(); else mDrawPanel(); };
+$("#mpx").onclick = () => { M.panel = null; mDrawPanel(); };
+$("#mpc").onclick = $("#mpt").onclick = () => mPanel("now");
+$("#mplay").onclick = $("#mplay2").onclick = mToggle;
+$("#mnext").onclick = $("#mnext2").onclick = () => mNext(false);
+$("#mprev").onclick = mPrev;
+$("#mshuf").onclick = () => {
+  M.shuffle = !M.shuffle; localStorage.setItem("lumen.shuffle", M.shuffle ? "1" : "0");
+  const cur = M.cur();
+  if (cur) { if (M.shuffle) { M.q = [cur, ...shuffled(M.q.filter((_, k) => k !== M.i))]; M.i = 0; } else if (M.orig) { M.q = M.orig.slice(); M.i = Math.max(0, M.q.indexOf(cur)); } }
+  mDrawPanel(); toast(M.shuffle ? "Shuffle on" : "Shuffle off", 1200);
+};
+$("#mrep").onclick = () => { M.repeat = { off: "all", all: "one", one: "off" }[M.repeat]; localStorage.setItem("lumen.repeat", M.repeat); mDrawBar(); toast($("#mrep").title, 1200); };
+$("#mlyr").onclick = () => mPanel("lyrics"); $("#mque").onclick = () => mPanel("queue");
+$("#mseek").onchange = e => mSeek(+e.target.value / 1000 * mDur());
+$("#mvol").value = +(localStorage.getItem("lumen.vol") ?? 1); ma.volume = +$("#mvol").value;
+$("#mvol").oninput = e => { ma.volume = +e.target.value; ma.muted = false; localStorage.setItem("lumen.vol", e.target.value); mDrawBar(); };
+$("#mmute").onclick = () => { ma.muted = !ma.muted; mDrawBar(); };
+["play", "pause"].forEach(ev => ma.addEventListener(ev, () => { mDrawBar(); if ("mediaSession" in navigator) navigator.mediaSession.playbackState = ma.paused ? "paused" : "playing"; }));
+ma.addEventListener("timeupdate", mDrawTime);
+ma.addEventListener("ended", () => mNext(true));
+ma.addEventListener("error", async () => {
+  const it = M.cur(); if (!it || !ma.getAttribute("src")) return;
+  if (!M.retried) { M.retried = true; const t = mTime(); try { const r = await post(`/api/items/${it.id}/play?refresh=true`, { caps: MCAPS }); M.stream = r.mode !== "direct" ? r.src : null; M.offset = M.stream ? t : 0; ma.src = M.stream ? `${M.stream}&t=${t.toFixed(2)}` : r.src; ma.play().catch(() => {}); return; } catch {} }
+  toast("Couldn't play “" + it.title + "” — skipping", 3500); if (M.i < M.q.length - 1) mNext(true);
+});
+document.addEventListener("keydown", e => {
+  if (!$("#player").classList.contains("hidden") || e.target.matches("input,select,textarea") || !M.cur()) return;
+  if (e.key === " ") { e.preventDefault(); mToggle(); }
+  else if (e.key === "MediaTrackNext" || (e.key === "ArrowRight" && e.shiftKey)) mNext(false);
+  else if (e.key === "MediaTrackPrevious" || (e.key === "ArrowLeft" && e.shiftKey)) mPrev();
+});
+Object.assign(MI, {}); [["mshuf", MI.shuffle], ["mprev", MI.prev], ["mnext", MI.next], ["mnext2", MI.next], ["mlyr", MI.lyrics], ["mque", MI.queue]].forEach(([id, ic]) => $("#" + id).innerHTML = ic);
+
 // ---------- player ----------
 const v = $("#pv");
 const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
@@ -1117,7 +1605,7 @@ async function requestPlay(id, audio) {
   return post(`/api/items/${id}/play`, { caps: CAPS, audio: audio ?? null });
 }
 async function play(id, autoplay = true) {
-  closeMenu();
+  closeMenu(); ma.pause();
   if ($("#player").classList.contains("hidden")) history.pushState({ lumenPlayer: true }, ""); // phone Back button closes the player
   $("#player").classList.remove("hidden"); $("#pload").style.display = "";
   const it = ITEMS.get(id) || await api("/api/items/" + id);
@@ -1293,9 +1781,16 @@ document.addEventListener("keydown", e => {
   else if (k === "c") { const opts = [...$("#psubs").options].map(o => o.value); const i = opts.indexOf($("#psubs").value); const nx = opts[(i + 1) % opts.length]; applySub(nx); }
 });
 if ("mediaSession" in navigator) {
-  navigator.mediaSession.setActionHandler("seekbackward", () => seekTo(curTime() - 10));
-  navigator.mediaSession.setActionHandler("seekforward", () => seekTo(curTime() + 30));
-  navigator.mediaSession.setActionHandler("nexttrack", playNext);
+  // One set of media keys / lock-screen buttons, sent to whichever player is in use.
+  const vid = () => !$("#player").classList.contains("hidden");
+  const h = (k, f) => { try { navigator.mediaSession.setActionHandler(k, f); } catch {} };
+  h("play", () => vid() ? v.play() : ma.play());
+  h("pause", () => vid() ? v.pause() : ma.pause());
+  h("seekbackward", () => vid() ? seekTo(curTime() - 10) : mSeek(mTime() - 10));
+  h("seekforward", () => vid() ? seekTo(curTime() + 30) : mSeek(mTime() + 10));
+  h("seekto", d => vid() ? seekTo(d.seekTime) : mSeek(d.seekTime));
+  h("nexttrack", () => vid() ? playNext() : mNext(false));
+  h("previoustrack", () => vid() ? seekTo(0) : mPrev());
 }
 // Hide the top bar while watching; show it on movement.
 let hideT; $("#player").addEventListener("pointermove", () => { $("#ptop").style.opacity = 1; clearTimeout(hideT); hideT = setTimeout(() => { if (!v.paused) $("#ptop").style.opacity = 0; }, 2500); });

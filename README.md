@@ -44,6 +44,17 @@ The **Discover** tab works with Stremio addons. Paste an addon's `manifest.json`
 
 Pick a stream, then **Play** or **Download**. Torrent streams run through Lumen's torrent engine, so the kill switch, risky-file blocking and virus scanning all apply. Direct and YouTube streams go through the normal downloader.
 
+## Music
+
+Open **Music** in the sidebar.
+
+- **Search** YouTube Music (songs or albums) or SoundCloud. Click a song to play it right away, ＋ to keep it, ⬇ to download it.
+- **Paste a link** to a song, album, playlist or artist page from YouTube Music, YouTube, SoundCloud or Bandcamp — or a **Spotify** playlist, album or song. Spotify doesn't allow downloading its audio, so Lumen reads the track list and finds each song on YouTube Music (like spotDL).
+- **Import my music folder** (on the PC) lists the music you already have. Files stay where they are.
+- **Formats:** MP3 320, M4A, Opus or FLAC. Pick a default in Settings → Music, or choose per download. Songs are saved as `Music/<Album>/01 Artist - Title.ext` with artist, album, track number and cover art written into the file.
+- **Player:** keeps playing while you browse, with a queue, shuffle, repeat, synced lyrics (from LRCLIB) and media keys / lock-screen controls.
+- **Playlists:** ⋯ → Add to playlist on any song or album. Download a whole playlist in one click.
+
 ## Torrents & protection
 
 The **Torrents** tab takes a magnet link, a .torrent link or file, or an info hash. You see the full file list *before* anything downloads, then pick files, download, or **Download & play**. Videos stream while they download, and finished files show up in your Library like a course, sorted Lecture 1, 2 … 10.

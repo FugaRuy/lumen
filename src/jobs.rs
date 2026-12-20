@@ -238,8 +238,30 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
     let preset = s.preset(&job.preset);
     app.db.set_status(item_id, "downloading", None, "");
 
+    let music = item.section == "music";
     let group = if item.source_title.is_empty() { item.uploader.clone() } else { item.source_title.clone() };
-    let outdir = PathBuf::from(&s.media_dir).join(safe_name(&group));
+    let outdir = if music {
+        PathBuf::from(&s.media_dir).join("Music").join(safe_name(if item.album.is_empty() { &group } else { &item.album }))
+    } else {
+        PathBuf::from(&s.media_dir).join(safe_name(&group))
+    };
+    // Music: tidy "01 Artist - Title.mp3" names, with artist/album/track written into the file's tags.
+    let tmpl_escape = |x: &str| x.replace('%', "%%");
+    // "@value:@(?P<field>.+)" sets a field to an exact value (a bare word would be read as a field name).
+    let meta_lit = |x: &str| x.replace(['\\', '\n', '\r'], " ").replace(':', "\\:").replace('%', "%%");
+    let music_name = {
+        let t = item.track.map(|n| format!("{n:02} ")).unwrap_or_default();
+        let artist = if item.artist.is_empty() { String::new() } else { format!("{} - ", item.artist) };
+        tmpl_escape(&safe_name(&format!("{t}{artist}{}", item.title)))
+    };
+    // Spotify tracks are matched on YouTube Music (like spotDL does).
+    let (target, first_only) = match item.url.strip_prefix("spotify:") {
+        Some(rest) => {
+            let q = rest.split_once('|').map(|x| x.1).unwrap_or(rest);
+            (format!("https://music.youtube.com/search?q={}#songs", urlenc(q)), true)
+        }
+        None => (item.url.clone(), false),
+    };
     std::fs::create_dir_all(&outdir).ok();
 
     let build = |subs: bool| {
@@ -248,8 +270,18 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
             "--no-simulate", "--progress", "--continue",
             "--progress-template", "download:LUMENPROG %(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
             "--print", "after_move:LUMENFILE %(filepath)s",
-            "-o", "%(title).120B [%(id)s].%(ext)s",
         ].iter().map(|x| x.to_string()).collect();
+        a.push("-o".into());
+        a.push(if music { format!("{music_name}.%(ext)s") } else { "%(title).120B [%(id)s].%(ext)s".into() });
+        if first_only {
+            a.extend(["-I".into(), "1".into()]);
+        }
+        if music {
+            for (val, field) in [(&item.artist, "artist"), (&item.album, "album"), (&item.title, "title")] {
+                if !val.is_empty() { a.extend(["--parse-metadata".into(), format!("@{}:@(?P<{field}>.+)", meta_lit(val))]); }
+            }
+            if let Some(n) = item.track { a.extend(["--parse-metadata".into(), format!("@{n}:@(?P<track_number>.+)")]); }
+        }
         a.push("-P".into());
         a.push(outdir.to_string_lossy().into());
         if let Some(ff) = &app.tools.ffmpeg_dir {
@@ -260,7 +292,7 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
         if subs && s.subtitles && !preset.audio {
             a.extend(["--write-subs", "--write-auto-subs", "--sub-langs", &s.sub_langs, "--convert-subs", "vtt"].map(String::from));
         }
-        if s.sponsorblock && !s.sb_categories.trim().is_empty() && app.tools.ffmpeg_dir.is_some() {
+        if s.sponsorblock && !music && !s.sb_categories.trim().is_empty() && app.tools.ffmpeg_dir.is_some() {
             a.extend(["--sponsorblock-remove".to_string(), s.sb_categories.trim().to_string()]);
         }
         if s.embed_meta {
@@ -270,7 +302,7 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
             a.extend(["-r".to_string(), s.rate_limit.trim().to_string()]);
         }
         a.push("--".into());
-        a.push(item.url.clone());
+        a.push(target.clone());
         a
     };
 
@@ -409,4 +441,12 @@ pub async fn check_source(app: &App, source_id: i64) -> Result<usize> {
         enqueue_download(app, id, &preset);
     }
     Ok(n)
+}
+
+pub fn urlenc(x: &str) -> String {
+    x.bytes().map(|b| match b {
+        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+        b' ' => "+".to_string(),
+        _ => format!("%{b:02X}"),
+    }).collect()
 }

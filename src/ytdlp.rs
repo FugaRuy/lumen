@@ -18,7 +18,7 @@ pub struct Probe {
 
 const AUDIO_EXT: [&str; 8] = ["mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "oga"];
 
-async fn run_json(app: &App, args: &[String]) -> Result<Value> {
+pub(crate) async fn run_json(app: &App, args: &[String]) -> Result<Value> {
     let mut c = app.tools.ytdlp_cmd();
     c.args(["--no-warnings", "--ignore-config", "--no-check-formats"]);
     if let Some(ff) = &app.tools.ffmpeg_dir {
@@ -41,11 +41,11 @@ async fn run_json(app: &App, args: &[String]) -> Result<Value> {
     }
 }
 
-fn s(v: &Value, k: &str) -> String {
+pub(crate) fn s(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
-fn best_thumb(v: &Value) -> String {
+pub(crate) fn best_thumb(v: &Value) -> String {
     if let Some(t) = v.get("thumbnail").and_then(Value::as_str) {
         return t.to_string();
     }
