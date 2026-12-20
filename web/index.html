@@ -10,7 +10,7 @@
 <link rel="icon" href="/icon.svg">
 <title>Lumen</title>
 <style>
-:root{--bg:#0d1015;--p1:#151a21;--p2:#1c222b;--p3:#252c37;--line:#2a323e;--tx:#e8eaed;--mu:#8b95a3;--ac:#f5b041;--ac2:#ffcf7a;--ok:#4cc38a;--er:#f06a6a;--r:12px}
+:root{color-scheme:dark;--bg:#0d1015;--p1:#151a21;--p2:#1c222b;--p3:#252c37;--line:#2a323e;--tx:#e8eaed;--mu:#8b95a3;--ac:#f5b041;--ac2:#ffcf7a;--ok:#4cc38a;--er:#f06a6a;--r:12px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 a{color:inherit;text-decoration:none}
@@ -137,13 +137,26 @@ h2 .more{margin-left:auto;font-size:13px;color:var(--mu);font-weight:400}
 .kind.video,.kind.audio{color:var(--ok)}.kind.risky{color:var(--er);background:#3a1c1e}
 .log{font-size:12.5px;max-height:220px;overflow:auto;display:grid;gap:4px}
 .log .threat,.log .blocked{color:var(--er)}.log .warning{color:var(--ac)}
+.posters{display:grid;grid-auto-flow:column;grid-auto-columns:150px;gap:14px;overflow-x:auto;padding-bottom:8px}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px}
+.poster{cursor:pointer}.poster .pi{aspect-ratio:2/3;border-radius:10px;background:var(--p2) center/cover;position:relative;overflow:hidden}
+.poster:hover .pi{outline:2px solid var(--ac);outline-offset:-2px}
+.poster .pn{font-size:13.5px;font-weight:600;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.poster .py{font-size:12px;color:var(--mu)}
+.tbg{position:relative;border-radius:var(--r);overflow:hidden;margin-bottom:16px;background:var(--p1) center/cover}
+.tbg .ov{background:linear-gradient(90deg,rgba(13,16,21,.97) 30%,rgba(13,16,21,.6));padding:24px;display:flex;gap:22px}
+.tbg .ov .pi{width:190px;flex:none;aspect-ratio:2/3;border-radius:10px;background:var(--p2) center/cover}
+.stream{display:flex;gap:12px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--p1)}
+.stream:last-child{border-bottom:0}.stream .sn{width:120px;flex:none;font-weight:700;font-size:13px;white-space:pre-line;color:var(--ac)}
+.stream .st2{flex:1;min-width:0;font-size:13px;white-space:pre-line;color:var(--mu)}
 @media (max-width:760px){
   header{padding:8px 12px;gap:10px}
   .logo span{display:none}
   nav.top{display:none}
   #search{max-width:none}
   nav.bottom{display:flex;position:fixed;bottom:0;left:0;right:0;z-index:30;background:rgba(13,16,21,.96);backdrop-filter:blur(10px);border-top:1px solid var(--line);padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
-  nav.bottom a{flex:1;flex-direction:column;gap:1px;font-size:11px;padding:6px 2px;justify-content:center}
+  nav.bottom a{flex:1;flex-direction:column;gap:1px;font-size:10px;padding:6px 1px;justify-content:center;min-width:0}
+  .tbg .ov{flex-direction:column}.tbg .ov .pi{width:140px}
+  .stream{flex-wrap:wrap}.stream .sn{width:auto}
   nav.bottom a .ic{font-size:19px;line-height:1}
   nav.bottom .badge{position:absolute;top:2px;right:calc(50% - 22px)}
   main{padding:12px 12px 90px}
@@ -239,7 +252,7 @@ function showPair() {
     try { await post("/api/pair", { code: $("#paircode").value }); location.reload(); }
     catch (e) { $("#pairerr").textContent = e.message; }
   };
-  $("#pairgo").onclick = go; $("#paircode").onkeydown = e => e.key === "Enter" && go();
+  $("#pairgo").onclick = go; $("#paircode").onkeydown = e => { if (e.key === "Enter") go(); };
   $("#paircode").focus();
 }
 async function cached(key, url) {
@@ -250,7 +263,7 @@ async function loadSettings() { S.settings = await api("/api/settings"); return 
 const presetOptions = (sel, extra = "") => (S.settings?.presets || []).map(p => `<option value="${esc(p.id)}" ${p.id === sel ? "selected" : ""}>${esc(p.name)}</option>`).join("") + extra;
 
 // ---------- navigation ----------
-const NAV = [["#/", "⌂", "Home"], ["#/library", "▦", "Library"], ["#/add", "+", "Add"], ["#/torrents", "⇅", "Torrents"], ["#/downloads", "⬇", "Downloads"], ["#/settings", "⚙", "Settings"]];
+const NAV = [["#/", "⌂", "Home"], ["#/discover", "◎", "Discover"], ["#/library", "▦", "Library"], ["#/add", "+", "Add"], ["#/torrents", "⇅", "Torrents"], ["#/downloads", "⬇", "Downloads"], ["#/settings", "⚙", "Settings"]];
 function drawNav() {
   const route = location.hash.split("?")[0] || "#/";
   const html = NAV.map(([h, ic, n]) => {
@@ -274,6 +287,8 @@ async function route() {
     else if (r === "#/add") await addPage(tok);
     else if (r === "#/downloads") await downloads(tok);
     else if (r === "#/torrents") await torrentsPage(tok);
+    else if (r === "#/discover") await discoverPage(tok);
+    else if (r.startsWith("#/title/")) { const [, , typ, ...rest] = r.split("/"); await titlePage(tok, typ, decodeURIComponent(rest.join("/"))); }
     else if (r === "#/settings") await settingsPage(tok);
     else location.hash = "#/";
   } catch (e) { if (tok === renderToken) view.innerHTML = `<div class="empty"><b>Something went wrong</b>${esc(e.message)}</div>`; }
@@ -469,9 +484,9 @@ async function addPage(tok) {
     <div id="ares" style="margin-top:18px"></div>`;
   const p = params().get("url"); if (p) { $("#aurl").value = p; lookup(); }
   $("#ago").onclick = lookup;
-  $("#aurl").onkeydown = e => e.key === "Enter" && lookup();
+  $("#aurl").onkeydown = e => { if (e.key === "Enter") lookup(); };
   $("#apodgo").onclick = () => podcastSearch($("#apod").value);
-  $("#apod").onkeydown = e => e.key === "Enter" && podcastSearch($("#apod").value);
+  $("#apod").onkeydown = e => { if (e.key === "Enter") podcastSearch($("#apod").value); };
   $("#aurl").addEventListener("paste", () => setTimeout(lookup, 50));
 }
 async function lookup() {
@@ -592,7 +607,7 @@ async function torrentsPage(tok) {
     <h2>Your torrents</h2><div id="tlist"><div class="panel mu">Loading…</div></div>
     <h2>🛡 Protection</h2><div id="tprot"></div>`;
   $("#tgo").onclick = () => inspectTorrent({ url: $("#turl").value });
-  $("#turl").onkeydown = e => e.key === "Enter" && inspectTorrent({ url: $("#turl").value });
+  $("#turl").onkeydown = e => { if (e.key === "Enter") inspectTorrent({ url: $("#turl").value }); };
   $("#turl").addEventListener("paste", () => setTimeout(() => /^magnet:|\.torrent/i.test($("#turl").value) && inspectTorrent({ url: $("#turl").value }), 50));
   $("#tfile").onchange = e => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => inspectTorrent({ file: r.result }, f.name); r.readAsDataURL(f); };
   if ($("#tip")) $("#tip").onclick = async () => {
@@ -701,6 +716,85 @@ function drawProtection(st) {
     if (ns.killswitch && !ns.vpn_adapter) return toast("Choose your VPN's adapter first (connect the VPN, then pick it)", 5000);
     try { S.settings = await post("/api/settings", ns); toast(S.settings.restarted_torrents ? "Saved — torrent engine restarted with the new protection settings" : "Saved", 4000); setTimeout(route, 1500); } catch (e) { toast(e.message, 4000); }
   };
+}
+
+// ---------- discover (Stremio addons) ----------
+const posterCard = m => `<div class="poster" data-title="${esc(m.type)}/${encodeURIComponent(m.id)}"><div class="pi" style="background-image:${cssUrl(m.poster)}"></div><div class="pn">${esc(m.name)}</div><div class="py">${esc(m.year || "")}${m.rating ? " · ★ " + esc(m.rating) : ""}</div></div>`;
+view.addEventListener("click", e => { const p = e.target.closest("[data-title]"); if (p) location.hash = "#/title/" + p.dataset.title; });
+async function discoverPage(tok) {
+  const q = params().get("q") || "";
+  const addons = await api("/api/addons");
+  if (!live(tok)) return;
+  view.innerHTML = `<div class="row" style="margin-bottom:14px"><h1 style="margin:0">Discover</h1><span class="grow"></span>
+      <input id="dq" placeholder="Search your addons…" value="${esc(q)}" style="width:min(380px,60vw)"><button id="daddons">Addons (${addons.length})</button></div>
+    <div id="dpanel"></div><div id="drows"><div class="panel mu"><span class="spin"></span> Loading catalogs…</div></div>`;
+  $("#dq").onkeydown = e => { if (e.key === "Enter") location.hash = "#/discover?q=" + encodeURIComponent(e.target.value.trim()); };
+  $("#daddons").onclick = () => drawAddons(addons, tok);
+  if (!addons.length) { drawAddons(addons, tok); $("#drows").innerHTML = ""; return; }
+  const rows = await api(q ? "/api/discover/search?q=" + encodeURIComponent(q) : "/api/discover").catch(e => { toast(e.message); return []; });
+  if (!live(tok)) return;
+  $("#drows").innerHTML = rows.length ? rows.map(r => `<h2>${esc(r.name)} <span class="mu" style="font-weight:400;font-size:13px">${esc(r.type)} · ${esc(r.addon)}</span></h2><div class="posters">${r.metas.map(posterCard).join("")}</div>`).join("")
+    : `<div class="panel mu">${q ? "Nothing found." : "Your addons don't have browsable catalogs. Add a catalog addon (Addons button), or search."}</div>`;
+}
+function drawAddons(addons, tok) {
+  const box = $("#dpanel");
+  box.innerHTML = `<div class="panel" style="margin-bottom:16px"><h2 style="margin-top:0">Addons</h2>
+    <div class="mu" style="font-size:13px;margin-bottom:10px">Paste any Stremio addon's <b>manifest.json</b> link. Catalog addons give you titles to browse; stream addons give you things to play. Torrent streams use Lumen's torrent engine, so your kill switch and file protection apply.</div>
+    ${S.who.local ? `<div class="row"><input id="adurl" class="grow" placeholder="https://…/manifest.json"><button class="pri" id="adgo">Add addon</button></div>
+    ${!addons.some(a => /cinemeta/i.test(a.url)) ? `<div class="mu" style="font-size:13px;margin-top:8px">Tip: stream-only addons need titles to work with — <a href="javascript:void 0" id="adcine" style="color:var(--ac)">add Cinemeta</a> (Stremio's official movie & series catalog).</div>` : ""}` : `<div class="mu">Addons can be added on the PC.</div>`}
+    ${addons.length ? `<div class="list" style="margin-top:12px">${addons.map(a => `<div class="li"><div class="th" style="width:44px;aspect-ratio:1;background-image:${cssUrl(a.logo)}"></div>
+      <div class="tt"><b>${esc(a.name)} <span class="mu" style="font-weight:400">${esc(a.version || "")}</span></b><span>${esc((a.resources || []).join(", "))} · ${esc((a.types || []).join(", "))}${a.catalogs ? ` · ${a.catalogs} catalogs` : ""}</span></div>
+      ${S.who.local ? `<button class="sm ghost" data-adrm="${a.id}" style="color:var(--er)">Remove</button>` : ""}</div>`).join("")}</div>` : ""}</div>`;
+  const add = async url => { try { const m = await post("/api/addons", { url }); toast("Added " + m.name); route(); } catch (e) { toast(e.message, 5000); } };
+  if ($("#adgo")) { $("#adgo").onclick = () => add($("#adurl").value); $("#adurl").onkeydown = e => { if (e.key === "Enter") add(e.target.value); }; }
+  if ($("#adcine")) $("#adcine").onclick = () => add("https://v3-cinemeta.strem.io/manifest.json");
+  $$("[data-adrm]", box).forEach(b => b.onclick = async () => { await api("/api/addons/" + b.dataset.adrm, { method: "DELETE" }); route(); });
+}
+async function titlePage(tok, typ, id) {
+  view.innerHTML = `<div class="panel mu"><span class="spin"></span> Loading…</div>`;
+  let m; try { m = await api(`/api/discover/meta/${encodeURIComponent(typ)}/${encodeURIComponent(id)}`); } catch (e) { if (live(tok)) view.innerHTML = `<div class="empty"><b>Couldn't load this title</b>${esc(e.message)}</div>`; return; }
+  if (!live(tok)) return;
+  const videos = (m.videos || []).filter(v => v.id);
+  const seasons = [...new Set(videos.map(v => v.season ?? 0))].sort((a, b) => (a || 999) - (b || 999));
+  let season = +(params().get("s") ?? (seasons.find(x => x > 0) ?? seasons[0] ?? 0));
+  const draw = () => {
+    const eps = videos.filter(v => (v.season ?? 0) === season).sort((a, b) => (a.episode || 0) - (b.episode || 0));
+    view.innerHTML = `<div class="tbg" style="background-image:${cssUrl(m.background)}"><div class="ov"><div class="pi" style="background-image:${cssUrl(m.poster)}"></div>
+      <div class="grow"><h1 style="margin:0 0 6px">${esc(m.name)}</h1><div class="mu">${esc(m.releaseInfo || m.year || "")}${m.runtime ? " · " + esc(m.runtime) : ""}${m.imdbRating ? " · ★ " + esc(m.imdbRating) : ""}${(m.genres || m.genre || []).length ? " · " + esc((m.genres || m.genre).join(", ")) : ""}</div>
+      <p style="max-width:760px;line-height:1.55">${esc(m.description || "")}</p>
+      ${!videos.length ? `<button class="pri" id="tfind">Find streams</button>` : ""}</div></div></div>
+      ${videos.length ? `<div class="row" style="margin-bottom:10px">${seasons.length > 1 ? `<select id="tseason">${seasons.map(x => `<option value="${x}" ${x === season ? "selected" : ""}>${x ? "Season " + x : "Specials"}</option>`).join("")}</select>` : ""}<span class="mu">${eps.length} episodes</span></div>
+        <div class="list">${eps.map(v => `<div class="li" data-ep="${esc(v.id)}" style="cursor:pointer"><span class="n">${v.episode ?? ""}</span><div class="th" style="background-image:${cssUrl(v.thumbnail)}"></div>
+          <div class="tt"><b>${esc(v.title || v.name || "Episode " + (v.episode ?? ""))}</b><span>${v.released ? new Date(v.released).toLocaleDateString() : ""}</span></div><button class="sm">Streams</button></div>`).join("")}</div>` : ""}
+      <div id="tstreams" style="margin-top:16px"></div>`;
+    if ($("#tseason")) $("#tseason").onchange = e => { season = +e.target.value; draw(); };
+    if ($("#tfind")) $("#tfind").onclick = () => loadStreams(typ, m.id || id, m.name);
+    $$("[data-ep]").forEach(r => r.onclick = () => { const v = videos.find(x => x.id === r.dataset.ep); loadStreams(typ, v.id, `${m.name} S${String(v.season ?? 0).padStart(2, "0")}E${String(v.episode ?? 0).padStart(2, "0")}${v.title ? " — " + v.title : ""}`); });
+  };
+  draw();
+  if (!videos.length) loadStreams(typ, m.id || id, m.name);
+}
+async function loadStreams(typ, vid, title) {
+  const out = $("#tstreams"); out.innerHTML = `<div class="panel mu"><span class="spin"></span> Asking your stream addons…</div>`; out.scrollIntoView({ behavior: "smooth", block: "start" });
+  const r = await api(`/api/discover/streams/${encodeURIComponent(typ)}/${encodeURIComponent(vid)}`).catch(e => ({ streams: [], errors: [{ addon: "", error: e.message }] }));
+  const kinds = { torrent: "⇅ Torrent", direct: "▶ Direct", youtube: "▶ YouTube", external: "↗ Website" };
+  out.innerHTML = `<h2 style="margin-top:0">${esc(title)}</h2>${r.errors.map(e => `<div class="warn">${esc(e.addon)}: ${esc(e.error)}</div>`).join("")}
+    ${r.streams.length ? `<div class="list">${r.streams.map((st, i) => `<div class="stream"><div class="sn">${esc(st.name || st.addon)}</div>
+      <div class="st2">${esc(st.title || st.description || "")}<div style="font-size:11.5px;margin-top:3px">${kinds[st.kind]} · ${esc(st.addon)}</div></div>
+      ${st.kind === "external" ? `<button class="sm" data-si="${i}" data-act="open">Open site</button>` : `<button class="sm" data-si="${i}" data-act="dl">⬇ Download</button><button class="sm pri" data-si="${i}" data-act="play">▶ Play</button>`}</div>`).join("")}</div>`
+      : `<div class="panel mu">No streams found. Stream addons only answer for the titles they know.</div>`}`;
+  $$("[data-si]", out).forEach(b => b.onclick = async () => {
+    const st = r.streams[+b.dataset.si], act = b.dataset.act;
+    if (act === "open") { open(st.externalUrl, "_blank"); return; }
+    const label = b.textContent; b.disabled = true; b.innerHTML = `<span class="spin"></span>`;
+    try {
+      const res = await post("/api/discover/take", { stream: st, title, download: act === "dl" });
+      (res.warnings || []).forEach(w => toast(w, 6000));
+      S.cache.clear();
+      if (act === "play" && res.item) play(res.item); else toast(st.kind === "torrent" ? "Added to Torrents" : "Added to downloads");
+    } catch (e) { toast(e.message, 6000); }
+    b.disabled = false; b.textContent = label;
+  });
 }
 
 // ---------- settings ----------

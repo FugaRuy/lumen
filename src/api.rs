@@ -1,5 +1,5 @@
 //! HTTP API and file serving for the web interface.
-use crate::{auth::{self, Local}, db::{Entry, ItemQuery, Settings}, jobs, protect, tools, torrent, ytdlp, App};
+use crate::{addons, auth::{self, Local}, db::{Entry, ItemQuery, Settings}, jobs, protect, tools, torrent, ytdlp, App};
 use axum::{
     body::Body,
     extract::{Extension, Path, Query, Request, State},
@@ -66,7 +66,15 @@ pub fn router(app: App) -> Router {
         .route("/torrent/{hash}/{idx}", get(torrent_stream))
         .route("/media/{id}", get(media))
         .route("/media/{id}/sub/{n}", get(subtitle))
+        .route("/api/addons", get(addons_list).post(addons_add))
+        .route("/api/addons/{id}", axum::routing::delete(addons_remove))
+        .route("/api/discover", get(discover))
+        .route("/api/discover/search", get(discover_search))
+        .route("/api/discover/meta/{typ}/{id}", get(discover_meta))
+        .route("/api/discover/streams/{typ}/{id}", get(discover_streams))
+        .route("/api/discover/take", post(discover_take))
         .route("/api/whoami", get(whoami))
+        .route("/api/app/show", post(app_show))
         .route("/api/pair", post(pair))
         .route("/api/pair/start", post(pair_start))
         .route("/api/devices", get(devices))
@@ -672,6 +680,60 @@ pub async fn refresh_versions(app: App) {
         "yt-dlp": tools::version(&app.tools.ytdlp(), "--version").await,
         "gallery-dl": tools::version(&app.tools.gallerydl, "--version").await,
         "ffmpeg": tools::version(&ff, "-version").await,
+        "deno": match &app.tools.deno { Some(d) => tools::version(d, "--version").await, None => "not found".into() },
     });
     *app.versions.lock().unwrap() = v;
+}
+
+/// A second copy of Lumen was started: bring this one's window to the front instead.
+async fn app_show(Extension(Local(local)): Extension<Local>) -> R {
+    pc_only(local)?;
+    if let Some(f) = crate::SHOW_WINDOW.get() { f(); }
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ---------------- Stremio addons / Discover ----------------
+
+async fn addons_list(State(app): State<App>) -> R {
+    let v: Vec<Value> = app.db.addons().into_iter().map(|a| json!({
+        "id": a.id, "url": a.url, "name": a.manifest["name"], "description": a.manifest["description"],
+        "logo": a.manifest["logo"], "types": a.manifest["types"], "version": a.manifest["version"],
+        "resources": a.manifest["resources"].as_array().map(|r| r.iter().map(|x| x.as_str().map(String::from).unwrap_or_else(|| x["name"].as_str().unwrap_or("").to_string())).collect::<Vec<_>>()),
+        "catalogs": a.manifest["catalogs"].as_array().map(|c| c.len()).unwrap_or(0),
+    })).collect();
+    Ok(Json(Value::Array(v)))
+}
+
+async fn addons_add(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(b): Json<UrlB>) -> R {
+    pc_only(local)?;
+    Ok(Json(addons::add(&app, &b.url).await?))
+}
+
+async fn addons_remove(State(app): State<App>, Extension(Local(local)): Extension<Local>, Path(id): Path<i64>) -> R {
+    pc_only(local)?;
+    app.db.addon_remove(id);
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn discover(State(app): State<App>) -> R {
+    Ok(Json(addons::discover(&app).await))
+}
+
+async fn discover_search(State(app): State<App>, Query(q): Query<SearchQ>) -> R {
+    Ok(Json(addons::search(&app, q.q.trim()).await))
+}
+
+async fn discover_meta(State(app): State<App>, Path((typ, id)): Path<(String, String)>) -> R {
+    Ok(Json(addons::meta(&app, &typ, &id).await?))
+}
+
+async fn discover_streams(State(app): State<App>, Path((typ, id)): Path<(String, String)>) -> R {
+    Ok(Json(addons::streams(&app, &typ, &id).await))
+}
+
+#[derive(Deserialize)]
+struct TakeB { stream: Value, title: String, #[serde(default)] download: bool }
+
+async fn discover_take(State(app): State<App>, Json(b): Json<TakeB>) -> R {
+    Ok(Json(addons::take(&app, &b.stream, &b.title, b.download).await?))
 }

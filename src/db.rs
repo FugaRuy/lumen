@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS items(
   preset TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS items_source ON items(source_id);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS addons(
+  id INTEGER PRIMARY KEY, url TEXT UNIQUE NOT NULL, base TEXT NOT NULL, manifest TEXT NOT NULL, added_at INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS devices(
   id INTEGER PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, name TEXT NOT NULL DEFAULT '',
   created INTEGER NOT NULL DEFAULT 0, last_seen INTEGER NOT NULL DEFAULT 0);
@@ -314,6 +316,10 @@ impl Db {
         Ok((id, n > 0))
     }
 
+    pub fn item_id_by_url(&self, url: &str) -> Option<i64> {
+        self.c().query_row("SELECT id FROM items WHERE url=?1", params![url], |r| r.get(0)).ok()
+    }
+
     pub fn has_url(&self, url: &str) -> bool {
         self.c().query_row("SELECT 1 FROM items WHERE url=?1", params![url], |_| Ok(())).is_ok()
     }
@@ -493,5 +499,33 @@ impl Db {
         let h: Option<String> = c.query_row("SELECT token_hash FROM devices WHERE id=?1", params![id], |r| r.get(0)).ok();
         let _ = c.execute("DELETE FROM devices WHERE id=?1", params![id]);
         h
+    }
+}
+
+pub struct AddonRow {
+    pub id: i64,
+    pub url: String,
+    pub base: String,
+    pub manifest: Value,
+}
+
+impl Db {
+    pub fn addon_add(&self, url: &str, base: &str, manifest: &Value) -> Result<()> {
+        self.c().execute(
+            "INSERT INTO addons(url,base,manifest,added_at) VALUES(?1,?2,?3,?4) ON CONFLICT(url) DO UPDATE SET manifest=excluded.manifest",
+            params![url, base, manifest.to_string(), now()],
+        )?;
+        Ok(())
+    }
+    pub fn addons(&self) -> Vec<AddonRow> {
+        let c = self.c();
+        let Ok(mut st) = c.prepare("SELECT id,url,base,manifest FROM addons ORDER BY id") else { return vec![] };
+        st.query_map([], |r| {
+            let m: String = r.get(3)?;
+            Ok(AddonRow { id: r.get(0)?, url: r.get(1)?, base: r.get(2)?, manifest: serde_json::from_str(&m).unwrap_or(Value::Null) })
+        }).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+    pub fn addon_remove(&self, id: i64) {
+        let _ = self.c().execute("DELETE FROM addons WHERE id=?1", params![id]);
     }
 }

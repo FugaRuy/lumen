@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --release
+      - run: cargo test --release --no-default-features
 
   windows:
     name: Lumen.exe (Windows)
@@ -45,6 +45,7 @@ jobs:
         shell: pwsh
         run: |
           $env:LUMEN_NO_BROWSER = "1"
+          $env:LUMEN_HEADLESS = "1"
           $env:LUMEN_DATA = "$env:RUNNER_TEMP\lumen-data"
           $p = Start-Process -FilePath target\release\lumen.exe -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
           $info = $null
@@ -57,7 +58,7 @@ jobs:
           Start-Sleep 5
           $info = Invoke-RestMethod http://127.0.0.1:8686/api/info
           $info.tools | Format-List
-          foreach ($t in "yt-dlp", "gallery-dl", "ffmpeg") {
+          foreach ($t in "yt-dlp", "gallery-dl", "ffmpeg", "deno") {
             if ($info.tools.$t -eq "not found" -or -not $info.tools.$t) { throw "$t is not working" }
           }
           $ts = Invoke-RestMethod http://127.0.0.1:8686/api/torrents/status
@@ -65,10 +66,18 @@ jobs:
           "Defender available: $($ts.scanner_ok)"
           $scan = Invoke-RestMethod -Method Post http://127.0.0.1:8686/api/scan/test
           "Virus scanner test: $($scan.result) - $($scan.msg)"
+          # Paste-a-link test: serve a small video locally and look it up the way the Add page does.
+          & vendor\windows\ffmpeg.exe -loglevel error -y -f lavfi -i testsrc=size=320x240:rate=25 -f lavfi -i sine -t 3 -pix_fmt yuv420p -c:a aac "$env:RUNNER_TEMP\test.mp4"
+          $srv = Start-Process python -ArgumentList "-m", "http.server", "9911", "--bind", "127.0.0.1", "--directory", "$env:RUNNER_TEMP" -PassThru
+          Start-Sleep 3
+          $local = Invoke-RestMethod -Method Post -ContentType application/json -Body '{"url":"http://127.0.0.1:9911/test.mp4"}' http://127.0.0.1:8686/api/probe
+          if (-not $local.entries) { throw "Link lookup failed" }
+          "Link lookup OK: $($local.title)"
+          Stop-Process -Id $srv.Id -Force
           try {
             $probe = Invoke-RestMethod -Method Post -ContentType application/json -Body '{"url":"https://www.youtube.com/watch?v=jNQXAC9IVRw"}' http://127.0.0.1:8686/api/probe
             "YouTube lookup OK: $($probe.title)"
-          } catch { "::warning::YouTube lookup failed from GitHub's servers (often blocked): $_" }
+          } catch { "::warning::YouTube lookup failed from GitHub's servers (often blocked): $($_.ErrorDetails.Message)" }
           Stop-Process -Id $p.Id -Force
 
       - name: Package

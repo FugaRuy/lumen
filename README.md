@@ -2,16 +2,13 @@
 
 Your own Stremio-style hub for learning videos and podcasts. It's one small Rust program with yt-dlp, gallery-dl and ffmpeg built in. It runs on your PC, and your phone uses it over Wi-Fi.
 
-## Build it (Windows)
+## Get it (Windows)
 
-1. Install Rust from https://rustup.rs and accept the Visual Studio Build Tools it offers.
-   *To keep C: clean, first set two user environment variables, `RUSTUP_HOME = D:\Tools\rust\rustup` and `CARGO_HOME = D:\Tools\rust\cargo`, then install Rust.*
-2. Double-click **build.bat**. It downloads yt-dlp, gallery-dl and ffmpeg, then builds `dist\Lumen.exe`.
-3. Move `Lumen.exe` wherever you like (e.g. `D:\Tools\Lumen\`) and double-click it. Your browser opens the app.
+Download **Lumen.exe** from the repository's **Releases → Latest build** page and put it wherever you like, for example `D:\Tools\Lumen\`. Double-click it.
 
-Linux: run `./build.sh`, then `dist/lumen`.
+Lumen opens in its own window. Closing the window keeps it running in the tray next to the clock (downloads continue); right-click the tray icon → **Quit Lumen** to exit. Starting it again just brings the window back.
 
-The first start takes a few seconds while the built-in tools unpack. Later starts are instant.
+Building it yourself (optional): install Rust, then run `build.bat`. Every push to `main` is built and tested on Windows by GitHub Actions automatically.
 
 ## Where things are stored
 
@@ -38,6 +35,14 @@ To keep a file on the phone itself, open a downloaded video's **⋯** menu and c
 - **Images and galleries**: switch the Add page to *gallery-dl*.
 
 Player keys: `Space` play/pause · `←/→` 5 s · `J/L` −10/+30 s · `[` `]` speed · `F` fullscreen · `N` next · `Esc` close.
+
+## Discover (Stremio addons)
+
+The **Discover** tab works with Stremio addons. Paste an addon's `manifest.json` link under **Discover → Addons**:
+- **Catalog addons** (for example Cinemeta) give you titles to browse and search, with seasons and episodes.
+- **Stream addons** give you things to play.
+
+Pick a stream, then **Play** or **Download**. Torrent streams run through Lumen's torrent engine, so the kill switch, risky-file blocking and virus scanning all apply. Direct and YouTube streams go through the normal downloader.
 
 ## Torrents & protection
 

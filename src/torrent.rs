@@ -172,26 +172,44 @@ pub async fn inspect(app: &App, magnet_or_url: Option<String>, file_b64: Option<
         }
         _ => bail!("Nothing to add"),
     };
-    let opts = AddTorrentOptions { list_only: true, ..Default::default() };
-    let res = tokio::time::timeout(Duration::from_secs(120), sess.add_torrent(add, Some(opts)))
-        .await
-        .map_err(|_| anyhow!("Couldn't find this torrent's details in 2 minutes. It may have no active peers."))??;
-    let AddTorrentResponse::ListOnly(r) = res else { bail!("This torrent is already in your list") };
+    // Already in your list? Use what we know instead of asking peers again.
+    let known = match &add {
+        AddTorrent::Url(u) => magnet_hash(u).and_then(|h| sess.get(TorrentIdOrHash::Hash(h))),
+        _ => None,
+    };
+    let res = match known {
+        Some(h) => AddTorrentResponse::AlreadyManaged(h.id(), h),
+        None => {
+            let opts = AddTorrentOptions { list_only: true, ..Default::default() };
+            tokio::time::timeout(Duration::from_secs(120), sess.add_torrent(add, Some(opts)))
+                .await
+                .map_err(|_| anyhow!("Couldn't find this torrent's details in 2 minutes. It may have no active peers."))??
+        }
+    };
+    // A torrent that's already in your list (e.g. another episode from the same season pack)
+    // is read from its stored details instead.
+    let (info_hash, name_opt, raw_files, torrent_bytes, peers_seen) = match res {
+        AddTorrentResponse::ListOnly(r) => (r.info_hash, r.info.name().map(|n| n.to_string()), file_list(&r.info), r.torrent_bytes.clone(), r.seen_peers.len()),
+        AddTorrentResponse::AlreadyManaged(_, h) => {
+            let (n, fl, b) = h.with_metadata(|m| (m.info.name().map(|x| x.to_string()), file_list(&m.info), m.torrent_bytes.clone()))?;
+            (h.info_hash(), n, fl, b, 0)
+        }
+        AddTorrentResponse::Added(..) => bail!("unexpected response"),
+    };
 
     let s = app.settings();
-    let name = r.info.name().map(|n| n.to_string()).unwrap_or_else(|| r.info_hash.as_string());
+    let name = name_opt.unwrap_or_else(|| info_hash.as_string());
     let mut files = vec![];
     let mut classified = vec![];
-    for (idx, f) in r.info.iter_file_details().enumerate() {
-        let path = f.filename.to_pathbuf().to_string_lossy().replace('\\', "/");
-        if f.attrs().padding || path.starts_with(".pad/") {
-            classified.push((path, f.len, "padding"));
+    for (idx, (path, len, padding)) in raw_files.into_iter().enumerate() {
+        if padding {
+            classified.push((path, len, "padding"));
             continue; // alignment filler, not a real file
         }
         let (kind, reason) = protect::classify(&path, &s.risky_ext);
-        classified.push((path.clone(), f.len, kind));
+        classified.push((path.clone(), len, kind));
         let selected = matches!(kind, "video" | "audio" | "subtitle");
-        files.push(json!({ "idx": idx, "path": path, "len": f.len, "kind": kind, "reason": reason, "selected": selected,
+        files.push(json!({ "idx": idx, "path": path, "len": len, "kind": kind, "reason": reason, "selected": selected,
                            "locked": kind == "risky" && s.block_risky }));
     }
     // A torrent with no media at all (e.g. PDFs for a course): select everything that's safe.
@@ -203,13 +221,31 @@ pub async fn inspect(app: &App, magnet_or_url: Option<String>, file_b64: Option<
     let plain: Vec<(usize, String, u64)> = classified.iter().enumerate().filter(|(_, f)| f.2 != "padding").map(|(i, f)| (i, f.0.clone(), f.1)).collect();
     classified.retain(|f| f.2 != "padding");
     let warnings = protect::torrent_warnings(&name, &classified);
-    let hash = r.info_hash.as_string();
+    let hash = info_hash.as_string();
     let already = app.db.torrents().iter().any(|t| t.hash == hash);
-    app.torrents.pending.lock().unwrap().insert(hash.clone(), (r.torrent_bytes.clone(), name.clone(), plain));
+    app.torrents.pending.lock().unwrap().insert(hash.clone(), (torrent_bytes, name.clone(), plain));
     Ok(json!({
         "hash": hash, "name": name, "files": files, "warnings": warnings, "already": already,
-        "total": classified.iter().map(|f| f.1).sum::<u64>(), "peers_seen": r.seen_peers.len(),
+        "total": classified.iter().map(|f| f.1).sum::<u64>(), "peers_seen": peers_seen,
     }))
+}
+
+/// The info hash inside a magnet link (hex form).
+fn magnet_hash(u: &str) -> Option<Id20> {
+    let lower = u.to_lowercase();
+    let i = lower.find("urn:btih:")? + 9;
+    let h: String = lower[i..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+    (h.len() == 40).then(|| parse_hash(&h).ok()).flatten()
+}
+
+fn file_list(info: &librqbit::ValidatedTorrentMetaV1Info<librqbit::ByteBufOwned>) -> Vec<(String, u64, bool)> {
+    info.iter_file_details()
+        .map(|f| {
+            let path = f.filename.to_pathbuf().to_string_lossy().replace('\\', "/");
+            let pad = f.attrs().padding || path.starts_with(".pad/");
+            (path, f.len, pad)
+        })
+        .collect()
 }
 
 fn episode_numbers(name: &str) -> (Option<i64>, Option<i64>) {
@@ -253,6 +289,10 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>) -> Result<Value> {
         if before != chosen.len() {
             protect::log(app, "blocked", &format!("{}: skipped {} risky file(s)", name, before - chosen.len()));
         }
+    }
+    // Adding more files to a torrent you already have keeps the earlier ones.
+    if let Some(t) = app.db.torrents().into_iter().find(|t| t.hash == hash) {
+        chosen.extend(t.files.iter().map(|f| *f as usize));
     }
     chosen.sort();
     chosen.dedup();

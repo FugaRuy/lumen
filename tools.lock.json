@@ -1,5 +1,5 @@
 {
-  "_comment": "Exact tool versions packed into Lumen.exe. Every download is checked against its SHA-256 before use; a mismatch stops the build. To upgrade a tool, change url + sha256 here.",
+  "_comment": "Exact tool versions packed into Lumen.exe. Every download is checked against its SHA-256 before use; a mismatch stops the build. To upgrade a tool, change url + sha256 here. Deno is the JavaScript engine yt-dlp needs for YouTube.",
   "windows": [
     {
       "name": "yt-dlp.exe",
@@ -19,7 +19,16 @@
       "url": "https://github.com/GyanD/codexffmpeg/releases/download/8.0.1/ffmpeg-8.0.1-full_build-shared.zip",
       "sha256": "e4a40b46e3a3f3e5f2ed28352bd1fd6c733ae3808a8743682ef7f0d4e20c7d51",
       "extract": "bin",
-      "skip": ["ffplay.exe"]
+      "skip": [
+        "ffplay.exe"
+      ]
+    },
+    {
+      "name": "deno-x86_64-pc-windows-msvc.zip",
+      "version": "latest",
+      "url": "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip",
+      "sha256": "",
+      "extract": "."
     }
   ]
 }

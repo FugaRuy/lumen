@@ -1,5 +1,5 @@
 //! Looking things up with yt-dlp: playlists/channels/feeds, direct stream URLs, podcast search.
-use crate::{db::Entry, tools::cmd, App};
+use crate::{db::Entry, App};
 use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -19,7 +19,7 @@ pub struct Probe {
 const AUDIO_EXT: [&str; 8] = ["mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "oga"];
 
 async fn run_json(app: &App, args: &[String]) -> Result<Value> {
-    let mut c = cmd(&app.tools.ytdlp());
+    let mut c = app.tools.ytdlp_cmd();
     c.args(["--no-warnings", "--ignore-config", "--no-check-formats"]);
     if let Some(ff) = &app.tools.ffmpeg_dir {
         c.arg("--ffmpeg-location").arg(ff);
@@ -27,7 +27,8 @@ async fn run_json(app: &App, args: &[String]) -> Result<Value> {
     c.args(args);
     let out = tokio::time::timeout(Duration::from_secs(240), c.output())
         .await
-        .map_err(|_| anyhow!("Timed out looking this up"))??;
+        .map_err(|_| anyhow!("Timed out looking this up"))?
+        .map_err(|e| anyhow!("Couldn't start yt-dlp ({e}). Check Settings → Tools."))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let line = stdout.lines().rev().find(|l| l.trim_start().starts_with('{'));
     match line {
@@ -184,11 +185,12 @@ pub async fn resolve(app: &App, url: &str, audio: bool) -> Result<String> {
         return Ok(url.to_string());
     }
     let fmt = if audio { "ba[acodec^=mp4a]/ba/b" } else { "b[vcodec!=none][acodec!=none][ext=mp4]/b[vcodec!=none][acodec!=none]/b" };
-    let mut c = cmd(&app.tools.ytdlp());
+    let mut c = app.tools.ytdlp_cmd();
     c.args(["--no-warnings", "--ignore-config", "--no-playlist", "-g", "-f", fmt, url]);
     let out = tokio::time::timeout(Duration::from_secs(90), c.output())
         .await
-        .map_err(|_| anyhow!("Timed out getting the stream"))??;
+        .map_err(|_| anyhow!("Timed out getting the stream"))?
+        .map_err(|e| anyhow!("Couldn't start yt-dlp ({e}). Check Settings → Tools."))?;
     let text = String::from_utf8_lossy(&out.stdout);
     match text.lines().find(|l| l.starts_with("http")) {
         Some(u) => Ok(u.trim().to_string()),

@@ -1,6 +1,11 @@
-//! Lumen — a personal, Stremio-style hub for learning videos and podcasts.
+//! Lumen — a personal all-in-one media hub: library, player, downloads, torrents.
+// The desktop app has its own window, so no console window on Windows.
+#![cfg_attr(all(windows, feature = "app", not(debug_assertions)), windows_subsystem = "windows")]
+mod addons;
 mod api;
 mod auth;
+#[cfg(feature = "app")]
+mod desktop;
 mod db;
 mod jobs;
 mod protect;
@@ -22,6 +27,7 @@ pub struct Inner {
     pub http: reqwest::Client,
     pub torrents: torrent::Torrents,
     pub auth: auth::Auth,
+    pub addons: addons::Addons,
 }
 pub type App = Arc<Inner>;
 
@@ -41,13 +47,63 @@ impl Inner {
     }
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+/// What the server tells the window (or the console) once it has started.
+pub enum Ready {
+    Url(String),
+    Busy(String),
+    Failed(String),
+}
+pub type Notify = Box<dyn Fn(Ready) + Send + Sync>;
+
+/// Set by the desktop window so `/api/app/show` can bring it to the front.
+pub static SHOW_WINDOW: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+fn main() -> anyhow::Result<()> {
+    let rt = tokio::runtime::Runtime::new()?;
+    let headless = !cfg!(feature = "app") || std::env::var("LUMEN_HEADLESS").is_ok();
+    if headless {
+        return rt.block_on(server(Box::new(|r| match r {
+            Ready::Url(u) => {
+                println!("  Lumen is running: {u}");
+                if std::env::var("LUMEN_NO_BROWSER").is_err() { let _ = open::that(&u); }
+            }
+            Ready::Busy(u) => {
+                eprintln!("Lumen is already running — opening it.");
+                let _ = open::that(&u);
+            }
+            Ready::Failed(e) => eprintln!("Lumen failed to start: {e}"),
+        })));
+    }
+    #[cfg(feature = "app")]
+    return desktop::run(rt);
+    #[allow(unreachable_code)]
+    Ok(())
+}
+
+pub async fn server(notify: Notify) -> anyhow::Result<()> {
+    let res = server_inner(&notify).await;
+    if let Err(e) = &res {
+        notify(Ready::Failed(format!("{e:#}")));
+    }
+    res
+}
+
+async fn server_inner(notify: &Notify) -> anyhow::Result<()> {
     let exe_dir = std::env::current_exe()?.parent().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
     // Portable by default: everything lives next to the program, so it stays off C: if you put it elsewhere.
     let data = std::env::var("LUMEN_DATA").map(PathBuf::from).unwrap_or_else(|_| exe_dir.join("lumen-data"));
     std::fs::create_dir_all(&data)?;
     let port: u16 = std::env::var("LUMEN_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8686);
+    let local = format!("http://localhost:{port}");
+
+    // Claim the port first: if another Lumen is running, hand over to it right away.
+    let listener = match tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await {
+        Ok(l) => l,
+        Err(_) => {
+            notify(Ready::Busy(local));
+            return Ok(());
+        }
+    };
 
     println!("Lumen {} starting…", env!("CARGO_PKG_VERSION"));
     let d = data.clone();
@@ -72,6 +128,7 @@ async fn main() -> anyhow::Result<()> {
         versions: Mutex::new(serde_json::json!({})),
         torrents: torrent::Torrents::default(),
         auth: auth::Auth::default(),
+        addons: addons::Addons::default(),
         http: reqwest::Client::builder().user_agent("Lumen/0.1").timeout(std::time::Duration::from_secs(20)).build()?,
     });
 
@@ -84,32 +141,16 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(jobs::dispatcher(app.clone()));
     tokio::spawn(jobs::follow_loop(app.clone()));
 
-    let local = format!("http://localhost:{port}");
     // Only this PC can connect by default. Phone access is a separate listener on the
     // home-network address, switched on/off from Settings → Phone access.
     let router = api::router(app.clone());
-    let listener = match tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("Port {port} is busy ({e}). Lumen may already be running — opening it.");
-            let _ = open::that(&local);
-            return Ok(());
-        }
-    };
     if let Ok(l6) = tokio::net::TcpListener::bind(SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port))).await {
         let r = router.clone();
         tokio::spawn(async move { let _ = axum::serve(l6, r.into_make_service_with_connect_info::<SocketAddr>()).await; });
     }
     tokio::spawn(lan_loop(app.clone(), router.clone()));
-    println!();
-    println!("  On this PC:   {local}");
-    println!("  Phone access: off — turn it on in Settings → Phone access");
-    println!("  Data folder:  {}", app.data.display());
-    println!();
-    println!("Keep this window open while you use Lumen. Close it to quit.");
-    if std::env::var("LUMEN_NO_BROWSER").is_err() {
-        let _ = open::that(&local);
-    }
+    println!("  Data folder: {}", app.data.display());
+    notify(Ready::Url(local));
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await?;
     Ok(())
 }

@@ -30,7 +30,7 @@ foreach ($t in $lock.windows) {
     if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
     Expand-Archive $file -DestinationPath $tmp
     Get-ChildItem $tmp -Recurse -File |
-      Where-Object { $_.Directory.Name -eq $t.extract -and -not ($t.skip -contains $_.Name) } |
+      Where-Object { (($t.extract -eq "." -and $_.DirectoryName -eq (Resolve-Path $tmp).Path) -or $_.Directory.Name -eq $t.extract) -and -not ($t.skip -contains $_.Name) } |
       ForEach-Object { Copy-Item $_.FullName $dest -Force }
     Remove-Item -Recurse -Force $tmp
   } else {

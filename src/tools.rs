@@ -15,6 +15,8 @@ pub struct Tools {
     pub ytdlp_loose: PathBuf,
     pub gallerydl: PathBuf,
     pub ffmpeg_dir: Option<PathBuf>,
+    /// JavaScript engine yt-dlp needs to solve YouTube's challenges.
+    pub deno: Option<PathBuf>,
     pub bundled: Vec<String>,
 }
 
@@ -54,7 +56,7 @@ pub fn prepare(data: &Path) -> Tools {
                 Err(e) => eprintln!("  could not unpack {name}: {e}"),
             }
         }
-        if let Some(tool) = ["yt-dlp", "gallery-dl", "ffmpeg", "ffprobe"].iter().find(|t| **name == format!("{t}{EXE}")) {
+        if let Some(tool) = ["yt-dlp", "gallery-dl", "ffmpeg", "ffprobe", "deno"].iter().find(|t| **name == format!("{t}{EXE}")) {
             bundled.push(tool.to_string());
         }
     }
@@ -78,11 +80,21 @@ pub fn prepare(data: &Path) -> Tools {
         ytdlp_loose: root.join(format!("yt-dlp{EXE}")),
         gallerydl: find("gallery-dl"),
         ffmpeg_dir: if ffmpeg.is_absolute() { ffmpeg.parent().map(Path::to_path_buf) } else { None },
+        deno: Some(find("deno")).filter(|p| p.is_absolute()),
         bundled,
     }
 }
 
 impl Tools {
+    /// A yt-dlp command that knows where the built-in JavaScript engine is.
+    pub fn ytdlp_cmd(&self) -> Command {
+        let mut c = cmd(&self.ytdlp());
+        if let Some(d) = &self.deno {
+            c.arg("--js-runtimes").arg(format!("deno:{}", d.display()));
+        }
+        c
+    }
+
     /// The yt-dlp to use right now: an updated copy if one was installed, else the built-in one.
     pub fn ytdlp(&self) -> PathBuf {
         if self.ytdlp_loose.exists() { self.ytdlp_loose.clone() } else { self.ytdlp_builtin.clone() }

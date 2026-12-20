@@ -269,7 +269,7 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
     let mut attempt_subs = true;
     let mut cancel = Some(cancel);
     loop {
-        let mut c = cmd(&app.tools.ytdlp());
+        let mut c = app.tools.ytdlp_cmd();
         c.args(build(attempt_subs));
         let mut file: Option<String> = None;
         let mut parts = 0u32;
