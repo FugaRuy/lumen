@@ -200,24 +200,50 @@ async fn run_tool(mut c: tokio::process::Command, mut cancel: oneshot::Receiver<
     if let Some(out) = child.stdout.take() {
         let t = ltx.clone();
         tokio::spawn(async move {
-            let mut r = BufReader::new(out).lines();
-            while let Ok(Some(l)) = r.next_line().await { let _ = t.send((false, l)); }
+            // Read raw bytes: Windows tools often print in the console's code page, not UTF-8,
+            // and one odd character must not end the stream (and hide the real error).
+            let mut r = BufReader::new(out);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match r.read_until(b'\n', &mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        let l = String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']).to_string();
+                        let _ = t.send((false, l));
+                    }
+                }
+            }
         });
     }
     if let Some(err) = child.stderr.take() {
         let t = ltx.clone();
         tokio::spawn(async move {
-            let mut r = BufReader::new(err).lines();
-            while let Ok(Some(l)) = r.next_line().await { let _ = t.send((true, l)); }
+            // Read raw bytes: Windows tools often print in the console's code page, not UTF-8,
+            // and one odd character must not end the stream (and hide the real error).
+            let mut r = BufReader::new(err);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match r.read_until(b'\n', &mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        let l = String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']).to_string();
+                        let _ = t.send((true, l));
+                    }
+                }
+            }
         });
     }
     drop(ltx);
     let mut errors = vec![];
+    let mut tail = String::new();
     let status = loop {
         tokio::select! {
             line = lrx.recv() => match line {
                 Some((is_err, l)) => {
                     if is_err && l.contains("ERROR") { errors.push(l.replace("ERROR: ", "")); }
+                    else if is_err && !l.trim().is_empty() && !l.starts_with("WARNING") { tail = l.trim().to_string(); }
                     on_line(&l);
                 }
                 None => break child.wait().await?,
@@ -228,6 +254,7 @@ async fn run_tool(mut c: tokio::process::Command, mut cancel: oneshot::Receiver<
             }
         }
     };
+    if errors.is_empty() && !status.success() && !tail.is_empty() { errors.push(tail.chars().take(300).collect()); }
     Ok((status.success(), errors))
 }
 

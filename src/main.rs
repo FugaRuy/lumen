@@ -41,6 +41,7 @@ impl Inner {
     /// yt-dlp, ready to run: JS runtime, plus your browser's sign-in if you turned that on.
     pub fn ytdlp(&self) -> tokio::process::Command {
         let mut c = self.tools.ytdlp_cmd();
+        c.env("PYTHONIOENCODING", "utf-8");
         let s = self.settings();
         match s.yt_cookies.as_str() {
             "" => {}
