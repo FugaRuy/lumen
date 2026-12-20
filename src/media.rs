@@ -151,14 +151,17 @@ pub async fn spawn_stream(app: &App, input: &str, info: &Value, mode: &str, audi
         a.extend(["-map".into(), format!("0:a:{audio_n}")]);
     }
     a.extend(["-sn".into(), "-dn".into()]);
+    let profile = app.settings().stream_profile;
     if mode == "transcode" {
         let tall = info["video"]["height"].as_i64().unwrap_or(1080) > 1080;
         if nvenc_ok(app).await {
-            a.extend(["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-pix_fmt", "yuv420p"].map(String::from));
+            let preset = match profile.as_str() { "ultra" => "p1", "fast" => "p2", _ => "p4" };
+            a.extend(["-c:v", "h264_nvenc", "-preset", preset, "-tune", "ll", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-pix_fmt", "yuv420p"].map(String::from));
             if tall { a.extend(["-vf".into(), "scale=-2:2160:flags=fast_bilinear".into()]); }
         } else {
             // Without a GPU encoder, keep it real-time: 1080p max.
-            a.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-vf", "scale='min(1920,iw)':-2"].map(String::from));
+            let preset = match profile.as_str() { "ultra" => "ultrafast", "fast" => "superfast", _ => "veryfast" };
+            a.extend(["-c:v", "libx264", "-preset", preset, "-tune", "zerolatency", "-crf", "22", "-pix_fmt", "yuv420p", "-vf", "scale='min(1920,iw)':-2"].map(String::from));
         }
     } else if !info["video"].is_null() {
         a.extend(["-c:v".into(), "copy".into()]);
@@ -170,7 +173,12 @@ pub async fn spawn_stream(app: &App, input: &str, info: &Value, mode: &str, audi
     } else {
         a.extend(["-c:a", "aac", "-b:a", "192k", "-ac", "2"].map(String::from));
     }
-    a.extend(["-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "2000000", "-f", "mp4", "pipe:1"].map(String::from));
+    // Smaller first fragments = the picture appears sooner.
+    let frag = match profile.as_str() { "ultra" => "500000", "fast" => "1000000", _ => "2000000" };
+    if input.starts_with("http") || profile != "balanced" {
+        a.splice(3..3, ["-probesize", "2M", "-analyzeduration", "2M"].map(String::from));
+    }
+    a.extend(["-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", frag, "-flush_packets", "1", "-f", "mp4", "pipe:1"].map(String::from));
     let child = cmd(&tool(app, "ffmpeg")).args(&a).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
         .map_err(|e| anyhow!("Couldn't start ffmpeg: {e}"))?;
     Ok(child)

@@ -82,7 +82,11 @@ pub async fn start(app: App) {
     let vpn_ip = if s.killswitch { protect::adapter_up(&s.vpn_adapter) } else { None };
 
     let build = |v4: bool| {
+        let fast = s.stream_profile != "balanced";
+        let ultra = s.stream_profile == "ultra";
         let mut listen = ListenerOptions { enable_upnp_port_forwarding: s.upnp && proxy.is_none(), ..Default::default() };
+        // Faster profiles also accept uTP peers (many home users only reachable that way).
+        if fast { listen.mode = librqbit::ListenerMode::TcpAndUtp; }
         if v4 {
             listen.listen_addr = SocketAddr::from(([0, 0, 0, 0], 0));
             listen.ipv4_only = true;
@@ -99,14 +103,23 @@ pub async fn start(app: App) {
             listen: if proxy.is_some() { None } else { Some(listen) },
             dht: if proxy.is_some() { None } else { Some(Default::default()) },
             disable_local_service_discovery: proxy.is_some() || s.killswitch,
-            connect: Some(ConnectionOptions { proxy_url: proxy.clone(), ..Default::default() }),
+            connect: Some(ConnectionOptions {
+                proxy_url: proxy.clone(),
+                // Give up on slow peers quickly and move on to responsive ones.
+                peer_opts: fast.then(|| librqbit::PeerConnectionOptions {
+                    connect_timeout: Some(Duration::from_secs(if ultra { 2 } else { 4 })),
+                    read_write_timeout: Some(Duration::from_secs(if ultra { 10 } else { 20 })),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
             bind_device_name: s.killswitch.then(|| s.vpn_adapter.clone()),
             ratelimits: LimitsConfig {
                 upload_bps: NonZeroU32::new(s.ul_limit_kb.saturating_mul(1024)),
                 download_bps: NonZeroU32::new(s.dl_limit_kb.saturating_mul(1024)),
             },
             blocklist_url: Some(s.blocklist_url.trim().to_string()).filter(|b| !b.is_empty()),
-            peer_limit: (s.peer_limit > 0).then_some(s.peer_limit as usize),
+            peer_limit: if s.peer_limit > 0 { Some(s.peer_limit as usize) } else if ultra { Some(400) } else if fast { Some(200) } else { None },
             ipv4_only: v4 || vpn_ip.is_some(),
             ..Default::default()
         }
@@ -302,7 +315,10 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>) -> Result<Value> {
 
     let folder = torrent_dir(app).join(safe_name(&name));
     let blocked = kill_switch_blocks(app);
+    let profile = app.settings().stream_profile;
     let opts = AddTorrentOptions {
+        // Ask trackers for fresh peers more often on the faster profiles.
+        force_tracker_interval: match profile.as_str() { "ultra" => Some(Duration::from_secs(60)), "fast" => Some(Duration::from_secs(120)), _ => None },
         only_files: Some(chosen.clone()),
         output_folder: Some(folder.to_string_lossy().to_string()),
         overwrite: true,

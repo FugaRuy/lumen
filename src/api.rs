@@ -121,7 +121,7 @@ async fn save_settings(State(app): State<App>, Extension(Local(local)): Extensio
             sponsorblock: s.sponsorblock, sb_categories: s.sb_categories, embed_meta: s.embed_meta,
             concurrency: s.concurrency, cache_on_play: s.cache_on_play, check_hours: s.check_hours,
             autoplay_next: s.autoplay_next, seed_mode: s.seed_mode, seed_ratio: s.seed_ratio,
-            prefer_dub: s.prefer_dub, auto_subs: s.auto_subs, pref_quality: s.pref_quality, prefer_dual: s.prefer_dual, max_size_gb: s.max_size_gb,
+            prefer_dub: s.prefer_dub, auto_subs: s.auto_subs, stream_profile: s.stream_profile, pref_quality: s.pref_quality, prefer_dual: s.prefer_dual, max_size_gb: s.max_size_gb,
             ..keep
         };
     }
@@ -136,7 +136,8 @@ async fn save_settings(State(app): State<App>, Extension(Local(local)): Extensio
     *app.settings.write().unwrap() = s.clone();
     let net_changed = cur.killswitch != s.killswitch || cur.vpn_adapter != s.vpn_adapter || cur.proxy_url != s.proxy_url
         || cur.blocklist_url != s.blocklist_url || cur.upnp != s.upnp || cur.peer_limit != s.peer_limit
-        || cur.dl_limit_kb != s.dl_limit_kb || cur.ul_limit_kb != s.ul_limit_kb || cur.torrent_dir != s.torrent_dir;
+        || cur.dl_limit_kb != s.dl_limit_kb || cur.ul_limit_kb != s.ul_limit_kb || cur.torrent_dir != s.torrent_dir
+        || cur.stream_profile != s.stream_profile;
     if net_changed {
         // Apply right away: the engine restarts with the new protection settings.
         tokio::spawn(torrent::start(app.clone()));

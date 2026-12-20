@@ -906,6 +906,11 @@ async function settingsPage(tok) {
       <label class="toggle"><input type="checkbox" id="s_dual" ${s.prefer_dual ? "checked" : ""}> Prefer releases with original + English audio (dual audio)</label>
       <label class="toggle"><input type="checkbox" id="s_dub" ${s.prefer_dub ? "checked" : ""}> Start with the English dub when a file has one (otherwise original audio)</label>
       <label class="toggle"><input type="checkbox" id="s_asub" ${s.auto_subs ? "checked" : ""}> Turn on English subtitles automatically</label>
+      <div class="field"><label>Streaming speed</label><select id="s_prof">
+        <option value="balanced" ${s.stream_profile === "balanced" ? "selected" : ""}>Balanced — gentle on your PC and network</option>
+        <option value="fast" ${s.stream_profile === "fast" ? "selected" : ""}>Fast — more peers, quicker start</option>
+        <option value="ultra" ${s.stream_profile === "ultra" ? "selected" : ""}>Ultra fast — max peers, fastest start (uses more bandwidth/CPU)</option></select>
+        <div class="hint">Like Stremio's profiles: more torrent connections, quicker peer switching, faster conversion settings and smaller start-up chunks.</div></div>
       <div class="field"><label>Largest one-click download (GB, 0 = no limit)</label><input id="s_max" type="number" min="0" step="0.5" value="${s.max_size_gb}"></div></div>
 
     <div class="panel"><h2 style="margin-top:0">▶ Playback & following</h2>
@@ -929,7 +934,7 @@ async function settingsPage(tok) {
     const ns = { ...s, media_dir: $("#s_media").value.trim(), default_preset: $("#s_def").value, concurrency: +$("#s_conc").value || 2, rate_limit: $("#s_rate").value.trim(),
       cache_on_play: $("#s_cache").checked, embed_meta: $("#s_meta").checked, subtitles: $("#s_subs").checked, sub_langs: $("#s_langs").value.trim() || "en.*",
       sponsorblock: $("#s_sb").checked, sb_categories: $("#s_sbc").value.trim(), autoplay_next: $("#s_next").checked, check_hours: +$("#s_hours").value || 6, presets,
-      pref_quality: $("#s_q").value, prefer_dual: $("#s_dual").checked, prefer_dub: $("#s_dub").checked, auto_subs: $("#s_asub").checked, max_size_gb: +$("#s_max").value || 0 };
+      pref_quality: $("#s_q").value, prefer_dual: $("#s_dual").checked, prefer_dub: $("#s_dub").checked, auto_subs: $("#s_asub").checked, max_size_gb: +$("#s_max").value || 0, stream_profile: $("#s_prof").value };
     try { S.settings = await post("/api/settings", ns); toast("Settings saved"); } catch (e) { toast(e.message, 4000); }
   };
 }

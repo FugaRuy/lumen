@@ -91,6 +91,8 @@ pub struct Settings {
     pub prefer_dual: bool,
     /// Largest size one-click downloads may pick, in GB (0 = no limit).
     pub max_size_gb: f64,
+    /// Streaming speed profile, like Stremio's: balanced | fast | ultra
+    pub stream_profile: String,
     /// Set when you remove Cinemeta yourself, so Lumen doesn't add it back.
     pub cinemeta_removed: bool,
     pub opensubs_removed: bool,
@@ -144,6 +146,7 @@ impl Default for Settings {
             pref_quality: "1080p".into(),
             prefer_dual: true,
             max_size_gb: 0.0,
+            stream_profile: "fast".into(),
         }
     }
 }
