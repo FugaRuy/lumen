@@ -40,7 +40,10 @@ ok "yt-dlp, gallery-dl, ffmpeg found; downloads go to Android/media"
 # A test video served from this machine (the emulator reaches it at 10.0.2.2).
 mkdir -p /tmp/www
 ffmpeg -loglevel error -y -f lavfi -i testsrc=size=1280x720:rate=24 -f lavfi -i sine -t 6 -c:v libx264 -preset ultrafast -c:a aac /tmp/www/clip.mp4 || fail "make test video"
-(cd /tmp/www && python3 -m http.server 9960 >/dev/null 2>&1 &)
+python3 -m http.server 9960 --directory /tmp/www </dev/null >/dev/null 2>&1 &
+WWW=$!
+# Anything left running keeps the emulator step open until it times out — always stop it.
+trap 'kill $WWW 2>/dev/null || true' EXIT
 sleep 1
 python3 - <<'EOF' || fail "download / export on the phone"
 import json, time, urllib.request
@@ -91,7 +94,9 @@ else
 fi
 echo "ALL GOOD"
 # The emulator can hang while shutting down (seen on GitHub's servers) — stop it hard ourselves.
+kill $WWW 2>/dev/null || true
 adb emu kill >/dev/null 2>&1 || true
 sleep 5
 pkill -9 -f qemu-system >/dev/null 2>&1 || true
+adb kill-server >/dev/null 2>&1 || true
 exit 0
