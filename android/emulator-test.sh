@@ -5,17 +5,18 @@ set -uo pipefail
 APK="$1"
 PKG=io.github.fugaruy.lumen
 B=http://127.0.0.1:8686
-fail() { echo "FAIL: $*"; echo "----- engine log -----"; adb logcat -d -s Lumen:* AndroidRuntime:E | tail -250; exit 1; }
+fail() { echo "FAIL: $*"; echo "----- engine log -----"; timeout 60 adb logcat -d -s Lumen:* AndroidRuntime:E | tail -250; exit 1; }
+echo "emulator: $(timeout 30 adb shell getprop ro.build.version.release) / $(timeout 30 adb shell getprop ro.product.cpu.abi)"
 ok() { echo "PASS: $*"; }
 
-adb install -r -g "$APK" || fail "install"
-adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null
-adb logcat -c
-adb shell am start -W -n $PKG/.MainActivity >/dev/null || fail "start"
+timeout 300 adb install -r -g "$APK" || fail "install"
+timeout 30 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null
+timeout 30 adb logcat -c
+timeout 120 adb shell am start -n $PKG/.MainActivity >/dev/null || fail "start"
 
 up=""
 for i in $(seq 1 120); do
-  adb forward tcp:8686 tcp:8686 >/dev/null 2>&1
+  timeout 20 adb forward tcp:8686 tcp:8686 >/dev/null 2>&1
   if curl -sf -m 3 $B/api/info -o /tmp/info.json; then up=1; break; fi
   sleep 2
 done
@@ -69,7 +70,7 @@ print("storage: free", st["free"], "sections", st["sections"])
 EOF
 ok "downloaded with yt-dlp (Python) and exported with ffmpeg on the phone"
 
-adb shell "ls -la /sdcard/Android/media/$PKG/Lumen/ /sdcard/Android/media/$PKG/Lumen/*/ 2>&1" | head -20
+timeout 30 adb shell "ls -la /sdcard/Android/media/$PKG/Lumen/ /sdcard/Android/media/$PKG/Lumen/*/ 2>&1" | head -20
 
 # YouTube needs QuickJS for its challenges; GitHub's servers are often blocked by YouTube, so only a warning.
 if curl -sf -m 120 -X POST $B/api/probe -H 'content-type: application/json' -d '{"url":"https://www.youtube.com/watch?v=jNQXAC9IVRw"}' -o /tmp/yt.json; then

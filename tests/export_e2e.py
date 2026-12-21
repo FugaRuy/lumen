@@ -13,7 +13,18 @@ DATA = os.environ["LUMEN_DATA"]
 FAILS = []
 
 
-def call(path, body=None, method=None):
+def call(path, body=None, method=None, tries=2):
+    try:
+        return _call(path, body, method)
+    except (ConnectionError, urllib.error.URLError) as e:
+        if tries <= 1:
+            raise
+        print(f"  (connection dropped on {path}: {e}; trying again)")
+        time.sleep(2)
+        return call(path, body, method, tries - 1)
+
+
+def _call(path, body=None, method=None):
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(URL + path, data=data, method=method or ("POST" if body is not None else "GET"), headers={"content-type": "application/json"})
     try:

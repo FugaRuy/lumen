@@ -247,7 +247,7 @@ jobs:
           Stop-Process -Id $mock.Id -Force
           # Your own videos/music: import, export to phone/Windows formats, storage page.
           python tests\export_e2e.py
-          if ($LASTEXITCODE -ne 0) { throw "Export end-to-end test failed" }
+          if ($LASTEXITCODE -ne 0) { "----- Lumen's log -----"; Get-Content out.txt, err.txt -Tail 60 -ErrorAction SilentlyContinue; throw "Export end-to-end test failed" }
           # Tracking (AniList, MyAnimeList, Trakt) against pretend services, on a second Lumen.
           $tm = Start-Process python -ArgumentList "tests\track_mock.py", "9950", "8687" -PassThru -RedirectStandardOutput tm-out.txt -RedirectStandardError tm-err.txt
           $saved = @{ D = $env:LUMEN_DATA }
@@ -391,11 +391,12 @@ jobs:
           sudo apt-get install -y -qq ffmpeg >/dev/null
 
       - name: Test on an Android emulator
+        timeout-minutes: 35
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: 30
           arch: x86_64
-          target: google_apis
+          target: default
           disable-animations: true
           disk-size: 3000M
           ram-size: 3072M
