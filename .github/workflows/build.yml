@@ -343,7 +343,9 @@ jobs:
           # The RAR reader asks for libpthread; on Android threads are part of libc, so an empty stand-in does.
           stub="$RUNNER_TEMP/android-stub"; mkdir -p "$stub"
           "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" rcs "$stub/libpthread.a"
-          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-L $stub" CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="-L $stub"
+          # …and its C++ needs Android's C++ library linked in at the end (libc++ plus its runtime, libc++abi).
+          flags="-L $stub -C link-arg=-lc++_static -C link-arg=-lc++abi"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="$flags" CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="$flags"
           for abi in $ANDROID_ABIS; do
             cargo ndk -t "$abi" --platform 26 build --release --no-default-features
           done

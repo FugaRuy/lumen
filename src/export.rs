@@ -399,6 +399,25 @@ pub fn owned(app: &App, it: &Item) -> bool {
     f.starts_with(&s.media_dir) || f.starts_with(&tdir) || f.starts_with(&app.data)
 }
 
+/// Delete a folder's contents, skipping files that are in use (Windows won't delete an open file,
+/// e.g. an export still being written). Returns (bytes freed, files skipped).
+fn remove_tree(p: &Path) -> (u64, usize) {
+    let (mut freed, mut skipped) = (0u64, 0usize);
+    let Ok(rd) = std::fs::read_dir(p) else { return (0, 0) };
+    for e in rd.flatten() {
+        let path = e.path();
+        match e.file_type() {
+            Ok(t) if t.is_dir() => { let (f, s) = remove_tree(&path); freed += f; skipped += s; }
+            _ => {
+                let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+                if std::fs::remove_file(&path).is_ok() { freed += size; } else { skipped += 1; }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir(p);
+    (freed, skipped)
+}
+
 /// Free space. Returns (files removed, bytes freed).
 pub fn cleanup(app: &App, what: &str) -> Result<(usize, u64)> {
     let mut n = 0usize;
@@ -416,15 +435,13 @@ pub fn cleanup(app: &App, what: &str) -> Result<(usize, u64)> {
                 n += 1;
             }
         }
-        "exports" => {
-            let r = root(app);
-            bytes = dir_size(&r);
-            if r.exists() { std::fs::remove_dir_all(&r)?; n = 1; }
-        }
-        "manga" | "subs" | "tmp" | "converted" => {
-            let d = app.data.join(if what == "manga" { "mcache" } else { what });
-            bytes = dir_size(&d);
-            if d.exists() { let _ = std::fs::remove_dir_all(&d); n = 1; }
+        "exports" | "manga" | "subs" | "tmp" | "converted" => {
+            let d = match what { "exports" => root(app), "manga" => app.data.join("mcache"), w => app.data.join(w) };
+            let (freed, skipped) = remove_tree(&d);
+            bytes = freed;
+            n = 1;
+            if skipped > 0 && freed == 0 { bail!("Those files are in use right now (an export still running?) — try again in a moment"); }
+            if skipped > 0 { eprintln!("clean-up {what}: {skipped} file(s) in use were left"); }
         }
         _ => bail!("Unknown clean-up"),
     }

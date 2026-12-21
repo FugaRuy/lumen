@@ -196,6 +196,11 @@ def main():
         for x in js:
             call(f"/api/jobs/{x['id']}/cancel", {})
 
+    # let the cancelled exports really stop first (Windows keeps open files)
+    t = time.time()
+    while time.time() - t < 30 and any(j["kind"] == "export" and j["status"] in ("running", "queued") for j in call("/api/jobs")):
+        time.sleep(1)
+
     # --- storage ---
     st = call("/api/storage")
     check("storage: drive space", st.get("total", 0) > 0 and st.get("free", 0) > 0, st.get("total"))
