@@ -6,6 +6,8 @@ used to find the bundled ffmpeg). Pass --restart-cmd "..." to also test the rest
 """
 import glob, json, os, subprocess, sys, tempfile, time, urllib.request
 
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # job titles contain "→"
+
 URL = os.environ.get("LUMEN_URL", "http://localhost:8686")
 DATA = os.environ["LUMEN_DATA"]
 FAILS = []
@@ -57,9 +59,15 @@ def make_media(root):
     with open(os.path.join(show, "My.Show.S01E01.2160p.en.srt"), "w") as f:
         f.write("1\n00:00:01,000 --> 00:00:03,000\nHello there\n\n")
     run("-f", "lavfi", "-i", "testsrc=s=1280x720:d=3:r=30", "-f", "lavfi", "-i", "sine=f=300:d=3", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", os.path.join(show, "My.Show.S01E02.mp4"))
-    run("-f", "lavfi", "-i", "sine=f=500:d=5", "-f", "lavfi", "-i", "color=red:s=300x300:d=1", "-map", "0", "-map", "1", "-frames:v", "1",
+    # The cover is a picture file of its own: limiting a picture stream to one frame inside the same
+    # command can end the whole file early with some FFmpeg versions (8.0.1 on Windows does).
+    cover = os.path.join(root, "cover.png")
+    run("-f", "lavfi", "-i", "color=red:s=300x300", "-frames:v", "1", cover)
+    run("-f", "lavfi", "-i", "sine=f=500:d=5", "-i", cover, "-map", "0:a", "-map", "1:v",
         "-c:a", "flac", "-c:v", "png", "-disposition:v", "attached_pic", "-metadata", "title=Test Song", "-metadata", "artist=Tester", "-metadata", "album=Test Album",
         os.path.join(music, "song.flac"))
+    d = float(probe(os.path.join(music, "song.flac")).get("format", {}).get("duration", 0))
+    assert d > 4.5, f"test song came out {d} s long"
     return os.path.join(root, "vids"), music, show
 
 
@@ -151,6 +159,7 @@ def main():
         if not a:
             print(f"  {fmt}: streams = {[(x.get('codec_type'), x.get('codec_name')) for x in info.get('streams', [])]}")
         check(f"music export {codec} with tags", bool(a) and a[0]["codec_name"] == codec and tags.get("artist") == "Tester", (f, a and a[0]["codec_name"], tags))
+        check(f"music export {codec} is the full length", float(info.get("format", {}).get("duration", 0)) > 4.5, info.get("format", {}).get("duration"))
         if codec in ("mp3", "aac"):
             check(f"music export {codec} keeps cover", any(s["codec_type"] == "video" for s in info.get("streams", [])))
         if f:

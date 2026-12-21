@@ -3,6 +3,7 @@
 Start the mock on MOCK_PORT, and Lumen with LUMEN_TRACK_MOCK=http://127.0.0.1:MOCK_PORT.
 Env: LUMEN_URL, LUMEN_DATA, MOCK_URL. --offline-cmd/--online-cmd are run to stop/start the mock.
 """
+import sys as _s; _s.stdout.reconfigure(encoding="utf-8", errors="replace")
 import json, os, sqlite3, struct, subprocess, sys, time, urllib.request, zlib
 
 URL = os.environ.get("LUMEN_URL", "http://localhost:8686")

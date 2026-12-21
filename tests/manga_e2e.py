@@ -1,5 +1,6 @@
 """End-to-end check of Lumen's manga sources against tests/manga_mock.py (two pretend sites).
 Run Lumen and the mock first. LUMEN_URL (default http://127.0.0.1:8686) and LUMEN_DATA point at the running Lumen."""
+import sys as _s; _s.stdout.reconfigure(encoding="utf-8", errors="replace")
 import json, os, time, urllib.request, sys
 B = os.environ.get("LUMEN_URL", "http://127.0.0.1:8686")
 DATA = os.environ.get("LUMEN_DATA", "")

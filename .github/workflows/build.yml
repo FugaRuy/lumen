@@ -340,6 +340,10 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           # C++ parts (RAR reader) linked in, so the engine is one self-contained program.
           export CXXSTDLIB=c++_static
+          # The RAR reader asks for libpthread; on Android threads are part of libc, so an empty stand-in does.
+          stub="$RUNNER_TEMP/android-stub"; mkdir -p "$stub"
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" rcs "$stub/libpthread.a"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-L $stub" CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="-L $stub"
           for abi in $ANDROID_ABIS; do
             cargo ndk -t "$abi" --platform 26 build --release --no-default-features
           done
