@@ -348,6 +348,24 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
+      - name: mpv for Android (libmpv-android 1.0.0 from Maven Central, checked)
+        run: |
+          set -e
+          base=https://repo1.maven.org/maven2/dev/jdtech/mpv/libmpv/1.0.0/libmpv-1.0.0.aar
+          curl -fsSL -o "$RUNNER_TEMP/libmpv.aar" "$base"
+          want=$(curl -fsSL "$base.sha256" | tr -d ' \n')
+          got=$(sha256sum "$RUNNER_TEMP/libmpv.aar" | cut -d' ' -f1)
+          echo "libmpv.aar sha256 $got (Maven: $want)"
+          [ "$got" = "$want" ] || { echo "checksum mismatch"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/mpv" && unzip -q -o "$RUNNER_TEMP/libmpv.aar" 'jni/*' -d "$RUNNER_TEMP/mpv"
+          ls -la "$RUNNER_TEMP"/mpv/jni/*/
+          for abi in $ANDROID_ABIS; do
+            mkdir -p android/app/src/main/jniLibs/$abi
+            # libplayer.so is the AAR's Java glue; Lumen talks to libmpv directly from Rust.
+            for f in "$RUNNER_TEMP"/mpv/jni/$abi/*.so; do [ "$(basename $f)" = libplayer.so ] || cp "$f" android/app/src/main/jniLibs/$abi/; done
+          done
+          echo "MPV_LIBS=$RUNNER_TEMP/mpv/jni" >> "$GITHUB_ENV"
+
       - name: Build the app (Rust + Slint, with the engine inside) for phones (arm64 + x86_64 for the emulator)
         run: |
           rustup target add aarch64-linux-android x86_64-linux-android
@@ -362,7 +380,8 @@ jobs:
           "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" rcs "$stub/libpthread.a"
           # …and its C++ needs Android's C++ library linked in at the end (libc++ plus its runtime, libc++abi).
           flags="-L $stub -C link-arg=-lc++_static -C link-arg=-lc++abi"
-          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="$flags" CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="$flags"
+          # …and libmpv (the video player) from the step above.
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="$flags -L $MPV_LIBS/arm64-v8a" CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="$flags -L $MPV_LIBS/x86_64"
           for abi in $ANDROID_ABIS; do
             cargo ndk -t "$abi" --platform 26 -o android/app/src/main/jniLibs build --release -p lumen-app --lib
           done

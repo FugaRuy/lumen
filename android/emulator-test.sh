@@ -7,7 +7,14 @@ APK="$1"
 PKG=io.github.fugaruy.lumen
 B=http://127.0.0.1:8686
 SHOTS=dist/shots; mkdir -p $SHOTS
-shot() { timeout 30 adb exec-out screencap -p > "$SHOTS/$1.png" 2>/dev/null && echo "screenshot: $1"; }
+# Screenshots are kept, and also printed into the log (small JPEG, base64) so they can be read
+# without downloading the build's files.
+shot() {
+  timeout 30 adb exec-out screencap -p > "$SHOTS/$1.png" 2>/dev/null || return
+  echo "screenshot: $1"
+  ffmpeg -loglevel error -y -i "$SHOTS/$1.png" -vf scale=360:-1 -q:v 7 "$SHOTS/$1.jpg" 2>/dev/null && \
+    echo "SHOT-BEGIN $1 $(base64 -w0 "$SHOTS/$1.jpg") SHOT-END"
+}
 fail() { echo "FAIL: $*"; shot failure; echo "----- app process -----"; timeout 30 adb shell "ps -A | grep -i lumen"; echo "----- app log -----"; timeout 60 adb logcat -d -s Lumen:* AndroidRuntime:E DEBUG:* libc:* RustStdoutStderr:* slint:* | tail -300; exit 1; }
 echo "emulator: $(timeout 30 adb shell getprop ro.build.version.release) / $(timeout 30 adb shell getprop ro.product.cpu.abi)"
 ok() { echo "PASS: $*"; }
@@ -100,7 +107,17 @@ timeout 30 adb shell input tap $((W / 8)) $NAVY ; sleep 4
 shot 2-watch-library
 timeout 30 adb shell input tap $((W * 3 / 8)) $NAVY ; sleep 2
 shot 3-music-tab
-timeout 30 adb shell input tap $((W / 8)) $NAVY ; sleep 2
+timeout 30 adb shell input tap $((W / 8)) $NAVY ; sleep 3
+
+# Open the downloaded video in the native player (first card on the Watch tab).
+DP() { echo $(( $1 * DPI / 160 )); }
+timeout 30 adb shell input tap $(DP 120) $(DP 200) ; sleep 8
+shot 4-player
+timeout 30 adb shell input tap $((W / 2)) $((H / 3)) ; sleep 1
+shot 5-player-controls
+timeout 30 adb logcat -d -s Lumen:* | grep -iE "player|mpv|video|picture" | tail -20
+timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 2
+shot 6-after-back
 timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while using it"
 
 timeout 30 adb shell "ls -la /sdcard/Android/media/$PKG/Lumen/ /sdcard/Android/media/$PKG/Lumen/*/ 2>&1" | head -20

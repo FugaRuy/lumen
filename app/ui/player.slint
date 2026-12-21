@@ -1,0 +1,527 @@
+// Full-screen video player (android/DESIGN.md §7). The picture comes from mpv (Rust side);
+// touches go to Rust, which recognises taps, double taps, swipes and long presses.
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, Label, StateLayer } from "components.slint";
+
+export struct Track {
+    id: int,
+    kind: string,      // "audio" | "sub"
+    title: string,
+    detail: string,    // "English · 5.1 · DTS"
+    selected: bool,
+}
+
+/// Round translucent button in the middle of the screen.
+component CenterButton inherits Rectangle {
+    in property <image> icon;
+    in property <length> size: 56px;
+    in property <length> icon-size: 32px;
+    callback clicked;
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    background: #00000066;
+    StateLayer { border-radius: parent.border-radius; pressed: ta.pressed; tint: #ffffff; }
+    Image { source: root.icon; width: root.icon-size; height: root.icon-size; colorize: #ffffff; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+/// Thin seek bar that grows while you touch it; shows what is buffered.
+component SeekBar inherits Rectangle {
+    in property <float> position;   // seconds
+    in property <float> duration;
+    in property <float> buffered;   // seconds ahead that are ready
+    callback seeking(float);         // while dragging (seconds)
+    callback seek(float);            // released (seconds)
+    height: 32px;
+    property <bool> active: ta.pressed;
+    property <float> frac: duration > 0 ? clamp((active ? drag : position) / duration, 0, 1) : 0;
+    property <float> drag;
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: active ? 8px : 4px;
+        border-radius: self.height / 2;
+        background: #ffffff40;
+        animate height { duration: Theme.short; }
+        Rectangle {   // buffered
+            x: 0;
+            width: root.duration > 0 ? parent.width * clamp((root.position + root.buffered) / root.duration, 0, 1) : 0;
+            border-radius: parent.border-radius;
+            background: #ffffff66;
+        }
+        Rectangle {   // played
+            x: 0;
+            width: parent.width * root.frac;
+            border-radius: parent.border-radius;
+            background: Theme.primary;
+        }
+    }
+    Rectangle {       // handle
+        x: parent.width * root.frac - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        width: active ? 20px : 14px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: Theme.primary;
+        animate width { duration: Theme.short; }
+    }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if root.duration <= 0 { return; }
+            if e.kind == PointerEventKind.down || e.kind == PointerEventKind.move {
+                root.drag = clamp(self.mouse-x / self.width, 0, 1) * root.duration;
+                root.seeking(root.drag);
+            }
+            if e.kind == PointerEventKind.up {
+                root.seek(root.drag);
+            }
+        }
+        moved => {
+            root.drag = clamp(self.mouse-x / self.width, 0, 1) * root.duration;
+            root.seeking(root.drag);
+        }
+    }
+}
+
+/// Bottom sheet listing audio or subtitle tracks (or speeds).
+component TrackSheet inherits Rectangle {
+    in property <string> title;
+    in property <[Track]> tracks;
+    in property <length> bottom-inset;
+    callback pick(Track);
+    callback close();
+    background: Theme.scrim;
+    TouchArea { clicked => { root.close(); } }
+    Rectangle {
+        y: parent.height - self.height;
+        height: min(parent.height * 0.7, list.preferred-height + 64px + root.bottom-inset);
+        width: min(parent.width, 640px);
+        x: (parent.width - self.width) / 2;
+        background: Theme.surface-container-high;
+        border-top-left-radius: Theme.corner-xl;
+        border-top-right-radius: Theme.corner-xl;
+        TouchArea {}   // swallow taps on the sheet itself
+        VerticalLayout {
+            padding-bottom: root.bottom-inset;
+            Rectangle {   // drag handle
+                height: 24px;
+                Rectangle { width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant.with-alpha(0.4); }
+            }
+            HorizontalLayout { padding-left: 24px; Label {
+                text: root.title;
+                font-size: Type.title-medium;
+                font-weight: Type.medium;
+                height: 40px;
+                vertical-alignment: center;
+            } }
+            Flickable {
+                content-height: list.preferred-height;
+                list := VerticalLayout {
+                    for t in root.tracks: Rectangle {
+                        height: t.detail != "" ? 64px : 52px;
+                        StateLayer { pressed: rta.pressed; }
+                        HorizontalLayout {
+                            padding-left: 24px;
+                            padding-right: 24px;
+                            spacing: 16px;
+                            Rectangle {
+                                width: 24px;
+                                if t.selected: Image { source: Icons.check; width: 24px; height: 24px; colorize: Theme.primary; }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Label { text: t.title; font-size: Type.body-large; color: t.selected ? Theme.primary : Theme.on-surface; overflow: elide; }
+                                if t.detail != "": Label { text: t.detail; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
+                            }
+                        }
+                        rta := TouchArea { clicked => { root.pick(t); } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Player inherits Rectangle {
+    // picture & state (set by Rust)
+    in property <image> frame;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <float> position;
+    in property <float> duration;
+    in property <float> buffered;
+    in property <bool> paused;
+    in property <bool> loading;
+    in property <string> error;
+    in property <bool> controls: true;
+    in property <bool> locked;
+    in property <string> hud;           // big centre text while swiping ("+1:20", "Volume 60 %")
+    in property <float> hud-level: -1;  // 0..1 shows a level bar (volume / brightness)
+    in property <string> hud-icon: "";  // "volume" | "brightness" | "speed"
+    in property <int> ripple-side;      // -1 left, 1 right, 0 none (double-tap skip)
+    in property <string> ripple-text;
+    in property <string> speed-label: "1×";
+    in property <bool> has-next;
+    in property <string> next-title;
+    in property <bool> show-next-card;
+    in property <[Track]> sheet-tracks;
+    in property <string> sheet: "";      // "" | "audio" | "sub" | "speed" | "more"
+    in property <string> aspect-label: "Fit";
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    in property <length> side-inset;
+    in-out property <float> seek-preview: -1;
+
+    callback touch(string, length, length);   // "down" | "move" | "up" | "cancel", x, y
+    callback pinch(float);                    // scale while pinching; -1 when the fingers lift
+    callback toggle-play();
+    callback skip(float);
+    callback seek(float);
+    callback close();
+    callback open-sheet(string);
+    callback pick(Track);
+    callback toggle-lock();
+    callback cycle-aspect();
+    callback pip();
+    callback next();
+    callback rotate();
+
+    // The picture is drawn underneath by mpv (whole window), so the player itself is see-through.
+    background: transparent;
+
+    // Touches anywhere on the picture → Rust (taps, double taps, swipes, long press).
+    pinch-area := ScaleRotateGestureHandler {
+        started => { root.touch("cancel", 0, 0); }
+        updated => { root.pinch(self.scale); }
+        ended => { root.pinch(-1); }
+        gesture := TouchArea {
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down { root.touch("down", self.mouse-x, self.mouse-y); }
+                if e.kind == PointerEventKind.up { root.touch("up", self.mouse-x, self.mouse-y); }
+                if e.kind == PointerEventKind.cancel { root.touch("cancel", self.mouse-x, self.mouse-y); }
+            }
+            moved => { root.touch("move", self.mouse-x, self.mouse-y); }
+        }
+    }
+
+    // Double-tap ripple: "+10 s" on the side that was tapped.
+    if root.ripple-side != 0: Rectangle {
+        x: root.ripple-side < 0 ? 0 : parent.width * 0.6;
+        width: parent.width * 0.4;
+        height: parent.height;
+        background: #ffffff14;
+        border-top-right-radius: root.ripple-side < 0 ? parent.height / 2 : 0;
+        border-bottom-right-radius: root.ripple-side < 0 ? parent.height / 2 : 0;
+        border-top-left-radius: root.ripple-side > 0 ? parent.height / 2 : 0;
+        border-bottom-left-radius: root.ripple-side > 0 ? parent.height / 2 : 0;
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            Image { source: root.ripple-side < 0 ? Icons.replay-10 : Icons.forward-10; height: 32px; colorize: #ffffff; }
+            Label { text: root.ripple-text; color: #ffffff; font-size: Type.label-large; horizontal-alignment: center; }
+        }
+    }
+
+    // Swipe feedback (seek / volume / brightness / 2× speed).
+    if root.hud != "": Rectangle {
+        width: hud-col.preferred-width + 40px;
+        height: hud-col.preferred-height + 24px;
+        x: (parent.width - self.width) / 2;
+        y: root.top-inset + 72px;
+        border-radius: Theme.corner-l;
+        background: #000000a8;
+        hud-col := VerticalLayout {
+            alignment: center;
+            spacing: 8px;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                if root.hud-icon != "": Image {
+                    source: root.hud-icon == "volume" ? Icons.volume-up : root.hud-icon == "brightness" ? Icons.brightness-medium : Icons.fast-forward;
+                    width: 24px; height: 24px; colorize: #ffffff;
+                }
+                Label { text: root.hud; color: #ffffff; font-size: Type.title-medium; font-weight: Type.medium; }
+            }
+            if root.hud-level >= 0: Rectangle {
+                width: 160px;
+                height: 4px;
+                border-radius: 2px;
+                background: #ffffff40;
+                Rectangle { x: 0; width: parent.width * root.hud-level; border-radius: 2px; background: Theme.primary; }
+            }
+        }
+    }
+
+    // Loading spinner substitute: "Loading…" pill (no animation needed to be clear).
+    if root.loading && root.error == "": Rectangle {
+        width: 120px;
+        height: 40px;
+        border-radius: 20px;
+        background: #000000a0;
+        Label { text: "Loading…"; color: #ffffff; }
+    }
+
+    if root.error != "": VerticalLayout {
+        alignment: center;
+        padding: 32px;
+        spacing: 16px;
+        Image { source: Icons.error; height: 40px; colorize: Theme.error; }
+        Label { text: root.error; color: #ffffff; wrap: word-wrap; horizontal-alignment: center; font-size: Type.body-large; }
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 120px; height: 40px; border-radius: 20px; background: Theme.primary;
+                Label { text: "Close"; color: Theme.on-primary; font-weight: Type.medium; }
+                TouchArea { clicked => { root.close(); } }
+            }
+        }
+    }
+
+    // ---------------- controls ----------------
+    if root.controls && !root.locked && root.error == "": Rectangle {
+        // top scrim + bar
+        Rectangle {
+            y: 0;
+            height: root.top-inset + 96px;
+            background: @linear-gradient(180deg, #000000b0 0%, #00000000 100%);
+        }
+        Rectangle {
+            y: parent.height - self.height;
+            height: root.bottom-inset + 150px;
+            background: @linear-gradient(0deg, #000000c0 0%, #00000000 100%);
+        }
+        HorizontalLayout {
+            y: root.top-inset;
+            height: 64px;
+            padding-left: 4px + root.side-inset;
+            padding-right: 4px + root.side-inset;
+            IconButton { icon: Icons.arrow-back; ink: #ffffff; clicked => { root.close(); } }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                padding-left: 4px;
+                Label { text: root.title; color: #ffffff; font-size: Type.title-medium; font-weight: Type.medium; overflow: elide; }
+                if root.subtitle != "": Label { text: root.subtitle; color: #ffffffb0; font-size: Type.body-small; overflow: elide; }
+            }
+            IconButton { icon: Icons.subtitles; ink: #ffffff; clicked => { root.open-sheet("sub"); } }
+            IconButton { icon: Icons.graphic-eq; ink: #ffffff; clicked => { root.open-sheet("audio"); } }
+            IconButton { icon: Icons.more-vert; ink: #ffffff; clicked => { root.open-sheet("more"); } }
+        }
+
+        // centre: previous · −10 · play/pause · +10 · next
+        HorizontalLayout {
+            y: (parent.height - 72px) / 2;
+            height: 72px;
+            alignment: center;
+            spacing: 28px;
+            VerticalLayout { alignment: center; CenterButton { icon: Icons.replay-10; clicked => { root.skip(-10); } } }
+            CenterButton {
+                icon: root.paused ? Icons.play-arrow-fill : Icons.pause-fill;
+                size: 72px;
+                icon-size: 40px;
+                clicked => { root.toggle-play(); }
+            }
+            VerticalLayout { alignment: center; CenterButton { icon: Icons.forward-10; clicked => { root.skip(10); } } }
+        }
+
+        // bottom: time · seek bar · time; then the action row
+        VerticalLayout {
+            y: parent.height - self.height - root.bottom-inset;
+            height: 104px;
+            padding-left: 16px + root.side-inset;
+            padding-right: 16px + root.side-inset;
+            HorizontalLayout {
+                spacing: 12px;
+                Label {
+                    text: root.fmt(root.seek-preview >= 0 ? root.seek-preview : root.position);
+                    color: #ffffff; font-size: Type.label-large; vertical-alignment: center; min-width: 44px;
+                }
+                SeekBar {
+                    horizontal-stretch: 1;
+                    position: root.position;
+                    duration: root.duration;
+                    buffered: root.buffered;
+                    seeking(t) => { root.seek-preview = t; }
+                    seek(t) => { root.seek-preview = -1; root.seek(t); }
+                }
+                Label {
+                    text: root.duration > 0 ? "-" + root.fmt(max(0, root.duration - root.position)) : "";
+                    color: #ffffff; font-size: Type.label-large; vertical-alignment: center; min-width: 52px; horizontal-alignment: right;
+                }
+            }
+            HorizontalLayout {
+                height: 56px;
+                spacing: 4px;
+                IconButton { icon: Icons.lock-open; ink: #ffffff; clicked => { root.toggle-lock(); } }
+                IconButton { icon: Icons.aspect-ratio; ink: #ffffff; clicked => { root.cycle-aspect(); } }
+                Rectangle {
+                    width: 56px;
+                    Label { text: root.speed-label; color: #ffffff; font-size: Type.label-large; font-weight: Type.medium; }
+                    TouchArea { clicked => { root.open-sheet("speed"); } }
+                }
+                IconButton { icon: Icons.screen-rotation; ink: #ffffff; clicked => { root.rotate(); } }
+                IconButton { icon: Icons.picture-in-picture-alt; ink: #ffffff; clicked => { root.pip(); } }
+                Rectangle { horizontal-stretch: 1; }
+                if root.has-next: Rectangle {
+                    width: next-row.preferred-width + 24px;
+                    height: 40px;
+                    y: 8px;
+                    border-radius: 20px;
+                    background: #ffffff26;
+                    next-row := HorizontalLayout {
+                        padding-left: 12px; padding-right: 12px; spacing: 4px; alignment: center;
+                        Label { text: "Next"; color: #ffffff; font-weight: Type.medium; vertical-alignment: center; }
+                        Image { source: Icons.skip-next-fill; width: 20px; height: 20px; colorize: #ffffff; y: (parent.height - 20px) / 2; }
+                    }
+                    TouchArea { clicked => { root.next(); } }
+                }
+            }
+        }
+    }
+
+    // Lock mode: only an unlock button.
+    if root.locked && root.controls: Rectangle {
+        x: 16px + root.side-inset;
+        y: parent.height - root.bottom-inset - 72px;
+        width: 56px;
+        height: 56px;
+        border-radius: 28px;
+        background: #000000a0;
+        Image { source: Icons.lock; width: 24px; height: 24px; colorize: #ffffff; }
+        TouchArea { clicked => { root.toggle-lock(); } }
+    }
+
+    // "Up next" card in the last 30 seconds.
+    if root.show-next-card && root.has-next && !root.locked: Rectangle {
+        x: parent.width - self.width - 16px - root.side-inset;
+        y: parent.height - root.bottom-inset - 120px - self.height;
+        width: 260px;
+        height: 72px;
+        border-radius: Theme.corner-m;
+        background: Theme.surface-container-high;
+        HorizontalLayout {
+            padding: 12px;
+            spacing: 12px;
+            Image { source: Icons.skip-next-fill; width: 24px; height: 24px; colorize: Theme.primary; y: 12px; }
+            VerticalLayout {
+                alignment: center;
+                Label { text: "Up next"; font-size: Type.label-medium; color: Theme.on-surface-variant; }
+                Label { text: root.next-title; font-size: Type.title-small; font-weight: Type.medium; overflow: elide; }
+            }
+        }
+        TouchArea { clicked => { root.next(); } }
+    }
+
+    if root.sheet != "": TrackSheet {
+        title: root.sheet == "audio" ? "Audio" : root.sheet == "sub" ? "Subtitles" : root.sheet == "speed" ? "Playback speed" : "More";
+        tracks: root.sheet-tracks;
+        bottom-inset: root.bottom-inset;
+        pick(t) => { root.pick(t); }
+        close => { root.open-sheet(""); }
+    }
+
+    pure function fmt(t: float) -> string {
+        if t < 0 { return "0:00"; }
+        let s = Math.floor(t);
+        let h = Math.floor(s / 3600);
+        let m = Math.floor(Math.mod(s, 3600) / 60);
+        let sec = Math.mod(s, 60);
+        let mm = h > 0 && m < 10 ? "0" + m : "" + m;
+        let ss = sec < 10 ? "0" + sec : "" + sec;
+        h > 0 ? h + ":" + mm + ":" + ss : mm + ":" + ss
+    }
+}
+
+/// Everything the player shows and every action it reports; Rust sets and handles these.
+export global PlayerState {
+    in-out property <bool> open;
+    in-out property <image> frame;
+    in-out property <string> title;
+    in-out property <string> subtitle;
+    in-out property <float> position;
+    in-out property <float> duration;
+    in-out property <float> buffered;
+    in-out property <bool> paused;
+    in-out property <bool> loading;
+    in-out property <string> error;
+    in-out property <bool> controls: true;
+    in-out property <bool> locked;
+    in-out property <string> hud;
+    in-out property <float> hud-level: -1;
+    in-out property <string> hud-icon: "";
+    in-out property <int> ripple-side;
+    in-out property <string> ripple-text;
+    in-out property <string> speed-label: "1×";
+    in-out property <bool> has-next;
+    in-out property <string> next-title;
+    in-out property <bool> show-next-card;
+    in-out property <[Track]> sheet-tracks;
+    in-out property <string> sheet: "";
+    in-out property <string> aspect-label: "Fit";
+    in-out property <length> top-inset;
+    in-out property <length> bottom-inset;
+    in-out property <length> side-inset;
+    in-out property <float> seek-preview: -1;
+    callback touch(string, length, length);
+    callback pinch(float);
+    callback toggle-play();
+    callback skip(float);
+    callback seek(float);
+    callback close();
+    callback open-sheet(string);
+    callback pick(Track);
+    callback toggle-lock();
+    callback cycle-aspect();
+    callback pip();
+    callback next();
+    callback rotate();
+}
+
+export component PlayerScreen inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    in property <length> side-inset;
+    Player {
+        frame: PlayerState.frame;
+        title: PlayerState.title;
+        subtitle: PlayerState.subtitle;
+        position: PlayerState.position;
+        duration: PlayerState.duration;
+        buffered: PlayerState.buffered;
+        paused: PlayerState.paused;
+        loading: PlayerState.loading;
+        error: PlayerState.error;
+        controls: PlayerState.controls;
+        locked: PlayerState.locked;
+        hud: PlayerState.hud;
+        hud-level: PlayerState.hud-level;
+        hud-icon: PlayerState.hud-icon;
+        ripple-side: PlayerState.ripple-side;
+        ripple-text: PlayerState.ripple-text;
+        speed-label: PlayerState.speed-label;
+        has-next: PlayerState.has-next;
+        next-title: PlayerState.next-title;
+        show-next-card: PlayerState.show-next-card;
+        sheet-tracks: PlayerState.sheet-tracks;
+        sheet: PlayerState.sheet;
+        aspect-label: PlayerState.aspect-label;
+        seek-preview <=> PlayerState.seek-preview;
+        touch(a0, a1, a2) => { PlayerState.touch(a0, a1, a2); }
+        pinch(a0) => { PlayerState.pinch(a0); }
+        toggle-play => { PlayerState.toggle-play(); }
+        skip(a0) => { PlayerState.skip(a0); }
+        seek(a0) => { PlayerState.seek(a0); }
+        close => { PlayerState.close(); }
+        open-sheet(a0) => { PlayerState.open-sheet(a0); }
+        pick(a0) => { PlayerState.pick(a0); }
+        toggle-lock => { PlayerState.toggle-lock(); }
+        cycle-aspect => { PlayerState.cycle-aspect(); }
+        pip => { PlayerState.pip(); }
+        next => { PlayerState.next(); }
+        rotate => { PlayerState.rotate(); }
+        top-inset: root.top-inset;
+        bottom-inset: root.bottom-inset;
+        side-inset: root.side-inset;
+    }
+}

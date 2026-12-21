@@ -44,6 +44,7 @@ pub fn router(app: App) -> Router {
         .route("/api/items/bulk", post(bulk))
         .route("/api/items/{id}", get(get_item).delete(delete_item))
         .route("/api/items/{id}/play", post(play))
+        .route("/api/items/{id}/source", post(native_source))
         .route("/api/items/{id}/next", get(next_item))
         .route("/api/items/{id}/progress", post(progress))
         .route("/api/items/{id}/download", post(download_item))
@@ -318,6 +319,47 @@ async fn play(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<PlayQ
     }
     prefetch_next(&app, id);
     Ok(Json(json!({ "local": false, "src": src, "subs": [], "audio": it.is_audio, "caching": caching, "mode": "direct" })))
+}
+
+/// For players that read everything themselves (the Android app's mpv): where to read the video,
+/// where to resume, and subtitle files next to it. No repackaging or transcoding.
+async fn native_source(State(app): State<App>, Path(id): Path<i64>) -> R {
+    let it = app.db.item(id).ok_or_else(|| anyhow::anyhow!("Not found"))?;
+    app.db.touch_played(id);
+    let dur = it.duration.unwrap_or(0.0);
+    let start = if !it.watched && it.position > 10.0 && (dur <= 0.0 || it.position < dur - 30.0) { it.position } else { 0.0 };
+    let mut caching = false;
+    let url = if let Some(input) = media::input_for(&app, &it) {
+        if it.url.starts_with("torrent:") && it.status != "done" {
+            if app.torrents.blocked.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(anyhow::anyhow!("Kill switch: connect your VPN to stream torrents").into());
+            }
+            if it.status == "error" { return Err(anyhow::anyhow!(it.error.clone()).into()); }
+            caching = true;
+        }
+        input
+    } else {
+        if it.status == "done" { app.db.clear_file(id); }
+        let u = stream_url(&app, id, &it.url, it.is_audio, false).await?;
+        let s = app.settings();
+        if s.cache_on_play && !app.jobs.active_for(id) {
+            let preset = if !it.preset.is_empty() { it.preset.clone() }
+                else if it.section == "music" { crate::music::preset_for(&s.music_format) }
+                else if it.is_audio { "audio".into() } else { s.default_preset.clone() };
+            caching = jobs::enqueue_download(&app, id, &preset).is_some();
+        } else if app.jobs.active_for(id) { caching = true; }
+        u
+    };
+    prefetch_next(&app, id);
+    let subs: Vec<Value> = if it.status == "done" {
+        media::sidecars(&it).into_iter().filter(|(p, _)| p.exists()).map(|(p, lang)| json!({ "path": p, "lang": lang })).collect()
+    } else { vec![] };
+    let next = app.db.next_item(id).map(|n| json!({ "id": n.id, "title": n.title, "season": n.season, "episode": n.episode }));
+    Ok(Json(json!({
+        "url": url, "start": start, "subs": subs, "audio": it.is_audio, "caching": caching,
+        "title": it.title, "show": it.source_title, "season": it.season, "episode": it.episode,
+        "duration": dur, "next": next,
+    })))
 }
 
 /// Resolved stream links are kept for a few hours so reopening a video is instant.

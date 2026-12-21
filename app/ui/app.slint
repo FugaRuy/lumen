@@ -2,8 +2,9 @@
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Card, Shelf, NavDest, NavBar, TopBar, IconButton, ShelfRow, EmptyState, Label } from "components.slint";
+import { PlayerScreen, PlayerState, Track } from "player.slint";
 
-export { Theme, Card, Shelf }
+export { Theme, Card, Shelf, PlayerState, Track }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;
@@ -57,7 +58,7 @@ component ComingTab inherits VerticalLayout {
 
 export component AppWindow inherits Window {
     title: "Lumen";
-    background: Theme.surface;
+    background: PlayerState.open ? #000000 : Theme.surface;
     default-font-family: Theme.font;
     preferred-width: 412px;
     preferred-height: 915px;
@@ -72,6 +73,20 @@ export component AppWindow inherits Window {
     callback search();
     callback settings();
     callback tab-reselected(int);
+    callback back() -> bool;
+
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Back || e.text == Key.Escape {
+                return root.back() ? EventResult.accept : EventResult.reject;
+            }
+            if PlayerState.open && e.text == " " { PlayerState.toggle-play(); return EventResult.accept; }
+            if PlayerState.open && e.text == Key.LeftArrow { PlayerState.skip(-10); return EventResult.accept; }
+            if PlayerState.open && e.text == Key.RightArrow { PlayerState.skip(10); return EventResult.accept; }
+            EventResult.reject
+        }
+    }
 
     // Edge to edge: we draw behind the status bar and the gesture bar and pad by their size.
     // (The desktop preview fakes a phone's bars with fake-top / fake-bottom.)
@@ -80,7 +95,8 @@ export component AppWindow inherits Window {
     property <length> top: root.fake-top >= 0 ? root.fake-top : self.safe-area-insets.top;
     property <length> bottom: root.fake-bottom >= 0 ? root.fake-bottom : self.safe-area-insets.bottom;
 
-    VerticalLayout {
+    // While the player is open nothing else is drawn: the video is underneath it.
+    if !PlayerState.open: VerticalLayout {
         Rectangle {
             vertical-stretch: 1;
             if root.tab == 0: WatchTab {
@@ -107,6 +123,15 @@ export component AppWindow inherits Window {
                 { label: "Downloads", icon: Icons.download, icon-active: Icons.download-fill },
             ];
         }
+    }
+
+    // The video player covers everything while open.
+    if PlayerState.open: PlayerScreen {
+        width: parent.width;
+        height: parent.height;
+        top-inset: root.top;
+        bottom-inset: root.bottom;
+        side-inset: max(root.safe-area-insets.left, root.safe-area-insets.right);
     }
 
     // Snackbar

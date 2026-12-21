@@ -27,7 +27,17 @@ impl Platform for ShotPlatform {
 
 fn main() -> anyhow::Result<()> {
     let data = PathBuf::from(arg("--data").unwrap_or_else(|| "/tmp/lumen-preview".into()));
-    let Some(out) = arg("--shot") else { return lumen_app::run(data); };
+    let Some(out) = arg("--shot") else {
+        // --play ID: open that item in the player a moment after start (for testing the player)
+        if let Some(id) = arg("--play").and_then(|s| s.parse::<i64>().ok()) {
+            std::thread::spawn(move || {
+                while lumen_app::ENGINE.get().is_none() { std::thread::sleep(std::time::Duration::from_millis(100)); }
+                std::thread::sleep(std::time::Duration::from_millis(800));
+                lumen_app::open_player_from_outside(id);
+            });
+        }
+        return lumen_app::run(data);
+    };
 
     let (w, h) = arg("--size").and_then(|s| { let (a, b) = s.split_once('x')?; Some((a.parse().ok()?, b.parse().ok()?)) }).unwrap_or((1080u32, 2340u32));
     let scale: f32 = arg("--scale").and_then(|s| s.parse().ok()).unwrap_or(2.625);

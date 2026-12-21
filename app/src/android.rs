@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 #[no_mangle]
 fn android_main(app: AndroidApp) {
+    log_output();
     log("Lumen starting");
     slint::android::init(app.clone()).expect("Slint Android backend");
     let files = app.internal_data_path().unwrap_or_else(|| "/data/local/tmp/lumen".into());
@@ -20,6 +21,22 @@ fn android_main(app: AndroidApp) {
     if let Err(e) = crate::run(files.join("lumen")) {
         log(&format!("Lumen stopped: {e:#}"));
     }
+}
+
+/// Everything printed (the engine's messages, mpv's warnings) goes to the phone's log too.
+fn log_output() {
+    let mut fds = [0i32; 2];
+    unsafe {
+        if libc::pipe(fds.as_mut_ptr()) != 0 { return; }
+        libc::dup2(fds[1], 1);
+        libc::dup2(fds[1], 2);
+    }
+    let read = fds[0];
+    std::thread::Builder::new().name("log".into()).spawn(move || {
+        use std::io::BufRead;
+        let f = unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(read) };
+        for line in std::io::BufReader::new(f).lines().map_while(Result::ok) { log(&line); }
+    }).ok();
 }
 
 /// Messages go to the phone's log (`adb logcat -s Lumen`).

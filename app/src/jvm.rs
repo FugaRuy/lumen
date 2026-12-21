@@ -105,3 +105,58 @@ pub fn unpack(src: &Path, dest: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+
+// ---------------- window & sound (the player) ----------------
+// On Android these go to Sys.java (window changes must run on Android's UI thread); elsewhere
+// they do nothing (the desktop preview) and the player falls back to mpv's own volume.
+
+fn sys_class<'a>(env: &mut jni::JNIEnv<'a>, act: &JObject) -> jni::errors::Result<jni::objects::JClass<'a>> {
+    let cl = env.call_method(act, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+    let name = env.new_string("io.github.fugaruy.lumen.Sys")?;
+    Ok(jni::objects::JClass::from(env.call_method(&cl, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?))
+}
+
+/// Calls `Sys.<name>(activity, …)`.
+fn sys(name: &str, sig: &str, args: &[JValue]) -> Option<jni::objects::JValueOwned<'static>> {
+    if !cfg!(target_os = "android") { return None; }
+    let r = with_activity(|env, act| {
+        let cls = sys_class(env, act)?;
+        let mut all = vec![JValue::Object(act)];
+        all.extend_from_slice(args);
+        let v = env.call_static_method(&cls, name, sig, &all)?;
+        // primitive results only, so nothing borrows the JNI frame
+        Ok(match v { jni::objects::JValueGen::Float(f) => jni::objects::JValueGen::Float(f), _ => jni::objects::JValueGen::Void })
+    });
+    match r { Ok(v) => Some(v), Err(e) => { eprintln!("Sys.{name}: {e:#}"); None } }
+}
+
+pub fn immersive(on: bool) { sys("immersive", "(Landroid/app/Activity;Z)V", &[JValue::Bool(on as u8)]); }
+pub fn keep_screen_on(on: bool) { sys("keepScreenOn", "(Landroid/app/Activity;Z)V", &[JValue::Bool(on as u8)]); }
+pub fn orientation(mode: &str) {
+    if !cfg!(target_os = "android") { return; }
+    let _ = with_activity(|env, act| {
+        let cls = sys_class(env, act)?;
+        let m = env.new_string(mode)?;
+        env.call_static_method(&cls, "orientation", "(Landroid/app/Activity;Ljava/lang/String;)V", &[JValue::Object(act), JValue::Object(&m)])?;
+        Ok(())
+    });
+}
+pub fn picture_in_picture() { sys("pictureInPicture", "(Landroid/app/Activity;II)V", &[JValue::Int(16), JValue::Int(9)]); }
+pub fn volume() -> Option<f64> { sys("volume", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).map(|f| f as f64) }
+/// false = not on Android (the caller changes mpv's own volume instead).
+pub fn set_volume(v: f64) -> bool { sys("setVolume", "(Landroid/app/Activity;F)V", &[JValue::Float(v as f32)]).is_some() }
+pub fn brightness() -> Option<f64> { sys("brightness", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).map(|f| f as f64) }
+pub fn set_brightness(v: f64) { sys("setBrightness", "(Landroid/app/Activity;F)V", &[JValue::Float(v as f32)]); }
+
+/// mpv's decoders and sound output on Android need Java's VM (hardware decoding via MediaCodec).
+pub fn give_ffmpeg_java_vm() {
+    if !cfg!(target_os = "android") { return; }
+    unsafe {
+        let h = libc::dlopen(c"libavcodec.so".as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL);
+        if h.is_null() { eprintln!("libavcodec not found"); return; }
+        let f = libc::dlsym(h, c"av_jni_set_java_vm".as_ptr());
+        if f.is_null() { return; }
+        let set: unsafe extern "C" fn(*mut std::ffi::c_void, *mut std::ffi::c_void) -> i32 = std::mem::transmute(f);
+        set(ndk_context::android_context().vm(), std::ptr::null_mut());
+    }
+}

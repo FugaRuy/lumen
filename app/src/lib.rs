@@ -5,6 +5,9 @@ slint::include_modules!();
 
 pub mod images;
 pub mod jvm;
+pub mod mpv;
+pub mod player;
+pub mod video;
 pub mod watch;
 #[cfg(target_os = "android")]
 mod android;
@@ -28,10 +31,20 @@ pub async fn engine(data: PathBuf) -> anyhow::Result<Arc<lumen::Embedded>> {
     Ok(ENGINE.get().unwrap().clone())
 }
 
+static WINDOW: std::sync::Mutex<Option<slint::Weak<AppWindow>>> = std::sync::Mutex::new(None);
+
+/// Opens an item in the player from another thread (tests, "open with" links).
+pub fn open_player_from_outside(id: i64) {
+    if let Some(w) = WINDOW.lock().unwrap().clone() { player::open(w, id); }
+}
+
 /// Builds the window, wires it to the engine and runs until the app is closed.
 pub fn run(data: PathBuf) -> anyhow::Result<()> {
     let ui = AppWindow::new()?;
+    *WINDOW.lock().unwrap() = Some(ui.as_weak());
     wire(&ui);
+    jvm::give_ffmpeg_java_vm();
+    player::setup(&ui);
     let weak = ui.as_weak();
     rt().spawn(async move {
         match engine(data).await {
@@ -46,8 +59,19 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
 fn wire(ui: &AppWindow) {
     let weak = ui.as_weak();
     ui.on_open_card(move |c| {
-        let msg = if c.is_source { format!("Opening {}…", c.title) } else { format!("Playing {}…", c.title) };
-        toast(weak.clone(), msg);
+        if c.is_source { toast(weak.clone(), format!("Opening {}…", c.title)); } else { player::open(weak.clone(), c.id as i64); }
+    });
+    let weak = ui.as_weak();
+    ui.on_back(move || {
+        // Android's back gesture: close a sheet → leave the player → back to Watch → (else) leave the app.
+        let Some(ui) = weak.upgrade() else { return false };
+        let ps = ui.global::<PlayerState>();
+        if ps.get_open() {
+            if !ps.get_sheet().is_empty() { ps.set_sheet("".into()); } else { player::close(&ui); }
+            return true;
+        }
+        if ui.get_tab() != 0 { ui.set_tab(0); return true; }
+        false
     });
     let weak = ui.as_weak();
     ui.on_tab_reselected(move |t| { if t == 0 { watch::refresh(weak.clone()); } });

@@ -18,7 +18,7 @@
         android:extractNativeLibs="true"
         android:largeHeap="true"
         android:allowBackup="false"
-        android:enableOnBackInvokedCallback="false">
+        android:enableOnBackInvokedCallback="true">
 
         <!-- The whole app is Rust: Android's own NativeActivity loads liblumen_app.so and calls android_main. -->
         <activity

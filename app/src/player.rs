@@ -1,0 +1,639 @@
+//! The video player: opens an item with mpv, keeps the controls in step, recognises gestures
+//! (tap, double tap ±10 s, swipe to seek, swipe for volume/brightness, hold for 2×, pinch to zoom),
+//! picks audio/subtitle tracks, saves where you are and moves on to the next episode.
+
+use crate::mpv::{Event, Mpv};
+use crate::{AppWindow, PlayerState, Track};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+static MPV: OnceLock<Arc<Mpv>> = OnceLock::new();
+
+/// What is playing (shared with the mpv event thread).
+#[derive(Default, Clone)]
+struct Now {
+    id: i64,
+    start: f64,
+    subs: Vec<String>,
+    next: Option<(i64, String)>,
+    loaded: bool,
+}
+static NOW: Mutex<Option<Now>> = Mutex::new(None);
+
+/// Touch tracking (UI thread only).
+#[derive(Default)]
+struct Touch {
+    down: Option<(Instant, f32, f32)>,
+    mode: Mode,
+    start_value: f64,
+    last_tap: Option<(Instant, f32)>,
+    single_tap: Option<slint::Timer>,
+    long_press: Option<slint::Timer>,
+    skip_total: f64,
+    ripple_timer: Option<slint::Timer>,
+    last_activity: Option<Instant>,
+}
+#[derive(Default, PartialEq, Clone, Copy)]
+enum Mode { #[default] None, Seek, Volume, Brightness, Fast }
+
+/// The picture check (see `check_picture`).
+#[derive(Default)]
+struct Check { verified: bool, dark_ticks: u32, shot: Option<std::path::PathBuf> }
+static CHECK: Mutex<Check> = Mutex::new(Check { verified: false, dark_ticks: 0, shot: None });
+
+thread_local! {
+    static TOUCH: RefCell<Touch> = RefCell::new(Touch::default());
+    static POLL: RefCell<Option<slint::Timer>> = const { RefCell::new(None) };
+    static ASPECT: RefCell<usize> = const { RefCell::new(0) };
+    static BRIGHTNESS: RefCell<f64> = const { RefCell::new(-1.0) };
+}
+
+const SPEEDS: [f64; 8] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
+
+fn mpv() -> Option<Arc<Mpv>> { MPV.get().cloned() }
+
+/// Creates mpv and hooks the player into the window. Call once at start.
+pub fn setup(ui: &AppWindow) {
+    let android = cfg!(target_os = "android");
+    let opts: Vec<(&str, &str)> = vec![
+        ("vo", "libmpv"),
+        ("hwdec", if android { "mediacodec-copy" } else { "auto-copy-safe" }),
+        ("ao", if android { "aaudio,audiotrack,opensles" } else { "pulse,alsa,null" }),
+        ("keep-open", "yes"),
+        ("idle", "yes"),
+        ("ytdl", "no"),
+        ("osc", "no"),
+        ("osd-level", "0"),
+        ("input-default-bindings", "no"),
+        ("cache", "yes"),
+        ("demuxer-max-bytes", "150MiB"),
+        ("demuxer-readahead-secs", "30"),
+        ("sub-auto", "fuzzy"),
+        ("slang", "en,eng"),
+        ("alang", "en,eng,ja,jpn"),
+        ("sub-font-size", "44"),
+        ("sub-border-size", "2.5"),
+        ("sub-margin-y", "40"),
+        ("msg-level", "all=warn"),
+    ];
+    let log = std::env::var("LUMEN_MPV_LOG").unwrap_or_default();
+    let mut opts = opts;
+    if !log.is_empty() { opts.push(("log-file", log.as_str())); }
+    // Extra mpv options for testing, e.g. LUMEN_MPV_OPTS="gpu-dumb-mode=yes,opengl-pbo=no"
+    let extra = std::env::var("LUMEN_MPV_OPTS").unwrap_or_default();
+    for kv in extra.split(',').filter(|x| x.contains('=')) { let (k, v) = kv.split_once('=').unwrap(); opts.push((k, v)); }
+    let m = match Mpv::new(&opts) {
+        Ok(m) => Arc::new(m),
+        Err(e) => { eprintln!("player: {e:#}"); return; }
+    };
+    let _ = MPV.set(m.clone());
+    crate::video::install(ui, m.clone());
+    events_thread(ui.as_weak(), m);
+    wire(ui);
+}
+
+/// Opens an item in the player.
+pub fn open(ui: slint::Weak<AppWindow>, id: i64) {
+    let Some(engine) = crate::ENGINE.get().cloned() else { return };
+    let draws_before = crate::video::DRAWS.load(std::sync::atomic::Ordering::Relaxed);
+    {
+        let ui2 = ui.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = ui2.upgrade() {
+                let ps = ui.global::<PlayerState>();
+                ps.set_open(true);
+                ps.set_loading(true);
+                ps.set_error("".into());
+                ps.set_position(0.0);
+                ps.set_duration(0.0);
+                ps.set_controls(true);
+                ps.set_locked(false);
+                ps.set_sheet("".into());
+                ps.set_show_next_card(false);
+                crate::jvm::immersive(true);
+                crate::jvm::keep_screen_on(true);
+            }
+        });
+    }
+    crate::rt().spawn(async move {
+        let src = match engine.call("POST", &format!("/api/items/{id}/source"), Some(serde_json::json!({}))).await {
+            Ok(v) => v,
+            Err(e) => {
+                let msg = e.to_string();
+                let msg = msg.splitn(2, ' ').nth(1).unwrap_or(&msg).to_string();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui.upgrade() { let ps = ui.global::<PlayerState>(); ps.set_loading(false); ps.set_error(format!("Can't play this: {msg}").into()); }
+                });
+                return;
+            }
+        };
+        let s = |k: &str| src[k].as_str().unwrap_or("").to_string();
+        let title = s("title");
+        let sub = match (src["season"].as_i64(), src["episode"].as_i64()) {
+            (Some(se), Some(ep)) => format!("{} · S{se} E{ep}", s("show")),
+            _ => s("show"),
+        };
+        let next = src["next"]["id"].as_i64().map(|n| {
+            let t = src["next"]["title"].as_str().unwrap_or("").to_string();
+            (n, t)
+        });
+        let now = Now {
+            id,
+            start: src["start"].as_f64().unwrap_or(0.0),
+            subs: src["subs"].as_array().into_iter().flatten().filter_map(|x| x["path"].as_str().map(String::from)).collect(),
+            next: next.clone(),
+            loaded: false,
+        };
+        *NOW.lock().unwrap() = Some(now.clone());
+        { let mut c = CHECK.lock().unwrap(); c.dark_ticks = 0; c.shot = None; } // keeps `verified` once a picture has shown
+        let url = s("url");
+        // Let the picture surface draw once first (see video::DRAWS).
+        for _ in 0..40 {
+            if crate::video::DRAWS.load(std::sync::atomic::Ordering::Relaxed) > draws_before { break; }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if let Some(m) = mpv() {
+            let _ = m.set("start", &if now.start > 0.0 { format!("{}", now.start) } else { "none".into() });
+            let _ = m.set("pause", "no");
+            let _ = m.set("speed", "1");
+            m.command_async(&["loadfile", &url, "replace"]);
+        }
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = ui.upgrade() {
+                let ps = ui.global::<PlayerState>();
+                ps.set_title(title.into());
+                ps.set_subtitle(sub.into());
+                ps.set_has_next(next.is_some());
+                ps.set_next_title(next.map(|n| n.1).unwrap_or_default().into());
+                start_polling(&ui);
+                activity(&ui);
+            }
+        });
+    });
+}
+
+/// Reads mpv's events (file loaded, ended, errors) on a thread of its own.
+fn events_thread(ui: slint::Weak<AppWindow>, m: Arc<Mpv>) {
+    std::thread::Builder::new().name("mpv-events".into()).spawn(move || loop {
+        let Some(ev) = m.next_event(1.0) else { continue };
+        match ev {
+            Event::Shutdown => break,
+            Event::FileLoaded => {
+                let subs = NOW.lock().unwrap().as_ref().map(|n| n.subs.clone()).unwrap_or_default();
+                for s in subs { m.command_async(&["sub-add", &s, "auto"]); }
+                let _ = m.set("start", "none");
+                if let Some(n) = NOW.lock().unwrap().as_mut() { n.loaded = true; }
+            }
+            Event::PlaybackRestart => {
+                { let mut c = CHECK.lock().unwrap(); c.dark_ticks = 0; c.shot = None; }
+                let ui = ui.clone();
+                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { ui.global::<PlayerState>().set_loading(false); } });
+            }
+            Event::EndFile { reason, error } => {
+                let ui = ui.clone();
+                if reason == 4 {
+                    let msg = error.unwrap_or_else(|| "this video couldn't be played".into());
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui.upgrade() { let ps = ui.global::<PlayerState>(); ps.set_loading(false); ps.set_error(format!("Can't play this: {msg}").into()); }
+                    });
+                }
+            }
+            Event::Property(..) => {}
+        }
+    }).ok();
+}
+
+/// Every 250 ms while the player is open: position, length, buffering, paused, end of file.
+fn start_polling(ui: &AppWindow) {
+    let t = slint::Timer::default();
+    let w = ui.as_weak();
+    let mut last_save = Instant::now();
+    t.start(slint::TimerMode::Repeated, Duration::from_millis(250), move || {
+        let (Some(ui), Some(m)) = (w.upgrade(), mpv()) else { return };
+        let ps = ui.global::<PlayerState>();
+        if !ps.get_open() { return; }
+        let pos = m.get_f64("time-pos").unwrap_or(0.0);
+        let dur = m.get_f64("duration").unwrap_or(0.0);
+        let paused = m.get_flag("pause").unwrap_or(false);
+        let caching = m.get_flag("paused-for-cache").unwrap_or(false) || m.get_flag("seeking").unwrap_or(false);
+        let loaded = NOW.lock().unwrap().as_ref().is_some_and(|n| n.loaded);
+        if std::env::var("LUMEN_VIDEO_DEBUG").is_ok() {
+            eprintln!("mpv: pos {pos:.1} drops {:?}/{:?} delayed {:?} vo-configured {:?} vf-fps {:?} draws {}",
+                m.get_f64("frame-drop-count"), m.get_f64("decoder-frame-drop-count"), m.get_f64("vo-delayed-frame-count"),
+                m.get_flag("vo-configured"), m.get_f64("estimated-vf-fps"), crate::video::DRAWS.load(std::sync::atomic::Ordering::Relaxed));
+        }
+        if ps.get_seek_preview() < 0.0 && TOUCH.with(|t| t.borrow().mode) != Mode::Seek { ps.set_position(pos as f32); }
+        ps.set_duration(dur as f32);
+        ps.set_paused(paused);
+        ps.set_buffered(m.get_f64("demuxer-cache-duration").unwrap_or(0.0) as f32);
+        ps.set_loading(!loaded || caching);
+        ps.set_show_next_card(dur > 60.0 && dur - pos < 30.0);
+        if loaded && !paused && !caching && pos > 1.0 { check_picture(&m); }
+        // Hide the controls 3 s after the last touch while playing.
+        if ps.get_controls() && !paused && ps.get_sheet().is_empty() {
+            let idle = TOUCH.with(|t| t.borrow().last_activity.map(|a| a.elapsed()).unwrap_or_default());
+            if idle > Duration::from_secs(3) { ps.set_controls(false); }
+        }
+        if last_save.elapsed() > Duration::from_secs(10) && loaded {
+            last_save = Instant::now();
+            save_progress(pos, dur);
+        }
+        if loaded && m.get_flag("eof-reached").unwrap_or(false) {
+            let next = NOW.lock().unwrap().as_ref().and_then(|n| n.next.clone());
+            save_progress(dur, dur);
+            match next {
+                Some((n, _)) => { if let Some(x) = NOW.lock().unwrap().as_mut() { x.loaded = false; } open(ui.as_weak(), n); }
+                None => close(&ui),
+            }
+        }
+    });
+    POLL.with(|p| *p.borrow_mut() = Some(t));
+}
+
+/// Makes sure the picture really shows. Some graphics drivers draw mpv's full-quality pipeline as
+/// black; when the screen stays black while the decoded video is not, mpv is switched to its
+/// simpler drawing mode (no HDR tone mapping or fancy scaling, but a picture).
+fn check_picture(m: &Mpv) {
+    let mut c = CHECK.lock().unwrap();
+    if c.verified { return; }
+    if m.get_string("vid").map_or(true, |v| v == "no") { c.verified = true; return; } // sound only
+    if crate::video::BRIGHTEST.load(std::sync::atomic::Ordering::Relaxed) > 12 { c.verified = true; return; }
+    c.dark_ticks += 1;
+    if let Some(shot) = c.shot.clone() {
+        // The decoded frame we saved a moment ago: is it dark too (a dark scene), or not (drawing failed)?
+        if let Ok(img) = image::open(&shot) {
+            let _ = std::fs::remove_file(&shot);
+            c.shot = None;
+            let bright = img.to_rgb8().pixels().step_by(97).any(|p| p.0.iter().any(|v| *v > 40));
+            if bright {
+                eprintln!("player: picture didn't show — switching mpv to its simple drawing mode");
+                let _ = m.set("gpu-dumb-mode", "yes");
+                c.verified = true;
+            } else {
+                c.dark_ticks = 0; // a dark scene: look again later
+            }
+        }
+        return;
+    }
+    if c.dark_ticks >= 8 {
+        let path = std::env::temp_dir().join(format!("lumen-check-{}.png", std::process::id()));
+        m.command_async(&["screenshot-to-file", &path.to_string_lossy(), "video"]);
+        c.shot = Some(path);
+    }
+}
+
+fn save_progress(pos: f64, dur: f64) {
+    let (Some(engine), Some(id)) = (crate::ENGINE.get().cloned(), NOW.lock().unwrap().as_ref().map(|n| n.id)) else { return };
+    if dur <= 0.0 { return; }
+    let watched = pos / dur >= 0.9;
+    crate::rt().spawn(async move {
+        let mut b = serde_json::json!({ "position": pos, "duration": dur });
+        if watched { b["watched"] = true.into(); }
+        let _ = engine.call("POST", &format!("/api/items/{id}/progress"), Some(b)).await;
+    });
+}
+
+pub fn close(ui: &AppWindow) {
+    let ps = ui.global::<PlayerState>();
+    if !ps.get_open() { return; }
+    if let Some(m) = mpv() {
+        let (pos, dur) = (m.get_f64("time-pos").unwrap_or(0.0), m.get_f64("duration").unwrap_or(0.0));
+        if NOW.lock().unwrap().as_ref().is_some_and(|n| n.loaded) { save_progress(pos, dur); }
+        let _ = m.command(&["stop"]);
+    }
+    *NOW.lock().unwrap() = None;
+    POLL.with(|p| *p.borrow_mut() = None);
+    ps.set_open(false);
+    ps.set_sheet("".into());
+    crate::jvm::immersive(false);
+    crate::jvm::keep_screen_on(false);
+    crate::jvm::orientation("unspecified");
+    crate::watch::refresh(ui.as_weak());
+}
+
+fn activity(ui: &AppWindow) {
+    TOUCH.with(|t| t.borrow_mut().last_activity = Some(Instant::now()));
+    let _ = ui;
+}
+
+fn fmt(t: f64) -> String { crate::fmt_duration(t.max(0.0)) }
+
+fn tracks(kind: &str) -> Vec<Track> {
+    let Some(m) = mpv() else { return vec![] };
+    if kind == "speed" {
+        let cur = m.get_f64("speed").unwrap_or(1.0);
+        return SPEEDS.iter().enumerate().map(|(i, s)| Track { id: i as i32, kind: "speed".into(), title: format!("{s}×").into(), detail: "".into(), selected: (cur - s).abs() < 0.01 }).collect();
+    }
+    if kind == "more" {
+        return [
+            ("Subtitles bigger", ""), ("Subtitles smaller", ""),
+            ("Subtitles later (+0.1 s)", ""), ("Subtitles earlier (−0.1 s)", ""),
+            ("Audio later (+0.1 s)", ""), ("Audio earlier (−0.1 s)", ""),
+        ].iter().enumerate().map(|(i, (t, d))| Track { id: i as i32, kind: "more".into(), title: (*t).into(), detail: (*d).into(), selected: false }).collect();
+    }
+    let list: serde_json::Value = m.get_string("track-list").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let want = if kind == "sub" { "sub" } else { "audio" };
+    let mut out: Vec<Track> = Vec::new();
+    if kind == "sub" {
+        let none = !list.as_array().into_iter().flatten().any(|t| t["type"] == "sub" && t["selected"] == true);
+        out.push(Track { id: 0, kind: "sub".into(), title: "Off".into(), detail: "".into(), selected: none });
+    }
+    for t in list.as_array().into_iter().flatten().filter(|t| t["type"] == want) {
+        let lang = t["lang"].as_str().unwrap_or("");
+        let title = t["title"].as_str().unwrap_or("");
+        let l = lang_name(lang);
+        let name = if title.is_empty() {
+            if l.is_empty() { format!("Track {}", t["id"]) } else { l }
+        } else if !l.is_empty() && !title.to_lowercase().contains(&l.to_lowercase()) {
+            format!("{l} — {title}")
+        } else { title.to_string() };
+        let mut detail: Vec<String> = Vec::new();
+        if let Some(ch) = t["demux-channel-count"].as_i64() { detail.push(match ch { 1 => "mono".into(), 2 => "stereo".into(), 6 => "5.1".into(), 8 => "7.1".into(), n => format!("{n} ch") }); }
+        if let Some(c) = t["codec"].as_str() { detail.push(c.to_uppercase()); }
+        if t["external"] == true { detail.push("file".into()); }
+        if t["forced"] == true { detail.push("forced".into()); }
+        out.push(Track { id: t["id"].as_i64().unwrap_or(0) as i32, kind: want.into(), title: name.into(), detail: detail.join(" · ").into(), selected: t["selected"] == true });
+    }
+    out
+}
+
+fn lang_name(code: &str) -> String {
+    match code.to_lowercase().as_str() {
+        "en" | "eng" => "English", "ja" | "jpn" => "Japanese", "nl" | "nld" | "dut" => "Dutch", "fr" | "fre" | "fra" => "French",
+        "de" | "ger" | "deu" => "German", "es" | "spa" => "Spanish", "it" | "ita" => "Italian", "pt" | "por" => "Portuguese",
+        "ru" | "rus" => "Russian", "zh" | "chi" | "zho" => "Chinese", "ko" | "kor" => "Korean", "ar" | "ara" => "Arabic",
+        "bg" | "bul" => "Bulgarian", "pl" | "pol" => "Polish", "tr" | "tur" => "Turkish", "sv" | "swe" => "Swedish",
+        "hi" | "hin" => "Hindi", "und" | "" => "", other => return other.to_string(),
+    }.to_string()
+}
+
+fn wire(ui: &AppWindow) {
+    let ps = ui.global::<PlayerState>();
+    let w = ui.as_weak();
+    ps.on_close(move || { if let Some(ui) = w.upgrade() { close(&ui); } });
+    let w = ui.as_weak();
+    ps.on_toggle_play(move || {
+        if let Some(m) = mpv() { let _ = m.command(&["cycle", "pause"]); }
+        if let Some(ui) = w.upgrade() { activity(&ui); }
+    });
+    let w = ui.as_weak();
+    ps.on_skip(move |d| {
+        if let Some(m) = mpv() { m.command_async(&["seek", &d.to_string(), "relative+exact"]); }
+        if let Some(ui) = w.upgrade() { activity(&ui); }
+    });
+    let w = ui.as_weak();
+    ps.on_seek(move |t| {
+        if let Some(m) = mpv() { m.command_async(&["seek", &t.to_string(), "absolute+exact"]); }
+        if let Some(ui) = w.upgrade() { ui.global::<PlayerState>().set_position(t); activity(&ui); }
+    });
+    let w = ui.as_weak();
+    ps.on_open_sheet(move |k| {
+        let Some(ui) = w.upgrade() else { return };
+        let ps = ui.global::<PlayerState>();
+        ps.set_sheet_tracks(ModelRc::from(Rc::new(VecModel::from(tracks(&k)))));
+        ps.set_sheet(k);
+        activity(&ui);
+    });
+    let w = ui.as_weak();
+    ps.on_pick(move |t| {
+        let (Some(ui), Some(m)) = (w.upgrade(), mpv()) else { return };
+        let ps = ui.global::<PlayerState>();
+        match t.kind.as_str() {
+            "audio" => { let _ = m.set("aid", &t.id.to_string()); ps.set_sheet("".into()); }
+            "sub" => { let _ = m.set("sid", &if t.id == 0 { "no".into() } else { t.id.to_string() }); ps.set_sheet("".into()); }
+            "speed" => {
+                let s = SPEEDS[t.id as usize];
+                let _ = m.set("speed", &s.to_string());
+                ps.set_speed_label(format!("{s}×").into());
+                ps.set_sheet("".into());
+            }
+            "more" => {
+                let (prop, step) = match t.id { 0 => ("sub-scale", 0.1), 1 => ("sub-scale", -0.1), 2 => ("sub-delay", 0.1), 3 => ("sub-delay", -0.1), 4 => ("audio-delay", 0.1), _ => ("audio-delay", -0.1) };
+                let _ = m.command(&["add", prop, &step.to_string()]);
+                let v = m.get_f64(prop).unwrap_or(0.0);
+                ps.set_hud(match prop { "sub-scale" => format!("Subtitle size {:.0} %", v * 100.0), "sub-delay" => format!("Subtitle delay {v:+.1} s"), _ => format!("Audio delay {v:+.1} s") }.into());
+                ps.set_hud_level(-1.0);
+                ps.set_hud_icon("".into());
+                let w2 = ui.as_weak();
+                slint::Timer::single_shot(Duration::from_millis(1200), move || { if let Some(ui) = w2.upgrade() { ui.global::<PlayerState>().set_hud("".into()); } });
+            }
+            _ => {}
+        }
+        activity(&ui);
+    });
+    let w = ui.as_weak();
+    ps.on_toggle_lock(move || {
+        let Some(ui) = w.upgrade() else { return };
+        let ps = ui.global::<PlayerState>();
+        ps.set_locked(!ps.get_locked());
+        ps.set_controls(true);
+        activity(&ui);
+    });
+    let w = ui.as_weak();
+    ps.on_cycle_aspect(move || {
+        let (Some(ui), Some(m)) = (w.upgrade(), mpv()) else { return };
+        let n = ASPECT.with(|a| { let mut a = a.borrow_mut(); *a = (*a + 1) % 3; *a });
+        set_aspect(&ui, &m, n);
+        activity(&ui);
+    });
+    let w = ui.as_weak();
+    ps.on_pip(move || { crate::jvm::picture_in_picture(); if let Some(ui) = w.upgrade() { ui.global::<PlayerState>().set_controls(false); } });
+    let w = ui.as_weak();
+    ps.on_rotate(move || { crate::jvm::orientation("toggle"); if let Some(ui) = w.upgrade() { activity(&ui); } });
+    let w = ui.as_weak();
+    ps.on_next(move || {
+        let Some(ui) = w.upgrade() else { return };
+        let next = NOW.lock().unwrap().as_ref().and_then(|n| n.next.clone());
+        if let Some((n, _)) = next {
+            if let Some(m) = mpv() { let (p, d) = (m.get_f64("time-pos").unwrap_or(0.0), m.get_f64("duration").unwrap_or(0.0)); save_progress(p.max(d * 0.95), d); }
+            open(ui.as_weak(), n);
+        }
+    });
+    let w = ui.as_weak();
+    ps.on_pinch(move |scale| {
+        let (Some(ui), Some(m)) = (w.upgrade(), mpv()) else { return };
+        if scale < 0.0 { return; }
+        let target = if scale > 1.15 { 1 } else if scale < 0.87 { 0 } else { return };
+        if ASPECT.with(|a| *a.borrow()) != target { ASPECT.with(|a| *a.borrow_mut() = target); set_aspect(&ui, &m, target); }
+    });
+    let w = ui.as_weak();
+    ps.on_touch(move |kind, x, y| { if let Some(ui) = w.upgrade() { touch(&ui, kind.as_str(), x, y); } });
+}
+
+fn set_aspect(ui: &AppWindow, m: &Mpv, n: usize) {
+    let (label, panscan, keep) = match n { 1 => ("Fill", "1.0", "yes"), 2 => ("Stretch", "0", "no"), _ => ("Fit", "0", "yes") };
+    let _ = m.set("panscan", panscan);
+    let _ = m.set("keepaspect", keep);
+    let ps = ui.global::<PlayerState>();
+    ps.set_aspect_label(label.into());
+    flash(ui, label, "");
+}
+
+/// Shows a short message in the middle (e.g. "Fill").
+fn flash(ui: &AppWindow, text: &str, icon: &str) {
+    let ps = ui.global::<PlayerState>();
+    ps.set_hud(text.into());
+    ps.set_hud_icon(icon.into());
+    ps.set_hud_level(-1.0);
+    let w = ui.as_weak();
+    let t = text.to_string();
+    slint::Timer::single_shot(Duration::from_millis(900), move || {
+        if let Some(ui) = w.upgrade() { let ps = ui.global::<PlayerState>(); if ps.get_hud() == t.as_str() { ps.set_hud("".into()); } }
+    });
+}
+
+/// The gesture recogniser. x, y in logical pixels within the player.
+fn touch(ui: &AppWindow, kind: &str, x: f32, y: f32) {
+    let ps = ui.global::<PlayerState>();
+    let scale = ui.window().scale_factor();
+    let size = ui.window().size();
+    let (w, h) = (size.width as f32 / scale, size.height as f32 / scale);
+    let Some(m) = mpv() else { return };
+    TOUCH.with(|tc| {
+        let mut t = tc.borrow_mut();
+        t.last_activity = Some(Instant::now());
+        match kind {
+            "down" => {
+                t.down = Some((Instant::now(), x, y));
+                t.mode = Mode::None;
+                // Hold: 2× speed while the finger stays down.
+                let wk = ui.as_weak();
+                let timer = slint::Timer::default();
+                timer.start(slint::TimerMode::SingleShot, Duration::from_millis(500), move || {
+                    let Some(ui) = wk.upgrade() else { return };
+                    let started = TOUCH.with(|tc| {
+                        let mut t = tc.borrow_mut();
+                        if t.down.is_some() && t.mode == Mode::None && !ui.global::<PlayerState>().get_locked() { t.mode = Mode::Fast; true } else { false }
+                    });
+                    if started {
+                        if let Some(m) = mpv() {
+                            let s = m.get_f64("speed").unwrap_or(1.0);
+                            TOUCH.with(|tc| tc.borrow_mut().start_value = s);
+                            let _ = m.set("speed", &(s * 2.0).to_string());
+                            let ps = ui.global::<PlayerState>();
+                            ps.set_hud(format!("{}× speed", s * 2.0).into());
+                            ps.set_hud_icon("speed".into());
+                            ps.set_hud_level(-1.0);
+                        }
+                    }
+                });
+                t.long_press = Some(timer);
+            }
+            "move" => {
+                let Some((_, x0, y0)) = t.down else { return };
+                if ps.get_locked() { return; }
+                let (dx, dy) = (x - x0, y - y0);
+                if t.mode == Mode::None && (dx.abs() > 16.0 || dy.abs() > 16.0) {
+                    t.long_press = None;
+                    if dx.abs() > dy.abs() {
+                        t.mode = Mode::Seek;
+                        t.start_value = m.get_f64("time-pos").unwrap_or(0.0);
+                    } else if x0 > w / 2.0 {
+                        t.mode = Mode::Volume;
+                        t.start_value = crate::jvm::volume().unwrap_or_else(|| m.get_f64("volume").unwrap_or(100.0) / 100.0);
+                    } else {
+                        t.mode = Mode::Brightness;
+                        let b = BRIGHTNESS.with(|b| *b.borrow());
+                        t.start_value = if b >= 0.0 { b } else { crate::jvm::brightness().unwrap_or(0.5) };
+                    }
+                }
+                match t.mode {
+                    Mode::Seek => {
+                        let dur = m.get_f64("duration").unwrap_or(0.0);
+                        let span = dur.clamp(60.0, 180.0); // a full-width swipe moves up to 3 minutes
+                        let target = (t.start_value + (dx / w) as f64 * span).clamp(0.0, dur.max(0.0));
+                        let delta = target - t.start_value;
+                        ps.set_seek_preview(target as f32);
+                        ps.set_position(target as f32);
+                        ps.set_hud(format!("{}{} · {}", if delta < 0.0 { "−" } else { "+" }, fmt(delta.abs()), fmt(target)).into());
+                        ps.set_hud_icon("".into());
+                        ps.set_hud_level(-1.0);
+                        ps.set_controls(true);
+                    }
+                    Mode::Volume | Mode::Brightness => {
+                        let v = (t.start_value - (dy / (h * 0.6)) as f64).clamp(0.0, 1.0);
+                        if t.mode == Mode::Volume {
+                            if !crate::jvm::set_volume(v) { let _ = m.set("volume", &(v * 100.0).round().to_string()); }
+                            ps.set_hud(format!("Volume {:.0} %", v * 100.0).into());
+                            ps.set_hud_icon("volume".into());
+                        } else {
+                            crate::jvm::set_brightness(v);
+                            BRIGHTNESS.with(|b| *b.borrow_mut() = v);
+                            ps.set_hud(format!("Brightness {:.0} %", v * 100.0).into());
+                            ps.set_hud_icon("brightness".into());
+                        }
+                        ps.set_hud_level(v as f32);
+                    }
+                    _ => {}
+                }
+            }
+            "up" | "cancel" => {
+                t.long_press = None;
+                let mode = t.mode;
+                let down = t.down.take();
+                t.mode = Mode::None;
+                match mode {
+                    Mode::Fast => {
+                        let _ = m.set("speed", &t.start_value.to_string());
+                        ps.set_hud("".into());
+                    }
+                    Mode::Seek => {
+                        let target = ps.get_seek_preview();
+                        ps.set_seek_preview(-1.0);
+                        ps.set_hud("".into());
+                        if kind == "up" && target >= 0.0 { m.command_async(&["seek", &target.to_string(), "absolute+exact"]); }
+                    }
+                    Mode::Volume | Mode::Brightness => {
+                        let wk = ui.as_weak();
+                        slint::Timer::single_shot(Duration::from_millis(600), move || { if let Some(ui) = wk.upgrade() { ui.global::<PlayerState>().set_hud("".into()); } });
+                    }
+                    Mode::None if kind == "up" => {
+                        let Some((at, x0, _)) = down else { return };
+                        if at.elapsed() > Duration::from_millis(400) { return; }
+                        let side = if x0 < w / 3.0 { -1 } else if x0 > w * 2.0 / 3.0 { 1 } else { 0 };
+                        let double = t.last_tap.is_some_and(|(when, lx)| when.elapsed() < Duration::from_millis(320) && ((lx < w / 3.0) as i32 - (lx > w * 2.0 / 3.0) as i32) == -side);
+                        if (double || ps.get_ripple_side() != 0 && ps.get_ripple_side() == side) && !ps.get_locked() {
+                            // Double tap: skip 10 s back/forward (taps in a row add up), middle = play/pause.
+                            t.single_tap = None;
+                            t.last_tap = Some((Instant::now(), x0));
+                            if side == 0 { let _ = m.command(&["cycle", "pause"]); return; }
+                            if ps.get_ripple_side() != side { t.skip_total = 0.0; }
+                            t.skip_total += 10.0;
+                            m.command_async(&["seek", &(side as f64 * 10.0).to_string(), "relative+exact"]);
+                            ps.set_ripple_side(side);
+                            ps.set_ripple_text(format!("{} s", t.skip_total as i64).into());
+                            let wk = ui.as_weak();
+                            let rt = slint::Timer::default();
+                            rt.start(slint::TimerMode::SingleShot, Duration::from_millis(700), move || {
+                                if let Some(ui) = wk.upgrade() { ui.global::<PlayerState>().set_ripple_side(0); }
+                                TOUCH.with(|tc| tc.borrow_mut().skip_total = 0.0);
+                            });
+                            t.ripple_timer = Some(rt);
+                        } else {
+                            // Single tap (once it's clear no second tap follows): show/hide the controls.
+                            t.last_tap = Some((Instant::now(), x0));
+                            let wk = ui.as_weak();
+                            let st = slint::Timer::default();
+                            st.start(slint::TimerMode::SingleShot, Duration::from_millis(260), move || {
+                                if let Some(ui) = wk.upgrade() {
+                                    let ps = ui.global::<PlayerState>();
+                                    if ps.get_sheet() != "" { ps.set_sheet("".into()); return; }
+                                    ps.set_controls(!ps.get_controls());
+                                    crate::jvm::immersive(!ps.get_controls());
+                                }
+                            });
+                            t.single_tap = Some(st);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    });
+    let _ = SharedString::new(); // (keeps the import used on all platforms)
+    let _ = ps.get_sheet_tracks().row_count();
+}
