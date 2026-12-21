@@ -3,6 +3,8 @@
 
 slint::include_modules!();
 
+pub mod detail;
+pub mod discover;
 pub mod images;
 pub mod jvm;
 pub mod mpv;
@@ -45,6 +47,8 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     wire(&ui);
     jvm::give_ffmpeg_java_vm();
     player::setup(&ui);
+    detail::wire(&ui);
+    discover::wire(&ui);
     let weak = ui.as_weak();
     rt().spawn(async move {
         match engine(data).await {
@@ -59,7 +63,9 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
 fn wire(ui: &AppWindow) {
     let weak = ui.as_weak();
     ui.on_open_card(move |c| {
-        if c.is_source { toast(weak.clone(), format!("Opening {}…", c.title)); } else { player::open(weak.clone(), c.id as i64); }
+        if c.is_source {
+            if let Some(ui) = weak.upgrade() { detail::open(&ui, c.id as i64); }
+        } else { player::open(weak.clone(), c.id as i64); }
     });
     let weak = ui.as_weak();
     ui.on_back(move || {
@@ -70,13 +76,15 @@ fn wire(ui: &AppWindow) {
             if !ps.get_sheet().is_empty() { ps.set_sheet("".into()); } else { player::close(&ui); }
             return true;
         }
+        if ui.global::<DetailState>().get_open() { detail::close(&ui); return true; }
+        if ui.global::<SearchState>().get_open() { discover::close(&ui); return true; }
         if ui.get_tab() != 0 { ui.set_tab(0); return true; }
         false
     });
     let weak = ui.as_weak();
     ui.on_tab_reselected(move |t| { if t == 0 { watch::refresh(weak.clone()); } });
     let weak = ui.as_weak();
-    ui.on_search(move || toast(weak.clone(), "Search is coming in the next step.".into()));
+    ui.on_search(move || { if let Some(ui) = weak.upgrade() { discover::open(&ui); } });
     let weak = ui.as_weak();
     ui.on_settings(move || toast(weak.clone(), "Settings are coming in a later step.".into()));
 }

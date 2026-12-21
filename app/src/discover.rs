@@ -1,0 +1,433 @@
+//! Search & Discover: Cinemeta and your add-ons. Popular catalogs while the search is empty,
+//! results as you type, and title pages (shared with library shows) with one-tap
+//! "play the best stream" and downloads.
+
+use crate::images::{self, Slot};
+use crate::{AppWindow, Card, DetailState, Episode, SearchState, Shelf};
+use serde_json::{json, Value};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+/// A movie or series opened from Discover.
+pub struct Title {
+    pub typ: String,
+    pub id: String,
+    pub name: String,
+    pub poster: String,
+    pub videos: Vec<Value>,
+    pub seasons: Vec<i64>,
+    pub season: usize,
+    /// Indices into `videos` shown for the current season.
+    pub shown: Vec<usize>,
+    /// What's already in the library, by episode / movie id.
+    pub have: HashMap<String, Value>,
+}
+
+#[derive(Clone)]
+struct Meta { typ: String, id: String, name: String, poster: String }
+
+thread_local! {
+    /// The cards on the search screen, by card id.
+    static CARDS: RefCell<Vec<Meta>> = const { RefCell::new(Vec::new()) };
+    static DEBOUNCE: RefCell<Option<slint::Timer>> = const { RefCell::new(None) };
+    static SEARCH_N: RefCell<u64> = const { RefCell::new(0) };
+}
+
+fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
+
+fn enc(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+pub fn wire(ui: &AppWindow) {
+    let ss = ui.global::<SearchState>();
+    let w = ui.as_weak();
+    // Back from the search field: same order as everywhere (player → page → search).
+    ss.on_back(move || { if let Some(ui) = w.upgrade() { if !ui.invoke_back() { close(&ui); } } });
+    let w = ui.as_weak();
+    ss.on_search(move |q| { if let Some(ui) = w.upgrade() { search(&ui, q.to_string()); } });
+    let w = ui.as_weak();
+    ss.on_edited(move |q| {
+        // Search shortly after you stop typing.
+        let w = w.clone();
+        let t = slint::Timer::default();
+        t.start(slint::TimerMode::SingleShot, Duration::from_millis(450), move || { if let Some(ui) = w.upgrade() { search(&ui, q.to_string()); } });
+        DEBOUNCE.with(|d| *d.borrow_mut() = Some(t));
+    });
+    let w = ui.as_weak();
+    ss.on_open_card(move |c| {
+        let Some(ui) = w.upgrade() else { return };
+        let m = CARDS.with(|cs| cs.borrow().get(c.id as usize).cloned());
+        if let Some(m) = m { open_title(&ui, m); }
+    });
+}
+
+pub fn open(ui: &AppWindow) {
+    let ss = ui.global::<SearchState>();
+    ss.set_open(true);
+    if ss.get_rows().row_count() == 0 && ss.get_query().is_empty() { search(ui, String::new()); }
+}
+
+pub fn close(ui: &AppWindow) {
+    ui.global::<SearchState>().set_open(false);
+    ui.invoke_focus_keys();
+}
+
+/// Empty query = the popular catalogs; otherwise search every add-on.
+fn search(ui: &AppWindow, q: String) {
+    let Some(engine) = engine() else { return };
+    let ss = ui.global::<SearchState>();
+    ss.set_busy(true);
+    ss.set_note("".into());
+    let n = SEARCH_N.with(|s| { let mut s = s.borrow_mut(); *s += 1; *s });
+    let w = ui.as_weak();
+    let scale = ui.window().scale_factor();
+    crate::rt().spawn(async move {
+        let q = q.trim().to_string();
+        let path = if q.is_empty() { "/api/discover".to_string() } else { format!("/api/discover/search?q={}", enc(&q)) };
+        let res = engine.call("GET", &path, None).await;
+        // group rows by type: "Movies", "Series" (search) or catalog name (home)
+        let mut groups: Vec<(String, Vec<Meta>)> = Vec::new();
+        let mut note = String::new();
+        match res {
+            Ok(v) => {
+                for row in v.as_array().into_iter().flatten() {
+                    let typ = row["type"].as_str().unwrap_or("").to_string();
+                    let label = if q.is_empty() {
+                        let name = row["name"].as_str().unwrap_or("");
+                        let t = match typ.as_str() { "movie" => "movies", "series" => "series", "anime" => "anime", t => t };
+                        if name.is_empty() || name.eq_ignore_ascii_case(t) { format!("Popular {t}") } else if name.to_lowercase().contains(t.trim_end_matches('s')) { name.to_string() } else { format!("{name} {t}") }
+                    } else {
+                        match typ.as_str() { "movie" => "Movies".into(), "series" => "Series".into(), "anime" => "Anime".into(), t => t.to_string() }
+                    };
+                    let metas: Vec<Meta> = row["metas"].as_array().into_iter().flatten().filter_map(|m| Some(Meta {
+                        typ: m["type"].as_str().unwrap_or(&typ).to_string(),
+                        id: m["id"].as_str()?.to_string(),
+                        name: m["name"].as_str().unwrap_or("").to_string(),
+                        poster: m["poster"].as_str().unwrap_or("").to_string(),
+                    })).collect();
+                    if metas.is_empty() { continue; }
+                    match groups.iter_mut().find(|g| g.0 == label) {
+                        Some(g) => { for m in metas { if !g.1.iter().any(|x| x.id == m.id) { g.1.push(m); } } }
+                        None => groups.push((label, metas)),
+                    }
+                }
+                if groups.is_empty() { note = if q.is_empty() { "Nothing to show yet — check your add-ons in Settings".into() } else { format!("Nothing found for “{q}”") }; }
+            }
+            Err(e) => note = format!("Couldn't search: {e}"),
+        }
+        let groups2 = groups.clone();
+        let w2 = w.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = w2.upgrade() else { return };
+            if SEARCH_N.with(|s| *s.borrow()) != n { return; } // a newer search is under way
+            let ss = ui.global::<SearchState>();
+            let mut all = Vec::new();
+            let rows: Vec<Shelf> = groups2.iter().map(|(label, metas)| {
+                let cards: Vec<Card> = metas.iter().map(|m| {
+                    let id = all.len() as i32;
+                    all.push(m.clone());
+                    Card { id, is_source: false, title: m.name.as_str().into(), sub: "".into(), badge: "".into(), duration: "".into(), progress: 0.0, offline: false, image: Default::default(), has_image: false }
+                }).collect();
+                Shelf { title: label.as_str().into(), kind: "poster".into(), key: "".into(), cards: ModelRc::from(Rc::new(VecModel::from(cards))) }
+            }).collect();
+            CARDS.with(|c| *c.borrow_mut() = all);
+            ss.set_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
+            ss.set_busy(false);
+            ss.set_note(note.into());
+        });
+        // posters
+        let (pw, ph) = ((120.0 * scale) as u32, (180.0 * scale) as u32);
+        for (si, (_, metas)) in groups.iter().enumerate() {
+            for (ci, m) in metas.iter().enumerate() {
+                if m.poster.is_empty() { continue; }
+                let Some(px) = images::load(&engine, &m.poster, pw, ph, Slot::Shaped).await else { continue };
+                let w = w.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = w.upgrade() else { return };
+                    if SEARCH_N.with(|s| *s.borrow()) != n { return; }
+                    let rows = ui.global::<SearchState>().get_rows();
+                    let Some(r) = rows.row_data(si) else { return };
+                    if let Some(mut c) = r.cards.row_data(ci) { c.image = px.to_image(); c.has_image = true; r.cards.set_row_data(ci, c); }
+                });
+            }
+        }
+    });
+}
+
+fn season_label(s: i64) -> String { if s == 0 { "Specials".into() } else { format!("Season {s}") } }
+
+fn open_title(ui: &AppWindow, m: Meta) {
+    let Some(engine) = engine() else { return };
+    ui.invoke_focus_keys(); // closes the keyboard; Back goes to the page
+    let ds = ui.global::<DetailState>();
+    ds.set_title(m.name.as_str().into());
+    ds.set_sub(if m.typ == "movie" { "Movie".into() } else { "Series".into() });
+    ds.set_summary("".into());
+    ds.set_has_cover(false);
+    ds.set_has_backdrop(false);
+    ds.set_seasons(ModelRc::default());
+    ds.set_episodes(ModelRc::default());
+    ds.set_season(0);
+    ds.set_can_follow(m.typ != "movie");
+    ds.set_follow(false);
+    ds.set_all_offline(false);
+    ds.set_resume_label("Play".into());
+    ds.set_loading(true);
+    crate::detail::open_title(ui, Title { typ: m.typ.clone(), id: m.id.clone(), name: m.name.clone(), poster: m.poster.clone(), videos: vec![], seasons: vec![], season: 0, shown: vec![], have: HashMap::new() });
+    let w = ui.as_weak();
+    let scale = ui.window().scale_factor();
+    crate::rt().spawn(async move {
+        let meta = engine.call("GET", &format!("/api/discover/meta/{}/{}", enc(&m.typ), enc(&m.id)), None).await;
+        let have = engine.call("GET", &format!("/api/discover/have/{}", enc(&m.id)), None).await.unwrap_or(json!({}));
+        let follows = if m.typ != "movie" { engine.call("GET", "/api/discover/follow", None).await.unwrap_or(json!([])) } else { json!([]) };
+        let following = follows.as_array().into_iter().flatten().any(|f| f["id"] == m.id.as_str());
+        let meta = match meta { Ok(v) => v, Err(e) => { crate::toast(w.clone(), format!("Couldn't load this title: {e}")); json!({}) } };
+        let poster = meta["poster"].as_str().unwrap_or(&m.poster).to_string();
+        let background = meta["background"].as_str().unwrap_or("").to_string();
+        let meta2 = meta.clone();
+        let w2 = w.clone();
+        let poster_ui = poster.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = w2.upgrade() else { return };
+            let ds = ui.global::<DetailState>();
+            let meta = meta2;
+            // Sub line: year · genres · runtime
+            let mut sub: Vec<String> = Vec::new();
+            if let Some(y) = meta["releaseInfo"].as_str().or(meta["year"].as_str()) { sub.push(y.to_string()); }
+            let genres: Vec<&str> = meta["genres"].as_array().into_iter().flatten().filter_map(|g| g.as_str()).take(3).collect();
+            if !genres.is_empty() { sub.push(genres.join(", ")); }
+            if let Some(r) = meta["runtime"].as_str() { sub.push(r.to_string()); }
+            if let Some(r) = meta["imdbRating"].as_str() { sub.push(format!("★ {r}")); }
+            if !sub.is_empty() { ds.set_sub(sub.join(" · ").into()); }
+            ds.set_summary(meta["description"].as_str().unwrap_or("").into());
+            ds.set_follow(following);
+            let videos: Vec<Value> = meta["videos"].as_array().cloned().unwrap_or_default();
+            let mut seasons: Vec<i64> = videos.iter().filter_map(|v| v["season"].as_i64()).collect();
+            seasons.sort_by_key(|s| if *s == 0 { i64::MAX } else { *s });
+            seasons.dedup();
+            let have_map: HashMap<String, Value> = have.as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+            // start at the first season with something unwatched
+            let start = seasons.iter().position(|s| videos.iter().any(|v| v["season"].as_i64() == Some(*s) && !have_map.get(v["id"].as_str().unwrap_or("")).is_some_and(|h| h["watched"] == true))).unwrap_or(0);
+            ds.set_seasons(ModelRc::from(Rc::new(VecModel::from(seasons.iter().map(|s| SharedString::from(season_label(*s))).collect::<Vec<_>>()))));
+            ds.set_season(start as i32);
+            ds.set_loading(false);
+            crate::detail::with_title(|t| { t.videos = videos; t.seasons = seasons; t.have = have_map; t.poster = poster_ui; });
+            show_season(&ui, start);
+            refresh_labels(&ui);
+        });
+        let path_p = poster.clone();
+        if !path_p.is_empty() {
+            let p = images::load(&engine, &path_p, (120.0 * scale) as u32, (180.0 * scale) as u32, Slot::Shaped).await;
+            let b = images::load(&engine, if background.is_empty() { &path_p } else { &background }, (412.0 * scale / 2.0) as u32, (220.0 * scale / 2.0) as u32, Slot::Square).await;
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = w.upgrade() else { return };
+                let ds = ui.global::<DetailState>();
+                if let Some(p) = p { ds.set_cover(p.to_image()); ds.set_has_cover(true); }
+                if let Some(b) = b { ds.set_backdrop(b.to_image()); ds.set_has_backdrop(true); }
+            });
+        }
+    });
+}
+
+fn ep_status(have: Option<&Value>, jobs: &[lumen::jobs::Job]) -> (String, f32, bool, f32) {
+    let Some(h) = have else { return ("remote".into(), 0.0, false, 0.0) };
+    let id = h["id"].as_i64();
+    let watched = h["watched"] == true;
+    let prog = match (h["position"].as_f64(), h["duration"].as_f64()) { (Some(p), Some(d)) if d > 0.0 => (p / d) as f32, _ => 0.0 };
+    if h["status"] == "done" { return ("done".into(), 1.0, watched, prog); }
+    if let Some(j) = jobs.iter().find(|j| j.item_id == id && (j.status == "running" || j.status == "queued")) {
+        return (if j.status == "queued" { "queued".into() } else { "downloading".into() }, j.progress / 100.0, watched, prog);
+    }
+    ("remote".into(), 0.0, watched, prog)
+}
+
+/// Episodes of season index `i` (the movie itself shows no list).
+pub fn show_season(ui: &AppWindow, i: usize) {
+    let Some(engine) = engine() else { return };
+    let jobs = engine.app.jobs.snapshot();
+    let scale = ui.window().scale_factor();
+    let Some(list) = crate::detail::with_title(|t| {
+        t.season = i;
+        let want = t.seasons.get(i).copied();
+        let mut idx: Vec<usize> = (0..t.videos.len()).filter(|n| want.is_none() || t.videos[*n]["season"].as_i64() == want).collect();
+        idx.sort_by_key(|n| t.videos[*n]["episode"].as_i64().unwrap_or(0));
+        t.shown = idx.clone();
+        idx.into_iter().map(|n| (n, t.videos[n].clone(), t.have.get(t.videos[n]["id"].as_str().unwrap_or("")).cloned())).collect::<Vec<_>>()
+    }) else { return };
+    let eps: Vec<Episode> = list.iter().map(|(n, v, h)| {
+        let (status, pct, watched, progress) = ep_status(h.as_ref(), &jobs);
+        let e = v["episode"].as_i64();
+        let name = v["name"].as_str().or(v["title"].as_str()).unwrap_or("").to_string();
+        let mut sub = Vec::new();
+        if let Some(e) = e { sub.push(format!("E{e}")); }
+        if let Some(d) = v["released"].as_str().and_then(|d| d.get(0..10)) { sub.push(d.to_string()); }
+        Episode {
+            id: *n as i32,
+            title: if name.is_empty() { format!("Episode {}", e.unwrap_or(0)).into() } else { name.into() },
+            sub: sub.join(" · ").into(),
+            progress, watched, status: status.into(), pct,
+            image: Default::default(), has_image: false,
+        }
+    }).collect();
+    ui.global::<DetailState>().set_episodes(ModelRc::from(Rc::new(VecModel::from(eps))));
+    let w = ui.as_weak();
+    let thumbs: Vec<(usize, String)> = list.iter().enumerate().filter_map(|(row, (_, v, _))| Some((row, v["thumbnail"].as_str()?.to_string()))).collect();
+    crate::rt().spawn(async move {
+        for (row, url) in thumbs {
+            let Some(px) = images::load(&engine, &url, (114.0 * scale) as u32, (64.0 * scale) as u32, Slot::Shaped).await else { continue };
+            let w = w.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = w.upgrade() else { return };
+                let eps = ui.global::<DetailState>().get_episodes();
+                if let Some(mut e) = eps.row_data(row) { e.image = px.to_image(); e.has_image = true; eps.set_row_data(row, e); }
+            });
+        }
+    });
+}
+
+/// "Continue S2 E3" / "Play" / "Downloaded".
+fn refresh_labels(ui: &AppWindow) {
+    let ds = ui.global::<DetailState>();
+    let (label, all_done) = crate::detail::with_title(|t| {
+        if t.typ == "movie" || t.videos.is_empty() {
+            let h = t.have.get(&t.id);
+            let started = h.is_some_and(|h| h["position"].as_f64().unwrap_or(0.0) > 10.0 && h["watched"] != true);
+            return (if started { "Continue".into() } else { "Play".to_string() }, h.is_some_and(|h| h["status"] == "done"));
+        }
+        let next = next_episode(t);
+        let started = t.have.values().any(|h| h["watched"] == true || h["position"].as_f64().unwrap_or(0.0) > 10.0);
+        let label = match next.map(|n| &t.videos[n]) {
+            Some(v) => format!("{} S{} E{}", if started { "Continue" } else { "Play" }, v["season"].as_i64().unwrap_or(1), v["episode"].as_i64().unwrap_or(1)),
+            None => "Play".into(),
+        };
+        let all = !t.shown.is_empty() && t.shown.iter().all(|n| t.have.get(t.videos[*n]["id"].as_str().unwrap_or("")).is_some_and(|h| h["status"] == "done"));
+        (label, all)
+    }).unwrap_or(("Play".into(), false));
+    ds.set_resume_label(label.into());
+    ds.set_all_offline(all_done);
+}
+
+/// The episode to continue with: one you started, else the first you haven't watched (aired ones first).
+fn next_episode(t: &Title) -> Option<usize> {
+    let mut order: Vec<usize> = (0..t.videos.len()).collect();
+    order.sort_by_key(|n| { let s = t.videos[*n]["season"].as_i64().unwrap_or(1); (if s == 0 { i64::MAX } else { s }, t.videos[*n]["episode"].as_i64().unwrap_or(0)) });
+    let h = |n: &usize| t.have.get(t.videos[*n]["id"].as_str().unwrap_or(""));
+    order.iter().copied().find(|n| h(n).is_some_and(|h| h["watched"] != true && h["position"].as_f64().unwrap_or(0.0) > 10.0))
+        .or_else(|| order.iter().copied().find(|n| !h(n).is_some_and(|h| h["watched"] == true)))
+}
+
+/// Every 2 s while the page is open: what's downloaded / watched.
+pub fn update(ui: &AppWindow) {
+    let Some(engine) = engine() else { return };
+    let Some(id) = crate::detail::with_title(|t| t.id.clone()) else { return };
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        let have = engine.call("GET", &format!("/api/discover/have/{}", enc(&id)), None).await.unwrap_or(json!({}));
+        let jobs = engine.app.jobs.snapshot();
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = w.upgrade() else { return };
+            let map: HashMap<String, Value> = have.as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+            let rows = crate::detail::with_title(|t| { t.have = map; t.shown.iter().map(|n| t.have.get(t.videos[*n]["id"].as_str().unwrap_or("")).cloned()).collect::<Vec<_>>() });
+            let Some(rows) = rows else { return };
+            let eps = ui.global::<DetailState>().get_episodes();
+            for (row, h) in rows.iter().enumerate() {
+                let Some(mut e) = eps.row_data(row) else { continue };
+                let (status, pct, watched, progress) = ep_status(h.as_ref(), &jobs);
+                if e.status != status.as_str() || (e.pct - pct).abs() > 0.005 || e.watched != watched || (e.progress - progress).abs() > 0.01 {
+                    e.status = status.into(); e.pct = pct; e.watched = watched; e.progress = progress;
+                    eps.set_row_data(row, e);
+                }
+            }
+            refresh_labels(&ui);
+        });
+    });
+}
+
+/// Plays a video of the open title: from the library if it's there, else the best stream.
+pub fn play(ui: &AppWindow, n: usize) {
+    let Some((typ, vid, label, have)) = crate::detail::with_title(|t| {
+        let v = &t.videos[n];
+        let vid = v["id"].as_str().unwrap_or("").to_string();
+        let label = format!("{} · S{} E{}", t.name, v["season"].as_i64().unwrap_or(1), v["episode"].as_i64().unwrap_or(1));
+        (t.typ.clone(), vid.clone(), label, t.have.get(&vid).cloned())
+    }) else { return };
+    if let Some(id) = have.as_ref().filter(|h| h["status"] == "done" || h["id"].is_i64()).and_then(|h| h["id"].as_i64()) {
+        crate::player::open(ui.as_weak(), id);
+        return;
+    }
+    play_best(ui, typ, vid, label);
+}
+
+pub fn play_resume(ui: &AppWindow) {
+    let Some((typ, id, name, next, have)) = crate::detail::with_title(|t| (t.typ.clone(), t.id.clone(), t.name.clone(), next_episode(t), t.have.get(&t.id).cloned())) else { return };
+    if typ == "movie" || next.is_none() {
+        if let Some(item) = have.and_then(|h| h["id"].as_i64()) { crate::player::open(ui.as_weak(), item); return; }
+        play_best(ui, typ, id, name);
+        return;
+    }
+    play(ui, next.unwrap());
+}
+
+/// Finds the best stream (your preferred quality and size), adds it and plays it.
+fn play_best(ui: &AppWindow, typ: String, vid: String, title: String) {
+    let Some(engine) = engine() else { return };
+    crate::player::show_loading(ui, &title, "Finding the best stream…");
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        let r = engine.call("GET", &format!("/api/discover/streams/{}/{}", enc(&typ), enc(&vid)), None).await;
+        let streams = r.as_ref().ok().and_then(|v| v["streams"].as_array().cloned()).unwrap_or_default();
+        let best = streams.into_iter().find(|s| s["kind"] != "external" && s["attrs"]["cam"] != true && s["attrs"]["seeders"] != 0);
+        let Some(best) = best else {
+            let msg = match r { Err(e) => format!("Couldn't look for streams: {e}"), Ok(_) => "No playable stream found for this.".into() };
+            crate::player::fail(w, msg);
+            return;
+        };
+        let name = title.split(" · ").next().unwrap_or(&title).to_string();
+        match engine.call("POST", "/api/discover/take", Some(json!({ "stream": best, "title": name, "meta_type": typ, "meta_id": vid }))).await {
+            Ok(res) => match res["item"].as_i64() {
+                Some(item) => crate::player::open(w, item),
+                None => crate::player::fail(w, "That stream couldn't be added.".into()),
+            },
+            Err(e) => crate::player::fail(w, format!("Couldn't start it: {e}")),
+        }
+    });
+}
+
+/// Download one episode (`Some(row)`) or the season on screen / the movie (`None`).
+pub fn download(ui: &AppWindow, n: Option<usize>) {
+    let Some(engine) = engine() else { return };
+    let Some((typ, id, body, label)) = crate::detail::with_title(|t| {
+        match n {
+            Some(n) => { let v = &t.videos[n]; (t.typ.clone(), t.id.clone(), json!({ "episodes": [v["id"]] }), format!("S{} E{}", v["season"].as_i64().unwrap_or(1), v["episode"].as_i64().unwrap_or(1))) }
+            None if t.typ == "movie" || t.seasons.is_empty() => (t.typ.clone(), t.id.clone(), json!({ "season": null }), t.name.clone()),
+            None => { let s = t.seasons[t.season]; (t.typ.clone(), t.id.clone(), json!({ "season": s }), season_label(s)) }
+        }
+    }) else { return };
+    let mut body = body;
+    body["type"] = json!(typ);
+    body["id"] = json!(id);
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        match engine.call("POST", "/api/discover/bulk", Some(body)).await {
+            Ok(_) => crate::toast(w, format!("{label} — picking the best streams; see Downloads")),
+            Err(e) => crate::toast(w, format!("Couldn't download: {e}")),
+        }
+    });
+}
+
+pub fn toggle_follow(ui: &AppWindow) {
+    let Some(engine) = engine() else { return };
+    let ds = ui.global::<DetailState>();
+    let on = !ds.get_follow();
+    ds.set_follow(on);
+    let Some(body) = crate::detail::with_title(|t| json!({ "type": t.typ, "id": t.id, "name": t.name, "poster": t.poster, "on": on })) else { return };
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        let _ = engine.call("POST", "/api/discover/follow", Some(body)).await;
+        crate::toast(w, if on { "Following — new episodes download by themselves".into() } else { "Not following any more".into() });
+    });
+}

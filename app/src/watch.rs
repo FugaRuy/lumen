@@ -58,7 +58,7 @@ fn source_card(s: &Source) -> CardData {
         title: s.title.clone(),
         sub: match s.kind.as_str() {
             "movie" => if s.downloaded > 0 { "Downloaded".into() } else { "Movie".into() },
-            _ => format!("{} {unit}", s.total),
+            _ => format!("{} {}", s.total, if s.total == 1 { unit.trim_end_matches('s') } else { unit }),
         },
         badge: if s.kind == "show" && new > 0 && s.watched > 0 { format!("{new} new") } else { String::new() },
         duration: String::new(),

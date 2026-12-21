@@ -303,11 +303,13 @@ export component SectionHeader inherits Rectangle {
 /// One horizontal shelf of cards.
 export component ShelfRow inherits VerticalLayout {
     in property <Shelf> shelf;
+    in property <bool> more: true;
     callback open(Card);
     callback see-all(string);
     property <length> card-width: shelf.kind == "video" ? 220px : shelf.kind == "square" ? 140px : 120px;
     SectionHeader {
         title: root.shelf.title;
+        more: root.more;
         more-clicked => { root.see-all(root.shelf.key); }
     }
     Flickable {

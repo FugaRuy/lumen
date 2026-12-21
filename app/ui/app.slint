@@ -3,8 +3,10 @@ import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Card, Shelf, NavDest, NavBar, TopBar, IconButton, ShelfRow, EmptyState, Label } from "components.slint";
 import { PlayerScreen, PlayerState, Track } from "player.slint";
+import { DetailScreen, DetailState, Episode } from "detail.slint";
+import { SearchScreen, SearchState } from "search.slint";
 
-export { Theme, Card, Shelf, PlayerState, Track }
+export { Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SearchState }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;
@@ -76,6 +78,8 @@ export component AppWindow inherits Window {
     callback back() -> bool;
 
     forward-focus: keys;
+    /// Gives the keys (Back) to the app again, e.g. after the search field goes away.
+    public function focus-keys() { keys.focus(); }
     keys := FocusScope {
         key-pressed(e) => {
             if e.text == Key.Back || e.text == Key.Escape {
@@ -123,6 +127,23 @@ export component AppWindow inherits Window {
                 { label: "Downloads", icon: Icons.download, icon-active: Icons.download-fill },
             ];
         }
+    }
+
+    // Search & Discover over the tabs (kept alive under a title page so its results and scroll stay).
+    if SearchState.open: SearchScreen {
+        width: parent.width;
+        height: parent.height;
+        top-inset: root.top;
+        bottom-inset: root.bottom;
+        visible: !PlayerState.open && !DetailState.open;
+    }
+
+    // A show / movie / channel page over the tabs.
+    if DetailState.open && !PlayerState.open: DetailScreen {
+        width: parent.width;
+        height: parent.height;
+        top-inset: root.top;
+        bottom-inset: root.bottom;
     }
 
     // The video player covers everything while open.

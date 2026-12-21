@@ -95,6 +95,32 @@ pub fn setup(ui: &AppWindow) {
     wire(ui);
 }
 
+/// Opens the player straight away with a message (e.g. while a stream is being picked).
+pub fn show_loading(ui: &AppWindow, title: &str, text: &str) {
+    let ps = ui.global::<PlayerState>();
+    ps.set_open(true);
+    ps.set_loading(true);
+    ps.set_loading_text(text.into());
+    ps.set_error("".into());
+    ps.set_title(title.into());
+    ps.set_subtitle("".into());
+    ps.set_position(0.0);
+    ps.set_duration(0.0);
+    ps.set_controls(true);
+    ps.set_locked(false);
+    ps.set_sheet("".into());
+    ps.set_show_next_card(false);
+    crate::jvm::immersive(true);
+    crate::jvm::keep_screen_on(true);
+}
+
+/// Shows an error in the open player.
+pub fn fail(ui: slint::Weak<AppWindow>, msg: String) {
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = ui.upgrade() { let ps = ui.global::<PlayerState>(); ps.set_loading(false); ps.set_error(msg.into()); }
+    });
+}
+
 /// Opens an item in the player.
 pub fn open(ui: slint::Weak<AppWindow>, id: i64) {
     let Some(engine) = crate::ENGINE.get().cloned() else { return };
@@ -106,6 +132,7 @@ pub fn open(ui: slint::Weak<AppWindow>, id: i64) {
                 let ps = ui.global::<PlayerState>();
                 ps.set_open(true);
                 ps.set_loading(true);
+                ps.set_loading_text("Loading…".into());
                 ps.set_error("".into());
                 ps.set_position(0.0);
                 ps.set_duration(0.0);

@@ -275,6 +275,14 @@ impl Embedded {
     /// Raw bytes from the API (covers, thumbnails); follows the engine's redirects to web images.
     pub async fn bytes(&self, path: &str) -> anyhow::Result<Vec<u8>> {
         use tower::ServiceExt;
+        // A picture on the web (posters from add-ons): fetch it directly, at most 16 MB.
+        if path.starts_with("https://") || path.starts_with("http://") {
+            let r = self.app.http.get(path).timeout(std::time::Duration::from_secs(20)).send().await?.error_for_status()?;
+            if r.content_length().is_some_and(|n| n > 16 << 20) { anyhow::bail!("picture too big"); }
+            let b = r.bytes().await?;
+            if b.len() > 16 << 20 { anyhow::bail!("picture too big"); }
+            return Ok(b.to_vec());
+        }
         let mut req = axum::http::Request::builder().uri(path).header("host", "localhost").body(axum::body::Body::empty())?;
         req.extensions_mut().insert(axum::extract::ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))));
         let res = self.router.clone().oneshot(req).await?;

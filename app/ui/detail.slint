@@ -1,0 +1,267 @@
+// A show, movie, channel or podcast: cover, Play/Continue, Download all, follow, seasons, episodes.
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, Label, StateLayer } from "components.slint";
+
+export struct Episode {
+    id: int,
+    title: string,
+    sub: string,          // "E3 · 42 min"
+    progress: float,      // 0..1
+    watched: bool,
+    status: string,       // "remote" | "queued" | "downloading" | "done" | "error"
+    pct: float,           // download progress 0..1
+    image: image,
+    has-image: bool,
+}
+
+/// Everything the page shows; Rust fills it and handles the actions.
+export global DetailState {
+    in-out property <bool> open;
+    in-out property <bool> loading;
+    in-out property <string> title;
+    in-out property <string> sub;        // "Show · 3 seasons · 12 offline"
+    in-out property <string> summary;
+    in-out property <image> cover;
+    in-out property <bool> has-cover;
+    in-out property <image> backdrop;
+    in-out property <bool> has-backdrop;
+    in-out property <[string]> seasons;
+    in-out property <int> season;
+    in-out property <[Episode]> episodes;
+    in-out property <string> resume-label: "Play";
+    in-out property <bool> can-follow;
+    in-out property <bool> follow;
+    in-out property <bool> all-offline;
+    callback back();
+    callback play-resume();
+    callback play(int);
+    callback download(int);
+    callback download-all();
+    callback toggle-follow();
+    callback pick-season(int);
+}
+
+component FilledButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> tonal: false;
+    callback clicked;
+    height: 40px;
+    min-width: row.preferred-width + 48px;
+    border-radius: 20px;
+    background: tonal ? Theme.secondary-container : Theme.primary;
+    StateLayer { border-radius: 20px; pressed: ta.pressed; hover: ta.has-hover; tint: root.tonal ? Theme.on-secondary-container : Theme.on-primary; }
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        Image { source: root.icon; width: 18px; height: 18px; y: (parent.height - 18px) / 2; colorize: root.tonal ? Theme.on-secondary-container : Theme.on-primary; }
+        Label {
+            text: root.text;
+            font-size: Type.label-large;
+            font-weight: Type.medium;
+            color: root.tonal ? Theme.on-secondary-container : Theme.on-primary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    height: 32px;
+    width: t.preferred-width + 32px;
+    border-radius: Theme.corner-s;
+    background: selected ? Theme.secondary-container : transparent;
+    border-width: selected ? 0 : 1px;
+    border-color: Theme.outline-variant;
+    StateLayer { border-radius: parent.border-radius; pressed: ta.pressed; }
+    t := Label { text: root.text; font-size: Type.label-large; font-weight: Type.medium; color: root.selected ? Theme.on-secondary-container : Theme.on-surface-variant; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+/// One episode: 16:9 picture, title, meta, download state.
+component EpisodeRow inherits Rectangle {
+    in property <Episode> ep;
+    callback play();
+    callback download();
+    height: 88px;
+    StateLayer { pressed: ta.pressed; hover: ta.has-hover; }
+    ta := TouchArea { clicked => { root.play(); } }
+    HorizontalLayout {
+        padding-left: Theme.margin;
+        padding-right: 4px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 16px;
+        Rectangle {
+            width: 114px;
+            height: 64px;
+            border-radius: Theme.corner-s;
+            clip: true;
+            background: Theme.surface-container-high;
+            if !root.ep.has-image: Image { source: Icons.smart-display; width: 24px; height: 24px; colorize: Theme.on-surface-variant; }
+            if root.ep.has-image: Image { source: root.ep.image; width: parent.width; height: parent.height; image-fit: cover; }
+            if root.ep.progress > 0 && !root.ep.watched: Rectangle {
+                y: parent.height - 3px; height: 3px; background: #ffffff40;
+                Rectangle { x: 0; width: parent.width * min(1, root.ep.progress); background: Theme.primary; }
+            }
+            if root.ep.watched: Rectangle {
+                x: parent.width - 22px; y: 4px; width: 18px; height: 18px; border-radius: 9px; background: #000000b0;
+                Image { source: Icons.check; width: 14px; height: 14px; colorize: #ffffff; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Label {
+                text: root.ep.title;
+                font-size: Type.title-small;
+                font-weight: Type.medium;
+                color: root.ep.watched ? Theme.on-surface-variant : Theme.on-surface;
+                wrap: word-wrap;
+                overflow: elide;
+                max-height: 40px;
+            }
+            Label { text: root.ep.sub; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
+        }
+        // download state
+        Rectangle {
+            width: 48px;
+            if root.ep.status == "downloading" || root.ep.status == "queued": VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                Label { text: root.ep.status == "queued" ? "…" : Math.round(root.ep.pct * 100) + "%"; font-size: Type.label-medium; color: Theme.primary; horizontal-alignment: center; }
+                Rectangle {
+                    height: 3px; width: 32px; x: 8px; border-radius: 2px; background: Theme.surface-container-highest;
+                    Rectangle { x: 0; width: parent.width * root.ep.pct; border-radius: 2px; background: Theme.primary; }
+                }
+            }
+            if root.ep.status == "done": Image { source: Icons.download-done; width: 24px; height: 24px; colorize: Theme.primary; }
+            if root.ep.status == "error": IconButton { icon: Icons.error; ink: Theme.error; clicked => { root.download(); } }
+            if root.ep.status == "remote": IconButton { icon: Icons.download; clicked => { root.download(); } }
+        }
+    }
+}
+
+export component DetailScreen inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    background: Theme.surface;
+    property <length> header: 220px + root.top-inset;
+
+    Flickable {
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding-bottom: root.bottom-inset + 16px;
+            // Header: backdrop (the cover, darkened) with the poster and title over it.
+            Rectangle {
+                height: root.header + 72px;
+                Rectangle {
+                    height: root.header;
+                    y: 0;
+                    clip: true;
+                    background: Theme.surface-container;
+                    if DetailState.has-backdrop: Image { source: DetailState.backdrop; width: parent.width; height: parent.height; image-fit: cover; }
+                    Rectangle { background: @linear-gradient(180deg, #00000066 0%, #00000000 40%, Theme.surface 100%); }
+                }
+                HorizontalLayout {
+                    y: root.header - 120px;
+                    height: 180px;
+                    padding-left: Theme.margin;
+                    padding-right: Theme.margin;
+                    spacing: 16px;
+                    Rectangle {
+                        width: 120px;
+                        height: 180px;
+                        border-radius: Theme.corner-m;
+                        clip: true;
+                        background: Theme.surface-container-high;
+                        drop-shadow-blur: 16px;
+                        drop-shadow-color: #00000080;
+                        if !DetailState.has-cover: Image { source: Icons.movie; width: 40px; height: 40px; colorize: Theme.on-surface-variant; }
+                        if DetailState.has-cover: Image { source: DetailState.cover; width: parent.width; height: parent.height; image-fit: cover; }
+                    }
+                    VerticalLayout {
+                        alignment: end;
+                        padding-bottom: 8px;
+                        spacing: 4px;
+                        Label { text: DetailState.title; font-size: Type.headline-small; wrap: word-wrap; overflow: elide; max-height: 96px; }
+                        Label { text: DetailState.sub; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; }
+                    }
+                }
+            }
+            // Actions
+            HorizontalLayout {
+                padding-left: Theme.margin;
+                padding-right: Theme.margin;
+                padding-top: 12px;
+                spacing: 8px;
+                FilledButton { text: DetailState.resume-label; icon: Icons.play-arrow-fill; horizontal-stretch: 1; clicked => { DetailState.play-resume(); } }
+                FilledButton {
+                    text: DetailState.all-offline ? "Offline" : "Download";
+                    icon: DetailState.all-offline ? Icons.download-done : Icons.download;
+                    tonal: true;
+                    clicked => { DetailState.download-all(); }
+                }
+                if DetailState.can-follow: Rectangle {
+                    width: 48px;
+                    IconButton {
+                        icon: DetailState.follow ? Icons.bookmark-fill : Icons.bookmark;
+                        ink: DetailState.follow ? Theme.primary : Theme.on-surface-variant;
+                        clicked => { DetailState.toggle-follow(); }
+                    }
+                }
+            }
+            if DetailState.summary != "": HorizontalLayout {
+                padding-left: Theme.margin;
+                padding-right: Theme.margin;
+                padding-top: 16px;
+                Label {
+                    text: DetailState.summary;
+                    font-size: Type.body-medium;
+                    color: Theme.on-surface-variant;
+                    wrap: word-wrap;
+                }
+            }
+            // Seasons
+            if DetailState.seasons.length > 1: Flickable {
+                height: 56px;
+                content-width: chips.preferred-width;
+                chips := HorizontalLayout {
+                    padding-left: Theme.margin;
+                    padding-right: Theme.margin;
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    spacing: 8px;
+                    alignment: start;
+                    for s[i] in DetailState.seasons: Chip {
+                        text: s;
+                        selected: DetailState.season == i;
+                        clicked => { DetailState.pick-season(i); }
+                    }
+                }
+            }
+            Rectangle { height: 8px; }
+            for e in DetailState.episodes: EpisodeRow {
+                ep: e;
+                play => { DetailState.play(e.id); }
+                download => { DetailState.download(e.id); }
+            }
+            if DetailState.loading: Label { text: "Loading…"; color: Theme.on-surface-variant; horizontal-alignment: center; height: 64px; vertical-alignment: center; }
+        }
+    }
+
+    // Back button over the header
+    Rectangle {
+        x: 4px;
+        y: root.top-inset + 4px;
+        width: 48px;
+        height: 48px;
+        Rectangle { width: 40px; height: 40px; border-radius: 20px; background: #00000066; }
+        IconButton { icon: Icons.arrow-back; ink: #ffffff; clicked => { DetailState.back(); } }
+    }
+}

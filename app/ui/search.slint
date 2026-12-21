@@ -1,0 +1,107 @@
+// Search & Discover: a Material search bar; popular catalogs while empty, results as you type.
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Card, Shelf, ShelfRow, IconButton, Label, EmptyState } from "components.slint";
+
+export global SearchState {
+    in-out property <bool> open;
+    in-out property <string> query;
+    in-out property <bool> busy;
+    in-out property <string> note;       // "No results", errors
+    in-out property <[Shelf]> rows;
+    callback search(string);
+    callback edited(string);
+    callback open-card(Card);
+    callback back();
+}
+
+export component SearchScreen inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    background: Theme.surface;
+    forward-focus: input;
+    init => { input.focus(); }
+
+    // Swallow touches so nothing under this screen reacts.
+    TouchArea { }
+
+    // Back while typing: the text field passes it up to here.
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Back || e.text == Key.Escape { SearchState.back(); return EventResult.accept; }
+            EventResult.reject
+        }
+    VerticalLayout {
+        // Search bar (56 dp, fully rounded) under the status bar
+        Rectangle {
+            height: 56px + 16px + root.top-inset;
+            Rectangle {
+                x: Theme.margin;
+                y: root.top-inset + 8px;
+                width: parent.width - 2 * Theme.margin;
+                height: 56px;
+                border-radius: 28px;
+                background: Theme.surface-container-high;
+                HorizontalLayout {
+                    padding-left: 4px;
+                    padding-right: 4px;
+                    IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { SearchState.back(); } }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        input := TextInput {
+                            width: parent.width;
+                            height: parent.height;
+                            text <=> SearchState.query;
+                            font-size: Type.body-large;
+                            color: Theme.on-surface;
+                            selection-background-color: Theme.primary-container;
+                            selection-foreground-color: Theme.on-primary-container;
+                            vertical-alignment: center;
+                            single-line: true;
+                            input-type: text;
+                            accepted => { SearchState.search(self.text); }
+                            edited => { SearchState.edited(self.text); }
+                        }
+                        if SearchState.query == "": Label {
+                            x: 0;
+                            height: parent.height;
+                            text: "Movies, shows, anime…";
+                            color: Theme.on-surface-variant;
+                            font-size: Type.body-large;
+                            vertical-alignment: center;
+                        }
+                    }
+                    if SearchState.query != "": IconButton {
+                        icon: Icons.close;
+                        clicked => { SearchState.query = ""; SearchState.edited(""); input.focus(); }
+                    }
+                }
+            }
+        }
+        if SearchState.busy: Rectangle {
+            height: 4px;
+            background: Theme.surface-container-highest;
+            Rectangle { x: 0; width: parent.width * 0.35; background: Theme.primary; }
+        }
+        if SearchState.rows.length == 0 && !SearchState.busy: EmptyState {
+            vertical-stretch: 1;
+            icon: Icons.search;
+            title: SearchState.note != "" ? SearchState.note : "Find something to watch";
+            body: SearchState.note != "" ? "" : "Search Cinemeta and your add-ons. Tap a title for its episodes, or play the best stream straight away.";
+        }
+        if SearchState.rows.length > 0: Flickable {
+            vertical-stretch: 1;
+            content-height: col.preferred-height;
+            col := VerticalLayout {
+                padding-bottom: root.bottom-inset + 16px;
+                spacing: 8px;
+                for s in SearchState.rows: ShelfRow {
+                    shelf: s;
+                    more: false;
+                    open(c) => { SearchState.open-card(c); }
+                }
+            }
+        }
+    }
+    }
+}

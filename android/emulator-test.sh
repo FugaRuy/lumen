@@ -99,22 +99,29 @@ print("storage: free", st["free"], "sections", st["sections"])
 EOF
 ok "downloaded with yt-dlp (Python) and exported with ffmpeg on the phone"
 
-# The library now has a video: reopen the Watch tab (tap the active tab = refresh) and look.
+# The library now has a video.
 read W H <<<"$(timeout 30 adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /')"
 DPI=$(timeout 30 adb shell wm density | tail -1 | sed 's/.*: //' | tr -d '\r')
 NAVY=$(( H - 80 * DPI / 160 ))   # 80 dp up: inside Lumen's navigation bar with either gesture or 3-button navigation
-timeout 30 adb shell input tap $((W / 8)) $NAVY ; sleep 4
+echo "screen ${W}x${H} @ ${DPI}dpi, nav bar taps at y=$NAVY"
+# A short press (a 0 ms tap can be too quick for some touch handling).
+tap() { timeout 30 adb shell input touchscreen swipe $1 $2 $1 $2 90; }
+# Start the app again so it reads the library with the new video.
+timeout 30 adb shell am force-stop $PKG
+timeout 60 adb shell am start -W -n $PKG/android.app.NativeActivity >/dev/null || fail "restart"
+sleep 10
 shot 2-watch-library
-timeout 30 adb shell input tap $((W * 3 / 8)) $NAVY ; sleep 2
+tap $((W * 3 / 8)) $NAVY ; sleep 2
 shot 3-music-tab
-timeout 30 adb shell input tap $((W / 8)) $NAVY ; sleep 3
+tap $((W / 8)) $NAVY ; sleep 2
 
 # Open the downloaded video in the native player (first card on the Watch tab).
 DP() { echo $(( $1 * DPI / 160 )); }
-timeout 30 adb shell input tap $(DP 120) $(DP 200) ; sleep 8
+tap $(DP 120) $(DP 200) ; sleep 8
 shot 4-player
-timeout 30 adb shell input tap $((W / 2)) $((H / 3)) ; sleep 1
+tap $((W / 2)) $((H / 3)) ; sleep 1
 shot 5-player-controls
+timeout 30 adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" | head -3
 timeout 30 adb logcat -d -s Lumen:* | grep -iE "player|mpv|video|picture" | tail -20
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 2
 shot 6-after-back

@@ -148,6 +148,7 @@ component Player inherits Rectangle {
     in property <image> frame;
     in property <string> title;
     in property <string> subtitle;
+    in property <string> loading-text: "Loading…";
     in property <float> position;
     in property <float> duration;
     in property <float> buffered;
@@ -259,7 +260,7 @@ component Player inherits Rectangle {
         height: 40px;
         border-radius: 20px;
         background: #000000a0;
-        Label { text: "Loading…"; color: #ffffff; }
+        Label { text: root.loading-text; color: #ffffff; }
     }
 
     if root.error != "": VerticalLayout {
@@ -438,6 +439,7 @@ export global PlayerState {
     in-out property <bool> open;
     in-out property <image> frame;
     in-out property <string> title;
+    in-out property <string> loading-text: "Loading…";
     in-out property <string> subtitle;
     in-out property <float> position;
     in-out property <float> duration;
@@ -486,6 +488,7 @@ export component PlayerScreen inherits Rectangle {
         frame: PlayerState.frame;
         title: PlayerState.title;
         subtitle: PlayerState.subtitle;
+        loading-text: PlayerState.loading-text;
         position: PlayerState.position;
         duration: PlayerState.duration;
         buffered: PlayerState.buffered;
