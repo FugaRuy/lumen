@@ -1,0 +1,67 @@
+// "See all": one shelf as a full-screen grid (2 columns for posters on a phone, more on wider screens).
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Card, MediaCard, IconButton, Label, EmptyState } from "components.slint";
+
+export global GridState {
+    in-out property <bool> open;
+    in-out property <string> title;
+    in-out property <string> kind: "poster";
+    in-out property <[Card]> cards;
+    callback back();
+    callback open-card(Card);
+}
+
+export component GridScreen inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    background: Theme.surface;
+    // Column count from the width: posters ≥ 104 dp wide, video cards ≥ 160 dp.
+    property <length> min-w: GridState.kind == "video" ? 160px : 104px;
+    property <int> cols: max(2, floor((self.width - 2 * Theme.margin + 12px) / (root.min-w + 12px)));
+    property <length> cell-w: (self.width - 2 * Theme.margin - (root.cols - 1) * 12px) / root.cols;
+    property <float> ratio: GridState.kind == "video" ? 9 / 16 : 1.5;
+    // picture + title (+ two lines for video titles) + subtitle + gap
+    property <length> cell-h: root.cell-w * root.ratio + (GridState.kind == "video" ? 40px : 20px) + 6px + 22px + 16px;
+
+    TouchArea { }
+
+    VerticalLayout {
+        Rectangle {
+            height: 64px + root.top-inset;
+            HorizontalLayout {
+                padding-top: root.top-inset;
+                padding-left: 4px;
+                padding-right: 4px;
+                spacing: 4px;
+                IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; y: (64px - self.height) / 2; clicked => { GridState.back(); } }
+                Label {
+                    text: GridState.title;
+                    font-size: Type.title-large;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+        if GridState.cards.length == 0: EmptyState {
+            vertical-stretch: 1;
+            icon: Icons.smart-display;
+            title: "Nothing here";
+            body: "";
+        }
+        if GridState.cards.length > 0: Flickable {
+            vertical-stretch: 1;
+            content-height: ceil(GridState.cards.length / root.cols) * root.cell-h + root.bottom-inset + 8px;
+            for c[i] in GridState.cards: MediaCard {
+                x: Theme.margin + mod(i, root.cols) * (root.cell-w + 12px);
+                y: 8px + floor(i / root.cols) * root.cell-h;
+                width: root.cell-w;
+                card: c;
+                kind: GridState.kind;
+                placeholder: GridState.kind == "video" ? Icons.smart-display : Icons.movie;
+                clicked(c) => { GridState.open-card(c); }
+            }
+        }
+    }
+}

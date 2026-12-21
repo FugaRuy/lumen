@@ -246,6 +246,7 @@ export component MediaCard inherits Rectangle {
     property <float> ratio: kind == "video" ? 9 / 16 : kind == "square" ? 1 : 1.5;
     VerticalLayout {
         spacing: 6px;
+        alignment: start;
         Picture {
             card: root.card;
             placeholder: root.placeholder;

@@ -39,7 +39,7 @@ fn item_card(it: &Item) -> CardData {
     CardData {
         id: it.id,
         is_source: false,
-        title: it.title.clone(),
+        title: episode_title(it),
         sub,
         badge: String::new(),
         duration: crate::fmt_duration(dur),
@@ -47,6 +47,27 @@ fn item_card(it: &Item) -> CardData {
         offline: it.status == "done",
         cover: format!("/api/cover/i/{}?v={}", it.id, it.status),
     }
+}
+
+/// "S01E03 · The Lake" → "The Lake"; a bare "S01E03" → "Episode 3" (season and episode are on the line below).
+fn episode_title(it: &Item) -> String {
+    let (Some(_), Some(e)) = (it.season, it.episode) else { return it.title.clone() };
+    let t = it.title.trim();
+    let b = t.as_bytes();
+    let mut i = 0;
+    if b.first().is_some_and(|c| *c == b'S' || *c == b's') {
+        i = 1;
+        while i < b.len() && b[i].is_ascii_digit() { i += 1; }
+        if i > 1 && i < b.len() && (b[i] == b'E' || b[i] == b'e') {
+            i += 1;
+            let d = i;
+            while i < b.len() && b[i].is_ascii_digit() { i += 1; }
+            if i == d { i = 0; }
+        } else { i = 0; }
+    }
+    if i == 0 { return t.to_string(); }
+    let rest = t[i..].trim_start_matches([' ', '·', '-', '–', ':', '.']).trim();
+    if rest.is_empty() { format!("Episode {e}") } else { rest.to_string() }
 }
 
 fn source_card(s: &Source) -> CardData {
@@ -162,5 +183,63 @@ pub fn refresh(ui: slint::Weak<AppWindow>) {
             }
         }
         for t in tasks { let _ = t.await; }
+    });
+}
+
+/// Everything in one shelf, for its "See all" page.
+fn fetch_all(engine: &lumen::Embedded, key: &str) -> Option<ShelfData> {
+    let db = &engine.app.db;
+    let q = |status: Option<&str>, sort: &str, limit: i64| ItemQuery {
+        section: None, q: None, source: None, status: status.map(String::from), sort: Some(sort.into()), limit: Some(limit),
+    };
+    let sources = || db.sources().unwrap_or_default();
+    let (title, kind, cards): (&str, &'static str, Vec<CardData>) = match key {
+        "continue" => ("Continue watching", "video", db.items(&q(Some("progress"), "played", 500)).unwrap_or_default().iter().map(item_card).collect()),
+        "recent" => ("Recently added", "video", db.items(&q(None, "added", 1000)).unwrap_or_default().iter().map(item_card).collect()),
+        "shows" => ("Shows", "poster", sources().iter().filter(|s| s.kind == "show").map(source_card).collect()),
+        "movies" => ("Movies", "poster", sources().iter().filter(|s| s.kind == "movie").map(source_card).collect()),
+        "sources" => ("Channels, courses & podcasts", "video", sources().iter().filter(|s| s.kind != "show" && s.kind != "movie").map(source_card).collect()),
+        _ => return None,
+    };
+    Some(ShelfData { title: title.into(), kind, key: key.into(), cards })
+}
+
+/// Opens a shelf's "See all" page.
+pub fn see_all(ui: &AppWindow, key: String) {
+    let Some(engine) = crate::ENGINE.get().cloned() else { return };
+    let gs = ui.global::<crate::GridState>();
+    gs.set_cards(ModelRc::default());
+    gs.set_open(true);
+    let w = ui.as_weak();
+    let scale = ui.window().scale_factor();
+    crate::rt().spawn(async move {
+        let Some(s) = fetch_all(&engine, &key) else { return };
+        let data = s.clone();
+        let w2 = w.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = w2.upgrade() else { return };
+            let gs = ui.global::<crate::GridState>();
+            gs.set_title(data.title.as_str().into());
+            gs.set_kind(data.kind.into());
+            gs.set_cards(ModelRc::from(Rc::new(VecModel::from(data.cards.iter().map(to_card).collect::<Vec<_>>()))));
+        });
+        let (pw, ph, slot) = slot_px(s.kind, scale);
+        // pictures a few at a time, top first
+        let mut set = tokio::task::JoinSet::new();
+        for (i, c) in s.cards.iter().enumerate() {
+            if c.cover.is_empty() { continue; }
+            while set.len() >= 6 { set.join_next().await; }
+            let (engine, w, path) = (engine.clone(), w.clone(), c.cover.clone());
+            set.spawn(async move {
+                if let Some(px) = images::load(&engine, &path, pw, ph, slot).await {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let Some(ui) = w.upgrade() else { return };
+                        let cards = ui.global::<crate::GridState>().get_cards();
+                        if let Some(mut c) = cards.row_data(i) { c.image = px.to_image(); c.has_image = true; cards.set_row_data(i, c); }
+                    });
+                }
+            });
+        }
+        while set.join_next().await.is_some() {}
     });
 }

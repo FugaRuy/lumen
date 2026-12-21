@@ -77,10 +77,18 @@ fn wire(ui: &AppWindow) {
             return true;
         }
         if ui.global::<DetailState>().get_open() { detail::close(&ui); return true; }
+        if ui.global::<GridState>().get_open() { ui.global::<GridState>().set_open(false); return true; }
         if ui.global::<SearchState>().get_open() { discover::close(&ui); return true; }
         if ui.get_tab() != 0 { ui.set_tab(0); return true; }
         false
     });
+    let weak = ui.as_weak();
+    ui.on_see_all(move |k| { if let Some(ui) = weak.upgrade() { watch::see_all(&ui, k.to_string()); } });
+    let gs = ui.global::<GridState>();
+    let weak = ui.as_weak();
+    gs.on_back(move || { if let Some(ui) = weak.upgrade() { ui.global::<GridState>().set_open(false); } });
+    let weak = ui.as_weak();
+    gs.on_open_card(move |c| { if let Some(ui) = weak.upgrade() { ui.invoke_open_card(c); } });
     let weak = ui.as_weak();
     ui.on_tab_reselected(move |t| { if t == 0 { watch::refresh(weak.clone()); } });
     let weak = ui.as_weak();

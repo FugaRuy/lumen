@@ -310,8 +310,8 @@ component Player inherits Rectangle {
             IconButton { icon: Icons.more-vert; ink: #ffffff; clicked => { root.open-sheet("more"); } }
         }
 
-        // centre: previous · −10 · play/pause · +10 · next
-        HorizontalLayout {
+        // centre: −10 · play/pause · +10 (the loading message takes this place while loading)
+        if !root.loading: HorizontalLayout {
             y: (parent.height - 72px) / 2;
             height: 72px;
             alignment: center;

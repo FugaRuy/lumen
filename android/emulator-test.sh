@@ -102,7 +102,7 @@ ok "downloaded with yt-dlp (Python) and exported with ffmpeg on the phone"
 # The library now has a video.
 read W H <<<"$(timeout 30 adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /')"
 DPI=$(timeout 30 adb shell wm density | tail -1 | sed 's/.*: //' | tr -d '\r')
-NAVY=$(( H - 80 * DPI / 160 ))   # 80 dp up: inside Lumen's navigation bar with either gesture or 3-button navigation
+NAVY=$(( H - 36 * DPI / 160 ))   # 36 dp up: inside Lumen's 64 dp navigation bar (no system bar or gesture bar on the test phone)
 echo "screen ${W}x${H} @ ${DPI}dpi, nav bar taps at y=$NAVY"
 # A short press (a 0 ms tap can be too quick for some touch handling).
 tap() { timeout 30 adb shell input touchscreen swipe $1 $2 $1 $2 90; }
@@ -117,7 +117,7 @@ tap $((W / 8)) $NAVY ; sleep 2
 
 # Open the downloaded video in the native player (first card on the Watch tab).
 DP() { echo $(( $1 * DPI / 160 )); }
-tap $(DP 120) $(DP 200) ; sleep 8
+tap $(DP 120) $(DP 200) ; sleep 3
 shot 4-player
 tap $((W / 2)) $((H / 3)) ; sleep 1
 shot 5-player-controls

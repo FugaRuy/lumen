@@ -5,8 +5,9 @@ import { Card, Shelf, NavDest, NavBar, TopBar, IconButton, ShelfRow, EmptyState,
 import { PlayerScreen, PlayerState, Track } from "player.slint";
 import { DetailScreen, DetailState, Episode } from "detail.slint";
 import { SearchScreen, SearchState } from "search.slint";
+import { GridScreen, GridState } from "grid.slint";
 
-export { Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SearchState }
+export { Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SearchState, GridState }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;
@@ -131,6 +132,15 @@ export component AppWindow inherits Window {
 
     // Search & Discover over the tabs (kept alive under a title page so its results and scroll stay).
     if SearchState.open: SearchScreen {
+        width: parent.width;
+        height: parent.height;
+        top-inset: root.top;
+        bottom-inset: root.bottom;
+        visible: !PlayerState.open && !DetailState.open;
+    }
+
+    // "See all" for one shelf.
+    if GridState.open: GridScreen {
         width: parent.width;
         height: parent.height;
         top-inset: root.top;

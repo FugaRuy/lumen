@@ -110,6 +110,7 @@ pub fn show_loading(ui: &AppWindow, title: &str, text: &str) {
     ps.set_locked(false);
     ps.set_sheet("".into());
     ps.set_show_next_card(false);
+    activity(ui);
     crate::jvm::immersive(true);
     crate::jvm::keep_screen_on(true);
 }
@@ -140,6 +141,7 @@ pub fn open(ui: slint::Weak<AppWindow>, id: i64) {
                 ps.set_locked(false);
                 ps.set_sheet("".into());
                 ps.set_show_next_card(false);
+                activity(&ui);
                 crate::jvm::immersive(true);
                 crate::jvm::keep_screen_on(true);
             }
@@ -259,8 +261,8 @@ fn start_polling(ui: &AppWindow) {
         ps.set_loading(!loaded || caching);
         ps.set_show_next_card(dur > 60.0 && dur - pos < 30.0);
         if loaded && !paused && !caching && pos > 1.0 { check_picture(&m); }
-        // Hide the controls 3 s after the last touch while playing.
-        if ps.get_controls() && !paused && ps.get_sheet().is_empty() {
+        // Hide the controls 3 s after the last touch while playing (never while loading).
+        if ps.get_controls() && !paused && !ps.get_loading() && ps.get_sheet().is_empty() {
             let idle = TOUCH.with(|t| t.borrow().last_activity.map(|a| a.elapsed()).unwrap_or_default());
             if idle > Duration::from_secs(3) { ps.set_controls(false); }
         }
