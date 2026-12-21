@@ -4,6 +4,7 @@
 mod addons;
 mod api;
 mod auth;
+mod covers;
 #[cfg(feature = "app")]
 mod desktop;
 mod db;

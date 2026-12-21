@@ -84,6 +84,10 @@ h2 .more{margin-left:auto;font-size:13px;color:var(--mu);font-weight:400}
 .card{cursor:pointer;border-radius:var(--r);position:relative}
 .thumb{aspect-ratio:16/9;border-radius:14px;background:var(--p2) center/cover no-repeat;position:relative;overflow:hidden;transition:transform .15s,box-shadow .15s}
 .thumb .ph{position:absolute;inset:0;display:grid;place-items:center;font-size:34px;color:var(--p3)}
+/* Cover pictures show whole (a movie poster isn't cut to a strip), over a blurred copy that fills the box */
+.thumb .tb,.thumb .tf{position:absolute;inset:0;background:var(--img) center/cover no-repeat;pointer-events:none}
+.thumb .tb{filter:blur(14px) brightness(.5);transform:scale(1.25)}.thumb .tf{background-size:contain}
+.cv{position:absolute;inset:0;background:center/cover no-repeat;border-radius:inherit;pointer-events:none}
 .card:hover .thumb{transform:translateY(-3px);box-shadow:0 10px 24px rgba(0,0,0,.35)}
 .dur{position:absolute;right:6px;bottom:8px;background:rgba(0,0,0,.78);font-size:12px;padding:1px 6px;border-radius:5px}
 .tag{position:absolute;left:6px;top:6px;font-size:11px;font-weight:600;padding:2px 7px;border-radius:6px;background:rgba(0,0,0,.75)}
@@ -237,14 +241,14 @@ body.dsel #toast{bottom:100px}
 .song:last-child{border-bottom:0}.song:hover{background:var(--p2)}
 .song.now{background:#2a2118}.song.now .stx b{color:var(--ac)}
 .song .sn{width:22px;text-align:right;color:var(--mu);font-size:13px;flex:none}
-.song .sc{width:42px;height:42px;border-radius:7px;background:var(--p3) center/cover;flex:none;display:grid;place-items:center;color:var(--mu)}
+.song .sc{width:42px;height:42px;border-radius:7px;background:var(--p3) center/cover;flex:none;display:grid;place-items:center;color:var(--mu);position:relative;overflow:hidden}
 .song .stx{flex:1;min-width:0;display:flex;flex-direction:column}.song .stx b{font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .song .stx span{font-size:12.5px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .song .sd{font-size:12.5px;color:var(--mu);flex:none}.song .ss{width:18px;flex:none;text-align:center;font-size:13px}
 .song .ss.ok{color:var(--ok)}.song .ss.dl{color:var(--ac)}.song .ss.er{color:var(--er)}
 .song button{background:transparent;flex:none}.song button:hover{background:var(--p3)}
 .ahead{display:flex;gap:24px;align-items:flex-end;margin:6px 0 22px}
-.ahead .ci{width:210px;aspect-ratio:1;border-radius:16px;background:var(--p2) center/cover;flex:none;display:grid;place-items:center;font-size:64px;color:var(--mu);box-shadow:0 14px 40px rgba(0,0,0,.45)}
+.ahead .ci{width:210px;aspect-ratio:1;border-radius:16px;background:var(--p2) center/cover;flex:none;display:grid;place-items:center;font-size:64px;color:var(--mu);box-shadow:0 14px 40px rgba(0,0,0,.45);position:relative;overflow:hidden}
 .ahead h1{margin:4px 0 6px;font-size:32px}
 .addbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:var(--p1);border-radius:var(--r);padding:14px 16px;margin-bottom:8px}
 #mp{position:fixed;left:228px;right:0;bottom:0;z-index:35;display:none;align-items:center;gap:14px;padding:10px 18px;background:rgba(16,17,22,.97);backdrop-filter:blur(12px);border-top:1px solid var(--line)}
@@ -502,6 +506,15 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $("#view");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 // Single quotes: these go inside style="…" attributes.
+// Covers: the server finds the real one (inside the file, next to it, or the official one by name).
+const COVER_V = it => (it.status === "done" ? "d" : "w") + (it.thumb ? "t" : "");
+const itemCover = it => `/api/cover/i/${it.id}?v=${COVER_V(it)}`;
+const srcCover = id => `/api/cover/s/${id}`;
+// Web videos already carry their picture; your own files and torrents get theirs looked up.
+const vidCover = it => it.thumb && !/^(file|magnet):/.test(it.url) ? it.thumb : itemCover(it);
+// A picture laid over a placeholder: if there's no cover, the placeholder simply stays visible.
+const cv = u => u ? `<i class="cv" style="background-image:${cssUrl(u)}"></i>` : "";
+const fitPic = u => u ? `<div class="tb"></div><div class="tf"></div>` : "";
 const cssUrl = u => u ? `url('${String(u).replace(/["'\\\n()]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"))}')` : "none";
 
 async function api(path, opt = {}) {
@@ -655,7 +668,7 @@ function statusTag(it) {
 function card(it) {
   const pct = it.duration ? Math.min(100, it.position / it.duration * 100) : 0;
   return `<div class="card ${it.watched ? "watched" : ""}" data-id="${it.id}">
-    <div class="thumb" style="background-image:${cssUrl(it.thumb)}">${it.thumb ? "" : `<div class="ph">${it.is_audio ? "♪" : "▶"}</div>`}
+    <div class="thumb" style="--img:${cssUrl(vidCover(it))}"><div class="ph">${it.is_audio ? "♪" : "▶"}</div>${fitPic(vidCover(it))}
       ${statusTag(it)}${it.duration ? `<span class="dur">${fmtDur(it.duration)}</span>` : ""}
       ${pct > 1 && !it.watched ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}</div>
     <div class="meta"><div class="txt"><div class="t">${esc(it.title)}</div><div class="s">${esc(it.source_title || it.uploader)}</div></div>
@@ -663,7 +676,8 @@ function card(it) {
 }
 function srcCard(s) {
   const pct = s.total ? s.watched / s.total * 100 : 0;
-  return `<div class="src" data-src="${s.id}"><div class="thumb" style="background-image:${cssUrl(s.thumb)}">${s.thumb ? "" : `<div class="ph">▦</div>`}${s.follow ? `<span class="tag dl">Following</span>` : ""}</div>
+  const img = s.thumb || srcCover(s.id);
+  return `<div class="src" data-src="${s.id}"><div class="thumb" style="--img:${cssUrl(img)}"><div class="ph">▦</div>${fitPic(img)}${s.follow ? `<span class="tag dl">Following</span>` : ""}</div>
     <div class="b"><div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.title)}</div>
     <div class="mu" style="font-size:12.5px">${s.watched}/${s.total} watched · ${s.downloaded} offline</div><div class="prog"><i style="width:${pct}%"></i></div></div></div>`;
 }
@@ -789,7 +803,7 @@ async function sourcePage(tok, id) {
       ${stLabel ? `<span class="st ${it.status}">${stLabel}</span>` : ""}
       <button class="dots" data-menu="${it.id}">⋯</button></div>`;
   });
-  view.innerHTML = `<div class="hero"><div class="thumb" style="background-image:${cssUrl(s.thumb || items[0]?.thumb)}"></div>
+  view.innerHTML = `<div class="hero"><div class="thumb" style="--img:${cssUrl(s.thumb || srcCover(s.id))}"><div class="ph">▦</div>${fitPic(1)}</div>
     <div class="grow"><h1 style="margin-bottom:4px">${esc(s.title)}</h1>
       <div class="mu">${s.total} items · ${s.watched} watched · ${s.downloaded} offline${s.follow ? ` · checked ${ago(s.last_checked)}` : ""}</div>
       <div class="prog" style="max-width:420px"><i style="width:${s.total ? s.watched / s.total * 100 : 0}%"></i></div>
@@ -1518,8 +1532,10 @@ async function advancedPage(tok) {
     body.innerHTML = `<div class="card2"><h3>One-click downloads</h3>
       <div class="field" style="margin-top:12px"><label>Largest file one-click may pick (GB, 0 = no limit)</label><input id="s_max" type="number" min="0" step="0.5" value="${s.max_size_gb}"></div></div>
       <div class="card2"><h3>Following</h3>
-      <div class="field" style="margin-top:12px"><label>Check followed shows, channels and podcasts every (hours)</label><input id="s_hours" type="number" min="1" max="168" value="${s.check_hours}"></div></div>${saveBtn}`;
-    $("#advsave").onclick = () => saveSet({ max_size_gb: +$("#s_max").value || 0, check_hours: +$("#s_hours").value || 6 });
+      <div class="field" style="margin-top:12px"><label>Check followed shows, channels and podcasts every (hours)</label><input id="s_hours" type="number" min="1" max="168" value="${s.check_hours}"></div></div>
+      <div class="card2"><h3>Covers</h3>
+      ${swRow("s_covers", "Find missing covers online", "When a movie, show, album or book has no picture of its own, look up its official one by name (Cinemeta posters, Deezer album art, Open Library book covers). Only the title, year and artist are sent.", s.cover_lookup !== false)}</div>${saveBtn}`;
+    $("#advsave").onclick = () => saveSet({ max_size_gb: +$("#s_max").value || 0, check_hours: +$("#s_hours").value || 6, cover_lookup: $("#s_covers").checked });
   } else if (cat === "torrents") {
     body.innerHTML = `<div id="tprot"></div>`;
     drawProtection(await api("/api/torrents/status"));
@@ -1608,7 +1624,7 @@ const MCAPS = (() => {
   return [...new Set(c)];
 })();
 
-const coverOf = it => it.thumb || (it.status === "done" && it.file ? `/api/music/cover/${it.id}` : "");
+const coverOf = it => itemCover(it);
 const songSub = it => [it.artist || it.uploader, it.album].filter(Boolean).join(" · ");
 const sStat = it => it.status === "done" ? `<span class="ss ok" title="Offline">⬇</span>` : (it.status === "queued" || it.status === "downloading") ? `<span class="ss dl" title="Downloading">…</span>` : it.status === "paused" ? `<span class="ss" title="Paused">⏸</span>` : it.status === "error" ? `<span class="ss er" title="${esc(it.error || "Failed")}">!</span>` : `<span class="ss"></span>`;
 const CTX = new Map(); // list key → songs, so a click plays the right list
@@ -1617,15 +1633,14 @@ function songRows(key, list, opt = {}) {
   if (!list.length) return `<div class="empty"><b>${opt.empty || "No songs yet"}</b>${opt.emptySub || ""}</div>`;
   return `<div class="songs">${list.map((it, i) => `<div class="song ${M.cur()?.id === it.id ? "now" : ""}" data-song="${it.id}" data-ctx="${key}" data-i="${i}">
     <span class="sn">${opt.numbers ? (it.track || i + 1) : i + 1}</span>
-    <div class="sc" style="background-image:${cssUrl(coverOf(it))}">${coverOf(it) ? "" : "♪"}</div>
+    <div class="sc">♪${cv(coverOf(it))}</div>
     <div class="stx"><b>${esc(it.title)}</b><span>${esc(songSub(it))}</span></div>
     ${sStat(it)}<span class="sd">${fmtDur(it.duration) || ""}</span>
     <button class="icon" data-smenu="${it.id}" data-ctx="${key}" title="More">⋯</button></div>`).join("")}</div>`;
 }
-function covCard(a, href) {
-  const img = a.thumb || (a.first_id ? `/api/music/cover/${a.first_id}` : "");
+function covCard(a, href, img) {
   const dl = a.tracks && a.downloaded === a.tracks ? `<span class="tag ok">⬇ Offline</span>` : "";
-  return `<a class="cov" href="${href}"><div class="ci" style="background-image:${cssUrl(img)}">${img ? "" : "♪"}${dl}</div>
+  return `<a class="cov" href="${href}"><div class="ci">♪${cv(img)}${dl}</div>
     <div class="cn">${esc(a.title || a.name)}</div><div class="cs">${esc(a.artist ? a.artist + " · " : "")}${a.tracks} song${a.tracks === 1 ? "" : "s"}</div></a>`;
 }
 view.addEventListener("click", e => {
@@ -1681,7 +1696,7 @@ async function musicPage(tok) {
   const fmt = S.settings.music_format || d.format || "mp3";
   if (tab === "playlists") {
     view.innerHTML = `<h1>Music</h1>${tabs}<div class="row" style="margin-bottom:16px"><button class="pri" id="plnew">＋ New playlist</button></div>
-      ${d.playlists.length ? `<div class="covers">${d.playlists.map(x => covCard(x, "#/playlist/" + x.id)).join("")}</div>` : `<div class="empty"><b>No playlists yet</b>Make one here, or use ⋯ → Add to playlist on any song.</div>`}`;
+      ${d.playlists.length ? `<div class="covers">${d.playlists.map(x => covCard(x, "#/playlist/" + x.id, x.first_id ? `/api/cover/i/${x.first_id}` : x.thumb)).join("")}</div>` : `<div class="empty"><b>No playlists yet</b>Make one here, or use ⋯ → Add to playlist on any song.</div>`}`;
     $("#plnew").onclick = async () => { const name = prompt("Name for the new playlist"); if (!name?.trim()) return; const r = await post("/api/playlists", { name }); location.hash = "#/playlist/" + r.id; };
     return;
   }
@@ -1706,8 +1721,8 @@ async function musicPage(tok) {
       ${fmtSel("mfmt", fmt)}<button id="madd">Add</button><button class="pri" id="mdl">⬇ Add & download</button></div>
     <div class="mu" style="font-size:12.5px;margin:0 4px 6px">Spotify links bring in the track list; each song is then found on YouTube Music and saved in your format, with artist, album and cover.${S.who.local ? ` · <a href="#" id="mimp" style="color:var(--ac)">Import my music folder</a>` : ""}</div>
     <div id="mimpbox"></div>
-    ${d.albums.length ? `<h2>Albums & playlists</h2><div class="covers">${d.albums.map(a => covCard(a, "#/album/" + a.id)).join("")}</div>` : ""}
-    ${d.playlists.length ? `<h2>Your playlists <a class="more" href="#/music?tab=playlists">See all →</a></h2><div class="covers">${d.playlists.slice(0, 12).map(x => covCard(x, "#/playlist/" + x.id)).join("")}</div>` : ""}
+    ${d.albums.length ? `<h2>Albums & playlists</h2><div class="covers">${d.albums.map(a => covCard(a, "#/album/" + a.id, srcCover(a.id))).join("")}</div>` : ""}
+    ${d.playlists.length ? `<h2>Your playlists <a class="more" href="#/music?tab=playlists">See all →</a></h2><div class="covers">${d.playlists.slice(0, 12).map(x => covCard(x, "#/playlist/" + x.id, x.first_id ? `/api/cover/i/${x.first_id}` : x.thumb)).join("")}</div>` : ""}
     <h2>Recently added ${d.songs.length > 30 ? `<a class="more" href="#/music?tab=songs">All ${d.songs.length} songs →</a>` : ""}</h2>
     ${songRows("recent", recent, { empty: "Your music library is empty", emptySub: "Search for something on the Search tab, paste a link above, or import your own music folder." })}`;
   const addIt = async dl => {
@@ -1785,11 +1800,11 @@ async function albumPage(tok, id) {
   if (!live(tok)) return;
   if (!src) { view.innerHTML = `<div class="empty"><b>Not found</b><a href="#/music">Back to Music</a></div>`; return; }
   songs.sort((a, b) => (a.track ?? a.idx) - (b.track ?? b.idx));
-  const img = src.thumb || (songs[0] && coverOf(songs[0]));
+  const img = srcCover(id);
   const left = songs.filter(s => s.status !== "done").length;
   const fmt = S.settings.music_format || "mp3";
   const ext = src.url.startsWith("http") ? `<a href="${esc(src.url)}" target="_blank" class="mu" style="font-size:13px">Open original ↗</a>` : "";
-  view.innerHTML = `<div class="ahead"><div class="ci" style="background-image:${cssUrl(img)}">${img ? "" : "💿"}</div>
+  view.innerHTML = `<div class="ahead"><div class="ci">💿${cv(img)}</div>
     <div style="min-width:0"><div class="mu" style="font-size:12px;text-transform:uppercase;letter-spacing:.6px">${esc(src.kind === "album" ? "Album" : "Playlist")}</div>
     <h1>${esc(src.title)}</h1><div class="mu">${esc(src.artist ? src.artist + " · " : "")}${songs.length} songs · ${songs.length - left} offline ${ext}</div>
     <div class="row" style="margin-top:14px"><button class="pri" id="apl" ${songs.length ? "" : "disabled"}>▶ Play</button><button id="ash" ${songs.length ? "" : "disabled"}>Shuffle</button>
@@ -1813,7 +1828,7 @@ async function playlistPage(tok, id) {
   if (!d) { view.innerHTML = `<div class="empty"><b>Playlist not found</b><a href="#/music?tab=playlists">Back</a></div>`; return; }
   const songs = d.songs, left = songs.filter(s => s.status !== "done").length, fmt = S.settings.music_format || "mp3";
   const img = songs[0] && coverOf(songs[0]);
-  view.innerHTML = `<div class="ahead"><div class="ci" style="background-image:${cssUrl(img)}">${img ? "" : "♫"}</div>
+  view.innerHTML = `<div class="ahead"><div class="ci">♫${cv(img)}</div>
     <div style="min-width:0"><div class="mu" style="font-size:12px;text-transform:uppercase;letter-spacing:.6px">Your playlist</div><h1>${esc(d.playlist.name)}</h1>
     <div class="mu">${songs.length} songs · ${songs.length - left} offline</div>
     <div class="row" style="margin-top:14px"><button class="pri" id="ppl" ${songs.length ? "" : "disabled"}>▶ Play</button><button id="psh" ${songs.length ? "" : "disabled"}>Shuffle</button>
@@ -1891,7 +1906,7 @@ function markNow() { const id = M.cur()?.id; $$(".song[data-song]").forEach(r =>
 function mDrawBar() {
   const it = M.cur(); if (!it) return;
   const c = coverOf(it);
-  $("#mpc").style.backgroundImage = cssUrl(c || "/icon.svg");
+  $("#mpc").style.backgroundImage = `${cssUrl(c)}, url('/icon.svg')`;
   $("#mpt b").textContent = it.title; $("#mpt span").textContent = songSub(it);
   const pi = ma.paused ? MI.play : MI.pause;
   $("#mplay").innerHTML = pi; $("#mplay2").innerHTML = pi;
@@ -1939,7 +1954,7 @@ function mDrawPanel() {
   const it = M.cur(), body = $("#mpbody");
   if (!it) { body.innerHTML = `<div class="empty">Nothing playing</div>`; return; }
   if (M.panel === "now") {
-    body.innerHTML = `<div class="big" style="background-image:${cssUrl(coverOf(it) || "/icon.svg")}"></div><h2 style="margin:4px 0 2px">${esc(it.title)}</h2><div class="mu">${esc(songSub(it))}</div>
+    body.innerHTML = `<div class="big" style="background-image:${cssUrl(coverOf(it))}, url('/icon.svg')"></div><h2 style="margin:4px 0 2px">${esc(it.title)}</h2><div class="mu">${esc(songSub(it))}</div>
       <div class="row" style="margin-top:14px">${it.status === "done" ? `<span class="tag ok" style="position:static">⬇ Offline</span>` : `<button class="sm" id="npdl">⬇ Download</button>`}<button class="sm" id="nppl">♫ Add to playlist</button>${it.source_id ? `<a href="#/album/${it.source_id}"><button class="sm">💿 Album</button></a>` : ""}</div>`;
     if ($("#npdl")) $("#npdl").onclick = async () => { await post("/api/music/download", { ids: [it.id] }); it.status = "queued"; toast("Downloading"); mDrawPanel(); };
     $("#nppl").onclick = e => { e.stopPropagation(); pickPlaylist($("#nppl"), [it.id]); };
@@ -1951,7 +1966,7 @@ function mDrawPanel() {
     $$("#mpbody [data-lt]").forEach(p => p.onclick = () => mSeek(+p.dataset.lt));
   } else {
     body.innerHTML = `<div class="mu" style="font-size:12.5px;margin-bottom:8px">${M.q.length} songs${M.shuffle ? " · shuffled" : ""}${M.repeat !== "off" ? " · repeat " + M.repeat : ""}</div>` +
-      M.q.map((s, i) => `<div class="song ${i === M.i ? "now" : ""}" data-qi="${i}" style="padding:6px 4px"><div class="sc" style="background-image:${cssUrl(coverOf(s))}">${coverOf(s) ? "" : "♪"}</div>
+      M.q.map((s, i) => `<div class="song ${i === M.i ? "now" : ""}" data-qi="${i}" style="padding:6px 4px"><div class="sc">♪${cv(coverOf(s))}</div>
         <div class="stx"><b>${esc(s.title)}</b><span>${esc(songSub(s))}</span></div>${i === M.i ? "" : `<button class="icon" data-qx="${i}" title="Remove">✕</button>`}</div>`).join("");
     $$("#mpbody [data-qi]").forEach(r => r.onclick = e => { if (e.target.closest("[data-qx]")) return; M.i = +r.dataset.qi; mLoad(); mDrawPanel(); });
     $$("#mpbody [data-qx]").forEach(b => b.onclick = () => { const k = +b.dataset.qx; M.q.splice(k, 1); if (k < M.i) M.i--; mDrawPanel(); });
@@ -2002,19 +2017,19 @@ const RHELP = {
   novel: "Paste a web novel's chapter list or its first chapter — Lumen saves each chapter and keeps up with new ones. Free classics are searchable too.",
   audiobook: "Search LibriVox's free audiobooks, or paste a link (YouTube, a podcast, an MP3).",
 };
-const readCover = it => it.thumb || (it.status === "done" ? `/api/read/item/${it.id}/cover` : "");
+const readCover = it => itemCover(it);
 const pct = it => it.duration ? Math.min(100, Math.round(it.position / it.duration * 100)) : 0;
 function bookCard(it) {
   const p = it.watched ? 100 : pct(it), c = readCover(it);
   const shelfName = ["Books", "Comics", "Novels", "Audiobooks"].includes(it.source_title) ? "" : it.source_title;
-  return `<div class="cov bk" data-rid="${it.id}"><div class="ci" style="background-image:${cssUrl(c)}">${c ? "" : `<div class="ph2">${esc(it.title)}</div>`}
+  return `<div class="cov bk" data-rid="${it.id}"><div class="ci"><div class="ph2">${esc(it.title)}</div>${cv(c)}
     ${it.status === "done" ? "" : statusTag(it)}${p > 0 ? `<div class="bar"><i style="width:${p}%"></i></div>` : ""}</div>
     <div class="cn">${esc(it.title)}</div><div class="cs">${esc(it.artist || it.uploader || shelfName || "")}${p ? `${it.artist || it.uploader || shelfName ? " · " : ""}${it.watched ? "finished" : p + "%"}` : ""}</div></div>`;
 }
 function shelfCard(s) {
-  const img = s.thumb || (s.first_id ? `/api/read/item/${s.first_id}/cover` : "");
+  const img = s.thumb || srcCover(s.id);
   const unit = s.kind === "audiobook" ? "part" : "chapter";
-  return `<a class="cov bk" href="#/shelf/${s.id}"><div class="ci" style="background-image:${cssUrl(img)}">${img ? "" : "📚"}${s.follow ? `<span class="tag dl">Following</span>` : ""}
+  return `<a class="cov bk" href="#/shelf/${s.id}"><div class="ci"><div class="ph2">${esc(s.title)}</div>${cv(img)}${s.follow ? `<span class="tag dl">Following</span>` : ""}
     ${s.total ? `<div class="bar"><i style="width:${Math.round(s.read / s.total * 100)}%"></i></div>` : ""}</div>
     <div class="cn">${esc(s.title)}</div><div class="cs">${s.read}/${s.total} ${unit}s · ${s.downloaded} saved</div></a>`;
 }
@@ -2173,11 +2188,11 @@ async function shelfPage(tok, id) {
   const single = src.url.startsWith("lumen:");
   const notSaved = items.filter(i => i.status !== "done").length;
   const resume = items.find(i => !i.watched && i.position > 0) || items.find(i => !i.watched) || items[0];
-  const img = s.thumb || (s.first_id ? `/api/read/item/${s.first_id}/cover` : "");
+  const img = s.thumb || srcCover(id);
   const unit = isAudio ? "part" : "chapter";
   const fmts = sec === "novel" ? [["epub", "EPUB (one book)"], ["original", "ZIP of chapters"]] : sec === "manga" ? [["cbz", "CBZ (one file)"], ["pdf", "PDF"], ["original", "ZIP"]] : [["original", "ZIP of files"]];
   view.innerHTML = `<div class="row" style="margin-bottom:6px"><a href="#/read?tab=${sec}" class="mu">‹ Read</a></div>
-    <div class="ahead"><div class="ci" style="aspect-ratio:2/3;width:170px;background-image:${cssUrl(img)}">${img ? "" : "📚"}</div>
+    <div class="ahead"><div class="ci" style="aspect-ratio:2/3;width:170px">📚${cv(img)}</div>
     <div style="min-width:0"><div class="mu" style="font-size:12px;text-transform:uppercase;letter-spacing:.6px">${esc(RSECT.find(x => x[0] === sec)?.[1] || "")}</div>
       <h1>${esc(s.title || src.title)}</h1><div class="mu">${esc(s.author ? s.author + " · " : "")}${items.length} ${unit}s · ${items.length - notSaved} saved · ${s.read} ${isAudio ? "heard" : "read"}
       ${src.url.startsWith("http") ? ` · <a href="${esc(src.url)}" target="_blank">site ↗</a>` : ""}</div>
@@ -2589,7 +2604,7 @@ async function loadSource(r, startAt, autoplay = true) {
   P.dur = r.duration || it.duration || 0;
   setMode();
   v.classList.toggle("audio", !!r.audio);
-  v.poster = r.audio ? (it.thumb || "/icon.svg") : (it.thumb || "");
+  v.poster = r.audio ? itemCover(it) : vidCover(it);
   // Audio tracks (original / dub)
   const tracks = r.audio_tracks || [];
   $("#paudio").innerHTML = tracks.map(a => `<option value="${a.n}" ${a.n === r.audio_n ? "selected" : ""}>🔊 ${esc(a.label)}</option>`).join("");

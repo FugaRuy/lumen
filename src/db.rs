@@ -126,6 +126,8 @@ pub struct Settings {
     /// Where exports go (empty = Exports inside the library folder).
     #[serde(default)]
     pub export_dir: String,
+    /// Look up missing covers by name (Cinemeta posters, Deezer album art, Open Library book covers).
+    pub cover_lookup: bool,
 }
 
 impl Default for Settings {
@@ -190,6 +192,7 @@ impl Default for Settings {
             manga_cache_mb: 400,
             manga_nsfw: false,
             export_dir: String::new(),
+            cover_lookup: true,
         }
     }
 }
@@ -426,6 +429,13 @@ impl Db {
 
     pub fn source(&self, id: i64) -> Option<Source> {
         self.sources_q(&format!("s.id = {id}")).ok()?.into_iter().next()
+    }
+
+    /// The first few items of a group, in order.
+    pub fn items_of_source(&self, id: i64, n: i64) -> Vec<Item> {
+        let c = self.c();
+        let Ok(mut st) = c.prepare(&format!("SELECT {ITEM_COLS} WHERE i.source_id=?1 ORDER BY COALESCE(i.season, 0), COALESCE(i.track, i.episode, i.idx), i.id LIMIT ?2")) else { return vec![] };
+        st.query_map(params![id, n], row_item).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
     }
 
     pub fn delete_source(&self, id: i64) -> Result<Vec<Item>> {

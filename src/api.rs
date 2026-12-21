@@ -110,6 +110,8 @@ pub fn router(app: App) -> Router {
         .route("/api/music/import", post(music_import))
         .route("/api/music/lyrics/{id}", get(music_lyrics))
         .route("/api/music/cover/{id}", get(music_cover))
+        .route("/api/cover/i/{id}", get(cover_item))
+        .route("/api/cover/s/{id}", get(cover_source))
         .route("/api/playlists", get(playlists_list).post(playlist_new))
         .route("/api/playlists/{id}", get(playlist_get).post(playlist_edit).delete(playlist_del))
         .route("/api/torrents", get(torrents_list))
@@ -1109,6 +1111,31 @@ async fn music_cover(State(app): State<App>, Path(id): Path<i64>) -> Response {
         Some(b) => ([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "max-age=86400")], b).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+// ---------- covers ----------
+fn cover_response(c: Option<crate::covers::Cover>) -> Response {
+    match c {
+        Some(crate::covers::Cover::Bytes(b)) => {
+            let mime = if b.starts_with(&[0x89, b'P']) { "image/png" } else if b.starts_with(b"RIFF") { "image/webp" } else { "image/jpeg" };
+            ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "max-age=86400")], b).into_response()
+        }
+        Some(crate::covers::Cover::Url(u)) if u.starts_with("http") || u.starts_with('/') => {
+            let mut r = StatusCode::FOUND.into_response();
+            if let Ok(v) = HeaderValue::from_str(&u) { r.headers_mut().insert(header::LOCATION, v); }
+            r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("max-age=3600"));
+            r
+        }
+        _ => ([(header::CACHE_CONTROL, "no-store")], StatusCode::NOT_FOUND).into_response(),
+    }
+}
+async fn cover_item(State(app): State<App>, Path(id): Path<i64>) -> Response {
+    let Some(it) = app.db.item(id) else { return StatusCode::NOT_FOUND.into_response() };
+    cover_response(crate::covers::item(&app, &it).await)
+}
+async fn cover_source(State(app): State<App>, Path(id): Path<i64>) -> Response {
+    let Some(s) = app.db.source(id) else { return StatusCode::NOT_FOUND.into_response() };
+    cover_response(crate::covers::source(&app, &s).await)
 }
 
 async fn playlists_list(State(app): State<App>) -> R {
