@@ -4,6 +4,14 @@ version = "0.1.0"
 edition = "2021"
 description = "Personal learning-video hub: library, player, cache and yt-dlp / gallery-dl downloads"
 
+[workspace]
+# app/ = the native Android app (Rust + Slint), running this engine in-process.
+members = [".", "app"]
+
+[lib]
+name = "lumen"
+path = "src/lib.rs"
+
 [dependencies]
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"

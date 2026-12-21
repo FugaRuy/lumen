@@ -1,0 +1,166 @@
+//! Watch tab: Continue watching, shows, movies, recently added, channels & podcasts.
+
+use crate::images::{self, Slot};
+use crate::{AppWindow, Card, Shelf};
+use lumen::db::{Item, ItemQuery, Source};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use std::rc::Rc;
+
+/// Plain data for one card (thread-safe; becomes a Slint `Card` on the UI thread).
+#[derive(Clone, Default)]
+pub struct CardData {
+    pub id: i64,
+    pub is_source: bool,
+    pub title: String,
+    pub sub: String,
+    pub badge: String,
+    pub duration: String,
+    pub progress: f32,
+    pub offline: bool,
+    /// Engine path of the picture ("/api/cover/i/12"); empty = none.
+    pub cover: String,
+}
+
+#[derive(Clone)]
+pub struct ShelfData {
+    pub title: String,
+    pub kind: &'static str,
+    pub key: String,
+    pub cards: Vec<CardData>,
+}
+
+fn item_card(it: &Item) -> CardData {
+    let dur = it.duration.unwrap_or(0.0);
+    let sub = match (it.season, it.episode) {
+        (Some(s), Some(e)) => format!("S{s} · E{e}{}", if it.source_title.is_empty() { String::new() } else { format!(" · {}", it.source_title) }),
+        _ if !it.uploader.is_empty() => it.uploader.clone(),
+        _ => it.source_title.clone(),
+    };
+    CardData {
+        id: it.id,
+        is_source: false,
+        title: it.title.clone(),
+        sub,
+        badge: String::new(),
+        duration: crate::fmt_duration(dur),
+        progress: if it.watched { 0.0 } else if dur > 0.0 { (it.position / dur) as f32 } else { 0.0 },
+        offline: it.status == "done",
+        cover: format!("/api/cover/i/{}?v={}", it.id, it.status),
+    }
+}
+
+fn source_card(s: &Source) -> CardData {
+    let unit = match s.kind.as_str() { "show" => "episodes", "podcast" | "feed" => "episodes", _ => "videos" };
+    let new = s.total - s.watched;
+    CardData {
+        id: s.id,
+        is_source: true,
+        title: s.title.clone(),
+        sub: match s.kind.as_str() {
+            "movie" => if s.downloaded > 0 { "Downloaded".into() } else { "Movie".into() },
+            _ => format!("{} {unit}", s.total),
+        },
+        badge: if s.kind == "show" && new > 0 && s.watched > 0 { format!("{new} new") } else { String::new() },
+        duration: String::new(),
+        progress: 0.0,
+        offline: s.kind == "movie" && s.downloaded > 0,
+        cover: format!("/api/cover/s/{}", s.id),
+    }
+}
+
+/// Reads the shelves straight from the library.
+pub fn fetch(engine: &lumen::Embedded) -> Vec<ShelfData> {
+    let db = &engine.app.db;
+    let q = |status: Option<&str>, sort: &str, limit: i64| ItemQuery {
+        section: None, q: None, source: None, status: status.map(String::from), sort: Some(sort.into()), limit: Some(limit),
+    };
+    let cont = db.items(&q(Some("progress"), "played", 20)).unwrap_or_default();
+    let recent = db.items(&q(None, "added", 24)).unwrap_or_default();
+    let sources = db.sources().unwrap_or_default();
+    let mut shelves = Vec::new();
+    if !cont.is_empty() {
+        shelves.push(ShelfData { title: "Continue watching".into(), kind: "video", key: "continue".into(), cards: cont.iter().map(item_card).collect() });
+    }
+    let shows: Vec<CardData> = sources.iter().filter(|s| s.kind == "show").map(source_card).collect();
+    if !shows.is_empty() { shelves.push(ShelfData { title: "Shows".into(), kind: "poster", key: "shows".into(), cards: shows }); }
+    let movies: Vec<CardData> = sources.iter().filter(|s| s.kind == "movie").map(source_card).collect();
+    if !movies.is_empty() { shelves.push(ShelfData { title: "Movies".into(), kind: "poster", key: "movies".into(), cards: movies }); }
+    if !recent.is_empty() {
+        shelves.push(ShelfData { title: "Recently added".into(), kind: "video", key: "recent".into(), cards: recent.iter().map(item_card).collect() });
+    }
+    let other: Vec<CardData> = sources.iter().filter(|s| s.kind != "show" && s.kind != "movie").map(source_card).collect();
+    if !other.is_empty() { shelves.push(ShelfData { title: "Channels, courses & podcasts".into(), kind: "video", key: "sources".into(), cards: other }); }
+    shelves
+}
+
+fn to_card(c: &CardData) -> Card {
+    Card {
+        id: c.id as i32,
+        is_source: c.is_source,
+        title: c.title.as_str().into(),
+        sub: c.sub.as_str().into(),
+        badge: c.badge.as_str().into(),
+        duration: c.duration.as_str().into(),
+        progress: c.progress,
+        offline: c.offline,
+        image: Default::default(),
+        has_image: false,
+    }
+}
+
+/// Puts the shelves on screen (UI thread).
+pub fn apply(ui: &AppWindow, shelves: &[ShelfData]) {
+    let model: Vec<Shelf> = shelves.iter().map(|s| Shelf {
+        title: s.title.as_str().into(),
+        kind: SharedString::from(s.kind),
+        key: s.key.as_str().into(),
+        cards: ModelRc::from(Rc::new(VecModel::from(s.cards.iter().map(to_card).collect::<Vec<_>>()))),
+    }).collect();
+    ui.set_watch_shelves(ModelRc::from(Rc::new(VecModel::from(model))));
+    ui.set_watch_loading(false);
+}
+
+/// Picture size in physical pixels for a card of this kind.
+pub fn slot_px(kind: &str, scale: f32) -> (u32, u32, Slot) {
+    let (w, h, slot) = match kind { "video" => (220.0, 124.0, Slot::Shaped), "square" => (140.0, 140.0, Slot::Square), _ => (120.0, 180.0, Slot::Shaped) };
+    ((w * scale).round() as u32, (h * scale).round() as u32, slot)
+}
+
+/// Sets one picture into an on-screen card (UI thread).
+pub fn set_picture(ui: &AppWindow, shelf: usize, card: usize, px: &images::Pixels) {
+    let shelves = ui.get_watch_shelves();
+    let Some(s) = shelves.row_data(shelf) else { return };
+    let Some(mut c) = s.cards.row_data(card) else { return };
+    c.image = px.to_image();
+    c.has_image = true;
+    s.cards.set_row_data(card, c);
+}
+
+/// Reloads the tab: text first, then the pictures as they arrive.
+pub fn refresh(ui: slint::Weak<AppWindow>) {
+    let Some(engine) = crate::ENGINE.get().cloned() else { return };
+    crate::rt().spawn(async move {
+        let shelves = fetch(&engine);
+        let data = shelves.clone();
+        let w = ui.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = w.upgrade() { apply(&ui, &data); let _ = tx.send(ui.window().scale_factor()); }
+        });
+        let scale = rx.await.unwrap_or(2.625);
+        let mut tasks = Vec::new();
+        for (si, s) in shelves.iter().enumerate() {
+            let (w, h, slot) = slot_px(s.kind, scale);
+            for (ci, c) in s.cards.iter().enumerate() {
+                if c.cover.is_empty() { continue; }
+                let (engine, ui, path) = (engine.clone(), ui.clone(), c.cover.clone());
+                tasks.push(tokio::spawn(async move {
+                    if let Some(px) = images::load(&engine, &path, w, h, slot).await {
+                        let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { set_picture(&ui, si, ci, &px); } });
+                    }
+                }));
+            }
+        }
+        for t in tasks { let _ = t.await; }
+    });
+}

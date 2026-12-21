@@ -1,0 +1,90 @@
+//! Android entry point. Android starts the app here (NativeActivity → `android_main`); there is
+//! no Java activity. Before the engine starts, its tools are made ready: Python (for yt-dlp and
+//! gallery-dl) and ffmpeg ship packed inside the app and are unpacked once per app version.
+
+use crate::jvm::{app_version, keep_alive, media_dir, native_dir, unpack};
+use slint::android::AndroidApp;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+#[no_mangle]
+fn android_main(app: AndroidApp) {
+    log("Lumen starting");
+    slint::android::init(app.clone()).expect("Slint Android backend");
+    let files = app.internal_data_path().unwrap_or_else(|| "/data/local/tmp/lumen".into());
+    match prepare(&app, &files) {
+        Ok(()) => log("tools ready"),
+        Err(e) => log(&format!("tools not ready: {e:#}")), // the app still opens; downloads say what's missing
+    }
+    if let Err(e) = keep_alive() { log(&format!("background service: {e:#}")); }
+    if let Err(e) = crate::run(files.join("lumen")) {
+        log(&format!("Lumen stopped: {e:#}"));
+    }
+}
+
+/// Messages go to the phone's log (`adb logcat -s Lumen`).
+pub fn log(msg: &str) {
+    #[link(name = "log")]
+    extern "C" { fn __android_log_write(prio: i32, tag: *const std::ffi::c_char, text: *const std::ffi::c_char) -> i32; }
+    let tag = std::ffi::CString::new("Lumen").unwrap();
+    let text = std::ffi::CString::new(msg.replace('\0', " ")).unwrap();
+    unsafe { __android_log_write(4, tag.as_ptr(), text.as_ptr()); }
+}
+
+/// Unpacks the tools (when the app is new or updated) and tells the engine where they are.
+fn prepare(app: &AndroidApp, files: &Path) -> anyhow::Result<()> {
+    let native = native_dir()?;
+    let base = files.parent().unwrap_or(files).to_path_buf(); // /data/user/0/<app>
+    let tools = base.join("no_backup").join("tools");
+    let cache = base.join("cache");
+    let data = files.join("lumen");
+    let media = media_dir().unwrap_or_else(|_| files.join("media"));
+    for d in [&tools, &cache, &data, &media] { std::fs::create_dir_all(d)?; }
+    let version = app_version();
+
+    let py = tools.join("python");
+    let ff = tools.join("ffmpeg");
+    unpack(&native.join("libpython.zip.so"), &py)?;
+    unpack(&native.join("libffmpeg.zip.so"), &ff)?;
+    let ytdlp = asset(app, "yt-dlp.pyz", &tools, &version)?;
+    let gdl = asset(app, "gallery-dl.pyz", &tools, &version)?;
+
+    // ffmpeg / ffprobe by their usual names, pointing at the real programs.
+    let bin = files.join("bin");
+    std::fs::create_dir_all(&bin)?;
+    for (name, lib) in [("ffmpeg", "libffmpeg.so"), ("ffprobe", "libffprobe.so")] {
+        let link = bin.join(name);
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(native.join(lib), &link)?;
+    }
+
+    let path = std::env::var("PATH").unwrap_or_default();
+    let set = |k: &str, v: &Path| std::env::set_var(k, v);
+    set("LUMEN_MEDIA_DIR", &media);
+    set("LUMEN_PYTHON", &native.join("libpython.so"));
+    set("LUMEN_YTDLP_ZIP", &ytdlp);
+    set("LUMEN_GALLERYDL_ZIP", &gdl);
+    set("LUMEN_FFMPEG_DIR", &bin);
+    set("LUMEN_QJS", &native.join("libqjs.so"));
+    set("PYTHONHOME", &py.join("usr"));
+    set("SSL_CERT_FILE", &py.join("usr/etc/tls/cert.pem"));
+    set("HOME", files);
+    set("TMPDIR", &cache);
+    std::env::set_var("LD_LIBRARY_PATH", format!("{}:{}", py.join("usr/lib").display(), ff.join("usr/lib").display()));
+    std::env::set_var("PATH", format!("{}:{path}", bin.display()));
+    Ok(())
+}
+
+/// Copies a file from the app's assets (yt-dlp, gallery-dl) once per app version.
+fn asset(app: &AndroidApp, name: &str, dir: &Path, version: &str) -> anyhow::Result<PathBuf> {
+    let out = dir.join(name);
+    let mark = dir.join(format!("{name}.stamp"));
+    if out.exists() && std::fs::read_to_string(&mark).ok().as_deref() == Some(version) { return Ok(out); }
+    let cname = std::ffi::CString::new(name)?;
+    let mut a = app.asset_manager().open(&cname).ok_or_else(|| anyhow::anyhow!("{name} is missing from the app"))?;
+    let mut buf = Vec::new();
+    a.read_to_end(&mut buf)?;
+    std::fs::write(&out, buf)?;
+    std::fs::write(mark, version)?;
+    Ok(out)
+}

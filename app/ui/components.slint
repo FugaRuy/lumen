@@ -1,0 +1,360 @@
+// Shared Material 3 components. Sizes follow android/DESIGN.md.
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+
+export struct Card {
+    id: int,           // item id (or source id when `is-source`)
+    is-source: bool,
+    title: string,
+    sub: string,       // one meta line under the title
+    badge: string,     // small tag on the picture ("4K", "12 new")
+    duration: string,  // bottom-right on video thumbnails
+    progress: float,   // 0..1, shown as a bar at the picture's bottom edge
+    offline: bool,     // downloaded ✓
+    image: image,
+    has-image: bool,
+}
+
+export struct Shelf {
+    title: string,
+    kind: string,      // "poster" (2:3) | "video" (16:9) | "square" (1:1)
+    key: string,       // what "See all" opens
+    cards: [Card],
+}
+
+/// Pressed / hover feedback over any surface.
+export component StateLayer inherits Rectangle {
+    in property <bool> pressed;
+    in property <bool> hover;
+    in property <color> tint: Theme.on-surface;
+    background: pressed ? tint.with-alpha(Theme.pressed-opacity) : hover ? tint.with-alpha(Theme.hover-opacity) : transparent;
+    animate background { duration: Theme.short; }
+}
+
+/// 40 dp icon button with a 48 dp touch area.
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <color> ink: Theme.on-surface-variant;
+    in property <length> size: 40px;
+    in property <length> icon-size: 24px;
+    in property <bool> filled: false;
+    callback clicked;
+    width: max(48px, size);
+    height: max(48px, size);
+    Rectangle {
+        width: root.size;
+        height: root.size;
+        border-radius: self.height / 2;
+        background: root.filled ? Theme.primary : transparent;
+        StateLayer {
+            border-radius: parent.border-radius;
+            pressed: ta.pressed;
+            hover: ta.has-hover;
+            tint: root.filled ? Theme.on-primary : Theme.on-surface;
+        }
+        Image {
+            source: root.icon;
+            width: root.icon-size;
+            height: root.icon-size;
+            colorize: root.filled ? Theme.on-primary : root.ink;
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component Label inherits Text {
+    font-family: Theme.font;
+    color: Theme.on-surface;
+    font-size: Type.body-medium;
+}
+
+/// Small top app bar: 64 dp, sits below the status bar (top inset).
+export component TopBar inherits Rectangle {
+    in property <string> title;
+    in property <length> top-inset;
+    in property <bool> back: false;
+    in property <color> bar-color: Theme.surface;
+    callback back-clicked;
+    height: 64px + top-inset;
+    background: bar-color;
+    HorizontalLayout {
+        padding-top: root.top-inset;
+        padding-left: root.back ? 4px : Theme.margin;
+        padding-right: 4px;
+        spacing: 0px;
+        alignment: stretch;
+        if root.back: IconButton {
+            icon: Icons.arrow-back;
+            ink: Theme.on-surface;
+            clicked => { root.back-clicked(); }
+        }
+        Label {
+            text: root.title;
+            font-size: Type.title-large;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        @children
+    }
+}
+
+export struct NavDest {
+    label: string,
+    icon: image,
+    icon-active: image,
+}
+
+/// Material 3 navigation bar: 64 dp + gesture inset, pill 56×32, 24 dp icons, Label Medium.
+export component NavBar inherits Rectangle {
+    in property <[NavDest]> items;
+    in-out property <int> current;
+    in property <length> bottom-inset;
+    callback reselected(int);
+    height: 64px + bottom-inset;
+    background: Theme.surface-container;
+    HorizontalLayout {
+        padding-bottom: root.bottom-inset;
+        for item[i] in root.items: Rectangle {
+            horizontal-stretch: 1;
+            property <bool> active: root.current == i;
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                Rectangle {
+                    height: 32px;
+                    pill := Rectangle {
+                        width: active ? 56px : 32px;
+                        height: 32px;
+                        border-radius: 16px;
+                        background: active ? Theme.secondary-container : transparent;
+                        animate width, background { duration: Theme.medium; easing: cubic-bezier(0.2, 0, 0, 1); }
+                        StateLayer {
+                            width: 56px;
+                            border-radius: 16px;
+                            pressed: nta.pressed;
+                            hover: nta.has-hover;
+                        }
+                    }
+                    Image {
+                        source: active ? item.icon-active : item.icon;
+                        width: 24px;
+                        height: 24px;
+                        colorize: active ? Theme.on-secondary-container : Theme.on-surface-variant;
+                    }
+                }
+                Label {
+                    text: item.label;
+                    font-size: Type.label-medium;
+                    font-weight: active ? 700 : Type.medium;
+                    color: active ? Theme.on-surface : Theme.on-surface-variant;
+                    horizontal-alignment: center;
+                }
+            }
+            nta := TouchArea {
+                clicked => {
+                    if root.current == i { root.reselected(i); } else { root.current = i; }
+                }
+            }
+        }
+    }
+}
+
+/// The picture part of a card, with placeholder, progress bar and badges.
+component Picture inherits Rectangle {
+    in property <Card> card;
+    in property <image> placeholder;
+    in property <bool> pressed;
+    border-radius: Theme.corner-m;
+    clip: true;
+    background: Theme.surface-container-high;
+    if !card.has-image: Image {
+        source: root.placeholder;
+        width: 32px;
+        height: 32px;
+        colorize: Theme.on-surface-variant;
+    }
+    if card.has-image: Image {
+        source: card.image;
+        width: parent.width;
+        height: parent.height;
+        image-fit: cover;
+    }
+    if card.badge != "": Rectangle {
+        x: 6px;
+        y: 6px;
+        height: 20px;
+        width: badge-text.preferred-width + 12px;
+        border-radius: 6px;
+        background: Theme.primary;
+        badge-text := Label {
+            text: card.badge;
+            font-size: Type.label-small;
+            font-weight: Type.medium;
+            color: Theme.on-primary;
+        }
+    }
+    if card.offline: Rectangle {
+        x: parent.width - 26px;
+        y: 6px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: #000000a0;
+        Image {
+            source: Icons.download-done;
+            width: 14px;
+            height: 14px;
+            colorize: #ffffff;
+        }
+    }
+    if card.duration != "": Rectangle {
+        x: parent.width - self.width - 6px;
+        y: parent.height - self.height - 6px - (card.progress > 0 ? 4px : 0px);
+        height: 20px;
+        width: dur-text.preferred-width + 10px;
+        border-radius: 4px;
+        background: #000000b8;
+        dur-text := Label {
+            text: card.duration;
+            font-size: Type.label-small;
+            font-weight: Type.medium;
+            color: #ffffff;
+        }
+    }
+    if card.progress > 0: Rectangle {
+        y: parent.height - 4px;
+        height: 4px;
+        background: #ffffff40;
+        Rectangle {
+            x: 0;
+            width: parent.width * min(1, card.progress);
+            background: Theme.primary;
+        }
+    }
+    StateLayer {
+        pressed: root.pressed;
+    }
+}
+
+/// Poster (2:3), video (16:9) or square (1:1) card with title and one meta line.
+export component MediaCard inherits Rectangle {
+    in property <Card> card;
+    in property <string> kind: "poster";
+    in property <image> placeholder: Icons.movie;
+    callback clicked(Card);
+    property <float> ratio: kind == "video" ? 9 / 16 : kind == "square" ? 1 : 1.5;
+    VerticalLayout {
+        spacing: 6px;
+        Picture {
+            card: root.card;
+            placeholder: root.placeholder;
+            pressed: ta.pressed;
+            height: root.width * root.ratio;
+        }
+        Label {
+            text: root.card.title;
+            font-size: Type.title-small;
+            font-weight: Type.medium;
+            wrap: word-wrap;
+            overflow: elide;
+            max-height: root.kind == "video" ? 40px : 20px;
+        }
+        if root.card.sub != "": Label {
+            text: root.card.sub;
+            font-size: Type.body-small;
+            color: Theme.on-surface-variant;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(root.card); } }
+}
+
+/// Section title with an optional "See all".
+export component SectionHeader inherits Rectangle {
+    in property <string> title;
+    in property <bool> more: true;
+    callback more-clicked;
+    height: 48px;
+    HorizontalLayout {
+        padding-left: Theme.margin;
+        padding-right: 4px;
+        Label {
+            text: root.title;
+            font-size: Type.title-medium;
+            font-weight: Type.medium;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if root.more: Rectangle {
+            width: 48px;
+            Image {
+                source: Icons.chevron-right;
+                width: 24px;
+                height: 24px;
+                colorize: Theme.on-surface-variant;
+            }
+            TouchArea { clicked => { root.more-clicked(); } }
+        }
+    }
+}
+
+/// One horizontal shelf of cards.
+export component ShelfRow inherits VerticalLayout {
+    in property <Shelf> shelf;
+    callback open(Card);
+    callback see-all(string);
+    property <length> card-width: shelf.kind == "video" ? 220px : shelf.kind == "square" ? 140px : 120px;
+    SectionHeader {
+        title: root.shelf.title;
+        more-clicked => { root.see-all(root.shelf.key); }
+    }
+    Flickable {
+        height: row.preferred-height;
+        content-width: row.preferred-width;
+        interactive: true;
+        row := HorizontalLayout {
+            padding-left: Theme.margin;
+            padding-right: Theme.margin;
+            spacing: Theme.gap;
+            alignment: start;
+            for c in root.shelf.cards: MediaCard {
+                width: root.card-width;
+                card: c;
+                kind: root.shelf.kind;
+                placeholder: root.shelf.kind == "video" ? Icons.smart-display : root.shelf.kind == "square" ? Icons.music-note : Icons.movie;
+                clicked(card) => { root.open(card); }
+            }
+        }
+    }
+}
+
+/// Centred message for empty screens.
+export component EmptyState inherits VerticalLayout {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> body;
+    alignment: center;
+    spacing: 12px;
+    padding: 32px;
+    Image {
+        source: root.icon;
+        width: 48px;
+        height: 48px;
+        colorize: Theme.on-surface-variant;
+    }
+    Label {
+        text: root.title;
+        font-size: Type.title-large;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    Label {
+        text: root.body;
+        font-size: Type.body-medium;
+        color: Theme.on-surface-variant;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+}

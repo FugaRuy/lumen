@@ -1,0 +1,67 @@
+// Material 3 tokens for Lumen (see android/DESIGN.md). Screens use these, never raw values.
+
+import "fonts/Roboto-Regular.ttf";
+import "fonts/Roboto-Medium.ttf";
+
+export global Theme {
+    // Colour roles — dark scheme seeded from Lumen orange #F0A35E (tonal spot)
+    out property <color> primary: #f2bc8f;
+    out property <color> on-primary: #5c3816;
+    out property <color> primary-container: #714a26;
+    out property <color> on-primary-container: #ffddc3;
+    out property <color> secondary: #e3c0a5;
+    out property <color> secondary-container: #4d3723;
+    out property <color> on-secondary-container: #dbb99e;
+    out property <color> tertiary: #fffadc;
+    in-out property <bool> oled: false;
+    out property <color> surface: oled ? #000000 : #130d09;
+    out property <color> surface-container-low: #19120c;
+    out property <color> surface-container: #201811;
+    out property <color> surface-container-high: #271e16;
+    out property <color> surface-container-highest: #2f241a;
+    out property <color> on-surface: #f7e2d3;
+    out property <color> on-surface-variant: #baa89a;
+    out property <color> outline: #827267;
+    out property <color> outline-variant: #53453b;
+    out property <color> error: #f97758;
+    out property <color> on-error: #450900;
+    out property <color> scrim: #00000052; // black 32 %
+
+    // State layers (on-surface at 10 % pressed, 8 % hover)
+    out property <float> pressed-opacity: 0.10;
+    out property <float> hover-opacity: 0.08;
+
+    // Shapes
+    out property <length> corner-xs: 4px;
+    out property <length> corner-s: 8px;
+    out property <length> corner-m: 12px;
+    out property <length> corner-l: 16px;
+    out property <length> corner-xl: 28px;
+
+    // Spacing
+    out property <length> margin: 16px;
+    out property <length> gap: 12px;
+
+    // Motion
+    out property <duration> short: 150ms;
+    out property <duration> medium: 300ms;
+    out property <duration> long: 450ms;
+
+    out property <string> font: "Roboto";
+}
+
+// Material 3 type scale (sp → logical px; the window scale follows the phone's density)
+export global Type {
+    out property <length> headline-small: 24px;
+    out property <length> title-large: 22px;
+    out property <length> title-medium: 16px;
+    out property <length> title-small: 14px;
+    out property <length> body-large: 16px;
+    out property <length> body-medium: 14px;
+    out property <length> body-small: 12px;
+    out property <length> label-large: 14px;
+    out property <length> label-medium: 12px;
+    out property <length> label-small: 11px;
+    out property <int> regular: 400;
+    out property <int> medium: 500;
+}

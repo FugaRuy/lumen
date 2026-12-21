@@ -1,11 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Edge to edge: transparent system bars; Lumen draws behind them and pads by their size. -->
     <style name="Lumen" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
-        <item name="android:statusBarColor">@color/bg</item>
-        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
         <item name="android:colorAccent">@color/accent</item>
     </style>
-    <color name="bg">#0D1015</color>
-    <color name="accent">#F5B041</color>
+    <!-- Material 3 surface and primary from the app's colour scheme (android/DESIGN.md). -->
+    <color name="bg">#130D09</color>
+    <color name="accent">#F2BC8F</color>
 </resources>

@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
-# Installs the APK on an Android emulator and checks the engine and its tools really work:
-# tools found, a real download through Python/yt-dlp, a phone export through ffmpeg.
+# Installs the APK on an Android emulator and checks the native app and its engine really work:
+# the app opens (screenshots saved to dist/shots), tools found, a real download through
+# Python/yt-dlp, a phone export through ffmpeg.
 set -uo pipefail
 APK="$1"
 PKG=io.github.fugaruy.lumen
 B=http://127.0.0.1:8686
-fail() { echo "FAIL: $*"; echo "----- engine process -----"; timeout 30 adb shell "ps -A | grep -i lumen"; echo "----- engine log -----"; timeout 60 adb logcat -d -s Lumen:* AndroidRuntime:E | tail -250; exit 1; }
+SHOTS=dist/shots; mkdir -p $SHOTS
+shot() { timeout 30 adb exec-out screencap -p > "$SHOTS/$1.png" 2>/dev/null && echo "screenshot: $1"; }
+fail() { echo "FAIL: $*"; shot failure; echo "----- app process -----"; timeout 30 adb shell "ps -A | grep -i lumen"; echo "----- app log -----"; timeout 60 adb logcat -d -s Lumen:* AndroidRuntime:E DEBUG:* libc:* RustStdoutStderr:* slint:* | tail -300; exit 1; }
 echo "emulator: $(timeout 30 adb shell getprop ro.build.version.release) / $(timeout 30 adb shell getprop ro.product.cpu.abi)"
 ok() { echo "PASS: $*"; }
 
 timeout 300 adb install -r -g "$APK" || fail "install"
 timeout 30 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null
 timeout 30 adb logcat -c
-timeout 120 adb shell am start -n $PKG/.MainActivity >/dev/null || fail "start"
+timeout 120 adb shell am start -n $PKG/android.app.NativeActivity >/dev/null || fail "start"
+echo "screen: $(timeout 30 adb shell wm size | tail -1)"
 
 up=""
 for i in $(seq 1 120); do
@@ -21,7 +25,11 @@ for i in $(seq 1 120); do
   sleep 2
 done
 [ -n "$up" ] || fail "the engine didn't start"
-ok "engine running on the phone"
+ok "engine running inside the app"
+sleep 8
+timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed"
+shot 1-watch-empty
+timeout 30 adb logcat -d -s Lumen:* | tail -20
 python3 - <<'EOF' || fail "tools"
 import json, time, urllib.request
 # Tool versions are looked up in the background (Python starts slowly on an emulator).
@@ -83,6 +91,17 @@ st = call("/api/storage")
 print("storage: free", st["free"], "sections", st["sections"])
 EOF
 ok "downloaded with yt-dlp (Python) and exported with ffmpeg on the phone"
+
+# The library now has a video: reopen the Watch tab (tap the active tab = refresh) and look.
+read W H <<<"$(timeout 30 adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /')"
+DPI=$(timeout 30 adb shell wm density | tail -1 | sed 's/.*: //' | tr -d '\r')
+NAVY=$(( H - 80 * DPI / 160 ))   # 80 dp up: inside Lumen's navigation bar with either gesture or 3-button navigation
+timeout 30 adb shell input tap $((W / 8)) $NAVY ; sleep 4
+shot 2-watch-library
+timeout 30 adb shell input tap $((W * 3 / 8)) $NAVY ; sleep 2
+shot 3-music-tab
+timeout 30 adb shell input tap $((W / 8)) $NAVY ; sleep 2
+timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while using it"
 
 timeout 30 adb shell "ls -la /sdcard/Android/media/$PKG/Lumen/ /sdcard/Android/media/$PKG/Lumen/*/ 2>&1" | head -20
 
