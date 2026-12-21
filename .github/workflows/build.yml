@@ -55,8 +55,13 @@ jobs:
           }
           Get-Content out.txt, err.txt
           if (-not $info) { throw "Lumen did not start" }
-          Start-Sleep 5
-          $info = Invoke-RestMethod http://127.0.0.1:8686/api/info
+          # Tool versions are read in the background; packed tools (yt-dlp.exe) can be slow on a first run.
+          for ($i = 0; $i -lt 45; $i++) {
+            Start-Sleep 2
+            $info = Invoke-RestMethod http://127.0.0.1:8686/api/info
+            $missing = @("yt-dlp", "gallery-dl", "ffmpeg", "deno") | Where-Object { $info.tools.$_ -eq "not found" -or -not $info.tools.$_ }
+            if (-not $missing) { break }
+          }
           $info.tools | Format-List
           foreach ($t in "yt-dlp", "gallery-dl", "ffmpeg", "deno") {
             if ($info.tools.$t -eq "not found" -or -not $info.tools.$t) { throw "$t is not working" }
