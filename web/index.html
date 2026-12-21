@@ -527,7 +527,8 @@ function errHtml(msg) {
 function wireChecks(root) {
   $$("[data-pass]", root).forEach(b => b.onclick = async () => {
     const url = b.dataset.pass;
-    try { await post("/api/manga/check", { url }); } catch (e) { return toast(e.message, 6000); }
+    if (window.LumenAndroid) LumenAndroid.passCheck(url);
+    else try { await post("/api/manga/check", { url }); } catch (e) { return toast(e.message, 6000); }
     b.disabled = true; b.textContent = "Waiting for you…";
     toast("A window with the site opened — pass the check there. Lumen carries on by itself.", 8000);
     for (let i = 0; i < 150; i++) {
@@ -742,6 +743,7 @@ async function library(tok) {
       $("#limpbox").innerHTML = `<div class="addbar" style="margin-bottom:14px"><input id="lfold" class="grow" placeholder="Folder with your videos, e.g. D:\\Movies or C:\\Users\\you\\Videos"><button class="pri" id="lfgo">Import</button></div>
         <div class="mu" style="font-size:12.5px;margin:-8px 0 14px">Files stay where they are and Lumen never deletes them. Each folder becomes a group; S01E02-style names become episodes.</div>`;
       $("#lfold").focus();
+      if (ANDROID) { $("#lfold").placeholder = "e.g. /storage/emulated/0/Movies"; $("#limpbox").insertAdjacentHTML("beforeend", phoneFolders()); wirePhoneFolders(); }
       $("#lfgo").onclick = async () => {
         const b = $("#lfgo"); b.disabled = true; b.textContent = "Reading files…";
         try { const r = await post("/api/import/videos", { folder: $("#lfold").value.trim() }); toast(`Found ${r.files} videos · ${r.added} new in ${r.groups} group${r.groups === 1 ? "" : "s"}`, 5000); S.cache.clear(); route(); }
@@ -855,6 +857,9 @@ async function addPage(tok) {
       <div class="hint">A channel or playlist shows everything in it, so you can pick what you want or follow it for new uploads.</div></div></div>`;
   const p = params().get("url"); if (p) { $("#aurl").value = p; lookup(); }
   $("#ago").onclick = lookup;
+  // A link shared to Lumen from another app (Android "Share").
+  const shared = params().get("url");
+  if (shared) { $("#aurl").value = shared; setTimeout(lookup, 0); }
   $("#aurl").onkeydown = e => { if (e.key === "Enter") lookup(); };
   $("#aurl").addEventListener("paste", () => setTimeout(lookup, 50));
 }
@@ -1032,6 +1037,26 @@ async function storagePage(box, tok) {
   box.innerHTML = `<div class="empty"><span class="spin"></span></div>`;
   await draw();
 }
+
+// ---------- the Android app ----------
+const ANDROID = !!window.LumenAndroid;
+// Phone back button: close a dialog or menu first; the player and readers close through history.
+window.lumenBack = () => {
+  const d = [...document.querySelectorAll(".mdlg")].pop();
+  if (d) { d.remove(); return true; }
+  const m = document.querySelector("body > .menu"); if (m) { closeMenu(); return true; }
+  if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return true; }
+  return false;
+};
+// Importing your own files on the phone needs Android's "all files" access, asked only then.
+function phoneFolders() {
+  if (!ANDROID) return "";
+  let ok = true; try { ok = LumenAndroid.hasAllFiles(); } catch {}
+  return `<div class="mu" style="font-size:12.5px;margin:-6px 0 14px">Your phone's storage starts at ${esc((() => { try { return LumenAndroid.storageRoot(); } catch { return "/storage/emulated/0"; } })())}.
+    ${ok ? "" : `Lumen needs permission to read your folders: <button class="sm" id="allfiles">Allow</button>`}</div>`;
+}
+function wirePhoneFolders() { const b = $("#allfiles"); if (b) b.onclick = () => LumenAndroid.askAllFiles(); }
+function screenOn(on) { try { if (ANDROID) LumenAndroid.keepScreenOn(!!on); } catch {} }
 
 function updateBadge(jobs) { const n = jobs.filter(j => j.status === "running" || j.status === "queued").length; if (n !== S.jobsActive) { S.jobsActive = n; drawNav(); } }
 setInterval(() => { if (!location.hash.startsWith("#/downloads")) api("/api/jobs").then(updateBadge).catch(() => {}); }, 5000);
@@ -1695,7 +1720,8 @@ async function musicPage(tok) {
   $("#mfmt").onchange = e => saveSet({ music_format: e.target.value }, true);
   if ($("#mimp")) $("#mimp").onclick = e => {
     e.preventDefault();
-    $("#mimpbox").innerHTML = `<div class="addbar"><input id="mfold" class="grow" placeholder="Folder with your music, e.g. C:\\Users\\you\\Music"><button class="pri" id="mfgo">Import</button></div>`;
+    $("#mimpbox").innerHTML = `<div class="addbar"><input id="mfold" class="grow" placeholder="${ANDROID ? "e.g. /storage/emulated/0/Music" : "Folder with your music, e.g. C:\\Users\\you\\Music"}"><button class="pri" id="mfgo">Import</button></div>${phoneFolders()}`;
+    wirePhoneFolders();
     $("#mfold").focus();
     $("#mfgo").onclick = async () => {
       const b = $("#mfgo"); b.disabled = true; b.textContent = "Reading files…";
@@ -2692,6 +2718,8 @@ function hidePlayer(rerender = true) {
   S.cache.clear(); if (rerender) setTimeout(route, 0);
 }
 $("#pclose").onclick = closePlayer;
+v.addEventListener("play", () => screenOn(true));
+["pause", "ended", "emptied"].forEach(ev => v.addEventListener(ev, () => screenOn(false)));
 $("#pback").onclick = () => seekTo(curTime() - 10);
 $("#pfwd").onclick = () => seekTo(curTime() + 30);
 $("#pnext").onclick = playNext;

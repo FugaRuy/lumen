@@ -172,7 +172,8 @@ pub async fn kill_tree(child: &mut tokio::process::Child) {
         #[cfg(unix)]
         {
             // The tool was started in its own process group (see run_tool): stop the whole group.
-            let _ = Command::new("kill").args(["-s", "KILL", "--", &format!("-{pid}")]).stdout(Stdio::null()).stderr(Stdio::null()).status().await;
+            // SAFETY: kill() with a negative pid signals that process group; no memory involved.
+            unsafe { libc::kill(-(pid as i32), libc::SIGKILL); }
         }
     }
     let _ = child.kill().await;

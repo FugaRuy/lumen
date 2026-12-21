@@ -313,3 +313,92 @@ jobs:
           gh release create latest dist/Lumen.exe --prerelease --target $env:GITHUB_SHA `
             --title "Latest build" `
             --notes "Built automatically from commit $env:GITHUB_SHA. Download Lumen.exe below."
+
+  android:
+    name: Lumen.apk (Android)
+    runs-on: ubuntu-latest
+    needs: test
+    env:
+      ANDROID_ABIS: arm64-v8a x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Build Lumen's engine for phones (arm64 + x86_64 for the emulator)
+        run: |
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo install cargo-ndk --locked --version 3.5.4
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          # C++ parts (RAR reader) linked in, so the engine is one self-contained program.
+          export CXXSTDLIB=c++_static
+          for abi in $ANDROID_ABIS; do
+            cargo ndk -t "$abi" --platform 26 build --release --no-default-features
+          done
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/x86_64
+          cp target/aarch64-linux-android/release/lumen android/app/src/main/jniLibs/arm64-v8a/liblumen.so
+          cp target/x86_64-linux-android/release/lumen android/app/src/main/jniLibs/x86_64/liblumen.so
+          ls -la android/app/src/main/jniLibs/*/liblumen.so
+
+      - name: Phone tools (Python, yt-dlp, gallery-dl, ffmpeg, QuickJS — pinned and checked)
+        run: ABIS="$ANDROID_ABIS" bash android/fetch-tools.sh
+
+      - name: Build the app
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/lumen.jks"
+            export LUMEN_KEYSTORE="$RUNNER_TEMP/lumen.jks" LUMEN_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD"
+          else
+            echo "::warning::No signing key saved in the repository's secrets: this build uses a temporary key, so the next build with a saved key won't install over it."
+            keytool -genkeypair -keystore "$RUNNER_TEMP/tmp.jks" -storetype PKCS12 -alias lumen -keyalg RSA -keysize 2048 -validity 3650 -storepass temporary -keypass temporary -dname "CN=Lumen temporary"
+            export LUMEN_KEYSTORE="$RUNNER_TEMP/tmp.jks" LUMEN_KEYSTORE_PASSWORD=temporary
+          fi
+          export LUMEN_VERSION_CODE=$(( $(git rev-list --count HEAD) ))
+          export LUMEN_VERSION_NAME="0.1.$LUMEN_VERSION_CODE"
+          gradle -p android --no-daemon assembleRelease
+          mkdir -p dist && cp android/app/build/outputs/apk/release/app-release.apk dist/Lumen.apk
+          ls -la dist
+
+      - name: Enable the emulator's fast mode (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+
+      - name: Test on an Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash android/emulator-test.sh dist/Lumen.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lumen-android
+          path: dist/Lumen.apk
+          retention-days: 7
+
+      - name: Publish to the "android-latest" release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete android-latest --cleanup-tag --yes 2>/dev/null || true
+          gh release create android-latest dist/Lumen.apk --prerelease --target "$GITHUB_SHA" \
+            --title "Latest Android build" \
+            --notes "Built automatically from commit $GITHUB_SHA. On your phone: download Lumen.apk and open it (allow installing from your browser when Android asks)."

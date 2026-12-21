@@ -3,3 +3,10 @@
 /dist
 /.tool-cache
 /lumen-data
+# Android build output and the phone tools fetched by android/fetch-tools.sh
+/android/.gradle
+/android/build
+/android/app/build
+/android/app/src/main/jniLibs
+/android/app/src/main/assets
+/android/local.properties

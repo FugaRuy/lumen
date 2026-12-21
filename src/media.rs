@@ -31,6 +31,14 @@ pub fn input_for(app: &App, it: &Item) -> Option<String> {
     it.url.strip_prefix("torrent:").map(|rest| format!("http://127.0.0.1:{}/torrent/{rest}", app.port))
 }
 
+/// Like `probe`, but always reads the file again (for checking a file that was just made).
+pub async fn probe_fresh(app: &App, input: &str) -> Result<Value> {
+    app.media.probes.lock().unwrap().remove(input);
+    let v = probe(app, input).await;
+    app.media.probes.lock().unwrap().remove(input);
+    v
+}
+
 pub async fn probe(app: &App, input: &str) -> Result<Value> {
     if let Some((v, t)) = app.media.probes.lock().unwrap().get(input) {
         if t.elapsed() < Duration::from_secs(1800) { return Ok(v.clone()); }

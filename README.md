@@ -77,6 +77,17 @@ Open **Read** in the sidebar. Each kind has its own tab.
 
 CBR/RAR comics and Kindle (MOBI/AZW) files can't be opened yet — convert them to CBZ/EPUB first.
 
+## Android app (phone)
+
+The same Lumen, running on the phone itself: download, watch, listen and read offline, no PC needed.
+- Get **Lumen.apk** from the *Latest Android build* release on your phone and open it (Android asks once to allow installing from your browser).
+- It runs Lumen's engine in the background (a small "Lumen" notification; *Quit* there stops it). Downloads go to `Android/media/io.github.fugaruy.lumen/Lumen`, which the Files app can see.
+- Tools come along: Python with yt-dlp and gallery-dl, ffmpeg/ffprobe, and QuickJS for YouTube — pinned versions, see `android/fetch-tools.sh`.
+- Share a link from any app to Lumen, or tap a magnet link, and it opens on *Add*.
+- *Pass the check* works on the phone too (the site opens in a Lumen screen).
+- To import music or videos already on the phone, Lumen asks for "all files" access the first time.
+- Built and tested on an Android emulator by the GitHub build (download through yt-dlp, export through ffmpeg).
+
 ## Manga extras
 
 - **Coming from Mihon / Tachiyomi?** Manga → ⋯ → *Import a Mihon backup* (or Settings → Manga & comics): your library, categories, read and bookmarked chapters, history and AniList/MyAnimeList links. Manga from a site Lumen already has a source for work right away; the rest keep their read marks and show a *Migrate now* button once you've added that site.

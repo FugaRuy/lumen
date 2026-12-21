@@ -68,6 +68,7 @@ pub fn router(app: App) -> Router {
         .route("/api/export/job/{id}/file", get(export_file))
         .route("/api/storage", get(storage))
         .route("/api/manga/check", get(site_check_state).post(site_check_open))
+        .route("/api/manga/check/passed", post(site_check_passed))
         .route("/api/manga/import/mihon", post(mihon_import).layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024)))
         .route("/api/track", get(track_home))
         .route("/api/track/search", get(track_search))
@@ -1419,6 +1420,14 @@ async fn site_check_open(Extension(Local(local)): Extension<Local>, Json(b): Jso
         Some(f) => { f(url); Ok(Json(json!({ "ok": true }))) }
         None => Err(anyhow::anyhow!("This works in the Lumen app on your PC (not in a browser tab)").into()),
     }
+}
+/// The Android app's check screen reports the cookies and browser identity it got.
+async fn site_check_passed(Extension(Local(local)): Extension<Local>, Json(b): Json<Value>) -> R {
+    pc_only(local)?;
+    let cookies: Vec<(String, String)> = b["cookies"].as_str().unwrap_or("").split(';')
+        .filter_map(|p| p.trim().split_once('=').map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))).filter(|(k, _)| !k.is_empty()).collect();
+    crate::msrc::site_passed(b["url"].as_str().unwrap_or(""), cookies, b["ua"].as_str().unwrap_or(""));
+    Ok(Json(json!({ "ok": true })))
 }
 async fn site_check_state(Query(q): Query<CheckQ>) -> R {
     Ok(Json(json!({ "passed": crate::msrc::has_passed(&q.url) })))

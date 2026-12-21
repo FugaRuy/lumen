@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Installs the APK on an Android emulator and checks the engine and its tools really work:
+# tools found, a real download through Python/yt-dlp, a phone export through ffmpeg.
+set -uo pipefail
+APK="$1"
+PKG=io.github.fugaruy.lumen
+B=http://127.0.0.1:8686
+fail() { echo "FAIL: $*"; echo "----- engine log -----"; adb logcat -d -s Lumen:* AndroidRuntime:E | tail -250; exit 1; }
+ok() { echo "PASS: $*"; }
+
+adb install -r -g "$APK" || fail "install"
+adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null
+adb logcat -c
+adb shell am start -W -n $PKG/.MainActivity >/dev/null || fail "start"
+
+up=""
+for i in $(seq 1 120); do
+  adb forward tcp:8686 tcp:8686 >/dev/null 2>&1
+  if curl -sf -m 3 $B/api/info -o /tmp/info.json; then up=1; break; fi
+  sleep 2
+done
+[ -n "$up" ] || fail "the engine didn't start"
+ok "engine running on the phone"
+python3 - <<'EOF' || fail "tools"
+import json
+d = json.load(open("/tmp/info.json"))
+print("tools:", d["tools"])
+print("media folder:", d.get("media_dir"))
+bad = [k for k, v in d["tools"].items() if "not found" in str(v)]
+assert not bad, f"missing: {bad}"
+assert "/Android/media/" in d.get("media_dir", ""), d.get("media_dir")
+EOF
+ok "yt-dlp, gallery-dl, ffmpeg found; downloads go to Android/media"
+
+# A test video served from this machine (the emulator reaches it at 10.0.2.2).
+mkdir -p /tmp/www
+ffmpeg -loglevel error -y -f lavfi -i testsrc=size=1280x720:rate=24 -f lavfi -i sine -t 6 -c:v libx264 -preset ultrafast -c:a aac /tmp/www/clip.mp4 || fail "make test video"
+(cd /tmp/www && python3 -m http.server 9960 >/dev/null 2>&1 &)
+sleep 1
+python3 - <<'EOF' || fail "download / export on the phone"
+import json, time, urllib.request
+B = "http://127.0.0.1:8686"
+def call(p, body=None):
+    r = urllib.request.Request(B + p, data=None if body is None else json.dumps(body).encode(), headers={"content-type": "application/json"}, method="POST" if body is not None else "GET")
+    return json.loads(urllib.request.urlopen(r, timeout=120).read())
+r = call("/api/probe", {"url": "http://10.0.2.2:9960/clip.mp4"})
+body = {"source_url": r["source_url"], "title": r.get("uploader") or "Test", "kind": r["kind"], "thumb": "", "entries": r["entries"],
+        "selected": [r["entries"][0]["url"]], "download": True, "preset": "", "follow": False, "auto_max": None}
+call("/api/add", body)
+def wait(kind, n=1, secs=240):
+    t = time.time()
+    while time.time() - t < secs:
+        js = [j for j in call("/api/jobs") if j["kind"] == kind]
+        if len(js) >= n and all(j["status"] in ("done", "error", "cancelled") for j in js): return js
+        time.sleep(2)
+    return [j for j in call("/api/jobs") if j["kind"] == kind]
+js = wait("download")
+print("download:", [(j["status"], j["error"]) for j in js])
+assert js and js[0]["status"] == "done"
+item = next(i for i in call("/api/items?limit=20") if i["status"] == "done")
+print("file:", item["file"])
+call("/api/export", {"ids": [item["id"]], "profile": "phone-small"})
+call("/api/export", {"ids": [item["id"]], "profile": "mp3"})
+ex = wait("export", 2)
+print("exports:", [(j["status"], j["error"], j["out"]) for j in ex])
+assert all(j["status"] == "done" for j in ex)
+st = call("/api/storage")
+print("storage: free", st["free"], "sections", st["sections"])
+EOF
+ok "downloaded with yt-dlp (Python) and exported with ffmpeg on the phone"
+
+adb shell "ls -la /sdcard/Android/media/$PKG/Lumen/ /sdcard/Android/media/$PKG/Lumen/*/ 2>&1" | head -20
+
+# YouTube needs QuickJS for its challenges; GitHub's servers are often blocked by YouTube, so only a warning.
+if curl -sf -m 120 -X POST $B/api/probe -H 'content-type: application/json' -d '{"url":"https://www.youtube.com/watch?v=jNQXAC9IVRw"}' -o /tmp/yt.json; then
+  ok "YouTube link looked up on the phone"
+else
+  echo "::warning::YouTube lookup from the emulator failed (often blocked on GitHub's servers)"
+fi
+echo "ALL GOOD"

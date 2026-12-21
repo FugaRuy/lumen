@@ -35,6 +35,7 @@ futures = "0.3"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 fs4 = "1"
 flate2 = "1"
+libc = "0.2"
 unrar = "0.5"
 sevenz-rust2 = { version = "0.20", default-features = false }
 

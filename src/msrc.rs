@@ -171,7 +171,6 @@ pub fn load_passed(file: std::path::PathBuf) {
 
 /// The window reports a passed check: remember the cookies and browser identity for this host
 /// (and the site's sub-domains).
-#[cfg_attr(not(feature = "app"), allow(dead_code))]
 pub fn site_passed(url: &str, cookies: Vec<(String, String)>, ua: &str) {
     let host = host_of(url);
     if host.is_empty() || cookies.is_empty() { return; }
@@ -196,7 +195,6 @@ fn passed_for(host: &str) -> Option<(Vec<(String, String)>, String)> {
 
 pub fn has_passed(url: &str) -> bool { passed_for(&host_of(url)).is_some() }
 
-#[cfg_attr(not(feature = "app"), allow(dead_code))]
 fn forget_host(host: &str) {
     let mut c = cache().lock().unwrap_or_else(|e| e.into_inner());
     c.retain(|e| !e.0.contains(host));

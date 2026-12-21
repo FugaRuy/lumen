@@ -87,25 +87,30 @@ async fn hw_h264(app: &App) -> Option<&'static str> {
     }).await
 }
 
+/// Sound exports. Input 0 is the sound (read with `-vn`, so a cover picture can't get in the way);
+/// the cover, if wanted, comes from input 1 (the same file read again with `-an`).
+/// `meta` is the input whose title/artist/album tags are kept.
+pub fn plan_audio(p: &Profile, cover: bool, meta: usize) -> Vec<String> {
+    let s = |x: &[&str]| x.iter().map(|y| y.to_string()).collect::<Vec<_>>();
+    let mut a = s(&["-map", "0:a:0"]);
+    if cover && p.id != "opus" { a.extend(s(&["-map", "1:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"])); }
+    a.extend(match p.id {
+        "mp3" => s(&["-c:a", "libmp3lame", "-b:a", "320k", "-id3v2_version", "3"]),
+        "m4a" => s(&["-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]),
+        "opus" => s(&["-c:a", "libopus", "-b:a", "128k"]),
+        _ => s(&["-c:a", "flac"]),
+    });
+    a.extend(["-map_metadata".into(), meta.to_string()]);
+    a
+}
+
 /// The ffmpeg arguments for one export (after `-i input` and any subtitle inputs).
 pub fn plan(p: &Profile, info: &Value, sidecars: usize, hw: Option<&str>) -> Vec<String> {
     let s = |x: &[&str]| x.iter().map(|y| y.to_string()).collect::<Vec<_>>();
     let has_video = !info["video"].is_null();
     let audio_n = info["audio"].as_array().map_or(0, |a| a.len());
     let mut a: Vec<String> = vec![];
-    if p.audio {
-        a.extend(s(&["-map", "0:a:0"]));
-        let cover = info["cover"] == true && p.id != "opus";
-        if cover { a.extend(s(&["-map", "0:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"])); } else { a.push("-vn".into()); }
-        a.extend(match p.id {
-            "mp3" => s(&["-c:a", "libmp3lame", "-b:a", "320k", "-id3v2_version", "3"]),
-            "m4a" => s(&["-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]),
-            "opus" => s(&["-c:a", "libopus", "-b:a", "128k"]),
-            _ => s(&["-c:a", "flac"]),
-        });
-        a.extend(s(&["-map_metadata", "0"]));
-        return a;
-    }
+    if p.audio { return plan_audio(p, info["cover"] == true, 0); }
     if p.id == "windows" {
         // Everything, untouched, in a container that holds anything.
         a.extend(s(&["-map", "0", "-c", "copy"]));
@@ -181,9 +186,20 @@ pub async fn run(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<
     let hw = if p.audio || p.id == "windows" { None } else { hw_h264(app).await };
     // Write to a temporary name first, so a stopped export never leaves a broken file behind.
     let part = dest.with_file_name(format!("{}.part.{}", dest.file_stem().unwrap_or_default().to_string_lossy(), dest.extension().unwrap_or_default().to_string_lossy()));
-    let attempt = |with_cover: bool| {
+    let wav = dest.with_file_name(format!("{}.part.wav", dest.file_stem().unwrap_or_default().to_string_lossy()));
+    // with_cover: include the cover picture. from_wav: sound comes from an unpacked WAV (the safe way).
+    let attempt = |with_cover: bool, from_wav: bool| {
         let mut c = cmd(&media::tool(app, "ffmpeg"));
-        c.args(["-hide_banner", "-nostats", "-loglevel", "error", "-y", "-progress", "pipe:1", "-i"]).arg(&it.file);
+        c.args(["-hide_banner", "-nostats", "-loglevel", "error", "-y", "-progress", "pipe:1"]);
+        if p.audio {
+            let cover = with_cover && info["cover"] == true && p.id != "opus";
+            if from_wav { c.arg("-i").arg(&wav); } else { c.args(["-vn", "-sn", "-dn", "-i"]).arg(&it.file); }
+            if cover || from_wav { c.args(["-an", "-sn", "-dn", "-i"]).arg(&it.file); }
+            c.args(plan_audio(p, cover, if from_wav { 1 } else { 0 }));
+            c.arg(&part);
+            return c;
+        }
+        c.arg("-i").arg(&it.file);
         for (s, _) in &subs { c.arg("-i").arg(s); }
         let mut info2 = info.clone();
         if !with_cover { info2["video"] = Value::Null; info2["cover"] = Value::Bool(false); }
@@ -219,12 +235,41 @@ pub async fn run(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<
         tokio::spawn(async move { t.cancelled().await; let _ = tx.send(()); });
         rx
     };
-    let res = crate::jobs::run_tool_pub(attempt(true), rx(), on_line).await;
-    let res = match res {
+    let res = crate::jobs::run_tool_pub(attempt(true, false), rx(), on_line).await;
+    let mut res = match res {
         // Some cover pictures can't go into some formats — try again without the picture.
-        Ok((false, _)) if p.audio && info["cover"] == true && !token.is_cancelled() => crate::jobs::run_tool_pub(attempt(false), rx(), on_line).await,
+        Ok((false, _)) if p.audio && info["cover"] == true && !token.is_cancelled() => crate::jobs::run_tool_pub(attempt(false, false), rx(), on_line).await,
         r => r,
     };
+    // Check the result really has its sound (and picture) and full length.
+    if matches!(res, Ok((true, _))) && !token.is_cancelled() {
+        if let Err(why) = verify(app, &part, &info, p).await {
+            eprintln!("export check failed for {}: {why}", dest.display());
+            res = if p.audio {
+                // Safer way: unpack the sound first, then encode that.
+                app.jobs.update(jid, |j| { j.stage = "converting (careful mode)".into(); j.progress = 0.0; });
+                let mut un = cmd(&media::tool(app, "ffmpeg"));
+                un.args(["-hide_banner", "-nostats", "-loglevel", "error", "-y", "-progress", "pipe:1", "-vn", "-sn", "-dn", "-i"]).arg(&it.file)
+                    .args(["-map", "0:a:0", "-c:a", "pcm_s16le"]).arg(&wav);
+                match crate::jobs::run_tool_pub(un, rx(), |_: &str| {}).await {
+                    Ok((true, _)) => {
+                        let r = crate::jobs::run_tool_pub(attempt(true, true), rx(), on_line).await;
+                        match r {
+                            Ok((true, x)) => match verify(app, &part, &info, p).await {
+                                Ok(()) => Ok((true, x)),
+                                Err(w) => Ok((false, vec![format!("The exported file came out wrong ({w})")])),
+                            },
+                            other => other,
+                        }
+                    }
+                    other => other,
+                }
+            } else {
+                Ok((false, vec![format!("The exported file came out wrong ({why}) — try another format")]))
+            };
+            let _ = std::fs::remove_file(&wav);
+        }
+    }
     fwd.abort();
     token.cancel(); // lets the little helper tasks finish
     match res {
@@ -246,6 +291,17 @@ pub async fn run(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<
         Ok((false, errs)) => { let _ = std::fs::remove_file(&part); bail!("{}", errs.first().cloned().unwrap_or_else(|| "ffmpeg couldn't convert this file".into())) }
         Err(e) => { let _ = std::fs::remove_file(&part); Err(e) }
     }
+}
+
+/// Does the exported file have what it should: sound (and picture for videos), about the full length?
+async fn verify(app: &App, file: &Path, src: &Value, p: &Profile) -> Result<()> {
+    let got = media::probe_fresh(app, &file.to_string_lossy()).await.map_err(|e| anyhow!("can't be read: {e}"))?;
+    let src_audio = src["audio"].as_array().is_some_and(|a| !a.is_empty());
+    if (p.audio || src_audio) && got["audio"].as_array().map_or(true, |a| a.is_empty()) { bail!("no sound in it"); }
+    if !p.audio && !src["video"].is_null() && got["video"].is_null() { bail!("no picture in it"); }
+    let (want, have) = (src["duration"].as_f64().unwrap_or(0.0), got["duration"].as_f64().unwrap_or(0.0));
+    if want > 2.0 && have < want * 0.9 { bail!("only {have:.0} of {want:.0} seconds"); }
+    Ok(())
 }
 
 fn finish(app: &App, jid: u64, dest: &Path) {
@@ -402,8 +458,10 @@ mod tests {
         assert!(w.contains("-map 0 -c copy") && w.contains("-map 2:s:0"), "{w}");
         let mut mi = info("mjpeg", 500, &["opus"], &[]); mi["video"] = Value::Null; mi["cover"] = json!(true);
         let m = plan(profile("mp3").unwrap(), &mi, 0, None).join(" ");
-        assert!(m.contains("libmp3lame") && m.contains("attached_pic"), "{m}");
+        assert!(m.contains("libmp3lame") && m.contains("-map 1:v:0") && m.contains("attached_pic") && m.contains("-map_metadata 0"), "{m}");
+        let w = plan_audio(profile("m4a").unwrap(), true, 1).join(" ");
+        assert!(w.starts_with("-map 0:a:0 -map 1:v:0") && w.ends_with("-map_metadata 1"), "{w}");
         let o = plan(profile("opus").unwrap(), &json!({ "video": null, "audio": [{ "n": 0, "codec": "aac" }], "subs": [] }), 0, None).join(" ");
-        assert!(o.contains("libopus") && o.contains("-vn"), "{o}");
+        assert!(o.contains("libopus") && !o.contains("1:v:0"), "{o}");
     }
 }

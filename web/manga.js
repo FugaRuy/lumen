@@ -861,6 +861,7 @@ function mrHide(reroute = true) {
   MG.manga.delete(MR.mid); S.cache.clear(); if (reroute) setTimeout(route, 0);
 }
 async function keepAwake(on) {
+  try { if (window.LumenAndroid) LumenAndroid.keepScreenOn(!!on && mrp("awake", true)); } catch {}
   try {
     if (on && mrp("awake", true) && "wakeLock" in navigator) { MR.lock = await navigator.wakeLock.request("screen"); }
     else if (!on && MR.lock) { MR.lock.release(); MR.lock = null; }
