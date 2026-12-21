@@ -1,0 +1,155 @@
+// Settings: one scrolling list of groups. Rows are built in Rust (settings.rs) so the list can
+// change (add-ons, trackers) without new screens.
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, Label, TopBar, ListHeader, Switch, TextButton, Dialog, TextField, StateLayer, LinearProgress } from "components.slint";
+
+export struct SetRow {
+    key: string,
+    kind: string,        // header | switch | choice | number | text | action | info
+    title: string,
+    sub: string,
+    on: bool,            // switch
+    value: string,       // choice / number / text current value (shown on the right for choice/number)
+    options: [string],   // choice
+    min: int,
+    max: int,
+    action: string,      // action button text ("" = whole row is the action)
+    danger: bool,
+}
+
+export global SettingsState {
+    in-out property <bool> open;
+    in-out property <bool> busy;
+    in-out property <[SetRow]> rows;
+    callback back();
+    callback set-switch(string, bool);
+    callback set-value(string, string);
+    callback action(string);
+}
+
+component Row inherits Rectangle {
+    in property <SetRow> r;
+    callback pick();
+    min-height: r.kind == "header" ? 48px : r.sub == "" ? 56px : 72px;
+    if root.r.kind == "header": Label {
+        x: 16px;
+        y: parent.height - self.height - 8px;
+        text: root.r.title;
+        font-size: Type.title-small;
+        font-weight: Type.medium;
+        color: Theme.primary;
+    }
+    if root.r.kind != "header": Rectangle {
+        StateLayer { pressed: ta.pressed; }
+        ta := TouchArea {
+            enabled: root.r.kind != "info" && (root.r.kind != "action" || root.r.action == "");
+            clicked => {
+                if root.r.kind == "switch" { SettingsState.set-switch(root.r.key, !root.r.on); }
+                else if root.r.kind == "action" { SettingsState.action(root.r.key); }
+                else { root.pick(); }
+            }
+        }
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 16px;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Label { text: root.r.title; font-size: Type.body-large; color: root.r.danger ? Theme.error : Theme.on-surface; wrap: word-wrap; }
+                if root.r.sub != "": Label { text: root.r.sub; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; }
+            }
+            if root.r.kind == "switch": Switch {
+                checked: root.r.on;
+                y: (parent.height - self.height) / 2;
+                toggled(v) => { SettingsState.set-switch(root.r.key, v); }
+            }
+            if root.r.kind == "choice" || root.r.kind == "number" || (root.r.kind == "text" && root.r.value != ""): Label {
+                text: root.r.value;
+                color: Theme.primary;
+                font-size: Type.body-medium;
+                vertical-alignment: center;
+            }
+            if root.r.kind == "action" && root.r.action != "": TextButton {
+                text: root.r.action;
+                ink: root.r.danger ? Theme.error : Theme.primary;
+                y: (parent.height - self.height) / 2;
+                clicked => { SettingsState.action(root.r.key); }
+            }
+        }
+    }
+}
+
+export component SettingsScreen inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    background: Theme.surface;
+    property <SetRow> editing;
+    property <bool> choosing;
+    property <bool> typing;
+    property <string> draft;
+    TouchArea { }
+
+    VerticalLayout {
+        TopBar { title: "Settings"; top-inset: root.top-inset; back: true; back-clicked => { SettingsState.back(); } }
+        if SettingsState.busy: LinearProgress { }
+        Flickable {
+            vertical-stretch: 1;
+            content-height: col.preferred-height;
+            col := VerticalLayout {
+                padding-bottom: root.bottom-inset + 24px;
+                for x in SettingsState.rows: Row {
+                    r: x;
+                    pick => {
+                        root.editing = x;
+                        if x.kind == "choice" { root.choosing = true; }
+                        else { root.draft = x.value; root.typing = true; }
+                    }
+                }
+            }
+        }
+    }
+
+    // A choice: radio list.
+    if root.choosing: Dialog {
+        title: root.editing.title;
+        confirm: "Close";
+        dismiss: "";
+        confirmed => { root.choosing = false; }
+        dismissed => { root.choosing = false; }
+        for o in root.editing.options: Rectangle {
+            height: 48px;
+            StateLayer { pressed: ota.pressed; border-radius: 24px; }
+            ota := TouchArea { clicked => { SettingsState.set-value(root.editing.key, o); root.choosing = false; } }
+            HorizontalLayout {
+                spacing: 16px;
+                Rectangle {
+                    width: 20px; height: 20px; y: (parent.height - 20px) / 2;
+                    border-radius: 10px;
+                    border-width: 2px;
+                    border-color: o == root.editing.value ? Theme.primary : Theme.on-surface-variant;
+                    if o == root.editing.value: Rectangle { width: 10px; height: 10px; border-radius: 5px; background: Theme.primary; }
+                }
+                Label { text: o; font-size: Type.body-large; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            }
+        }
+    }
+
+    // A number or text.
+    if root.typing: Dialog {
+        title: root.editing.title;
+        body: root.editing.kind == "number" ? "From " + root.editing.min + " to " + root.editing.max : "";
+        confirm: "Save";
+        confirmed => { SettingsState.set-value(root.editing.key, root.draft); root.typing = false; }
+        dismissed => { root.typing = false; }
+        TextField {
+            text <=> root.draft;
+            input-type: root.editing.kind == "number" ? InputType.decimal : InputType.text;
+            accepted(t) => { SettingsState.set-value(root.editing.key, t); root.typing = false; }
+            init => { self.focus-input(); }
+        }
+    }
+}

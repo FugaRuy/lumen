@@ -2,7 +2,11 @@ package io.github.fugaruy.lumen;
 
 import android.app.Activity;
 import android.app.PictureInPictureParams;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.media.AudioManager;
@@ -104,6 +108,43 @@ public final class Sys {
             WindowManager.LayoutParams lp = a.getWindow().getAttributes();
             lp.screenBrightness = v < 0 ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE : Math.max(0.01f, Math.min(1f, v));
             a.getWindow().setAttributes(lp);
+        });
+    }
+
+    /** The text on the clipboard ("" if none). */
+    public static String clipboard(Activity a) {
+        try {
+            ClipboardManager cm = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) return "";
+            ClipData c = cm.getPrimaryClip();
+            if (c == null || c.getItemCount() == 0) return "";
+            CharSequence t = c.getItemAt(0).coerceToText(a);
+            return t == null ? "" : t.toString();
+        } catch (Exception e) { return ""; }
+    }
+
+    /** A link shared to Lumen from another app (Share → Lumen, or a magnet link), once. */
+    public static String sharedLink(Activity a) {
+        try {
+            Intent i = a.getIntent();
+            if (i == null) return "";
+            String out = "";
+            if (Intent.ACTION_SEND.equals(i.getAction())) {
+                String t = i.getStringExtra(Intent.EXTRA_TEXT);
+                if (t != null) out = t;
+            } else if (Intent.ACTION_VIEW.equals(i.getAction())) {
+                Uri u = i.getData();
+                if (u != null) out = u.toString();
+            }
+            a.setIntent(new Intent(a, a.getClass()));
+            return out;
+        } catch (Exception e) { return ""; }
+    }
+
+    /** Opens a web page in the phone's browser. */
+    public static void openUrl(Activity a, String url) {
+        a.runOnUiThread(() -> {
+            try { a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) { }
         });
     }
 }

@@ -3,8 +3,12 @@
 
 slint::include_modules!();
 
+pub mod addlink;
 pub mod detail;
 pub mod discover;
+pub mod downloads;
+pub mod settings;
+pub mod storage;
 pub mod images;
 pub mod jvm;
 pub mod mpv;
@@ -49,10 +53,18 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     player::setup(&ui);
     detail::wire(&ui);
     discover::wire(&ui);
+    downloads::wire(&ui);
+    storage::wire(&ui);
+    addlink::wire(&ui);
+    settings::wire(&ui);
     let weak = ui.as_weak();
     rt().spawn(async move {
         match engine(data).await {
-            Ok(_) => watch::refresh(weak.clone()),
+            Ok(_) => {
+                let w = weak.clone();
+                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { settings::apply_look(&ui); } });
+                watch::refresh(weak.clone())
+            }
             Err(e) => toast(weak, format!("Lumen couldn't start: {e:#}")),
         }
     });
@@ -77,6 +89,9 @@ fn wire(ui: &AppWindow) {
             return true;
         }
         if ui.global::<DetailState>().get_open() { detail::close(&ui); return true; }
+        if ui.global::<AddState>().get_open() { ui.global::<AddState>().invoke_back(); return true; }
+        if ui.global::<StorageState>().get_open() { ui.global::<StorageState>().set_open(false); return true; }
+        if ui.global::<SettingsState>().get_open() { ui.global::<SettingsState>().invoke_back(); return true; }
         if ui.global::<GridState>().get_open() { ui.global::<GridState>().set_open(false); return true; }
         if ui.global::<SearchState>().get_open() { discover::close(&ui); return true; }
         if ui.get_tab() != 0 { ui.set_tab(0); return true; }
@@ -92,9 +107,33 @@ fn wire(ui: &AppWindow) {
     let weak = ui.as_weak();
     ui.on_tab_reselected(move |t| { if t == 0 { watch::refresh(weak.clone()); } });
     let weak = ui.as_weak();
+    ui.on_tab_changed(move |t| {
+        let Some(ui) = weak.upgrade() else { return };
+        match t { 0 => watch::refresh(ui.as_weak()), 3 => downloads::show(&ui), _ => {} }
+    });
+    let weak = ui.as_weak();
     ui.on_search(move || { if let Some(ui) = weak.upgrade() { discover::open(&ui); } });
     let weak = ui.as_weak();
-    ui.on_settings(move || toast(weak.clone(), "Settings are coming in a later step.".into()));
+    ui.on_settings(move || { if let Some(ui) = weak.upgrade() { settings::open(&ui); } });
+    // A link shared to Lumen from another app (or a magnet link tapped in the browser).
+    let weak = ui.as_weak();
+    let t = slint::Timer::default();
+    t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1500), move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if let Some(link) = jvm::shared_link() { addlink::open(&ui, link); }
+    });
+    std::mem::forget(t);
+}
+
+/// Opens a library item the right way for what it is.
+pub fn open_item(ui: &AppWindow, id: i64) {
+    let Some(engine) = ENGINE.get() else { return };
+    let Some(it) = engine.app.db.item(id) else { return };
+    match it.section.as_str() {
+        "" | "audiobook" => player::open(ui.as_weak(), id),
+        "music" => player::open(ui.as_weak(), id),
+        _ => player::open(ui.as_weak(), id),
+    }
 }
 
 /// A short message at the bottom (Material snackbar), gone after 3 s.

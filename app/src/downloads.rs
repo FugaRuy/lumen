@@ -1,0 +1,224 @@
+//! Downloads tab: live list of jobs and torrents with pause / resume / cancel / retry,
+//! and the storage summary.
+
+use crate::{AppWindow, DownloadsState, Job};
+use serde_json::Value;
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+thread_local! {
+    static TIMER: RefCell<Option<slint::Timer>> = const { RefCell::new(None) };
+    /// Torrent hashes and their library source, by row.
+    static TORRENTS: RefCell<Vec<(String, Option<i64>, bool)>> = const { RefCell::new(Vec::new()) };
+    static TICK: RefCell<u32> = const { RefCell::new(0) };
+}
+
+fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
+
+pub fn size(b: u64) -> String {
+    let b = b as f64;
+    if b >= 1e9 { format!("{:.1} GB", b / 1e9) } else if b >= 1e6 { format!("{:.0} MB", b / 1e6) } else if b >= 1e3 { format!("{:.0} KB", b / 1e3) } else { format!("{b:.0} B") }
+}
+
+fn kind_of(j: &lumen::jobs::Job, engine: &lumen::Embedded) -> String {
+    if j.kind != "download" { return j.kind.clone(); }
+    match j.item_id.and_then(|i| engine.app.db.item(i)) {
+        Some(it) if it.is_audio && it.section.is_empty() => "music".into(),
+        Some(it) if it.section == "music" => "music".into(),
+        Some(it) if matches!(it.section.as_str(), "manga" | "book" | "novel" | "comic") => "manga".into(),
+        _ => "download".into(),
+    }
+}
+
+fn eta_text(eta: &str) -> String {
+    // yt-dlp gives "00:32" or "01:02:03"
+    let parts: Vec<u64> = eta.split(':').filter_map(|p| p.trim().parse().ok()).collect();
+    let secs = parts.iter().fold(0u64, |a, p| a * 60 + p);
+    if parts.is_empty() { return eta.to_string(); }
+    if secs < 60 { format!("{secs} s left") } else if secs < 3600 { format!("{} min left", secs.div_ceil(60)) } else { format!("{} h {} min left", secs / 3600, (secs % 3600) / 60) }
+}
+
+fn job_row(j: &lumen::jobs::Job, engine: &lumen::Embedded) -> Job {
+    let pct = j.progress / 100.0;
+    let line = match j.status.as_str() {
+        "queued" => "Waiting".to_string(),
+        "paused" => format!("Paused · {:.0}%", j.progress),
+        "running" => {
+            let mut p = vec![format!("{:.0}%", j.progress)];
+            if !j.stage.is_empty() && j.stage != "download" && j.stage != "downloading" { p.push(j.stage.clone()); }
+            if !j.speed.is_empty() { p.push(j.speed.replace("MiB/s", " MB/s").replace("KiB/s", " KB/s")); }
+            if !j.eta.is_empty() { p.push(eta_text(&j.eta)); }
+            p.join(" · ")
+        }
+        "error" => if j.error.is_empty() { "Failed".into() } else { j.error.lines().next().unwrap_or("").to_string() },
+        "cancelled" => "Cancelled".into(),
+        _ => "Finished".into(),
+    };
+    let can_open = j.status == "done" && j.item_id.is_some();
+    Job { id: j.id as i32, kind: kind_of(j, engine).into(), title: j.title.as_str().into(), line: line.into(), status: j.status.as_str().into(), pct, can_open }
+}
+
+/// Updates a model's rows in place when the count matches (so lists don't jump);
+/// otherwise returns a new model to set.
+fn update_rows(m: ModelRc<Job>, rows: Vec<Job>) -> Option<ModelRc<Job>> {
+    if m.row_count() == rows.len() && !rows.is_empty() {
+        for (i, r) in rows.into_iter().enumerate() { if m.row_data(i).as_ref() != Some(&r) { m.set_row_data(i, r); } }
+        None
+    } else {
+        Some(ModelRc::from(Rc::new(VecModel::from(rows))))
+    }
+}
+
+pub fn wire(ui: &AppWindow) {
+    let ds = ui.global::<DownloadsState>();
+    let call = |path: String| {
+        let Some(engine) = engine() else { return };
+        crate::rt().spawn(async move { let _ = engine.call("POST", &path, None).await; });
+    };
+    let w = ui.as_weak();
+    let c = call; ds.on_pause(move |id| { c(format!("/api/jobs/{id}/pause")); soon(&w); });
+    let w = ui.as_weak();
+    ds.on_resume(move |id| { call(format!("/api/jobs/{id}/resume")); soon(&w); });
+    let w = ui.as_weak();
+    ds.on_cancel(move |id| { call(format!("/api/jobs/{id}/cancel")); soon(&w); });
+    let w = ui.as_weak();
+    ds.on_retry(move |id| { call(format!("/api/jobs/{id}/retry")); soon(&w); });
+    let w = ui.as_weak();
+    ds.on_remove(move |id| { if let Some(e) = engine() { e.app.jobs.remove(id as u64); } soon(&w); });
+    let w = ui.as_weak();
+    ds.on_pause_all(move || { call("/api/jobs/all/pause".into()); soon(&w); });
+    let w = ui.as_weak();
+    ds.on_resume_all(move || { call("/api/jobs/all/resume".into()); soon(&w); });
+    let w = ui.as_weak();
+    ds.on_retry_all(move || { call("/api/jobs/all/retry".into()); soon(&w); });
+    let w = ui.as_weak();
+    ds.on_clear_finished(move || { call("/api/jobs/clear".into()); soon(&w); });
+    let w = ui.as_weak();
+    ds.on_open(move |id| {
+        let Some(ui) = w.upgrade() else { return };
+        let Some(engine) = engine() else { return };
+        // a torrent row: its library page
+        if ui.global::<DownloadsState>().get_torrents().row_data(id as usize).is_some_and(|t| t.id == id && t.kind == "torrent") {
+            if let Some(src) = TORRENTS.with(|t| t.borrow().get(id as usize).and_then(|t| t.1)) { crate::detail::open(&ui, src); }
+            return;
+        }
+        let item = engine.app.jobs.snapshot().into_iter().find(|j| j.id == id as u64).and_then(|j| j.item_id);
+        if let Some(item) = item { crate::open_item(&ui, item); }
+    });
+    let w = ui.as_weak();
+    ds.on_torrent_toggle(move |i| {
+        let Some((hash, _, paused)) = TORRENTS.with(|t| t.borrow().get(i as usize).cloned()) else { return };
+        call(format!("/api/torrents/{hash}/{}", if paused { "resume" } else { "pause" }));
+        soon(&w);
+    });
+    let w = ui.as_weak();
+    ds.on_torrent_remove(move |i, files| {
+        let Some((hash, _, _)) = TORRENTS.with(|t| t.borrow().get(i as usize).cloned()) else { return };
+        let Some(engine) = engine() else { return };
+        let w = w.clone();
+        crate::rt().spawn(async move {
+            match engine.call("DELETE", &format!("/api/torrents/{hash}?files={files}"), None).await {
+                Ok(_) => crate::toast(w.clone(), if files { "Torrent and its files removed".into() } else { "Torrent removed — files kept".into() }),
+                Err(e) => crate::toast(w.clone(), format!("Couldn't remove it: {e}")),
+            }
+            let _ = slint::invoke_from_event_loop(move || soon(&w));
+        });
+    });
+    let w = ui.as_weak();
+    ds.on_add_link(move || { if let Some(ui) = w.upgrade() { crate::addlink::open(&ui, String::new()); } });
+    let w = ui.as_weak();
+    ds.on_open_storage(move || { if let Some(ui) = w.upgrade() { crate::storage::open(&ui); } });
+
+    // Live updates: every second while the Downloads tab is showing, every 5 s otherwise
+    // (the nav badge and pages that show download state use the same data).
+    let t = slint::Timer::default();
+    let w = ui.as_weak();
+    t.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
+        let Some(ui) = w.upgrade() else { return };
+        let n = TICK.with(|t| { let mut t = t.borrow_mut(); *t += 1; *t });
+        if ui.get_tab() == 3 || n % 5 == 0 { refresh(&ui, n % 10 == 1); }
+    });
+    TIMER.with(|x| *x.borrow_mut() = Some(t));
+}
+
+fn soon(w: &slint::Weak<AppWindow>) {
+    let w = w.clone();
+    slint::Timer::single_shot(Duration::from_millis(250), move || { if let Some(ui) = w.upgrade() { refresh(&ui, false); } });
+}
+
+/// Called when the tab opens: everything, storage included.
+pub fn show(ui: &AppWindow) { refresh(ui, true); }
+
+pub fn refresh(ui: &AppWindow, with_storage: bool) {
+    let Some(engine) = engine() else { return };
+    let jobs = engine.app.jobs.snapshot();
+    let mut active = vec![];
+    let mut failed = vec![];
+    let mut finished = vec![];
+    for j in jobs.iter().rev() {
+        if j.kind == "export" && j.status == "done" { continue; }
+        let r = job_row(j, &engine);
+        match j.status.as_str() {
+            "running" | "queued" | "paused" => active.push(r),
+            "error" => failed.push(r),
+            _ => finished.push(r),
+        }
+    }
+    // running first, then queued, then paused (stable)
+    active.sort_by_key(|j| match j.status.as_str() { "running" => 0, "queued" => 1, _ => 2 });
+    finished.truncate(100);
+    let ds = ui.global::<DownloadsState>();
+    ds.set_any_running(active.iter().any(|j| j.status != "paused"));
+    ds.set_any_paused(active.iter().any(|j| j.status == "paused"));
+    if let Some(m) = update_rows(ds.get_active(), active) { ds.set_active(m); }
+    if let Some(m) = update_rows(ds.get_failed(), failed) { ds.set_failed(m); }
+    if let Some(m) = update_rows(ds.get_finished(), finished) { ds.set_finished(m); }
+
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        let torrents = engine.call("GET", "/api/torrents", None).await.unwrap_or(Value::Null);
+        let storage = if with_storage { engine.call("GET", "/api/storage", None).await.ok() } else { None };
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = w.upgrade() else { return };
+            let ds = ui.global::<DownloadsState>();
+            let mut meta = vec![];
+            let rows: Vec<Job> = torrents.as_array().into_iter().flatten().enumerate().map(|(i, t)| {
+                let state = t["state"].as_str().unwrap_or("");
+                let total = t["total"].as_u64().unwrap_or(0);
+                let done = t["done"].as_u64().unwrap_or(0);
+                let finished = t["finished"] == true;
+                let paused = state == "paused";
+                let err = t["error"].as_str().unwrap_or("");
+                let status = if !err.is_empty() || state == "error" || state == "missing" { "error" } else if paused { "paused" } else if finished { "done" } else { "running" };
+                let line = match status {
+                    "error" => if err.is_empty() { "Not running".to_string() } else { err.to_string() },
+                    "paused" => format!("Paused · {} of {}", size(done), size(total)),
+                    "done" => format!("{} · seeding {:.1} MB/s up", size(total), t["up_mbps"].as_f64().unwrap_or(0.0)),
+                    _ => {
+                        let mut p = vec![format!("{} of {}", size(done), size(total))];
+                        p.push(format!("{:.1} MB/s", t["down_mbps"].as_f64().unwrap_or(0.0)));
+                        p.push(format!("{} peers", t["peers"].as_u64().unwrap_or(0)));
+                        if let Some(e) = t["eta"].as_str() { p.push(format!("{e} left")); }
+                        p.join(" · ")
+                    }
+                };
+                meta.push((t["hash"].as_str().unwrap_or("").to_string(), t["source_id"].as_i64(), paused));
+                Job {
+                    id: i as i32, kind: "torrent".into(), title: t["name"].as_str().unwrap_or("Torrent").into(), line: line.into(),
+                    status: status.into(), pct: if total > 0 { done as f32 / total as f32 } else { -1.0 }, can_open: t["source_id"].is_i64(),
+                }
+            }).collect();
+            TORRENTS.with(|t| *t.borrow_mut() = meta);
+            if let Some(m) = update_rows(ds.get_torrents(), rows) { ds.set_torrents(m); }
+            if let Some(s) = storage {
+                let free = s["free"].as_u64().unwrap_or(0);
+                let total = s["total"].as_u64().unwrap_or(0);
+                let used = s["library"].as_u64().unwrap_or(0) + s["torrents"]["size"].as_u64().unwrap_or(0);
+                ds.set_storage_line(if total > 0 { format!("{} free of {} · Lumen uses {}", size(free), size(total), size(used)) } else { format!("Lumen uses {}", size(used)) }.into());
+                ds.set_storage_used(if total > 0 { 1.0 - free as f32 / total as f32 } else { 0.0 });
+            }
+        });
+    });
+}

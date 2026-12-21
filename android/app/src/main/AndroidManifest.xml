@@ -22,7 +22,7 @@
 
         <!-- The whole app is Rust: Android's own NativeActivity loads liblumen_app.so and calls android_main. -->
         <activity
-            android:name="android.app.NativeActivity"
+            android:name=".LumenActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode|density"

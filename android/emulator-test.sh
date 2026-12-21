@@ -22,7 +22,7 @@ ok() { echo "PASS: $*"; }
 timeout 300 adb install -r -g "$APK" || fail "install"
 timeout 30 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null
 timeout 30 adb logcat -c
-timeout 120 adb shell am start -n $PKG/android.app.NativeActivity >/dev/null || fail "start"
+timeout 120 adb shell am start -n $PKG/.LumenActivity >/dev/null || fail "start"
 echo "screen: $(timeout 30 adb shell wm size | tail -1)"
 
 up=""
@@ -108,7 +108,7 @@ echo "screen ${W}x${H} @ ${DPI}dpi, nav bar taps at y=$NAVY"
 tap() { timeout 30 adb shell input touchscreen swipe $1 $2 $1 $2 90; }
 # Start the app again so it reads the library with the new video.
 timeout 30 adb shell am force-stop $PKG
-timeout 60 adb shell am start -W -n $PKG/android.app.NativeActivity >/dev/null || fail "restart"
+timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null || fail "restart"
 sleep 10
 shot 2-watch-library
 tap $((W * 3 / 8)) $NAVY ; sleep 2

@@ -1,7 +1,7 @@
 // A show, movie, channel or podcast: cover, Play/Continue, Download all, follow, seasons, episodes.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, Label, StateLayer } from "components.slint";
+import { IconButton, Label, StateLayer, FilledButton, Chip } from "components.slint";
 
 export struct Episode {
     id: int,
@@ -40,47 +40,6 @@ export global DetailState {
     callback download-all();
     callback toggle-follow();
     callback pick-season(int);
-}
-
-component FilledButton inherits Rectangle {
-    in property <string> text;
-    in property <image> icon;
-    in property <bool> tonal: false;
-    callback clicked;
-    height: 40px;
-    min-width: row.preferred-width + 48px;
-    border-radius: 20px;
-    background: tonal ? Theme.secondary-container : Theme.primary;
-    StateLayer { border-radius: 20px; pressed: ta.pressed; hover: ta.has-hover; tint: root.tonal ? Theme.on-secondary-container : Theme.on-primary; }
-    row := HorizontalLayout {
-        alignment: center;
-        spacing: 8px;
-        Image { source: root.icon; width: 18px; height: 18px; y: (parent.height - 18px) / 2; colorize: root.tonal ? Theme.on-secondary-container : Theme.on-primary; }
-        Label {
-            text: root.text;
-            font-size: Type.label-large;
-            font-weight: Type.medium;
-            color: root.tonal ? Theme.on-secondary-container : Theme.on-primary;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-    }
-    ta := TouchArea { clicked => { root.clicked(); } }
-}
-
-component Chip inherits Rectangle {
-    in property <string> text;
-    in property <bool> selected;
-    callback clicked;
-    height: 32px;
-    width: t.preferred-width + 32px;
-    border-radius: Theme.corner-s;
-    background: selected ? Theme.secondary-container : transparent;
-    border-width: selected ? 0 : 1px;
-    border-color: Theme.outline-variant;
-    StateLayer { border-radius: parent.border-radius; pressed: ta.pressed; }
-    t := Label { text: root.text; font-size: Type.label-large; font-weight: Type.medium; color: root.selected ? Theme.on-secondary-container : Theme.on-surface-variant; }
-    ta := TouchArea { clicked => { root.clicked(); } }
 }
 
 /// One episode: 16:9 picture, title, meta, download state.

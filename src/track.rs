@@ -57,6 +57,9 @@ pub fn services(app: &App) -> Value {
     }).collect())
 }
 
+/// The app key (client ID) saved for a service ("" if none). Secrets and tokens are never given out.
+pub fn client_id(app: &App, svc: &str) -> String { s(&acct(app, svc), "client_id") }
+
 pub fn set_keys(app: &App, svc: &str, id: &str, secret: &str) -> Result<()> {
     if !SERVICES.iter().any(|x| x.0 == svc) { bail!("Unknown service"); }
     let mut a = acct(app, svc);

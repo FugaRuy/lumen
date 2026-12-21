@@ -6,8 +6,12 @@ import { PlayerScreen, PlayerState, Track } from "player.slint";
 import { DetailScreen, DetailState, Episode } from "detail.slint";
 import { SearchScreen, SearchState } from "search.slint";
 import { GridScreen, GridState } from "grid.slint";
+import { DownloadsTab, DownloadsState, Job } from "downloads.slint";
+import { StorageScreen, StorageState, StoreRow } from "storage.slint";
+import { AddScreen, AddState, Pick } from "addlink.slint";
+import { SettingsScreen, SettingsState, SetRow } from "settings.slint";
 
-export { Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SearchState, GridState }
+export { Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;
@@ -76,6 +80,8 @@ export component AppWindow inherits Window {
     callback search();
     callback settings();
     callback tab-reselected(int);
+    callback tab-changed(int);
+    changed tab => { root.tab-changed(self.tab); }
     callback back() -> bool;
 
     forward-focus: keys;
@@ -115,7 +121,7 @@ export component AppWindow inherits Window {
             }
             if root.tab == 1: ComingTab { title: "Music"; icon: Icons.music-note; top-inset: root.top; }
             if root.tab == 2: ComingTab { title: "Read"; icon: Icons.menu-book; top-inset: root.top; }
-            if root.tab == 3: ComingTab { title: "Downloads"; icon: Icons.download; top-inset: root.top; }
+            if root.tab == 3: DownloadsTab { vertical-stretch: 1; top-inset: root.top; settings => { root.settings(); } }
         }
         NavBar {
             current <=> root.tab;
@@ -146,6 +152,23 @@ export component AppWindow inherits Window {
         top-inset: root.top;
         bottom-inset: root.bottom;
         visible: !PlayerState.open && !DetailState.open;
+    }
+
+    // Full-screen pages over the tabs.
+    if StorageState.open: StorageScreen {
+        width: parent.width; height: parent.height;
+        top-inset: root.top; bottom-inset: root.bottom;
+        visible: !PlayerState.open && !DetailState.open;
+    }
+    if AddState.open: AddScreen {
+        width: parent.width; height: parent.height;
+        top-inset: root.top; bottom-inset: root.bottom;
+        visible: !PlayerState.open && !DetailState.open;
+    }
+    if SettingsState.open: SettingsScreen {
+        width: parent.width; height: parent.height;
+        top-inset: root.top; bottom-inset: root.bottom;
+        visible: !PlayerState.open;
     }
 
     // A show / movie / channel page over the tabs.

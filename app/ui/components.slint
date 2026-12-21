@@ -361,3 +361,256 @@ export component EmptyState inherits VerticalLayout {
         wrap: word-wrap;
     }
 }
+
+export component FilledButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> tonal: false;
+    callback clicked;
+    height: 40px;
+    min-width: row.preferred-width + 48px;
+    border-radius: 20px;
+    background: tonal ? Theme.secondary-container : Theme.primary;
+    StateLayer { border-radius: 20px; pressed: ta.pressed; hover: ta.has-hover; tint: root.tonal ? Theme.on-secondary-container : Theme.on-primary; }
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        Image { source: root.icon; width: 18px; height: 18px; y: (parent.height - 18px) / 2; colorize: root.tonal ? Theme.on-secondary-container : Theme.on-primary; }
+        Label {
+            text: root.text;
+            font-size: Type.label-large;
+            font-weight: Type.medium;
+            color: root.tonal ? Theme.on-secondary-container : Theme.on-primary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    height: 32px;
+    width: t.preferred-width + 32px;
+    border-radius: Theme.corner-s;
+    background: selected ? Theme.secondary-container : transparent;
+    border-width: selected ? 0 : 1px;
+    border-color: Theme.outline-variant;
+    StateLayer { border-radius: parent.border-radius; pressed: ta.pressed; }
+    t := Label { text: root.text; font-size: Type.label-large; font-weight: Type.medium; color: root.selected ? Theme.on-secondary-container : Theme.on-surface-variant; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+
+/// Text-only button (Material "text button"): 40 dp tall, primary label.
+export component TextButton inherits Rectangle {
+    in property <string> text;
+    in property <color> ink: Theme.primary;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 40px;
+    min-width: t.preferred-width + 24px;
+    border-radius: 20px;
+    opacity: enabled ? 1 : 0.38;
+    StateLayer { border-radius: 20px; pressed: ta.pressed && root.enabled; hover: ta.has-hover; tint: root.ink; }
+    t := Label { text: root.text; font-size: Type.label-large; font-weight: Type.medium; color: root.ink; }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+/// Outlined button.
+export component OutlinedButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    callback clicked;
+    height: 40px;
+    min-width: row.preferred-width + 48px;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: Theme.outline;
+    StateLayer { border-radius: 20px; pressed: ta.pressed; hover: ta.has-hover; tint: Theme.primary; }
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        if root.has-icon: Image { source: root.icon; width: 18px; height: 18px; y: (parent.height - 18px) / 2; colorize: Theme.primary; }
+        Label { text: root.text; font-size: Type.label-large; font-weight: Type.medium; color: Theme.primary; vertical-alignment: center; }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+/// Material 3 switch (52×32 track, thumb grows when on).
+export component Switch inherits Rectangle {
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    width: 52px;
+    height: 32px;
+    border-radius: 16px;
+    opacity: enabled ? 1 : 0.38;
+    background: checked ? Theme.primary : Theme.surface-container-highest;
+    border-width: checked ? 0 : 2px;
+    border-color: Theme.outline;
+    animate background { duration: Theme.short; }
+    thumb := Rectangle {
+        property <length> d: root.checked ? 24px : (ta.pressed ? 28px : 16px);
+        width: d;
+        height: d;
+        border-radius: d / 2;
+        x: root.checked ? root.width - 4px - d : 8px - (d - 16px) / 2;
+        y: (root.height - d) / 2;
+        background: root.checked ? Theme.on-primary : Theme.outline;
+        animate x, width, height { duration: Theme.short; easing: ease-out; }
+        if root.checked: Image { source: Icons.check; width: 16px; height: 16px; colorize: Theme.on-primary-container; }
+    }
+    ta := TouchArea {
+        width: 64px; height: 48px;
+        enabled: root.enabled;
+        clicked => { root.checked = !root.checked; root.toggled(root.checked); }
+    }
+}
+
+/// Linear progress indicator (4 dp). `value` < 0 = indeterminate.
+export component LinearProgress inherits Rectangle {
+    in property <float> value: -1;
+    in property <color> track: Theme.surface-container-highest;
+    in property <color> ink: Theme.primary;
+    height: 4px;
+    border-radius: 2px;
+    background: track;
+    clip: true;
+    if root.value >= 0: Rectangle {
+        x: 0;
+        width: parent.width * clamp(root.value, 0, 1);
+        border-radius: 2px;
+        background: root.ink;
+        animate width { duration: Theme.medium; }
+    }
+    if root.value < 0: Rectangle {
+        property <float> t: mod(animation-tick() / 1500ms, 1);
+        x: parent.width * (t * 1.4 - 0.4);
+        width: parent.width * 0.4;
+        border-radius: 2px;
+        background: root.ink;
+    }
+}
+
+/// Filled text field with a label line, Material style (56 dp).
+export component TextField inherits Rectangle {
+    in property <string> label;
+    in property <string> placeholder;
+    in-out property <string> text;
+    in property <bool> password: false;
+    in property <InputType> input-type: InputType.text;
+    callback accepted(string);
+    callback edited(string);
+    height: 56px;
+    border-radius: Theme.corner-xs;
+    background: Theme.surface-container-highest;
+    public function focus-input() { input.focus(); }
+    Rectangle { y: parent.height - self.height; height: input.has-focus ? 2px : 1px; background: input.has-focus ? Theme.primary : Theme.on-surface-variant; }
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: root.label != "" ? 6px : 0;
+        if root.label != "": Label { text: root.label; font-size: Type.body-small; color: input.has-focus ? Theme.primary : Theme.on-surface-variant; }
+        Rectangle {
+            vertical-stretch: 1;
+            input := TextInput {
+                width: parent.width;
+                height: parent.height;
+                text <=> root.text;
+                font-size: Type.body-large;
+                color: Theme.on-surface;
+                vertical-alignment: center;
+                single-line: true;
+                input-type: root.password ? InputType.password : root.input-type;
+                selection-background-color: Theme.primary-container;
+                selection-foreground-color: Theme.on-primary-container;
+                accepted => { root.accepted(self.text); }
+                edited => { root.edited(self.text); }
+            }
+            if root.text == "": Label {
+                x: 0;
+                height: parent.height;
+                text: root.placeholder;
+                color: Theme.on-surface-variant;
+                font-size: Type.body-large;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+/// A list row: optional leading icon, headline, supporting text, trailing content via children.
+export component ListRow inherits Rectangle {
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <string> headline;
+    in property <string> supporting;
+    in property <bool> tappable: true;
+    in property <int> lines: supporting == "" ? 1 : 2;
+    callback clicked;
+    min-height: root.lines == 1 ? 56px : 72px;
+    StateLayer { pressed: ta.pressed && root.tappable; }
+    ta := TouchArea { enabled: root.tappable; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 8px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 16px;
+        if root.has-icon: Image { source: root.icon; width: 24px; height: 24px; y: (parent.height - 24px) / 2; colorize: Theme.on-surface-variant; }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Label { text: root.headline; font-size: Type.body-large; overflow: elide; }
+            if root.supporting != "": Label { text: root.supporting; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; max-height: 40px; overflow: elide; }
+        }
+        @children
+    }
+}
+
+/// Section label inside lists ("In progress", "Storage").
+export component ListHeader inherits Rectangle {
+    in property <string> text;
+    height: 48px;
+    Label { x: 16px; text: root.text; font-size: Type.title-small; font-weight: Type.medium; color: Theme.primary; }
+    HorizontalLayout { alignment: end; padding-right: 8px; @children }
+}
+
+/// Material 3 basic dialog over a scrim.
+export component Dialog inherits Rectangle {
+    in property <string> title;
+    in property <string> body;
+    in property <string> confirm: "OK";
+    in property <string> dismiss: "Cancel";
+    callback confirmed;
+    callback dismissed;
+    /// Tap outside the dialog (or Back): nothing chosen.
+    callback closed;
+    closed => { root.dismissed(); }
+    background: #00000099;
+    TouchArea { clicked => { root.closed(); } }
+    Rectangle {
+        width: min(parent.width - 48px, 560px);
+        height: col.preferred-height;
+        border-radius: Theme.corner-xl;
+        background: Theme.surface-container-high;
+        TouchArea { }
+        col := VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+            Label { text: root.title; font-size: Type.headline-small; wrap: word-wrap; }
+            if root.body != "": Label { text: root.body; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; }
+            @children
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                if root.dismiss != "": TextButton { text: root.dismiss; clicked => { root.dismissed(); } }
+                TextButton { text: root.confirm; clicked => { root.confirmed(); } }
+            }
+        }
+    }
+}

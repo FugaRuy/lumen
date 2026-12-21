@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 /// Runs `f` with the Java environment and this app's activity.
 pub fn with_activity<T>(f: impl FnOnce(&mut jni::JNIEnv, &JObject) -> jni::errors::Result<T>) -> anyhow::Result<T> {
+    if !cfg!(target_os = "android") { anyhow::bail!("not on Android"); }
     let ctx = ndk_context::android_context();
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }?;
     let mut env = vm.attach_current_thread()?;
@@ -128,6 +129,32 @@ fn sys(name: &str, sig: &str, args: &[JValue]) -> Option<jni::objects::JValueOwn
         Ok(match v { jni::objects::JValueGen::Float(f) => jni::objects::JValueGen::Float(f), _ => jni::objects::JValueGen::Void })
     });
     match r { Ok(v) => Some(v), Err(e) => { eprintln!("Sys.{name}: {e:#}"); None } }
+}
+
+/// Calls a `Sys` method that returns a String.
+fn sys_string(name: &str) -> Option<String> {
+    if !cfg!(target_os = "android") { return None; }
+    with_activity(|env, act| {
+        let cls = sys_class(env, act)?;
+        let v = env.call_static_method(&cls, name, "(Landroid/app/Activity;)Ljava/lang/String;", &[JValue::Object(act)])?.l()?;
+        let s: String = env.get_string(&jni::objects::JString::from(v))?.into();
+        Ok(s)
+    }).ok().filter(|s| !s.trim().is_empty())
+}
+
+/// Text on the clipboard.
+pub fn clipboard() -> Option<String> { sys_string("clipboard") }
+/// A link another app shared to Lumen (read once).
+pub fn shared_link() -> Option<String> { sys_string("sharedLink") }
+/// Opens a page in the phone's browser.
+pub fn open_url(url: &str) {
+    if !cfg!(target_os = "android") { return; }
+    let _ = with_activity(|env, act| {
+        let cls = sys_class(env, act)?;
+        let u = env.new_string(url)?;
+        env.call_static_method(&cls, "openUrl", "(Landroid/app/Activity;Ljava/lang/String;)V", &[JValue::Object(act), JValue::Object(&u)])?;
+        Ok(())
+    });
 }
 
 pub fn immersive(on: bool) { sys("immersive", "(Landroid/app/Activity;Z)V", &[JValue::Bool(on as u8)]); }

@@ -1,0 +1,288 @@
+//! "Add a link": YouTube and other sites (yt-dlp), podcast feeds, magnet / .torrent links,
+//! and picture galleries (gallery-dl).
+
+use crate::images::{self, Slot};
+use crate::{AddState, AppWindow, Pick};
+use serde_json::{json, Value};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// What the last look-up found.
+enum Found {
+    None,
+    Media(Value),
+    Torrent(Value),
+}
+
+thread_local! {
+    static FOUND: RefCell<Found> = const { RefCell::new(Found::None) };
+    static PRESETS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static N: RefCell<u64> = const { RefCell::new(0) };
+}
+
+fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
+
+fn is_torrent(u: &str) -> bool {
+    let l = u.to_ascii_lowercase();
+    l.starts_with("magnet:") || (l.starts_with("http") && l.split(['?', '#']).next().unwrap_or("").ends_with(".torrent"))
+}
+
+fn dur(s: f64) -> String {
+    let s = s as u64;
+    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+
+/// Finds a link in shared text ("Look at this https://…").
+fn pick_link(t: &str) -> String {
+    t.split_whitespace().find(|w| w.starts_with("http://") || w.starts_with("https://") || w.starts_with("magnet:")).unwrap_or(t.trim()).to_string()
+}
+
+pub fn wire(ui: &AppWindow) {
+    let a = ui.global::<AddState>();
+    let w = ui.as_weak();
+    a.on_back(move || { if let Some(ui) = w.upgrade() { ui.global::<AddState>().set_open(false); ui.invoke_focus_keys(); } });
+    let w = ui.as_weak();
+    a.on_look_up(move |u| { if let Some(ui) = w.upgrade() { look_up(&ui, pick_link(&u)); } });
+    let w = ui.as_weak();
+    a.on_paste(move || {
+        let Some(ui) = w.upgrade() else { return };
+        match crate::jvm::clipboard() {
+            Some(t) => { let l = pick_link(&t); ui.global::<AddState>().set_url(l.as_str().into()); look_up(&ui, l); }
+            None => crate::toast(ui.as_weak(), "Nothing to paste — copy a link first".into()),
+        }
+    });
+    let w = ui.as_weak();
+    a.on_toggle(move |i| {
+        let Some(ui) = w.upgrade() else { return };
+        let a = ui.global::<AddState>();
+        let picks = a.get_picks();
+        if let Some(mut p) = picks.row_data(i as usize) { p.selected = !p.selected; picks.set_row_data(i as usize, p); }
+        a.set_picked(picks.iter().filter(|p| p.selected).count() as i32);
+    });
+    let w = ui.as_weak();
+    a.on_select_all(move |on| {
+        let Some(ui) = w.upgrade() else { return };
+        let a = ui.global::<AddState>();
+        let picks = a.get_picks();
+        for i in 0..picks.row_count() { if let Some(mut p) = picks.row_data(i) { p.selected = on; picks.set_row_data(i, p); } }
+        a.set_picked(if on { picks.row_count() as i32 } else { 0 });
+    });
+    let w = ui.as_weak();
+    a.on_download(move || { if let Some(ui) = w.upgrade() { finish(&ui, true); } });
+    let w = ui.as_weak();
+    a.on_add_only(move || { if let Some(ui) = w.upgrade() { finish(&ui, false); } });
+    let w = ui.as_weak();
+    a.on_gallery(move || {
+        let Some(ui) = w.upgrade() else { return };
+        let Some(engine) = engine() else { return };
+        let url = ui.global::<AddState>().get_url().to_string();
+        let w = w.clone();
+        crate::rt().spawn(async move {
+            match engine.call("POST", "/api/gallery", Some(json!({ "url": pick_link(&url) }))).await {
+                Ok(_) => done(w, "Downloading the pictures — see Downloads".into()),
+                Err(e) => crate::toast(w, format!("Couldn't start it: {e}")),
+            }
+        });
+    });
+}
+
+/// Opens the screen, optionally with a link (shared from another app) that's looked up at once.
+pub fn open(ui: &AppWindow, url: String) {
+    let a = ui.global::<AddState>();
+    a.set_open(true);
+    if !url.is_empty() {
+        let l = pick_link(&url);
+        a.set_url(l.as_str().into());
+        look_up(ui, l);
+    } else if a.get_mode().is_empty() {
+        a.set_error("".into());
+    }
+}
+
+fn reset_result(a: &AddState) {
+    a.set_mode("".into());
+    a.set_error("".into());
+    a.set_can_gallery(false);
+    a.set_picks(ModelRc::default());
+    a.set_picked(0);
+    a.set_has_thumb(false);
+    a.set_can_follow(false);
+    a.set_follow(false);
+    FOUND.with(|f| *f.borrow_mut() = Found::None);
+}
+
+fn look_up(ui: &AppWindow, url: String) {
+    let Some(engine) = engine() else { return };
+    let a = ui.global::<AddState>();
+    reset_result(&a);
+    if url.is_empty() { return; }
+    if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("magnet:")) {
+        a.set_error("That doesn't look like a link. Links start with https:// or magnet:".into());
+        return;
+    }
+    if url.contains("open.spotify.com") {
+        a.set_error("Spotify links go in Music → Import a Spotify playlist.".into());
+        return;
+    }
+    ui.invoke_focus_keys();
+    let torrent = is_torrent(&url);
+    a.set_busy(true);
+    a.set_busy_text(if torrent { "Looking up the torrent… this can take up to a minute while it finds peers." } else { "Looking it up… big channels and playlists can take a little while." }.into());
+    let n = N.with(|n| { let mut n = n.borrow_mut(); *n += 1; *n });
+    let w = ui.as_weak();
+    let scale = ui.window().scale_factor();
+    crate::rt().spawn(async move {
+        let r = if torrent {
+            engine.call("POST", "/api/torrents/inspect", Some(json!({ "url": url }))).await
+        } else {
+            engine.call("POST", "/api/probe", Some(json!({ "url": url, "limit": 500 }))).await
+        };
+        let settings = engine.call("GET", "/api/settings", None).await.unwrap_or(Value::Null);
+        let thumb_url = r.as_ref().ok().and_then(|v| v["thumb"].as_str().map(String::from)).unwrap_or_default();
+        let w2 = w.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = w2.upgrade() else { return };
+            if N.with(|x| *x.borrow()) != n { return; }
+            let a = ui.global::<AddState>();
+            a.set_busy(false);
+            match r {
+                Err(e) => {
+                    a.set_error(format!("Couldn't look it up: {e}").into());
+                    a.set_can_gallery(!torrent);
+                }
+                Ok(v) if torrent => show_torrent(&a, v),
+                Ok(v) => show_media(&a, v, &settings),
+            }
+        });
+        if !thumb_url.is_empty() {
+            if let Some(px) = images::load(&engine, &thumb_url, (112.0 * scale) as u32, (63.0 * scale) as u32, Slot::Shaped).await {
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = w.upgrade() else { return };
+                    if N.with(|x| *x.borrow()) != n { return; }
+                    let a = ui.global::<AddState>();
+                    a.set_thumb(px.to_image());
+                    a.set_has_thumb(true);
+                });
+            }
+        }
+    });
+}
+
+fn show_media(a: &AddState, v: Value, settings: &Value) {
+    let entries = v["entries"].as_array().cloned().unwrap_or_default();
+    if entries.is_empty() {
+        a.set_error("Nothing downloadable found at that link.".into());
+        a.set_can_gallery(true);
+        return;
+    }
+    let kind = v["kind"].as_str().unwrap_or("single");
+    let all_audio = entries.iter().all(|e| e["audio"] == true);
+    a.set_title(v["title"].as_str().unwrap_or("").into());
+    let mut sub = vec![];
+    if let Some(u) = v["uploader"].as_str().filter(|u| !u.is_empty()) { sub.push(u.to_string()); }
+    sub.push(match kind { "feed" => format!("Podcast · {} episodes", entries.len()), "playlist" if entries.len() > 1 => format!("{} videos", entries.len()), _ => if all_audio { "Audio".into() } else { "Video".into() } });
+    a.set_sub(sub.join(" · ").into());
+    let picks: Vec<Pick> = entries.iter().map(|e| {
+        let mut s = vec![];
+        if let Some(d) = e["duration"].as_f64().filter(|d| *d > 0.0) { s.push(dur(d)); }
+        if let Some(u) = e["uploader"].as_str().filter(|u| !u.is_empty() && entries.len() > 1) { s.push(u.to_string()); }
+        let have = e["in_library"] == true;
+        Pick { title: e["title"].as_str().unwrap_or("").into(), sub: s.join(" · ").into(), selected: !have || entries.len() == 1, have }
+    }).collect();
+    a.set_picked(picks.iter().filter(|p| p.selected).count() as i32);
+    a.set_picks(ModelRc::from(Rc::new(VecModel::from(picks))));
+    // Qualities from the settings' presets; podcasts default to audio.
+    let presets = settings["presets"].as_array().cloned().unwrap_or_default();
+    let default = settings["default_preset"].as_str().unwrap_or("best");
+    let ids: Vec<String> = presets.iter().filter_map(|p| p["id"].as_str().map(String::from)).collect();
+    let names: Vec<SharedString> = presets.iter().map(|p| p["name"].as_str().unwrap_or("").replace(" (podcasts)", "").into()).collect();
+    let want = if all_audio || kind == "feed" { "audio" } else { default };
+    a.set_quality(ids.iter().position(|i| i == want).unwrap_or(0) as i32);
+    PRESETS.with(|p| *p.borrow_mut() = ids);
+    a.set_qualities(ModelRc::from(Rc::new(VecModel::from(names))));
+    a.set_can_follow(kind != "single" || entries.len() > 1);
+    a.set_follow(kind == "feed");
+    a.set_mode("media".into());
+    FOUND.with(|f| *f.borrow_mut() = Found::Media(v));
+}
+
+fn show_torrent(a: &AddState, v: Value) {
+    let files = v["files"].as_array().cloned().unwrap_or_default();
+    a.set_title(v["name"].as_str().unwrap_or("Torrent").into());
+    let total: u64 = files.iter().filter_map(|f| f["len"].as_u64()).sum();
+    a.set_sub(format!("{} files · {}", files.len(), crate::downloads::size(total)).into());
+    let picks: Vec<Pick> = files.iter().map(|f| {
+        let path = f["path"].as_str().unwrap_or("");
+        let mut s = vec![crate::downloads::size(f["len"].as_u64().unwrap_or(0))];
+        if let Some(r) = f["reason"].as_str().filter(|r| !r.is_empty()) { s.push(r.to_string()); }
+        Pick { title: path.rsplit('/').next().unwrap_or(path).into(), sub: s.join(" · ").into(), selected: f["selected"] == true, have: false }
+    }).collect();
+    a.set_picked(picks.iter().filter(|p| p.selected).count() as i32);
+    a.set_picks(ModelRc::from(Rc::new(VecModel::from(picks))));
+    a.set_mode("torrent".into());
+    FOUND.with(|f| *f.borrow_mut() = Found::Torrent(v));
+}
+
+fn finish(ui: &AppWindow, download: bool) {
+    let Some(engine) = engine() else { return };
+    let a = ui.global::<AddState>();
+    let picks: Vec<bool> = a.get_picks().iter().map(|p| p.selected).collect();
+    let follow = a.get_follow();
+    let preset = PRESETS.with(|p| p.borrow().get(a.get_quality() as usize).cloned()).unwrap_or_default();
+    let found = FOUND.with(|f| match &*f.borrow() { Found::Media(v) => Some((false, v.clone())), Found::Torrent(v) => Some((true, v.clone())), Found::None => None });
+    let Some((torrent, v)) = found else { return };
+    if picks.iter().all(|p| !p) && !(follow && !torrent) {
+        crate::toast(ui.as_weak(), "Pick at least one".into());
+        return;
+    }
+    let w = ui.as_weak();
+    a.set_busy(true);
+    a.set_busy_text("Adding…".into());
+    crate::rt().spawn(async move {
+        let r = if torrent {
+            let idx: Vec<Value> = v["files"].as_array().into_iter().flatten().zip(&picks).filter(|(_, p)| **p).map(|(f, _)| f["idx"].clone()).collect();
+            engine.call("POST", "/api/torrents/add", Some(json!({ "hash": v["hash"], "files": idx }))).await.map(|_| format!("Downloading {} files — see Downloads", idx.len()))
+        } else {
+            let entries = v["entries"].as_array().cloned().unwrap_or_default();
+            let selected: Vec<Value> = entries.iter().zip(&picks).filter(|(_, p)| **p).map(|(e, _)| e["url"].clone()).collect();
+            let n = selected.len();
+            let body = json!({
+                "source_url": v["source_url"].as_str().filter(|s| !s.is_empty()).unwrap_or(v["url"].as_str().unwrap_or("")),
+                "title": v["title"], "kind": v["kind"], "thumb": v["thumb"],
+                "entries": entries, "selected": selected, "download": download, "preset": preset, "follow": follow,
+            });
+            engine.call("POST", "/api/add", Some(body)).await.map(|r| {
+                let q = r["queued"].as_i64().unwrap_or(0);
+                if download && q == 0 { "Already downloaded — it's in your library".to_string() }
+                else if download { format!("Downloading {q} — see Downloads{}", if follow { "; new uploads will download too" } else { "" }) }
+                else { format!("Added {} to your library{}", n, if follow { " and following" } else { "" }) }
+            })
+        };
+        match r {
+            Ok(msg) => done(w, msg),
+            Err(e) => {
+                let _ = slint::invoke_from_event_loop({ let w = w.clone(); move || { if let Some(ui) = w.upgrade() { ui.global::<AddState>().set_busy(false); } } });
+                crate::toast(w, format!("Couldn't add it: {e}"));
+            }
+        }
+    });
+}
+
+/// Closes the screen, shows the Downloads tab and a message.
+fn done(w: slint::Weak<AppWindow>, msg: String) {
+    let w2 = w.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(ui) = w2.upgrade() else { return };
+        let a = ui.global::<AddState>();
+        a.set_busy(false);
+        a.set_url("".into());
+        reset_result(&a);
+        a.set_open(false);
+        ui.invoke_focus_keys();
+        ui.set_tab(3);
+        crate::downloads::show(&ui);
+        crate::watch::refresh(ui.as_weak());
+    });
+    crate::toast(w, msg);
+}

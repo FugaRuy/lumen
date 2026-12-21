@@ -1,0 +1,118 @@
+// Storage: how much space Lumen uses, and ways to free it up. Only Lumen's own downloads are
+// ever deleted — never files you brought in yourself.
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, Label, TopBar, ListHeader, ListRow, TextButton, LinearProgress, Dialog, StateLayer } from "components.slint";
+
+export struct StoreRow {
+    key: string,        // what the action acts on (cleanup id / item id)
+    title: string,
+    sub: string,
+    action: string,     // button text, "" = none
+}
+
+export global StorageState {
+    in-out property <bool> open;
+    in-out property <bool> loading;
+    in-out property <string> where;
+    in-out property <string> disk-line;
+    in-out property <float> disk-used;
+    in-out property <float> lumen-used;
+    in-out property <[StoreRow]> kinds;
+    in-out property <[StoreRow]> cleanups;
+    in-out property <[StoreRow]> biggest;
+    callback back();
+    callback clean(string);          // cleanup id
+    callback remove-file(string);    // item id
+}
+
+export component StorageScreen inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    background: Theme.surface;
+    property <StoreRow> confirm;
+    property <bool> confirm-item;
+    property <bool> asking;
+    TouchArea { }
+
+    VerticalLayout {
+        TopBar {
+            title: "Storage";
+            top-inset: root.top-inset;
+            back: true;
+            back-clicked => { StorageState.back(); }
+        }
+        if StorageState.loading: LinearProgress { }
+        Flickable {
+            vertical-stretch: 1;
+            content-height: col.preferred-height;
+            col := VerticalLayout {
+                padding-bottom: root.bottom-inset + 16px;
+                // Disk bar: Lumen's share in primary, the rest of the used space dimmer.
+                VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 8px;
+                    padding-bottom: 16px;
+                    spacing: 8px;
+                    Label { text: StorageState.disk-line; font-size: Type.title-medium; wrap: word-wrap; }
+                    Rectangle {
+                        height: 12px;
+                        border-radius: 6px;
+                        clip: true;
+                        background: Theme.surface-container-highest;
+                        Rectangle { x: 0; width: parent.width * clamp(StorageState.disk-used, 0, 1); background: Theme.outline; }
+                        Rectangle { x: 0; width: parent.width * clamp(StorageState.lumen-used, 0, 1); background: Theme.primary; }
+                    }
+                    HorizontalLayout {
+                        spacing: 16px;
+                        HorizontalLayout { spacing: 6px; Rectangle { width: 10px; height: 10px; y: 4px; border-radius: 5px; background: Theme.primary; } Label { text: "Lumen"; font-size: Type.body-small; color: Theme.on-surface-variant; } }
+                        HorizontalLayout { spacing: 6px; Rectangle { width: 10px; height: 10px; y: 4px; border-radius: 5px; background: Theme.outline; } Label { text: "Other apps"; font-size: Type.body-small; color: Theme.on-surface-variant; } }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    Label { text: "Saved in " + StorageState.where; font-size: Type.body-small; color: Theme.on-surface-variant; wrap: word-wrap; }
+                }
+
+                if StorageState.kinds.length > 0: ListHeader { text: "What's using it"; }
+                for k in StorageState.kinds: ListRow { headline: k.title; supporting: k.sub; tappable: false; }
+
+                if StorageState.cleanups.length > 0: ListHeader { text: "Free up space"; }
+                for c in StorageState.cleanups: ListRow {
+                    headline: c.title;
+                    supporting: c.sub;
+                    tappable: false;
+                    if c.action != "": TextButton {
+                        text: c.action;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.confirm = c; root.confirm-item = false; root.asking = true; }
+                    }
+                }
+
+                if StorageState.biggest.length > 0: ListHeader { text: "Biggest downloads"; }
+                for b in StorageState.biggest: ListRow {
+                    headline: b.title;
+                    supporting: b.sub;
+                    tappable: false;
+                    if b.action != "": IconButton {
+                        icon: Icons.delete;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.confirm = b; root.confirm-item = true; root.asking = true; }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.asking: Dialog {
+        title: root.confirm-item ? "Delete this download?" : root.confirm.action + "?";
+        body: root.confirm-item
+            ? "“" + root.confirm.title + "” is deleted from this phone. It stays in your library, so you can download it again later."
+            : root.confirm.title + " — " + root.confirm.sub + ". This can't be undone.";
+        confirm: "Delete";
+        confirmed => {
+            if root.confirm-item { StorageState.remove-file(root.confirm.key); } else { StorageState.clean(root.confirm.key); }
+            root.asking = false;
+        }
+        dismissed => { root.asking = false; }
+    }
+}
