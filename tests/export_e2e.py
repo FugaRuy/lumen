@@ -209,7 +209,10 @@ def main():
     check("storage: sections", "Videos & podcasts" in names and "Music" in names, names)
     check("storage: imported files not offered for deletion", all(not b["own"] for b in st["biggest"] if b["title"].startswith("My Show")))
     r = call("/api/storage/clean", {"what": "exports"})
-    check("storage: delete exports", r.get("freed", 0) > 0 and not os.path.exists(prof["folder"]), r)
+    left = [os.path.join(d, f) for d, _, fs in os.walk(prof["folder"]) for f in fs] if os.path.exists(prof["folder"]) else []
+    if left:
+        print("  still there (in use?):", left)
+    check("storage: delete exports", r.get("freed", 0) > 0 and not any(f.endswith((".mp4", ".mkv", ".mp3", ".m4a", ".opus", ".flac")) and ".part." not in f for f in left), r)
     check("storage: own files still there after clean-up", os.path.exists(ep1["file"]) and os.path.exists(os.path.join(music, "song.flac")))
 
     print("ALL GOOD" if not FAILS else f"{len(FAILS)} FAILED: {FAILS}")

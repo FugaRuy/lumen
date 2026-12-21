@@ -321,6 +321,10 @@ jobs:
     env:
       ANDROID_ABIS: arm64-v8a x86_64
     steps:
+      - name: Make room (the engine builds and the emulator need a lot of disk)
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /usr/share/swift "$AGENT_TOOLSDIRECTORY/CodeQL" || true
+          df -h / | tail -1
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
         with:
@@ -353,6 +357,9 @@ jobs:
           cp target/aarch64-linux-android/release/lumen android/app/src/main/jniLibs/arm64-v8a/liblumen.so
           cp target/x86_64-linux-android/release/lumen android/app/src/main/jniLibs/x86_64/liblumen.so
           ls -la android/app/src/main/jniLibs/*/liblumen.so
+          # The engine programs are copied out; the build folders aren't needed any more.
+          rm -rf target/aarch64-linux-android/release/build target/x86_64-linux-android/release/build target/*/release/deps target/release
+          df -h / | tail -1
 
       - name: Phone tools (Python, yt-dlp, gallery-dl, ffmpeg, QuickJS — pinned and checked)
         run: ABIS="$ANDROID_ABIS" bash android/fetch-tools.sh
@@ -390,6 +397,9 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
+          disk-size: 3000M
+          ram-size: 3072M
+          emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: bash android/emulator-test.sh dist/Lumen.apk
 
