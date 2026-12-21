@@ -27,6 +27,9 @@ button:disabled{opacity:.45;cursor:default}
 input,select{background:var(--p2);border:1px solid transparent;border-radius:12px;padding:9px 13px;outline:none;min-width:0}
 input:focus,select:focus{border-color:var(--ac)}
 input[type=checkbox]{width:18px;height:18px;accent-color:var(--ac);padding:0}
+/* Sliders: no text-box padding, or the track gets shorter and clicks land in the wrong place */
+input[type=range]{padding:0;margin:0;border:0;border-radius:0;background:none;height:22px;cursor:pointer;accent-color:var(--ac)}
+input[type=range]:focus{border:0;outline:none}input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px;border-radius:4px}
 header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;padding:14px 28px;background:rgba(18,19,24,.86);backdrop-filter:blur(12px)}
 header .logo{display:none}
 #side{position:fixed;left:0;top:0;bottom:0;width:228px;padding:18px 14px;display:flex;flex-direction:column;gap:4px;background:var(--side);border-right:1px solid var(--line);z-index:25}
@@ -159,7 +162,9 @@ h2 .more{margin-left:auto;font-size:13px;color:var(--mu);font-weight:400}
 .pbar .sp button.on{background:var(--ac);color:#1a1300;font-weight:700}
 .pload{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
 #pctl{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:10px;padding:10px 14px;background:linear-gradient(#0000,#000c);font-size:13px}
-#pctl.hidden{display:none}#pctl #cseek{flex:1;accent-color:var(--ac)}#pctl #cvol{width:90px;accent-color:var(--ac)}
+#pctl.hidden{display:none}#pctl .seekwrap{flex:1;position:relative;display:flex;align-items:center}#pctl #cseek{flex:1;width:100%}#pctl #cvol{width:110px}
+#ctip{position:absolute;bottom:26px;transform:translateX(-50%);background:#000d;color:#fff;font-size:12px;padding:3px 7px;border-radius:6px;pointer-events:none;white-space:nowrap;display:none}
+#ctime,#cdur{font-variant-numeric:tabular-nums;min-width:44px;text-align:center}
 #pctl button{background:rgba(255,255,255,.12)}
 video::cue{background:rgba(0,0,0,.72);font-size:1.05em}
 .pload .spin{width:42px;height:42px;border-width:3px}
@@ -454,7 +459,7 @@ code.cp{background:var(--p2);padding:2px 6px;border-radius:6px;cursor:pointer;wo
     <video id="pv" playsinline controls preload="auto"></video>
     <div class="pload" id="pload"><span class="spin"></span></div>
     <div id="pctl" class="hidden"><button class="icon" id="cplay">⏸</button><span id="ctime">0:00</span>
-      <input type="range" id="cseek" min="0" max="1000" value="0"><span id="cdur"></span>
+      <div class="seekwrap"><input type="range" id="cseek" min="0" max="1000" value="0" title="Seek"><span id="ctip"></span></div><span id="cdur"></span>
       <button class="icon" id="cmute" title="Mute (M)">🔊</button><input type="range" id="cvol" min="0" max="1" step="0.01" value="1" title="Volume"><button class="icon" id="cfs" title="Fullscreen (F)">⛶</button></div>
   </div>
   <div class="pbar">
@@ -2466,7 +2471,7 @@ const CAPS = (() => {
     .forEach(([k, m]) => ok(m) && c.push(k));
   return c;
 })();
-const curTime = () => (P.stream ? P.offset : 0) + (v.currentTime || 0);
+const curTime = () => P.pending != null ? P.pending : (P.stream ? P.offset : 0) + (v.currentTime || 0);
 const curDur = () => P.stream ? (P.dur || 0) : (isFinite(v.duration) ? v.duration : 0);
 
 function setMode() {
@@ -2575,8 +2580,10 @@ async function snapStart(t) {
   const r = await api(`/api/items/${P.it.id}/keyframe?t=${t.toFixed(2)}`).catch(() => null);
   return r && isFinite(r.t) && r.t <= t + 0.05 && r.t >= t - 300 ? r.t : t;
 }
+let seekN = 0;
 async function loadSource(r, startAt, autoplay = true) {
   const it = P.it;
+  P.pending = null; P.dragging = false; seekN++;
   P.r = r; P.local = r.local; P.caching = !!r.caching; P.torrent = !!r.torrent;
   P.stream = r.mode && r.mode !== "direct" ? r.src : null;
   P.dur = r.duration || it.duration || 0;
@@ -2620,14 +2627,14 @@ async function loadSource(r, startAt, autoplay = true) {
     } else if (f.status === "error") { clearInterval(P.poll); P.caching = false; setMode(); if (f.error) toast(f.error, 6000); }
   }, 4000);
 }
-let seekN = 0;
 async function seekTo(t) {
   t = Math.max(0, Math.min(t, (curDur() || 1e9) - 1));
   if (!P.stream) { v.currentTime = t; return; }
   const playing = !v.paused, n = ++seekN;
-  P.offset = t; drawCtl();
+  P.pending = t; drawCtl(); // show where you're going while the new start point is looked up
   t = await snapStart(t);
   if (n !== seekN || !P.stream) return; // a newer seek came in meanwhile
+  P.pending = null;
   P.sid = newSid();
   P.offset = t; v.src = `${P.stream}&t=${t.toFixed(3)}&sid=${P.sid}`; v.load(); applyVolume();
   if (P.sub !== "off") applySub(P.sub); // re-time subtitles to the new start
@@ -2637,11 +2644,24 @@ async function seekTo(t) {
 function drawCtl() {
   if (!P.stream) return;
   const t = curTime(), d = curDur();
-  $("#ctime").textContent = fmtDur(t) || "0:00"; $("#cdur").textContent = fmtDur(d);
-  if (!$("#cseek").matches(":active")) $("#cseek").value = d ? Math.round(t / d * 1000) : 0;
+  if (!P.dragging) $("#ctime").textContent = fmtDur(t) || "0:00";
+  $("#cdur").textContent = fmtDur(d);
+  if (!P.dragging) $("#cseek").value = d ? Math.round(t / d * 1000) : 0;
   $("#cplay").textContent = v.paused ? "▶" : "⏸";
 }
-$("#cseek").onchange = e => seekTo(+e.target.value / 1000 * curDur());
+// Seek bar: the time follows your finger/mouse while dragging; the jump happens when you let go.
+const seekVal = () => +$("#cseek").value / 1000 * curDur();
+$("#cseek").addEventListener("pointerdown", () => { P.dragging = true; });
+$("#cseek").oninput = () => { P.dragging = true; $("#ctime").textContent = fmtDur(seekVal()) || "0:00"; };
+$("#cseek").onchange = () => { P.dragging = false; seekTo(seekVal()); };
+addEventListener("pointerup", () => { if (P.dragging) setTimeout(() => { P.dragging = false; }, 0); });
+// Hover the bar to see the time at that spot.
+$("#cseek").addEventListener("pointermove", e => {
+  const r = e.currentTarget.getBoundingClientRect(), d = curDur(); if (!d || e.pointerType === "touch") return;
+  const f = Math.min(1, Math.max(0, (e.clientX - r.left - 8) / (r.width - 16))); // 8px = half the slider knob
+  const tip = $("#ctip"); tip.textContent = fmtDur(f * d) || "0:00"; tip.style.left = (e.clientX - r.left) + "px"; tip.style.display = "block";
+});
+$("#cseek").addEventListener("pointerleave", () => $("#ctip").style.display = "none");
 $("#cplay").onclick = () => v.paused ? v.play() : v.pause();
 // Volume: one value for every video, remembered, and the slider always shows what you hear.
 function applyVolume() {
@@ -2661,6 +2681,12 @@ $("#cmute").onclick = () => { if (v.muted || !v.volume) { v.muted = false; if (!
 v.addEventListener("volumechange", () => {
   localStorage.setItem("lumen.pvol", v.volume); localStorage.setItem("lumen.pmute", v.muted ? "1" : "0"); drawVol();
 });
+$("#cvol").addEventListener("wheel", e => { e.preventDefault(); v.muted = false; v.volume = Math.min(1, Math.max(0, Math.round((v.volume + (e.deltaY < 0 ? 0.05 : -0.05)) * 100) / 100)); }, { passive: false });
+// After clicking a player button or slider, give the keyboard back to the player (space, arrows, M…).
+["#pctl", ".pbar"].forEach(sel => $(sel).addEventListener("pointerup", e => {
+  if (e.target.matches("button, input[type=range]")) setTimeout(() => e.target.blur(), 0);
+}));
+["#paudio", "#psubs"].forEach(sel => $(sel).addEventListener("change", e => e.target.blur()));
 $("#cfs").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $("#player").requestFullscreen()).catch(() => {});
 v.addEventListener("play", drawCtl); v.addEventListener("pause", drawCtl);
 v.addEventListener("loadedmetadata", () => { setSpeed(getSpeed()); if (P.startAt > 0 && P.startAt < v.duration - 5) v.currentTime = P.startAt; P.startAt = 0; });
@@ -2713,7 +2739,7 @@ function closePlayer() {
 addEventListener("popstate", () => { if (!$("#player").classList.contains("hidden") && !history.state?.lumenPlayer) hidePlayer(); });
 function hidePlayer(rerender = true) {
   if ($("#player").classList.contains("hidden")) return;
-  saveProgress(true); clearInterval(P.poll); clearLive(); v.pause(); v.removeAttribute("src"); v.load(); P.it = null; P.stream = null; P.sub = "off";
+  saveProgress(true); clearInterval(P.poll); clearLive(); v.pause(); v.removeAttribute("src"); v.load(); P.it = null; P.stream = null; P.sub = "off"; P.pending = null;
   $("#player").classList.add("hidden"); if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   S.cache.clear(); if (rerender) setTimeout(route, 0);
 }
@@ -2731,7 +2757,7 @@ $("#paudio").onchange = async e => {
   try { const r = await requestPlay(P.it.id, +e.target.value); await loadSource(r, t, playing); } catch (x) { toast(x.message); }
 };
 document.addEventListener("keydown", e => {
-  if ($("#player").classList.contains("hidden") || e.target.matches("input,select,textarea")) return;
+  if ($("#player").classList.contains("hidden") || e.target.matches("input:not([type=range]),select,textarea")) return;
   const k = e.key;
   if (k === "Escape") closePlayer();
   else if (k === " " || k === "k") { e.preventDefault(); v.paused ? v.play() : v.pause(); }
