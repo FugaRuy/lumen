@@ -247,7 +247,13 @@ jobs:
           Stop-Process -Id $mock.Id -Force
           # Your own videos/music: import, export to phone/Windows formats, storage page.
           python tests\export_e2e.py
-          if ($LASTEXITCODE -ne 0) { "----- Lumen's log -----"; Get-Content out.txt, err.txt -Tail 60 -ErrorAction SilentlyContinue; throw "Export end-to-end test failed" }
+          if ($LASTEXITCODE -ne 0) {
+            "----- Lumen: exited=$($p.HasExited) code=$(if ($p.HasExited) { '0x{0:X}' -f $p.ExitCode } else { '-' }) -----"
+            Get-Process lumen, ffmpeg, ffprobe -ErrorAction SilentlyContinue | Format-Table Id, ProcessName, StartTime -AutoSize | Out-String
+            "----- out.txt -----"; Get-Content out.txt -Tail 40 -ErrorAction SilentlyContinue
+            "----- err.txt -----"; Get-Content err.txt -Tail 40 -ErrorAction SilentlyContinue
+            throw "Export end-to-end test failed"
+          }
           # Tracking (AniList, MyAnimeList, Trakt) against pretend services, on a second Lumen.
           $tm = Start-Process python -ArgumentList "tests\track_mock.py", "9950", "8687" -PassThru -RedirectStandardOutput tm-out.txt -RedirectStandardError tm-err.txt
           $saved = @{ D = $env:LUMEN_DATA }
@@ -393,6 +399,9 @@ jobs:
       - name: Test on an Android emulator
         timeout-minutes: 35
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # The emulator sometimes never exits after the test; don't wait for it.
+          ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL: 5
         with:
           api-level: 30
           arch: x86_64

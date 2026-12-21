@@ -5,7 +5,7 @@ set -uo pipefail
 APK="$1"
 PKG=io.github.fugaruy.lumen
 B=http://127.0.0.1:8686
-fail() { echo "FAIL: $*"; echo "----- engine log -----"; timeout 60 adb logcat -d -s Lumen:* AndroidRuntime:E | tail -250; exit 1; }
+fail() { echo "FAIL: $*"; echo "----- engine process -----"; timeout 30 adb shell "ps -A | grep -i lumen"; echo "----- engine log -----"; timeout 60 adb logcat -d -s Lumen:* AndroidRuntime:E | tail -250; exit 1; }
 echo "emulator: $(timeout 30 adb shell getprop ro.build.version.release) / $(timeout 30 adb shell getprop ro.product.cpu.abi)"
 ok() { echo "PASS: $*"; }
 
@@ -23,12 +23,16 @@ done
 [ -n "$up" ] || fail "the engine didn't start"
 ok "engine running on the phone"
 python3 - <<'EOF' || fail "tools"
-import json
-d = json.load(open("/tmp/info.json"))
+import json, time, urllib.request
+# Tool versions are looked up in the background (Python starts slowly on an emulator).
+for _ in range(90):
+    d = json.load(urllib.request.urlopen("http://127.0.0.1:8686/api/info", timeout=30))
+    if len(d["tools"]) >= 4: break
+    time.sleep(2)
 print("tools:", d["tools"])
 print("media folder:", d.get("media_dir"))
 bad = [k for k, v in d["tools"].items() if "not found" in str(v)]
-assert not bad, f"missing: {bad}"
+assert len(d["tools"]) >= 4 and not bad, f"missing: {bad or 'all'}"
 assert "/Android/media/" in d.get("media_dir", ""), d.get("media_dir")
 EOF
 ok "yt-dlp, gallery-dl, ffmpeg found; downloads go to Android/media"
@@ -41,9 +45,16 @@ sleep 1
 python3 - <<'EOF' || fail "download / export on the phone"
 import json, time, urllib.request
 B = "http://127.0.0.1:8686"
-def call(p, body=None):
+def call(p, body=None, tries=3):
     r = urllib.request.Request(B + p, data=None if body is None else json.dumps(body).encode(), headers={"content-type": "application/json"}, method="POST" if body is not None else "GET")
-    return json.loads(urllib.request.urlopen(r, timeout=120).read())
+    try:
+        return json.loads(urllib.request.urlopen(r, timeout=180).read())
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"{p}: {e.code} {e.read().decode()[:500]}")
+    except Exception as e:
+        if tries <= 1: raise
+        print(f"  {p}: {e!r} — trying again"); time.sleep(5)
+        return call(p, body, tries - 1)
 r = call("/api/probe", {"url": "http://10.0.2.2:9960/clip.mp4"})
 body = {"source_url": r["source_url"], "title": r.get("uploader") or "Test", "kind": r["kind"], "thumb": "", "entries": r["entries"],
         "selected": [r["entries"][0]["url"]], "download": True, "preset": "", "follow": False, "auto_max": None}
@@ -79,3 +90,8 @@ else
   echo "::warning::YouTube lookup from the emulator failed (often blocked on GitHub's servers)"
 fi
 echo "ALL GOOD"
+# The emulator can hang while shutting down (seen on GitHub's servers) — stop it hard ourselves.
+adb emu kill >/dev/null 2>&1 || true
+sleep 5
+pkill -9 -f qemu-system >/dev/null 2>&1 || true
+exit 0

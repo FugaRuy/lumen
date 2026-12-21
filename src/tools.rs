@@ -162,7 +162,7 @@ pub fn cmd(program: &Path) -> Command {
 /// Stop a tool *and everything it started*. yt-dlp and gallery-dl are packed programs that run
 /// as a launcher plus a worker; stopping only the launcher would leave the worker downloading.
 pub async fn kill_tree(child: &mut tokio::process::Child) {
-    if let Some(pid) = child.id() {
+    if let Some(pid) = child.id().filter(|p| *p != std::process::id()) {
         #[cfg(windows)]
         {
             let mut k = Command::new("taskkill");
