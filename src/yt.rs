@@ -840,6 +840,19 @@ mod tests {
         } else { println!("YT-LIVE sponsorblock: no sample ({})", raw.to_string().chars().take(100).collect::<String>()); }
         let h = home(&app, None).await;
         report("home (signed out)", &h, &|v| format!("{} items", n(v)));
+        if let Ok(raw) = call(&app, true, "browse", json!({ "browseId": "FEmusic_home" })).await {
+            let mut conts = vec![]; find_all(&raw, "continuations", &mut conts);
+            let mut cc = vec![]; find_all(&raw, "continuationCommand", &mut cc);
+            println!("YT-LIVE music home raw: continuations {} {} | commands {} | next {:?}", conts.len(), conts.first().map(|c| c.to_string().chars().take(160).collect::<String>()).unwrap_or_default(), cc.len(),
+                find(&raw, "nextContinuationData").map(|c| c.to_string().chars().take(80).collect::<String>()));
+            if let Some(n) = find(&raw, "nextContinuationData").and_then(|c| c["continuation"].as_str()) {
+                let q = format!("&ctoken={0}&continuation={0}&type=next", crate::jobs::urlenc(n));
+                match call_q(&app, true, "browse", &q, json!({})).await {
+                    Ok(v) => { let mut cs = vec![]; find_all(&v, "musicCarouselShelfRenderer", &mut cs); println!("YT-LIVE music home page 2: {} shelves, keys {:?}", cs.len(), v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>())); }
+                    Err(e) => println!("YT-LIVE music home page 2: FAIL {e:#}"),
+                }
+            }
+        }
         let mh = music_home(&app, None).await;
         report("music home", &mh, &|v| format!("{} shelves: {:?}", v["shelves"].as_array().map(|a| a.len()).unwrap_or(0), v["shelves"].as_array().map(|a| a.iter().map(|s| s["title"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>())));
         if let Ok(m) = &mh {
