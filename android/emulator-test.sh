@@ -111,9 +111,9 @@ timeout 30 adb shell am force-stop $PKG
 timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null || fail "restart"
 sleep 10
 shot 2-watch-library
-tap $((W * 3 / 8)) $NAVY ; sleep 2
+tap $((W * 5 / 10)) $NAVY ; sleep 2
 shot 3-music-tab
-tap $((W / 8)) $NAVY ; sleep 2
+tap $((W / 10)) $NAVY ; sleep 2
 
 # Open the downloaded video in the native player (first card on the Watch tab).
 DP() { echo $(( $1 * DPI / 160 )); }
@@ -130,11 +130,11 @@ timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while using
 # Every tab and the main screens.
 timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null
 sleep 3
-tap $((W * 3 / 8)) $NAVY ; sleep 3
+tap $((W * 5 / 10)) $NAVY ; sleep 6
 shot 7-music
-tap $((W * 5 / 8)) $NAVY ; sleep 3
+tap $((W * 7 / 10)) $NAVY ; sleep 3
 shot 8-read-manga
-tap $((W * 7 / 8)) $NAVY ; sleep 3
+tap $((W * 9 / 10)) $NAVY ; sleep 3
 shot 9-downloads
 # Settings (gear, top right)
 tap $((W - $(DP 28))) $(DP 52) ; sleep 3
@@ -145,6 +145,18 @@ tap $((W - $(DP 76))) $(DP 52) ; sleep 2
 shot 11-add-link
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while going through the tabs"
+
+# YouTube: the home feed, then the first video on its watch page (straight from YouTube, no yt-dlp).
+tap $((W * 3 / 10)) $NAVY ; sleep 10
+shot 12-youtube-home
+tap $((W / 2)) $(DP 200) ; sleep 10
+shot 13-youtube-watch
+timeout 30 adb logcat -d -s Lumen:* | grep -iE "player|mpv|youtube|stream" | tail -15
+timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 2
+# Music → Home (YouTube Music)
+tap $((W * 5 / 10)) $NAVY ; sleep 8
+shot 14-music-home
+timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while using YouTube"
 timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|AndroidRuntime" | head -10
 
 timeout 30 adb shell "ls -la /sdcard/Android/media/$PKG/Lumen/ /sdcard/Android/media/$PKG/Lumen/*/ 2>&1" | head -20

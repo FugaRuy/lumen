@@ -146,6 +146,17 @@ fn sys_string(name: &str) -> Option<String> {
 pub fn clipboard() -> Option<String> { sys_string("clipboard") }
 /// A link another app shared to Lumen (read once).
 pub fn shared_link() -> Option<String> { sys_string("sharedLink") }
+/// Puts text on the clipboard.
+pub fn set_clipboard(text: &str) {
+    if !cfg!(target_os = "android") { return; }
+    let _ = with_activity(|env, act| {
+        let cls = sys_class(env, act)?;
+        let t = env.new_string(text)?;
+        env.call_static_method(&cls, "setClipboard", "(Landroid/app/Activity;Ljava/lang/String;)V", &[JValue::Object(act), JValue::Object(&t)])?;
+        Ok(())
+    });
+}
+
 /// Opens a page in the phone's browser.
 pub fn open_url(url: &str) {
     if !cfg!(target_os = "android") { return; }

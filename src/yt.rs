@@ -578,7 +578,9 @@ pub fn history_source(app: &App) -> Result<i64> {
 /// The library item for a YouTube video (made on first play), so resume and history work.
 pub fn item_for(app: &App, v: &Value) -> Result<i64> {
     let id = v["id"].as_str().ok_or_else(|| anyhow!("no video id"))?;
-    let url = format!("https://www.youtube.com/watch?v={id}");
+    // songs (YouTube Music) and videos keep separate histories
+    let audio = v["audio"] == true;
+    let url = if audio { format!("https://music.youtube.com/watch?v={id}") } else { format!("https://www.youtube.com/watch?v={id}") };
     let sid = history_source(app)?;
     let e = crate::db::Entry {
         url: url.clone(), title: v["title"].as_str().unwrap_or("").to_string(), uploader: v["channel"].as_str().unwrap_or("").to_string(),
@@ -587,8 +589,11 @@ pub fn item_for(app: &App, v: &Value) -> Result<i64> {
     };
     // an existing item (downloaded earlier, from a channel you follow…) is reused as it is
     if let Some(found) = app.db.item_by_url(&url) { return Ok(found); }
+    // already in your music library or downloaded under the other address
+    let other = if audio { format!("https://www.youtube.com/watch?v={id}") } else { format!("https://music.youtube.com/watch?v={id}") };
+    if let Some(found) = app.db.item_by_url(&other).filter(|i| app.db.item(*i).is_some_and(|it| it.status == "done")) { return Ok(found); }
     let (item, _) = app.db.insert_item(sid, &e)?;
-    let _ = app.db.conn().execute("UPDATE items SET section='yt' WHERE id=?1", rusqlite::params![item]);
+    let _ = app.db.conn().execute("UPDATE items SET section='yt', artist=?2, album=?3 WHERE id=?1", rusqlite::params![item, v["artist"].as_str().unwrap_or(""), v["album"].as_str().unwrap_or("")]);
     Ok(item)
 }
 
@@ -602,10 +607,17 @@ fn parse_duration(s: &str) -> Option<f64> {
 pub fn history_ids(app: &App, n: usize) -> Vec<String> {
     history(app, n).iter().filter_map(|v| v["id"].as_str().map(String::from)).collect()
 }
-pub fn history(app: &App, n: usize) -> Vec<Value> {
+pub fn history(app: &App, n: usize) -> Vec<Value> { history_of(app, n, "https://www.youtube.com/watch?v=%") }
+
+/// Songs you played from YouTube Music, newest first.
+pub fn music_recent(app: &App, n: usize) -> Vec<Value> {
+    history_of(app, n, "https://music.youtube.com/watch?v=%").into_iter().map(|mut v| { v["kind"] = json!("song"); v["artist"] = v["channel"].clone(); v }).collect()
+}
+
+fn history_of(app: &App, n: usize, pattern: &str) -> Vec<Value> {
     let c = app.db.conn();
-    let Ok(mut st) = c.prepare("SELECT id, url, title, uploader, duration, thumb, position, watched FROM items WHERE (url LIKE 'https://www.youtube.com/watch?v=%' OR url LIKE 'https://music.youtube.com/watch?v=%') AND last_played>0 ORDER BY last_played DESC LIMIT ?1") else { return vec![] };
-    st.query_map(rusqlite::params![n as i64], |r| {
+    let Ok(mut st) = c.prepare("SELECT id, url, title, uploader, duration, thumb, position, watched FROM items WHERE url LIKE ?2 AND last_played>0 ORDER BY last_played DESC LIMIT ?1") else { return vec![] };
+    st.query_map(rusqlite::params![n as i64, pattern], |r| {
         let url: String = r.get(1)?;
         let vid = url.split("v=").nth(1).unwrap_or("").split('&').next().unwrap_or("").to_string();
         let dur: Option<f64> = r.get(4)?;
@@ -676,17 +688,28 @@ fn music_items(v: &Value) -> Vec<Value> {
 
 /// YouTube Music home: shelves (quick picks, new releases, charts, mixes…).
 pub async fn music_home(app: &App, cont: Option<&str>) -> Result<Value> {
-    let v = match cont { Some(c) => call(app, true, "browse", json!({ "continuation": c })).await?, None => call(app, true, "browse", json!({ "browseId": "FEmusic_home" })).await? };
+    let mut v = match cont { Some(c) => call(app, true, "browse", json!({ "continuation": c })).await?, None => call(app, true, "browse", json!({ "browseId": "FEmusic_home" })).await? };
     let mut shelves = vec![];
-    let mut cs = vec![];
-    find_all(&v, "musicCarouselShelfRenderer", &mut cs);
-    for s in cs {
-        let title = txt(&s["header"]["musicCarouselShelfBasicHeaderRenderer"]["title"]);
-        let list = music_items(&s["contents"]);
-        if !list.is_empty() { shelves.push(json!({ "title": title, "items": list })); }
+    // the first answer has only a couple of shelves: read a few more pages straight away
+    for page in 0..4 {
+        let mut cs = vec![];
+        find_all(&v, "musicCarouselShelfRenderer", &mut cs);
+        for s in cs {
+            let title = txt(&s["header"]["musicCarouselShelfBasicHeaderRenderer"]["title"]);
+            let list = music_items(&s["contents"]);
+            if !list.is_empty() { shelves.push(json!({ "title": title, "items": list })); }
+        }
+        let next = find(&v, "nextContinuationData").and_then(|c| c["continuation"].as_str()).map(String::from).or_else(|| next_token(&v));
+        match next {
+            Some(n) if page < 3 && cont.is_none() => {
+                // WEB_REMIX continuations use the old "ctoken" form
+                let url_cont = json!({ "continuation": n });
+                match call(app, true, "browse", url_cont).await { Ok(nv) => v = nv, Err(_) => break }
+            }
+            n => return Ok(json!({ "shelves": shelves, "next": n })),
+        }
     }
-    let next = find(&v, "nextContinuationData").and_then(|c| c["continuation"].as_str()).map(String::from).or_else(|| next_token(&v));
-    Ok(json!({ "shelves": shelves, "next": next }))
+    Ok(json!({ "shelves": shelves, "next": null }))
 }
 
 /// An album, playlist or artist on YouTube Music: header + songs (or shelves for an artist).
@@ -801,8 +824,12 @@ mod tests {
         let t0 = Instant::now();
         let st = stream(&app, "dQw4w9WgXcQ", true).await;
         report("stream audio", &st, &|v| format!("client {} audio {} in {:?}", v["client"], v["audio"].is_string(), t0.elapsed()));
-        let sb = sponsor_segments(&app, "Pz-3ZUcwaQ8").await;
-        println!("YT-LIVE sponsorblock: {} segments", sb.as_array().map(|a| a.len()).unwrap_or(0));
+        for vid in ["Pz-3ZUcwaQ8", "QQdM4Ixr8Ls", "4ajgylpJRf0", "UjtOGPJ0URM"] {
+            let sb = sponsor_segments(&app, vid).await;
+            let raw = app.http.get(format!("https://sponsor.ajay.app/api/skipSegments?videoID={vid}")).timeout(Duration::from_secs(8)).send().await;
+            println!("YT-LIVE sponsorblock {vid}: {} segments (direct: {})", sb.as_array().map(|a| a.len()).unwrap_or(0),
+                match raw { Ok(r) => format!("{} {}", r.status(), r.text().await.unwrap_or_default().chars().take(120).collect::<String>()), Err(e) => e.to_string() });
+        }
         let h = home(&app, None).await;
         report("home (signed out)", &h, &|v| format!("{} items", n(v)));
         let mh = music_home(&app, None).await;

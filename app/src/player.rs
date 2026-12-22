@@ -20,6 +20,10 @@ struct Now {
     subs: Vec<String>,
     next: Option<(i64, String)>,
     loaded: bool,
+    /// SponsorBlock: (start, end, category) to skip, and which were skipped already.
+    skip: Vec<(f64, f64, String)>,
+    skipped: Vec<usize>,
+    youtube: bool,
 }
 static NOW: Mutex<Option<Now>> = Mutex::new(None);
 
@@ -181,6 +185,9 @@ pub fn open(ui: slint::Weak<AppWindow>, id: i64) {
             subs: src["subs"].as_array().into_iter().flatten().filter_map(|x| x["path"].as_str().map(String::from)).collect(),
             next: next.clone(),
             loaded: false,
+            skip: src["skip"].as_array().into_iter().flatten().filter_map(|x| Some((x["start"].as_f64()?, x["end"].as_f64()?, x["category"].as_str().unwrap_or("").to_string()))).collect(),
+            skipped: vec![],
+            youtube: src["youtube"].is_string(),
         };
         *NOW.lock().unwrap() = Some(now.clone());
         { let mut c = CHECK.lock().unwrap(); c.dark_ticks = 0; c.shot = None; } // keeps `verified` once a picture has shown
@@ -194,15 +201,26 @@ pub fn open(ui: slint::Weak<AppWindow>, id: i64) {
             let _ = m.set("start", &if now.start > 0.0 { format!("{}", now.start) } else { "none".into() });
             let _ = m.set("pause", "no");
             let _ = m.set("speed", "1");
+            // YouTube sends picture and sound as two streams
+            let _ = m.command(&["change-list", "audio-files", "clr", ""]);
+            if let Some(a) = src["audio_url"].as_str().filter(|a| !a.is_empty()) { let _ = m.command(&["change-list", "audio-files", "append", a]); }
+            let _ = m.set("user-agent", src["user_agent"].as_str().filter(|u| !u.is_empty()).unwrap_or("Mozilla/5.0 (Linux; Android 14) Lumen"));
             m.command_async(&["loadfile", &url, "replace"]);
         }
+        let marks: Vec<f32> = {
+            let d = src["duration"].as_f64().unwrap_or(0.0);
+            if d > 0.0 { now.skip.iter().flat_map(|s| [(s.0 / d) as f32, (s.1 / d) as f32]).collect() } else { vec![] }
+        };
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = ui.upgrade() {
                 let ps = ui.global::<PlayerState>();
                 ps.set_title(title.into());
                 ps.set_subtitle(sub.into());
-                ps.set_has_next(next.is_some());
-                ps.set_next_title(next.map(|n| n.1).unwrap_or_default().into());
+                ps.set_marks(slint::ModelRc::from(std::rc::Rc::new(slint::VecModel::from(marks))));
+                if !ps.get_page() || next.is_some() {
+                    ps.set_has_next(next.is_some());
+                    ps.set_next_title(next.map(|n| n.1).unwrap_or_default().into());
+                }
                 start_polling(&ui);
                 activity(&ui);
             }
@@ -276,11 +294,31 @@ fn start_polling(ui: &AppWindow) {
             last_save = Instant::now();
             save_progress(pos, dur);
         }
+        // SponsorBlock: jump over sponsors, self-promotion, reminders to subscribe…
+        if loaded && !paused {
+            let hit = NOW.lock().unwrap().as_mut().and_then(|n| {
+                let i = n.skip.iter().position(|s| pos >= s.0 && pos < s.1 - 0.5 && s.1 - s.0 > 1.0)?;
+                if n.skipped.contains(&i) && pos > n.skip[i].0 + 1.5 { return None; }
+                if !n.skipped.contains(&i) { n.skipped.push(i); }
+                Some(n.skip[i].clone())
+            });
+            if let Some((_, end, cat)) = hit {
+                m.command_async(&["seek", &format!("{end}"), "absolute"]);
+                let what = match cat.as_str() { "sponsor" => "sponsor", "selfpromo" => "self-promotion", "interaction" => "subscribe reminder", "intro" => "intro", "outro" => "end cards", "preview" => "preview", "music_offtopic" => "non-music part", "filler" => "filler", _ => "segment" };
+                flash(&ui, &format!("Skipped {what}"), "skip");
+                let n = NOW.lock().unwrap().as_ref().map(|n| n.skipped.len()).unwrap_or(0);
+                ui.global::<crate::YtWatch>().set_skipped(n as i32);
+            }
+        }
         if loaded && m.get_flag("eof-reached").unwrap_or(false) {
             let next = NOW.lock().unwrap().as_ref().and_then(|n| n.next.clone());
+            let youtube = NOW.lock().unwrap().as_ref().is_some_and(|n| n.youtube);
             save_progress(dur, dur);
+            if let Some(x) = NOW.lock().unwrap().as_mut() { x.loaded = false; }
             match next {
-                Some((n, _)) => { if let Some(x) = NOW.lock().unwrap().as_mut() { x.loaded = false; } open(ui.as_weak(), n); }
+                Some((n, _)) => { open(ui.as_weak(), n); }
+                None if youtube && crate::youtube::play_next(&ui, false) => {}
+                None if youtube => { let _ = m.set("pause", "yes"); ps.set_controls(true); }
                 None => close(&ui),
             }
         }
@@ -331,6 +369,49 @@ fn save_progress(pos: f64, dur: f64) {
     });
 }
 
+/// Back from the player: full screen → the watch page; otherwise close it.
+pub fn back(ui: &AppWindow) {
+    let ps = ui.global::<PlayerState>();
+    if !ps.get_sheet().is_empty() { ps.set_sheet("".into()); return; }
+    if ps.get_can_shrink() && !ps.get_page() { shrink(ui); return; }
+    close(ui);
+}
+
+/// From full screen back to the watch page (portrait, bars shown).
+fn shrink(ui: &AppWindow) {
+    let ps = ui.global::<PlayerState>();
+    ps.set_page(true);
+    ps.set_can_shrink(false);
+    crate::jvm::immersive(false);
+    crate::jvm::orientation("portrait");
+    layout(ui);
+    // let the phone turn freely again once it's upright
+    slint::Timer::single_shot(Duration::from_secs(2), || crate::jvm::orientation("unspecified"));
+}
+
+/// Where mpv draws the picture: the whole screen, or the 16:9 box at the top of a watch page.
+pub fn layout(ui: &AppWindow) {
+    let Some(m) = mpv() else { return };
+    let ps = ui.global::<PlayerState>();
+    let size = ui.window().size();
+    let scale = ui.window().scale_factor();
+    let (w, h) = (size.width as f32 / scale, size.height as f32 / scale);
+    if ps.get_page() && h > 0.0 {
+        let top = ui.invoke_top_inset();
+        let box_h = w * 9.0 / 16.0;
+        let _ = m.set("video-margin-ratio-top", &format!("{:.4}", (top / h).clamp(0.0, 0.9)));
+        let _ = m.set("video-margin-ratio-bottom", &format!("{:.4}", (1.0 - (top + box_h) / h).clamp(0.0, 0.95)));
+    } else {
+        let _ = m.set("video-margin-ratio-top", "0");
+        let _ = m.set("video-margin-ratio-bottom", "0");
+    }
+}
+
+/// The library item playing now.
+pub fn current_item() -> Option<i64> { NOW.lock().unwrap().as_ref().map(|n| n.id) }
+/// Where the video is now (seconds).
+pub fn position() -> f64 { mpv().and_then(|m| m.get_f64("time-pos")).unwrap_or(0.0) }
+
 pub fn close(ui: &AppWindow) {
     let ps = ui.global::<PlayerState>();
     if !ps.get_open() { return; }
@@ -343,6 +424,11 @@ pub fn close(ui: &AppWindow) {
     POLL.with(|p| *p.borrow_mut() = None);
     ps.set_open(false);
     ps.set_sheet("".into());
+    ps.set_page(false);
+    ps.set_can_shrink(false);
+    ps.set_marks(Default::default());
+    layout(ui);
+    crate::youtube::closed();
     crate::jvm::immersive(false);
     crate::jvm::keep_screen_on(false);
     crate::jvm::orientation("unspecified");
@@ -408,7 +494,22 @@ fn lang_name(code: &str) -> String {
 fn wire(ui: &AppWindow) {
     let ps = ui.global::<PlayerState>();
     let w = ui.as_weak();
-    ps.on_close(move || { if let Some(ui) = w.upgrade() { close(&ui); } });
+    ps.on_close(move || { if let Some(ui) = w.upgrade() { back(&ui); } });
+    let w = ui.as_weak();
+    ps.on_fullscreen(move || {
+        let Some(ui) = w.upgrade() else { return };
+        let ps = ui.global::<PlayerState>();
+        if ps.get_page() {
+            ps.set_page(false);
+            ps.set_can_shrink(true);
+            crate::jvm::immersive(true);
+            crate::jvm::orientation("landscape");
+        } else if ps.get_can_shrink() {
+            shrink(&ui);
+        }
+        layout(&ui);
+        activity(&ui);
+    });
     let w = ui.as_weak();
     ps.on_toggle_play(move || {
         if let Some(m) = mpv() { let _ = m.command(&["cycle", "pause"]); }
@@ -482,6 +583,7 @@ fn wire(ui: &AppWindow) {
     ps.on_next(move || {
         let Some(ui) = w.upgrade() else { return };
         let next = NOW.lock().unwrap().as_ref().and_then(|n| n.next.clone());
+        if next.is_none() && crate::youtube::active() { crate::youtube::play_next(&ui, true); return; }
         if let Some((n, _)) = next {
             if let Some(m) = mpv() { let (p, d) = (m.get_f64("time-pos").unwrap_or(0.0), m.get_f64("duration").unwrap_or(0.0)); save_progress(p.max(d * 0.95), d); }
             open(ui.as_weak(), n);

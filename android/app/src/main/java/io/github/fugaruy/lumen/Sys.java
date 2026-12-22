@@ -123,6 +123,15 @@ public final class Sys {
         } catch (Exception e) { return ""; }
     }
 
+    public static void setClipboard(Activity a, String text) {
+        a.runOnUiThread(() -> {
+            try {
+                ClipboardManager cm = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Lumen", text));
+            } catch (Exception ignored) { }
+        });
+    }
+
     /** A link shared to Lumen from another app (Share → Lumen, or a magnet link), once. */
     public static String sharedLink(Activity a) {
         try {

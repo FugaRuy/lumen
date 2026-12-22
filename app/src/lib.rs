@@ -18,6 +18,7 @@ pub mod read;
 pub mod reader;
 pub mod video;
 pub mod watch;
+pub mod youtube;
 #[cfg(target_os = "android")]
 mod android;
 
@@ -25,6 +26,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 /// The engine, once it has started (it starts in the background so the window shows at once).
+/// Tabs, in the order of the navigation bar.
+pub const TAB_WATCH: i32 = 0;
+pub const TAB_YOUTUBE: i32 = 1;
+pub const TAB_MUSIC: i32 = 2;
+pub const TAB_READ: i32 = 3;
+pub const TAB_DOWNLOADS: i32 = 4;
+
 pub static ENGINE: OnceLock<Arc<lumen::Embedded>> = OnceLock::new();
 static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
@@ -44,7 +52,14 @@ static WINDOW: std::sync::Mutex<Option<slint::Weak<AppWindow>>> = std::sync::Mut
 
 /// Opens an item in the player from another thread (tests, "open with" links).
 pub fn open_player_from_outside(id: i64) {
-    if let Some(w) = WINDOW.lock().unwrap().clone() { player::open(w, id); }
+    if let Some(w) = WINDOW.lock().unwrap().clone() {
+        // LUMEN_DEMO_PAGE=1: show it on a YouTube-style watch page with sample details (layout testing)
+        if std::env::var("LUMEN_DEMO_PAGE").is_ok() {
+            let w2 = w.clone();
+            let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w2.upgrade() { youtube::demo_page(&ui); } });
+        }
+        player::open(w, id);
+    }
 }
 
 /// Builds the window, wires it to the engine and runs until the app is closed.
@@ -63,6 +78,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     music::wire(&ui);
     read::wire(&ui);
     reader::wire(&ui);
+    youtube::wire(&ui);
     let weak = ui.as_weak();
     rt().spawn(async move {
         match engine(data).await {
@@ -90,11 +106,9 @@ fn wire(ui: &AppWindow) {
         // Android's back gesture: close a sheet → leave the player → back to Watch → (else) leave the app.
         let Some(ui) = weak.upgrade() else { return false };
         let ps = ui.global::<PlayerState>();
-        if ps.get_open() {
-            if !ps.get_sheet().is_empty() { ps.set_sheet("".into()); } else { player::close(&ui); }
-            return true;
-        }
+        if ps.get_open() { player::back(&ui); return true; }
         if read::back(&ui) { return true; }
+        if youtube::back(&ui) { return true; }
         if music::back(&ui) { return true; }
         if ui.global::<DetailState>().get_open() { detail::close(&ui); return true; }
         if ui.global::<AddState>().get_open() { ui.global::<AddState>().invoke_back(); return true; }
@@ -113,11 +127,14 @@ fn wire(ui: &AppWindow) {
     let weak = ui.as_weak();
     gs.on_open_card(move |c| { if let Some(ui) = weak.upgrade() { ui.invoke_open_card(c); } });
     let weak = ui.as_weak();
-    ui.on_tab_reselected(move |t| { if t == 0 { watch::refresh(weak.clone()); } });
+    ui.on_tab_reselected(move |t| {
+        if t == TAB_WATCH { watch::refresh(weak.clone()); }
+        if t == TAB_YOUTUBE { if let Some(ui) = weak.upgrade() { youtube::reselect(&ui); } }
+    });
     let weak = ui.as_weak();
     ui.on_tab_changed(move |t| {
         let Some(ui) = weak.upgrade() else { return };
-        match t { 0 => watch::refresh(ui.as_weak()), 1 => music::refresh(&ui), 2 => read::refresh(&ui), 3 => downloads::show(&ui), _ => {} }
+        match t { TAB_WATCH => watch::refresh(ui.as_weak()), TAB_YOUTUBE => youtube::show(&ui), TAB_MUSIC => music::refresh(&ui), TAB_READ => read::refresh(&ui), TAB_DOWNLOADS => downloads::show(&ui), _ => {} }
     });
     let weak = ui.as_weak();
     ui.on_search(move || { if let Some(ui) = weak.upgrade() { discover::open(&ui); } });

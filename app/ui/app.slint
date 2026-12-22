@@ -12,9 +12,10 @@ import { AddScreen, AddState, Pick } from "addlink.slint";
 import { SettingsScreen, SettingsState, SetRow } from "settings.slint";
 import { ReadTab, ReadState, PageState, BrowseState, BookSearchState, Row, ReadPageScreen, BrowseScreen, BookSearchScreen } from "read.slint";
 import { ReaderScreen, ReaderState, PageImg, Block } from "reader.slint";
-import { MusicTab, MusicState, ListState, NowState, MusicSearchState, SongMenu, Song, ListScreen, MusicSearchScreen, MiniPlayer, FullPlayer, SongSheet } from "music.slint";
+import { YouTubeTab, YtState, YtPage, YtWatch, Vid, YtPageScreen, YtWatchPanel } from "youtube.slint";
+import { MusicTab, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ListScreen, MusicSearchScreen, MiniPlayer, FullPlayer, SongSheet } from "music.slint";
 
-export { Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicState, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, Row, ReaderState, PageImg, Block }
+export { Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, Row, ReaderState, PageImg, Block , YtState, YtPage, YtWatch, Vid }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;
@@ -77,6 +78,8 @@ export component AppWindow inherits Window {
     forward-focus: keys;
     /// Gives the keys (Back) to the app again, e.g. after the search field goes away.
     public function focus-keys() { keys.focus(); }
+    /// The status bar's height (for the watch page's picture box).
+    public function top-inset() -> length { root.top }
     keys := FocusScope {
         key-pressed(e) => {
             if e.text == Key.Back || e.text == Key.Escape {
@@ -109,9 +112,10 @@ export component AppWindow inherits Window {
                 search => { root.search(); }
                 settings => { root.settings(); }
             }
-            if root.tab == 1: MusicTab { top-inset: root.top; settings => { root.settings(); } }
-            if root.tab == 2: ReadTab { top-inset: root.top; settings => { root.settings(); } }
-            if root.tab == 3: DownloadsTab { vertical-stretch: 1; top-inset: root.top; settings => { root.settings(); } }
+            if root.tab == 1: YouTubeTab { top-inset: root.top; settings => { root.settings(); } }
+            if root.tab == 2: MusicTab { top-inset: root.top; settings => { root.settings(); } }
+            if root.tab == 3: ReadTab { top-inset: root.top; settings => { root.settings(); } }
+            if root.tab == 4: DownloadsTab { vertical-stretch: 1; top-inset: root.top; settings => { root.settings(); } }
         }
         if NowState.has && !NowState.full: MiniPlayer { }
         NavBar {
@@ -119,7 +123,8 @@ export component AppWindow inherits Window {
             bottom-inset: root.bottom;
             reselected(i) => { root.tab-reselected(i); }
             items: [
-                { label: "Watch", icon: Icons.smart-display, icon-active: Icons.smart-display-fill },
+                { label: "Watch", icon: Icons.movie, icon-active: Icons.movie-fill },
+                { label: "YouTube", icon: Icons.smart-display, icon-active: Icons.smart-display-fill },
                 { label: "Music", icon: Icons.music-note, icon-active: Icons.music-note-fill },
                 { label: "Read", icon: Icons.menu-book, icon-active: Icons.menu-book-fill },
                 { label: "Downloads", icon: Icons.download, icon-active: Icons.download-fill },
@@ -163,6 +168,11 @@ export component AppWindow inherits Window {
     }
 
     // A show / movie / channel page over the tabs.
+    if YtPage.open: YtPageScreen {
+        width: parent.width; height: parent.height;
+        top-inset: root.top; bottom-inset: root.bottom;
+        visible: !PlayerState.open && !NowState.full && !ReaderState.open;
+    }
     if BrowseState.open: BrowseScreen {
         width: parent.width; height: parent.height;
         top-inset: root.top; bottom-inset: root.bottom;
@@ -214,6 +224,12 @@ export component AppWindow inherits Window {
         top-inset: root.top;
         bottom-inset: root.bottom;
         side-inset: max(root.safe-area-insets.left, root.safe-area-insets.right);
+        if PlayerState.page: YtWatchPanel {
+            x: 0;
+            y: root.top + root.width * 9 / 16;
+            width: parent.width;
+            height: parent.height - self.y;
+        }
     }
 
     // Snackbar

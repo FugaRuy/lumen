@@ -374,7 +374,7 @@ fn show_rows(ui: &AppWindow, jobs: &[lumen::jobs::Job]) {
 /// After the reader closes: the page and lists show what you read.
 pub fn after_reading(ui: &AppWindow) {
     if ui.global::<PageState>().get_open() { load_page(ui, false); }
-    if ui.get_tab() == 2 { refresh(ui); }
+    if ui.get_tab() == crate::TAB_READ { refresh(ui); }
 }
 
 fn open_item(ui: &AppWindow, id: i64) {
@@ -588,7 +588,7 @@ pub fn wire(ui: &AppWindow) {
                 let st = engine.call("GET", "/api/manga/updates", None).await.unwrap_or(Value::Null);
                 let running = st["state"]["running"] == true;
                 let w2 = w.clone();
-                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w2.upgrade() { if ui.get_tab() == 2 { refresh(&ui); } } });
+                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w2.upgrade() { if ui.get_tab() == crate::TAB_READ { refresh(&ui); } } });
                 if !running { break; }
             }
         });
@@ -723,7 +723,7 @@ pub fn wire(ui: &AppWindow) {
 fn close_page(ui: &AppWindow) {
     ui.global::<PageState>().set_open(false);
     with(|s| s.timer = None);
-    if ui.get_tab() == 2 { refresh(ui); }
+    if ui.get_tab() == crate::TAB_READ { refresh(ui); }
 }
 
 /// Back inside Read; true if handled.

@@ -120,6 +120,7 @@ pub fn router(app: App) -> Router {
         .route("/api/ytm/browse/{id}", get(ytm_browse))
         .route("/api/ytm/radio/{id}", get(ytm_radio))
         .route("/api/ytm/search", get(ytm_search))
+        .route("/api/ytm/recent", get(ytm_recent))
         .route("/api/music", get(music_home))
         .route("/api/music/search", get(music_search))
         .route("/api/music/add", post(music_add))
@@ -379,6 +380,7 @@ async fn yt_sponsor(State(app): State<App>, Path(id): Path<String>) -> R { Ok(Js
 async fn ytm_home(State(app): State<App>, q: Q) -> R { Ok(Json(crate::yt::music_home(&app, qs(&q, "next")).await?)) }
 async fn ytm_browse(State(app): State<App>, Path(id): Path<String>) -> R { Ok(Json(crate::yt::music_browse(&app, &id).await?)) }
 async fn ytm_radio(State(app): State<App>, Path(id): Path<String>) -> R { Ok(Json(json!(crate::yt::music_radio(&app, &id).await?))) }
+async fn ytm_recent(State(app): State<App>) -> R { Ok(Json(json!(crate::yt::music_recent(&app, 30)))) }
 async fn ytm_search(State(app): State<App>, q: Q) -> R { Ok(Json(json!(crate::yt::music_search(&app, qs(&q, "q").unwrap_or(""), qs(&q, "filter").unwrap_or("songs")).await?))) }
 
 async fn native_source(State(app): State<App>, Path(id): Path<i64>) -> R {
@@ -422,7 +424,7 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>) -> R {
     let subs: Vec<Value> = if it.status == "done" {
         media::sidecars(&it).into_iter().filter(|(p, _)| p.exists()).map(|(p, lang)| json!({ "path": p, "lang": lang })).collect()
     } else { vec![] };
-    let next = app.db.next_item(id).map(|n| json!({ "id": n.id, "title": n.title, "season": n.season, "episode": n.episode }));
+    let next = if it.section == "yt" { None } else { app.db.next_item(id) }.map(|n| json!({ "id": n.id, "title": n.title, "season": n.season, "episode": n.episode }));
     let mut out = json!({
         "url": url, "start": start, "subs": subs, "audio": it.is_audio, "caching": caching,
         "title": it.title, "show": it.source_title, "season": it.season, "episode": it.episode,

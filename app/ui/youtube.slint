@@ -1,0 +1,417 @@
+// YouTube: home feed, subscriptions, history, search with suggestions, channels, playlists and
+// the watch page (small player on top, details and related videos below). No ads, ever.
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress } from "components.slint";
+import { ListView } from "std-widgets.slint";
+
+export struct Vid {
+    id: string,
+    kind: string,        // video | short | live | channel | playlist
+    title: string,
+    channel: string,
+    meta: string,        // "1.2M views · 3 days ago" / "12 videos" / "1.3M subscribers"
+    duration: string,
+    progress: float,
+    image: image,
+    has-image: bool,
+}
+
+export global YtState {
+    in-out property <int> view;          // 0 home · 1 subscriptions · 2 history
+    in-out property <[Vid]> feed;
+    in-out property <bool> loading;
+    in-out property <string> note;
+    in-out property <bool> signed-in;
+    callback open(int);
+    callback more();
+    callback refresh();
+    callback pick-view(int);
+    callback search();
+    callback scrolled(int);              // first visible row (for loading pictures)
+}
+
+/// Search, channel and playlist pages share one screen.
+export global YtPage {
+    in-out property <bool> open;
+    in-out property <string> kind;       // search | channel | playlist
+    in-out property <string> title;
+    in-out property <string> subtitle;
+    in-out property <image> avatar;
+    in-out property <bool> has-avatar;
+    in-out property <bool> subscribed;
+    in-out property <int> tab;           // channel: 0 videos · 1 shorts · 2 live · 3 playlists ; search: 0 all · 1 videos · 2 channels · 3 playlists
+    in-out property <[Vid]> items;
+    in-out property <bool> loading;
+    in-out property <string> note;
+    // search box
+    in-out property <string> query;
+    in-out property <[string]> suggestions;
+    in-out property <bool> typing;
+    callback back();
+    callback open-item(int);
+    callback more();
+    callback pick-tab(int);
+    callback subscribe();
+    callback play-all();
+    callback search(string);
+    callback typed(string);
+    callback scrolled(int);
+}
+
+/// The watch page under the small player.
+export global YtWatch {
+    in-out property <string> title;
+    in-out property <string> meta;       // "1.2M views · 3 days ago"
+    in-out property <string> channel;
+    in-out property <string> subs;
+    in-out property <image> avatar;
+    in-out property <bool> has-avatar;
+    in-out property <bool> subscribed;
+    in-out property <string> description;
+    in-out property <bool> desc-open;
+    in-out property <string> likes;
+    in-out property <bool> downloaded;
+    in-out property <bool> loading;
+    in-out property <[Vid]> related;
+    in-out property <int> skipped;       // SponsorBlock: parts skipped in this video
+    callback open(int);
+    callback open-channel();
+    callback subscribe();
+    callback download();
+    callback listen();                   // keep playing as audio (screen off / other apps)
+    callback copy-link();
+    callback more();
+    callback scrolled(int);
+}
+
+component Thumb inherits Rectangle {
+    in property <Vid> v;
+    clip: true;
+    background: Theme.surface-container-highest;
+    if root.v.has-image: Image { source: root.v.image; width: parent.width; height: parent.height; image-fit: cover; }
+    if root.v.duration != "" || root.v.kind == "live" || root.v.kind == "short": Rectangle {
+        x: parent.width - self.width - 6px;
+        y: parent.height - self.height - 6px;
+        height: 20px;
+        width: dl.preferred-width + 10px;
+        border-radius: 4px;
+        background: root.v.kind == "live" ? #cc0000 : #000000cc;
+        dl := Label { text: root.v.kind == "live" ? "LIVE" : root.v.kind == "short" ? "SHORT" : root.v.duration; color: #ffffff; font-size: 12px; font-weight: Type.medium; }
+    }
+    if root.v.progress > 0: Rectangle { y: parent.height - 3px; height: 3px; x: 0; width: parent.width * root.v.progress; background: #ff0000; }
+}
+
+/// A big feed card: full-width picture, then title and channel line.
+export component VideoCard inherits Rectangle {
+    in property <Vid> v;
+    callback clicked();
+    height: root.width * 9 / 16 + 88px;
+    StateLayer { pressed: ta.pressed; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    VerticalLayout {
+        if root.v.kind == "channel": Rectangle {
+            height: root.width * 9 / 16;
+            Rectangle {
+                width: 120px; height: 120px; border-radius: 60px; clip: true; background: Theme.surface-container-highest;
+                if root.v.has-image: Image { source: root.v.image; width: parent.width; height: parent.height; image-fit: cover; }
+            }
+        }
+        if root.v.kind != "channel": Thumb { height: root.width * 9 / 16; v: root.v; }
+        VerticalLayout {
+            padding: 12px;
+            padding-bottom: 16px;
+            spacing: 2px;
+            Label { text: root.v.title; font-size: Type.body-large; font-weight: Type.medium; wrap: word-wrap; max-height: 44px; overflow: elide; }
+            Label {
+                text: root.v.channel != "" && root.v.meta != "" ? root.v.channel + " · " + root.v.meta : root.v.channel + root.v.meta;
+                font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide;
+            }
+        }
+    }
+}
+
+/// A compact row (related videos, search on wide screens): picture left, text right.
+export component VideoRow inherits Rectangle {
+    in property <Vid> v;
+    callback clicked();
+    height: 106px;
+    StateLayer { pressed: ta.pressed; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding: 8px;
+        padding-left: 12px;
+        spacing: 12px;
+        if root.v.kind == "channel": Rectangle {
+            width: 160px;
+            Rectangle {
+                width: 80px; height: 80px; border-radius: 40px; clip: true; background: Theme.surface-container-highest;
+                if root.v.has-image: Image { source: root.v.image; width: parent.width; height: parent.height; image-fit: cover; }
+            }
+        }
+        if root.v.kind != "channel": Thumb { width: 160px; height: 90px; border-radius: Theme.corner-s; v: root.v; }
+        VerticalLayout {
+            alignment: start;
+            spacing: 4px;
+            Label { text: root.v.title; font-size: Type.body-medium; font-weight: Type.medium; wrap: word-wrap; max-height: 40px; overflow: elide; }
+            Label { text: root.v.channel; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
+            Label { text: root.v.meta; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
+        }
+    }
+}
+
+export component YouTubeTab inherits Rectangle {
+    in property <length> top-inset;
+    callback settings();
+    VerticalLayout {
+        TopBar {
+            title: "YouTube";
+            top-inset: root.top-inset;
+            IconButton { icon: Icons.search; ink: Theme.on-surface; clicked => { YtState.search(); } }
+            IconButton { icon: Icons.settings; ink: Theme.on-surface; clicked => { root.settings(); } }
+        }
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-bottom: 8px;
+            spacing: 8px;
+            alignment: start;
+            Chip { text: "Home"; selected: YtState.view == 0; clicked => { YtState.pick-view(0); } }
+            Chip { text: "Subscriptions"; selected: YtState.view == 1; clicked => { YtState.pick-view(1); } }
+            Chip { text: "History"; selected: YtState.view == 2; clicked => { YtState.pick-view(2); } }
+        }
+        if YtState.loading: LinearProgress { }
+        if YtState.feed.length == 0 && !YtState.loading: EmptyState {
+            vertical-stretch: 1;
+            icon: Icons.smart-display;
+            title: YtState.note != "" ? YtState.note : YtState.view == 1 ? "No subscriptions yet" : YtState.view == 2 ? "Nothing watched yet" : "Search for something to watch";
+            body: YtState.view == 1 ? "Open a channel and tap Subscribe — its new videos show here." : YtState.view == 0 ? "Your home fills up with videos like the ones you watch." : "";
+        }
+        if YtState.feed.length > 0: lv := ListView {
+            vertical-stretch: 1;
+            changed content-y => {
+                let card = self.width * 9 / 16 + 88px;
+                YtState.scrolled(Math.floor(-self.content-y / card));
+                if -self.content-y + self.visible-height > YtState.feed.length * card - 3 * card { YtState.more(); }
+            }
+            for v[i] in YtState.feed: VideoCard { v: v; clicked => { YtState.open(i); } }
+        }
+    }
+}
+
+/// Search / channel / playlist.
+export component YtPageScreen inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    background: Theme.surface;
+    TouchArea { }
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Back || e.text == Key.Escape { YtPage.back(); return EventResult.accept; }
+            EventResult.reject
+        }
+    VerticalLayout {
+        // header
+        if YtPage.kind == "search": Rectangle {
+            height: 64px + root.top-inset;
+            Rectangle {
+                x: 8px; y: root.top-inset + 8px;
+                width: parent.width - 16px; height: 48px;
+                border-radius: 24px;
+                background: Theme.surface-container-high;
+                HorizontalLayout {
+                    padding-left: 4px; padding-right: 4px;
+                    IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { YtPage.back(); } }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        input := TextInput {
+                            width: parent.width; height: parent.height;
+                            text <=> YtPage.query;
+                            font-size: Type.body-large;
+                            color: Theme.on-surface;
+                            vertical-alignment: center;
+                            single-line: true;
+                            accepted => { YtPage.search(self.text); }
+                            edited => { YtPage.typed(self.text); }
+                            init => { if YtPage.items.length == 0 { self.focus(); } }
+                        }
+                        if YtPage.query == "": Label { x: 0; height: parent.height; text: "Search YouTube"; color: Theme.on-surface-variant; font-size: Type.body-large; vertical-alignment: center; }
+                    }
+                    if YtPage.query != "": IconButton { icon: Icons.close; clicked => { YtPage.query = ""; YtPage.typed(""); input.focus(); } }
+                }
+            }
+        }
+        if YtPage.kind != "search": TopBar { title: YtPage.kind == "playlist" ? YtPage.title : ""; top-inset: root.top-inset; back: true; back-clicked => { YtPage.back(); } }
+        // channel header
+        if YtPage.kind == "channel": HorizontalLayout {
+            padding: 16px;
+            padding-top: 0;
+            spacing: 16px;
+            Rectangle {
+                width: 64px; height: 64px; border-radius: 32px; clip: true; background: Theme.surface-container-highest;
+                if YtPage.has-avatar: Image { source: YtPage.avatar; width: parent.width; height: parent.height; image-fit: cover; }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Label { text: YtPage.title; font-size: Type.title-large; overflow: elide; }
+                Label { text: YtPage.subtitle; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
+            }
+            VerticalLayout {
+                alignment: center;
+                FilledButton { text: YtPage.subscribed ? "Subscribed" : "Subscribe"; tonal: YtPage.subscribed; icon: YtPage.subscribed ? Icons.check : Icons.add; clicked => { YtPage.subscribe(); } }
+            }
+        }
+        if YtPage.kind == "playlist": HorizontalLayout {
+            padding-left: 16px;
+            padding-bottom: 8px;
+            spacing: 8px;
+            alignment: start;
+            Label { text: YtPage.subtitle; color: Theme.on-surface-variant; vertical-alignment: center; }
+            FilledButton { text: "Play all"; icon: Icons.play-arrow-fill; clicked => { YtPage.play-all(); } }
+        }
+        // tabs / filters
+        if (YtPage.kind == "channel" || YtPage.kind == "search") && !YtPage.typing: Flickable {
+            height: 48px;
+            content-width: tabs.preferred-width + 32px;
+            tabs := HorizontalLayout {
+                x: 16px;
+                spacing: 8px;
+                for t[i] in (YtPage.kind == "channel" ? ["Videos", "Shorts", "Live", "Playlists"] : ["All", "Videos", "Channels", "Playlists"]): Chip {
+                    y: 6px; text: t; selected: YtPage.tab == i; clicked => { YtPage.pick-tab(i); }
+                }
+            }
+        }
+        if YtPage.loading: LinearProgress { }
+        // suggestions while typing
+        if YtPage.typing && YtPage.suggestions.length > 0: Flickable {
+            vertical-stretch: 1;
+            content-height: sl.preferred-height;
+            sl := VerticalLayout {
+                for s in YtPage.suggestions: Rectangle {
+                    height: 52px;
+                    StateLayer { pressed: sta.pressed; }
+                    sta := TouchArea { clicked => { YtPage.query = s; YtPage.search(s); } }
+                    HorizontalLayout {
+                        padding-left: 20px;
+                        spacing: 20px;
+                        Image { source: Icons.search; width: 20px; height: 20px; y: 16px; colorize: Theme.on-surface-variant; }
+                        Label { text: s; font-size: Type.body-large; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    }
+                }
+            }
+        }
+        if !YtPage.typing && YtPage.items.length == 0 && !YtPage.loading: EmptyState {
+            vertical-stretch: 1;
+            icon: Icons.search;
+            title: YtPage.note != "" ? YtPage.note : YtPage.kind == "search" ? "Search YouTube" : "Nothing here";
+            body: "";
+        }
+        if !YtPage.typing && YtPage.items.length > 0: ListView {
+            vertical-stretch: 1;
+            changed content-y => {
+                YtPage.scrolled(Math.floor(-self.content-y / 106px));
+                if -self.content-y + self.visible-height > YtPage.items.length * 106px - 600px { YtPage.more(); }
+            }
+            for v[i] in YtPage.items: VideoRow { v: v; clicked => { YtPage.open-item(i); } }
+        }
+        if YtPage.typing && YtPage.suggestions.length == 0: Rectangle { vertical-stretch: 1; }
+    }
+    }
+}
+
+/// Below the small player on a watch page.
+export component YtWatchPanel inherits Rectangle {
+    background: Theme.surface;
+    TouchArea { }
+    wf := Flickable {
+        content-height: wcol.preferred-height;
+        changed content-y => { YtWatch.scrolled(Math.floor(max(0, -self.content-y - 300px) / 106px)); }
+        wcol := VerticalLayout {
+        width: wf.width;
+        // details first, then related videos
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            Rectangle {
+                height: tl.preferred-height;
+                tl := VerticalLayout {
+                    spacing: 4px;
+                    Label { text: YtWatch.title; font-size: Type.title-medium; font-weight: Type.medium; wrap: word-wrap; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Label { text: YtWatch.meta; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; horizontal-stretch: 1; }
+                        if YtWatch.description != "": Label { text: YtWatch.desc-open ? "less" : "…more"; font-size: Type.body-small; font-weight: Type.medium; }
+                    }
+                    if YtWatch.skipped > 0: Label { text: "SponsorBlock skipped " + YtWatch.skipped + (YtWatch.skipped == 1 ? " part" : " parts"); font-size: Type.body-small; color: #00b400; }
+                }
+                TouchArea { clicked => { YtWatch.desc-open = !YtWatch.desc-open; } }
+            }
+            if YtWatch.desc-open: Rectangle {
+                border-radius: Theme.corner-m;
+                background: Theme.surface-container;
+                height: dl.preferred-height + 24px;
+                dl := Label { x: 12px; y: 12px; width: parent.width - 24px; text: YtWatch.description; font-size: Type.body-medium; wrap: word-wrap; }
+            }
+            // channel row
+            Rectangle {
+                height: 56px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Rectangle {
+                        width: 40px; height: 40px; y: 8px; border-radius: 20px; clip: true; background: Theme.surface-container-highest;
+                        if YtWatch.has-avatar: Image { source: YtWatch.avatar; width: parent.width; height: parent.height; image-fit: cover; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Label { text: YtWatch.channel; font-size: Type.body-large; font-weight: Type.medium; overflow: elide; }
+                        Label { text: YtWatch.subs; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        FilledButton { text: YtWatch.subscribed ? "Subscribed" : "Subscribe"; tonal: YtWatch.subscribed; icon: YtWatch.subscribed ? Icons.check : Icons.add; clicked => { YtWatch.subscribe(); } }
+                    }
+                }
+                TouchArea { width: parent.width - 140px; x: 0; clicked => { YtWatch.open-channel(); } }
+            }
+            // actions
+            Flickable {
+                height: 44px;
+                content-width: acts.preferred-width;
+                acts := HorizontalLayout {
+                    spacing: 8px;
+                    for a in [
+                        { key: "listen", label: "Listen", icon: Icons.headphones },
+                        { key: "download", label: "Download", icon: Icons.download },
+                        { key: "link", label: "Copy link", icon: Icons.link },
+                    ]: Rectangle {
+                        height: 36px;
+                        y: 4px;
+                        width: ar.preferred-width + 28px;
+                        border-radius: 18px;
+                        background: Theme.surface-container-highest;
+                        StateLayer { border-radius: 18px; pressed: ata.pressed; }
+                        ata := TouchArea { clicked => { if a.key == "listen" { YtWatch.listen(); } else if a.key == "download" { YtWatch.download(); } else { YtWatch.copy-link(); } } }
+                        ar := HorizontalLayout {
+                            x: 14px;
+                            spacing: 6px;
+                            Image { source: a.key == "download" && YtWatch.downloaded ? Icons.download-done : a.icon; width: 18px; height: 18px; y: 9px; colorize: Theme.on-surface; }
+                            Label { text: a.key == "download" && YtWatch.downloaded ? "Downloaded" : a.label; font-size: Type.label-large; vertical-alignment: center; }
+                        }
+                    }
+                    if YtWatch.likes != "": Rectangle {
+                        height: 36px; y: 4px;
+                        width: lr.preferred-width + 28px;
+                        border-radius: 18px;
+                        background: Theme.surface-container-highest;
+                        lr := HorizontalLayout { x: 14px; spacing: 6px; Image { source: Icons.favorite; width: 18px; height: 18px; y: 9px; colorize: Theme.on-surface; } Label { text: YtWatch.likes; font-size: Type.label-large; vertical-alignment: center; } }
+                    }
+                }
+            }
+            if YtWatch.loading: LinearProgress { }
+        }
+        for v[i] in YtWatch.related: VideoRow { v: v; clicked => { YtWatch.open(i); } }
+        Rectangle { height: 24px; }
+        }
+    }
+}

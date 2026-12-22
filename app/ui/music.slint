@@ -15,8 +15,16 @@ export struct Song {
     has-image: bool,
 }
 
+export struct MShelf {
+    title: string,
+    items: [Card],
+}
+
 export global MusicState {
-    in-out property <int> filter;   // 0 albums · 1 playlists · 2 songs
+    in-out property <int> filter;   // 0 home (YouTube Music) · 1 albums · 2 playlists · 3 songs
+    in-out property <[MShelf]> home;
+    in-out property <bool> home-loading;
+    in-out property <string> home-note;
     in-out property <bool> loading;
     in-out property <[Card]> albums;
     in-out property <[Card]> playlists;
@@ -28,6 +36,8 @@ export global MusicState {
     callback shuffle-all();
     callback more(int, string);    // item id, context ("" | "playlist:<id>")
     callback search();
+    callback open-home(int, int);  // shelf, item
+    callback pick-filter(int);
 }
 
 export global ListState {
@@ -40,6 +50,8 @@ export global ListState {
     in-out property <bool> has-cover;
     in-out property <[Song]> songs;
     in-out property <bool> all-offline;
+    /// A YouTube Music album / playlist / artist (not saved in your library).
+    in-out property <bool> remote;
     callback back();
     callback play(int);
     callback shuffle();
@@ -198,20 +210,50 @@ export component MusicTab inherits Rectangle {
             padding-bottom: 8px;
             spacing: 8px;
             alignment: start;
-            Chip { text: "Albums"; selected: MusicState.filter == 0; clicked => { MusicState.filter = 0; } }
-            Chip { text: "Playlists"; selected: MusicState.filter == 1; clicked => { MusicState.filter = 1; } }
-            Chip { text: "Songs"; selected: MusicState.filter == 2; clicked => { MusicState.filter = 2; } }
+            Chip { text: "Home"; selected: MusicState.filter == 0; clicked => { MusicState.pick-filter(0); } }
+            Chip { text: "Albums"; selected: MusicState.filter == 1; clicked => { MusicState.pick-filter(1); } }
+            Chip { text: "Playlists"; selected: MusicState.filter == 2; clicked => { MusicState.pick-filter(2); } }
+            Chip { text: "Songs"; selected: MusicState.filter == 3; clicked => { MusicState.pick-filter(3); } }
         }
-        if MusicState.loading: LinearProgress { }
+        if MusicState.loading || (MusicState.filter == 0 && MusicState.home-loading): LinearProgress { }
+
+        // Home: YouTube Music shelves
+        if MusicState.filter == 0 && MusicState.home.length == 0 && !MusicState.home-loading: EmptyState {
+            vertical-stretch: 1;
+            icon: Icons.music-note;
+            title: MusicState.home-note != "" ? MusicState.home-note : "Nothing here yet";
+            body: "Search for music with the search button.";
+        }
+        if MusicState.filter == 0 && MusicState.home.length > 0: hf := Flickable {
+            vertical-stretch: 1;
+            content-height: hcol.preferred-height;
+            hcol := VerticalLayout {
+                width: root.width;
+                padding-bottom: 24px;
+                for sh[si] in MusicState.home: VerticalLayout {
+                    HorizontalLayout { padding-left: 16px; padding-top: 12px; height: 44px; Label { text: sh.title; font-size: Type.title-medium; font-weight: Type.medium; vertical-alignment: center; overflow: elide; } }
+                    Flickable {
+                        width: root.width;
+                        height: 196px;
+                        content-width: srow.preferred-width + 32px;
+                        srow := HorizontalLayout {
+                            x: 16px;
+                            spacing: 12px;
+                            for c[ci] in sh.items: AlbumTile { width: 140px; card: c; clicked => { MusicState.open-home(si, ci); } }
+                        }
+                    }
+                }
+            }
+        }
 
         // Albums grid
-        if MusicState.filter == 0 && MusicState.albums.length == 0 && !MusicState.loading: EmptyState {
+        if MusicState.filter == 1 && MusicState.albums.length == 0 && !MusicState.loading: EmptyState {
             vertical-stretch: 1;
             icon: Icons.album;
             title: "No albums yet";
             body: "Search YouTube Music for an album and add it, or paste a Spotify or YouTube playlist link in search.";
         }
-        if MusicState.filter == 0 && MusicState.albums.length > 0: Flickable {
+        if MusicState.filter == 1 && MusicState.albums.length > 0: Flickable {
             vertical-stretch: 1;
             content-height: ceil(MusicState.albums.length / root.cols) * (root.cell + 64px) + 24px;
             for a[i] in MusicState.albums: AlbumTile {
@@ -224,7 +266,7 @@ export component MusicTab inherits Rectangle {
         }
 
         // Playlists
-        if MusicState.filter == 1: Flickable {
+        if MusicState.filter == 2: Flickable {
             vertical-stretch: 1;
             content-height: plist.preferred-height;
             plist := VerticalLayout {
@@ -259,13 +301,13 @@ export component MusicTab inherits Rectangle {
         }
 
         // Songs
-        if MusicState.filter == 2 && MusicState.songs.length == 0 && !MusicState.loading: EmptyState {
+        if MusicState.filter == 3 && MusicState.songs.length == 0 && !MusicState.loading: EmptyState {
             vertical-stretch: 1;
             icon: Icons.music-note;
             title: "No songs yet";
             body: "Search for a song and tap it to play — it's saved here.";
         }
-        if MusicState.filter == 2 && MusicState.songs.length > 0: VerticalLayout {
+        if MusicState.filter == 3 && MusicState.songs.length > 0: VerticalLayout {
             vertical-stretch: 1;
             HorizontalLayout {
                 padding-left: 16px;
@@ -348,6 +390,7 @@ export component ListScreen inherits Rectangle {
                 numbered: !ListState.is-playlist;
                 number: i + 1;
                 clicked => { ListState.play(i); }
+                show-more: !ListState.remote;
                 more => { MusicState.more(s.id, ListState.is-playlist ? "playlist:" + ListState.id : ""); }
             }
             if ListState.songs.length == 0: Label { text: "No songs here yet"; color: Theme.on-surface-variant; horizontal-alignment: center; }

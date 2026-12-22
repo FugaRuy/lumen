@@ -21,6 +21,11 @@ pub fn local() -> Value {
 pub fn save_local_pub(v: &Value) { save_local(v) }
 fn save_local(v: &Value) { if let Some(p) = local_path() { let _ = std::fs::write(p, serde_json::to_vec_pretty(v).unwrap_or_default()); } }
 
+/// A yes/no setting of the engine (e.g. "autoplay_next").
+pub fn engine_flag(key: &str) -> bool {
+    engine().map(|e| serde_json::to_value(e.app.settings()).ok().map(|v| v[key] == true).unwrap_or(false)).unwrap_or(false)
+}
+
 /// Applies saved look settings at start.
 pub fn apply_look(ui: &AppWindow) {
     let l = local();
@@ -83,7 +88,7 @@ fn build(s: &Value, addons: &Value, track: &Value, info_v: &Value) -> Vec<SetRow
     v.push(number("concurrency", "Downloads at once", "", n("concurrency"), 1, 8));
     v.push(text("rate_limit", "Speed limit", "e.g. 2M for 2 MB/s — empty for no limit", &st("rate_limit")));
     v.push(switch("subtitles", "Download subtitles", "Saves subtitles next to videos", b("subtitles")));
-    v.push(switch("sponsorblock", "Skip sponsor segments", "Removes sponsor parts from YouTube videos (SponsorBlock)", b("sponsorblock")));
+    v.push(switch("sponsorblock", "Skip sponsors (SponsorBlock)", "Jumps over sponsors, self-promotion and subscribe reminders while you watch, and cuts them from downloads", b("sponsorblock")));
     v.push(number("check_hours", "Check followed channels and shows", "Every this many hours", n("check_hours"), 1, 168));
 
     v.push(header("Music"));

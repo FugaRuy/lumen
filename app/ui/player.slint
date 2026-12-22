@@ -85,7 +85,7 @@ component SeekBar inherits Rectangle {
 }
 
 /// Bottom sheet listing audio or subtitle tracks (or speeds).
-component TrackSheet inherits Rectangle {
+export component TrackSheet inherits Rectangle {
     in property <string> title;
     in property <[Track]> tracks;
     in property <length> bottom-inset;
@@ -173,6 +173,10 @@ component Player inherits Rectangle {
     in property <length> bottom-inset;
     in property <length> side-inset;
     in-out property <float> seek-preview: -1;
+    /// The small player at the top of a YouTube watch page.
+    in property <bool> compact;
+    /// Marks on the seek bar (SponsorBlock parts that are skipped), as fractions 0..1: [start, end, …]
+    in property <[float]> marks;
 
     callback touch(string, length, length);   // "down" | "move" | "up" | "cancel", x, y
     callback pinch(float);                    // scale while pinching; -1 when the fingers lift
@@ -187,6 +191,7 @@ component Player inherits Rectangle {
     callback pip();
     callback next();
     callback rotate();
+    callback fullscreen();
 
     // The picture is drawn underneath by mpv (whole window), so the player itself is see-through.
     background: transparent;
@@ -284,21 +289,22 @@ component Player inherits Rectangle {
         // top scrim + bar
         Rectangle {
             y: 0;
-            height: root.top-inset + 96px;
+            height: root.top-inset + (root.compact ? 56px : 96px);
             background: @linear-gradient(180deg, #000000b0 0%, #00000000 100%);
         }
         Rectangle {
             y: parent.height - self.height;
-            height: root.bottom-inset + 150px;
+            height: root.bottom-inset + (root.compact ? 64px : 150px);
             background: @linear-gradient(0deg, #000000c0 0%, #00000000 100%);
         }
         HorizontalLayout {
             y: root.top-inset;
-            height: 64px;
+            height: root.compact ? 48px : 64px;
             padding-left: 4px + root.side-inset;
             padding-right: 4px + root.side-inset;
-            IconButton { icon: Icons.arrow-back; ink: #ffffff; clicked => { root.close(); } }
-            VerticalLayout {
+            IconButton { icon: root.compact ? Icons.keyboard-arrow-down : Icons.arrow-back; ink: #ffffff; clicked => { root.close(); } }
+            if root.compact: Rectangle { horizontal-stretch: 1; }
+            if !root.compact: VerticalLayout {
                 horizontal-stretch: 1;
                 alignment: center;
                 padding-left: 4px;
@@ -315,7 +321,7 @@ component Player inherits Rectangle {
             y: (parent.height - 72px) / 2;
             height: 72px;
             alignment: center;
-            spacing: 28px;
+            spacing: root.compact ? 40px : 28px;
             VerticalLayout { alignment: center; CenterButton { icon: Icons.replay-10; clicked => { root.skip(-10); } } }
             CenterButton {
                 icon: root.paused ? Icons.play-arrow-fill : Icons.pause-fill;
@@ -329,29 +335,43 @@ component Player inherits Rectangle {
         // bottom: time · seek bar · time; then the action row
         VerticalLayout {
             y: parent.height - self.height - root.bottom-inset;
-            height: 104px;
-            padding-left: 16px + root.side-inset;
-            padding-right: 16px + root.side-inset;
+            height: root.compact ? 44px : 104px;
+            padding-left: (root.compact ? 12px : 16px) + root.side-inset;
+            padding-right: (root.compact ? 4px : 16px) + root.side-inset;
             HorizontalLayout {
                 spacing: 12px;
                 Label {
                     text: root.fmt(root.seek-preview >= 0 ? root.seek-preview : root.position);
                     color: #ffffff; font-size: Type.label-large; vertical-alignment: center; min-width: 44px;
                 }
-                SeekBar {
+                Rectangle {
                     horizontal-stretch: 1;
-                    position: root.position;
-                    duration: root.duration;
-                    buffered: root.buffered;
-                    seeking(t) => { root.seek-preview = t; }
-                    seek(t) => { root.seek-preview = -1; root.seek(t); }
+                    SeekBar {
+                        width: parent.width;
+                        height: parent.height;
+                        position: root.position;
+                        duration: root.duration;
+                        buffered: root.buffered;
+                        seeking(t) => { root.seek-preview = t; }
+                        seek(t) => { root.seek-preview = -1; root.seek(t); }
+                    }
+                    // SponsorBlock parts (skipped automatically)
+                    for m[i] in root.marks: Rectangle {
+                        visible: Math.mod(i, 2) == 0 && i + 1 < root.marks.length;
+                        x: parent.width * m;
+                        width: max(2px, parent.width * ((i + 1 < root.marks.length ? root.marks[i + 1] : m) - m));
+                        y: (parent.height - 4px) / 2;
+                        height: 4px;
+                        background: #00d400;
+                    }
                 }
                 Label {
                     text: root.duration > 0 ? "-" + root.fmt(max(0, root.duration - root.position)) : "";
                     color: #ffffff; font-size: Type.label-large; vertical-alignment: center; min-width: 52px; horizontal-alignment: right;
                 }
+                if root.compact: IconButton { icon: Icons.fullscreen; ink: #ffffff; y: (parent.height - self.height) / 2; clicked => { root.fullscreen(); } }
             }
-            HorizontalLayout {
+            if !root.compact: HorizontalLayout {
                 height: 56px;
                 spacing: 4px;
                 IconButton { icon: Icons.lock-open; ink: #ffffff; clicked => { root.toggle-lock(); } }
@@ -362,6 +382,7 @@ component Player inherits Rectangle {
                     TouchArea { clicked => { root.open-sheet("speed"); } }
                 }
                 IconButton { icon: Icons.screen-rotation; ink: #ffffff; clicked => { root.rotate(); } }
+                if PlayerState.can-shrink: IconButton { icon: Icons.fullscreen-exit; ink: #ffffff; clicked => { root.fullscreen(); } }
                 IconButton { icon: Icons.picture-in-picture-alt; ink: #ffffff; clicked => { root.pip(); } }
                 Rectangle { horizontal-stretch: 1; }
                 if root.has-next: Rectangle {
@@ -414,7 +435,7 @@ component Player inherits Rectangle {
         TouchArea { clicked => { root.next(); } }
     }
 
-    if root.sheet != "": TrackSheet {
+    if root.sheet != "" && !root.compact: TrackSheet {
         title: root.sheet == "audio" ? "Audio" : root.sheet == "sub" ? "Subtitles" : root.sheet == "speed" ? "Playback speed" : "More";
         tracks: root.sheet-tracks;
         bottom-inset: root.bottom-inset;
@@ -465,6 +486,12 @@ export global PlayerState {
     in-out property <length> bottom-inset;
     in-out property <length> side-inset;
     in-out property <float> seek-preview: -1;
+    /// A YouTube watch page: small player on top, details and related videos below.
+    in-out property <bool> page;
+    /// The page can come back (the player went full screen from a watch page).
+    in-out property <bool> can-shrink;
+    in-out property <[float]> marks;
+    callback fullscreen();
     callback touch(string, length, length);
     callback pinch(float);
     callback toggle-play();
@@ -485,6 +512,13 @@ export component PlayerScreen inherits Rectangle {
     in property <length> bottom-inset;
     in property <length> side-inset;
     Player {
+        x: 0;
+        y: PlayerState.page ? root.top-inset : 0;
+        width: root.width;
+        height: PlayerState.page ? root.width * 9 / 16 : root.height;
+        compact: PlayerState.page;
+        marks: PlayerState.marks;
+        fullscreen => { PlayerState.fullscreen(); }
         frame: PlayerState.frame;
         title: PlayerState.title;
         subtitle: PlayerState.subtitle;
@@ -523,8 +557,19 @@ export component PlayerScreen inherits Rectangle {
         pip => { PlayerState.pip(); }
         next => { PlayerState.next(); }
         rotate => { PlayerState.rotate(); }
-        top-inset: root.top-inset;
+        top-inset: PlayerState.page ? 0 : root.top-inset;
+        bottom-inset: PlayerState.page ? 0 : root.bottom-inset;
+        side-inset: PlayerState.page ? 0 : root.side-inset;
+    }
+    // the status bar above the small player
+    if PlayerState.page: Rectangle { y: 0; height: root.top-inset; background: #000000; }
+    @children
+    // track sheets over the whole screen on a watch page
+    if PlayerState.page && PlayerState.sheet != "": TrackSheet {
+        title: PlayerState.sheet == "audio" ? "Audio" : PlayerState.sheet == "sub" ? "Subtitles" : PlayerState.sheet == "speed" ? "Playback speed" : "More";
+        tracks: PlayerState.sheet-tracks;
         bottom-inset: root.bottom-inset;
-        side-inset: root.side-inset;
+        pick(t) => { PlayerState.pick(t); }
+        close => { PlayerState.open-sheet(""); }
     }
 }

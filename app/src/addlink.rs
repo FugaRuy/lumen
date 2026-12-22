@@ -280,7 +280,7 @@ fn done(w: slint::Weak<AppWindow>, msg: String) {
         reset_result(&a);
         a.set_open(false);
         ui.invoke_focus_keys();
-        ui.set_tab(3);
+        ui.set_tab(crate::TAB_DOWNLOADS);
         crate::downloads::show(&ui);
         crate::watch::refresh(ui.as_weak());
     });

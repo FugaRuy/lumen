@@ -138,7 +138,7 @@ pub fn wire(ui: &AppWindow) {
     t.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
         let Some(ui) = w.upgrade() else { return };
         let n = TICK.with(|t| { let mut t = t.borrow_mut(); *t += 1; *t });
-        if ui.get_tab() == 3 || n % 5 == 0 { refresh(&ui, n % 10 == 1); }
+        if ui.get_tab() == crate::TAB_DOWNLOADS || n % 5 == 0 { refresh(&ui, n % 10 == 1); }
     });
     TIMER.with(|x| *x.borrow_mut() = Some(t));
 }
