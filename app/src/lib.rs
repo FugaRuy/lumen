@@ -14,6 +14,8 @@ pub mod jvm;
 pub mod music;
 pub mod mpv;
 pub mod player;
+pub mod read;
+pub mod reader;
 pub mod video;
 pub mod watch;
 #[cfg(target_os = "android")]
@@ -59,6 +61,8 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     addlink::wire(&ui);
     settings::wire(&ui);
     music::wire(&ui);
+    read::wire(&ui);
+    reader::wire(&ui);
     let weak = ui.as_weak();
     rt().spawn(async move {
         match engine(data).await {
@@ -90,6 +94,7 @@ fn wire(ui: &AppWindow) {
             if !ps.get_sheet().is_empty() { ps.set_sheet("".into()); } else { player::close(&ui); }
             return true;
         }
+        if read::back(&ui) { return true; }
         if music::back(&ui) { return true; }
         if ui.global::<DetailState>().get_open() { detail::close(&ui); return true; }
         if ui.global::<AddState>().get_open() { ui.global::<AddState>().invoke_back(); return true; }
@@ -112,7 +117,7 @@ fn wire(ui: &AppWindow) {
     let weak = ui.as_weak();
     ui.on_tab_changed(move |t| {
         let Some(ui) = weak.upgrade() else { return };
-        match t { 0 => watch::refresh(ui.as_weak()), 1 => music::refresh(&ui), 3 => downloads::show(&ui), _ => {} }
+        match t { 0 => watch::refresh(ui.as_weak()), 1 => music::refresh(&ui), 2 => read::refresh(&ui), 3 => downloads::show(&ui), _ => {} }
     });
     let weak = ui.as_weak();
     ui.on_search(move || { if let Some(ui) = weak.upgrade() { discover::open(&ui); } });
@@ -133,8 +138,10 @@ pub fn open_item(ui: &AppWindow, id: i64) {
     let Some(engine) = ENGINE.get() else { return };
     let Some(it) = engine.app.db.item(id) else { return };
     match it.section.as_str() {
-        "" | "audiobook" => player::open(ui.as_weak(), id),
+        "" => player::open(ui.as_weak(), id),
         "music" => music::play_ids(ui, vec![id], 0, false),
+        "audiobook" if it.is_audio => music::play_ids(ui, vec![id], 0, false),
+        "manga" | "book" | "novel" | "comic" => reader::open(ui, id),
         _ => player::open(ui.as_weak(), id),
     }
 }

@@ -1,0 +1,582 @@
+// Read tab: Manga (library, updates, history, browse sources — Mihon-style), Books, Novels and
+// Audiobooks (shelves, continue reading, free catalogs), a page for each manga / book series,
+// source browsing and book search.
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Card, MediaCard, IconButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader } from "components.slint";
+
+export struct Row {
+    id: int,            // item / manga / source id, or result index
+    title: string,
+    sub: string,
+    badge: string,      // "3 new"
+    read: bool,         // greyed out (read chapter)
+    status: string,     // "" | remote | queued | downloading | done | error
+    pct: float,
+    progress: float,    // 0..1 reading progress
+    bookmark: bool,
+    image: image,
+    has-image: bool,
+}
+
+export global ReadState {
+    in-out property <int> section;      // 0 manga · 1 books · 2 novels · 3 audiobooks
+    in-out property <int> manga-view;   // 0 library · 1 updates · 2 history · 3 browse
+    in-out property <bool> loading;
+    in-out property <[Card]> library;   // manga library (posters) or book shelves
+    in-out property <[Card]> continue-items;  // books: continue reading
+    in-out property <[Card]> recent;          // books: recently added
+    in-out property <[string]> cats;    // manga categories ("All" first)
+    in-out property <int> cat;
+    in-out property <[Row]> updates;
+    in-out property <[Row]> history;
+    in-out property <[Row]> sources;    // browse: manga sources
+    in-out property <bool> updating;
+    callback refresh();
+    callback open-manga(int);
+    callback open-shelf(int);
+    callback open-item(int);            // a book / chapter to read
+    callback open-source(int);          // row in sources
+    callback check-updates();
+    callback search();
+    callback add-link();
+    callback pick-cat(int);
+}
+
+export global PageState {
+    in-out property <bool> open;
+    in-out property <bool> manga;
+    in-out property <int> id;
+    in-out property <bool> loading;
+    in-out property <string> title;
+    in-out property <string> sub;
+    in-out property <string> summary;
+    in-out property <string> warning;
+    in-out property <image> cover;
+    in-out property <bool> has-cover;
+    in-out property <bool> in-library;
+    in-out property <string> resume-label: "Start reading";
+    in-out property <[Row]> rows;
+    in-out property <bool> newest-first;
+    callback back();
+    callback resume();
+    callback open-row(int);       // row index
+    callback download(int);       // row index
+    callback download-what(string);   // next5 | unread | all
+    callback toggle-library();
+    callback mark(int, string);   // row, read | unread | read_before | bookmark
+    callback refresh();
+    callback flip-order();
+}
+
+export global BrowseState {
+    in-out property <bool> open;
+    in-out property <string> title;
+    in-out property <string> query;
+    in-out property <int> mode;     // 0 popular · 1 latest · 2 search
+    in-out property <bool> has-latest;
+    in-out property <bool> busy;
+    in-out property <string> note;
+    in-out property <[Card]> results;
+    in-out property <bool> has-next;
+    callback back();
+    callback search(string);
+    callback set-mode(int);
+    callback open-result(int);
+    callback more();
+}
+
+export global BookSearchState {
+    in-out property <bool> open;
+    in-out property <string> query;
+    in-out property <bool> busy;
+    in-out property <string> note;
+    in-out property <string> hint;
+    in-out property <[Row]> results;
+    callback back();
+    callback search(string);
+    callback add(int, bool);      // index, download
+}
+
+component Poster inherits Rectangle {
+    in property <Card> card;
+    callback clicked();
+    height: col.preferred-height;
+    StateLayer { pressed: ta.pressed; border-radius: Theme.corner-s; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    col := VerticalLayout {
+        spacing: 4px;
+        Rectangle {
+            height: self.width * 1.45;
+            border-radius: Theme.corner-s;
+            clip: true;
+            background: Theme.surface-container-highest;
+            if root.card.has-image: Image { source: root.card.image; width: parent.width; height: parent.height; image-fit: cover; }
+            if !root.card.has-image: Image { source: Icons.auto-stories; width: 32px; height: 32px; colorize: Theme.on-surface-variant; }
+            if root.card.badge != "": Rectangle {
+                x: 4px; y: 4px;
+                height: 20px;
+                width: bl.preferred-width + 12px;
+                border-radius: 4px;
+                background: Theme.primary;
+                bl := Label { text: root.card.badge; font-size: 11px; font-weight: Type.medium; color: Theme.on-primary; }
+            }
+            if root.card.progress > 0: Rectangle { y: parent.height - 3px; height: 3px; x: 0; width: parent.width * root.card.progress; background: Theme.primary; }
+            if root.card.offline: Rectangle {
+                x: parent.width - 24px; y: 4px; width: 20px; height: 20px; border-radius: 10px; background: #000000a0;
+                Image { source: Icons.download-done; width: 14px; height: 14px; colorize: #ffffff; }
+            }
+        }
+        Label { text: root.card.title; font-size: Type.body-medium; wrap: word-wrap; max-height: 36px; overflow: elide; }
+        if root.card.sub != "": Label { text: root.card.sub; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
+    }
+}
+
+export component PosterGrid inherits Flickable {
+    in property <[Card]> cards;
+    in property <length> pad-bottom: 24px;
+    callback open(Card);
+    property <int> cols: max(3, floor((self.width - 32px + 12px) / (104px + 12px)));
+    property <length> cell: (self.width - 32px - (root.cols - 1) * 12px) / root.cols;
+    property <length> row-h: root.cell * 1.45 + 64px;
+    content-height: ceil(root.cards.length / root.cols) * root.row-h + root.pad-bottom;
+    for c[i] in root.cards: Poster {
+        x: 16px + mod(i, root.cols) * (root.cell + 12px);
+        y: floor(i / root.cols) * root.row-h;
+        width: root.cell;
+        card: c;
+        clicked => { root.open(c); }
+    }
+}
+
+export component ThumbRow inherits Rectangle {
+    in property <Row> r;
+    in property <bool> show-thumb: true;
+    callback clicked();
+    callback act();
+    min-height: 64px;
+    StateLayer { pressed: ta.pressed; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 4px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 16px;
+        if root.show-thumb: Rectangle {
+            width: 40px; height: 56px; y: (parent.height - 56px) / 2;
+            border-radius: Theme.corner-xs;
+            clip: true;
+            background: Theme.surface-container-highest;
+            if root.r.has-image: Image { source: root.r.image; width: parent.width; height: parent.height; image-fit: cover; }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 6px;
+                if root.r.bookmark: Image { source: Icons.bookmark-fill; width: 16px; height: 16px; y: 3px; colorize: Theme.primary; }
+                Label { text: root.r.title; font-size: Type.body-large; overflow: elide; horizontal-stretch: 1; color: root.r.read ? Theme.on-surface-variant.with-alpha(0.6) : Theme.on-surface; }
+            }
+            Label { text: root.r.sub; font-size: Type.body-small; color: Theme.on-surface-variant.with-alpha(root.r.read ? 0.6 : 1); overflow: elide; }
+            if root.r.status == "downloading" || root.r.status == "queued": LinearProgress { value: root.r.status == "queued" ? -1 : root.r.pct; }
+        }
+        if root.r.badge != "": Rectangle {
+            y: (parent.height - 20px) / 2; height: 20px; width: bb.preferred-width + 12px; border-radius: 10px; background: Theme.primary;
+            bb := Label { text: root.r.badge; font-size: 11px; color: Theme.on-primary; font-weight: Type.medium; }
+        }
+        if root.r.status != "": IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: root.r.status == "done" ? Icons.download-done : root.r.status == "error" ? Icons.error : root.r.status == "remote" ? Icons.download : Icons.close;
+            ink: root.r.status == "done" ? Theme.primary : root.r.status == "error" ? Theme.error : Theme.on-surface-variant;
+            clicked => { root.act(); }
+        }
+    }
+}
+
+export component ReadTab inherits Rectangle {
+    in property <length> top-inset;
+    callback settings();
+    VerticalLayout {
+        TopBar {
+            title: "Read";
+            top-inset: root.top-inset;
+            if ReadState.section == 0 && ReadState.manga-view <= 1: IconButton { icon: Icons.refresh; ink: Theme.on-surface; clicked => { ReadState.check-updates(); } }
+            IconButton { icon: Icons.link; ink: Theme.on-surface; clicked => { ReadState.add-link(); } }
+            IconButton { icon: Icons.search; ink: Theme.on-surface; clicked => { ReadState.search(); } }
+            IconButton { icon: Icons.settings; ink: Theme.on-surface; clicked => { root.settings(); } }
+        }
+        Flickable {
+            height: 48px;
+            content-width: chips.preferred-width + 32px;
+            chips := HorizontalLayout {
+                x: 16px;
+                spacing: 8px;
+                Chip { y: 4px; text: "Manga & comics"; selected: ReadState.section == 0; clicked => { ReadState.section = 0; ReadState.refresh(); } }
+                Chip { y: 4px; text: "Books"; selected: ReadState.section == 1; clicked => { ReadState.section = 1; ReadState.refresh(); } }
+                Chip { y: 4px; text: "Novels"; selected: ReadState.section == 2; clicked => { ReadState.section = 2; ReadState.refresh(); } }
+                Chip { y: 4px; text: "Audiobooks"; selected: ReadState.section == 3; clicked => { ReadState.section = 3; ReadState.refresh(); } }
+            }
+        }
+        // Manga: Library · Updates · History · Browse (a tab row)
+        if ReadState.section == 0: HorizontalLayout {
+            height: 48px;
+            for t[i] in ["Library", "Updates", "History", "Browse"]: Rectangle {
+                horizontal-stretch: 1;
+                StateLayer { pressed: tta.pressed; }
+                tta := TouchArea { clicked => { ReadState.manga-view = i; ReadState.refresh(); } }
+                Label { text: t; font-size: Type.title-small; font-weight: Type.medium; color: ReadState.manga-view == i ? Theme.primary : Theme.on-surface-variant; }
+                if ReadState.manga-view == i: Rectangle { y: parent.height - 3px; height: 3px; width: 48px; border-radius: 2px; background: Theme.primary; }
+            }
+        }
+        if ReadState.section == 0: Rectangle { height: 1px; background: Theme.outline-variant; }
+        if ReadState.loading || ReadState.updating: LinearProgress { }
+
+        // ---- Manga library
+        if ReadState.section == 0 && ReadState.manga-view == 0 && ReadState.cats.length > 1: Flickable {
+            height: 48px;
+            content-width: cr.preferred-width + 32px;
+            cr := HorizontalLayout {
+                x: 16px;
+                spacing: 8px;
+                for c[i] in ReadState.cats: Chip { y: 8px; text: c; selected: ReadState.cat == i; clicked => { ReadState.pick-cat(i); } }
+            }
+        }
+        if ReadState.section == 0 && ReadState.manga-view == 0 && ReadState.library.length == 0 && !ReadState.loading: EmptyState {
+            vertical-stretch: 1;
+            icon: Icons.auto-stories;
+            title: "Your manga library is empty";
+            body: "Find manga in Browse, or paste a link with the link button. Add a manga to your library to get its new chapters.";
+        }
+        if ReadState.section == 0 && ReadState.manga-view == 0 && ReadState.library.length > 0: PosterGrid {
+            vertical-stretch: 1;
+            cards: ReadState.library;
+            open(c) => { ReadState.open-manga(c.id); }
+        }
+        // ---- Updates
+        if ReadState.section == 0 && ReadState.manga-view == 1 && ReadState.updates.length == 0 && !ReadState.loading: EmptyState {
+            vertical-stretch: 1;
+            icon: Icons.new-releases;
+            title: "No new chapters";
+            body: "Tap ↻ to check the manga in your library for new chapters.";
+        }
+        if ReadState.section == 0 && ReadState.manga-view == 1 && ReadState.updates.length > 0: Flickable {
+            vertical-stretch: 1;
+            content-height: ul.preferred-height;
+            ul := VerticalLayout {
+                padding-bottom: 24px;
+                for r in ReadState.updates: ThumbRow { r: r; clicked => { ReadState.open-item(r.id); } }
+            }
+        }
+        // ---- History
+        if ReadState.section == 0 && ReadState.manga-view == 2 && ReadState.history.length == 0 && !ReadState.loading: EmptyState {
+            vertical-stretch: 1;
+            icon: Icons.history;
+            title: "Nothing read yet";
+            body: "";
+        }
+        if ReadState.section == 0 && ReadState.manga-view == 2 && ReadState.history.length > 0: Flickable {
+            vertical-stretch: 1;
+            content-height: hl.preferred-height;
+            hl := VerticalLayout {
+                padding-bottom: 24px;
+                for r in ReadState.history: ThumbRow { r: r; clicked => { ReadState.open-item(r.id); } }
+            }
+        }
+        // ---- Browse: sources
+        if ReadState.section == 0 && ReadState.manga-view == 3: Flickable {
+            vertical-stretch: 1;
+            content-height: sl.preferred-height;
+            sl := VerticalLayout {
+                padding-bottom: 24px;
+                if ReadState.sources.length == 0: HorizontalLayout { padding-left: 16px; padding-right: 16px; Label { text: "No sources yet. Add sites on the PC app (Read → Browse → Sources), then they show here."; color: Theme.on-surface-variant; wrap: word-wrap; } }
+                for s[i] in ReadState.sources: ThumbRow { r: s; show-thumb: false; clicked => { ReadState.open-source(i); } }
+            }
+        }
+
+        // ---- Books / novels / audiobooks
+        if ReadState.section > 0 && ReadState.library.length == 0 && ReadState.continue-items.length == 0 && ReadState.recent.length == 0 && !ReadState.loading: EmptyState {
+            vertical-stretch: 1;
+            icon: ReadState.section == 3 ? Icons.headphones : Icons.menu-book;
+            title: ReadState.section == 3 ? "No audiobooks yet" : ReadState.section == 2 ? "No novels yet" : "No books yet";
+            body: ReadState.section == 3 ? "Search LibriVox for free audiobooks." : ReadState.section == 2 ? "Paste a web-novel link with the link button to save it chapter by chapter." : "Search Project Gutenberg and Open Library for free books, or paste a link.";
+        }
+        if ReadState.section > 0 && (ReadState.library.length > 0 || ReadState.continue-items.length > 0 || ReadState.recent.length > 0): bf := Flickable {
+            vertical-stretch: 1;
+            content-height: bl.preferred-height;
+            bl := VerticalLayout {
+                width: root.width;
+                padding-bottom: 24px;
+                if ReadState.continue-items.length > 0: ListHeader { text: ReadState.section == 3 ? "Continue listening" : "Continue reading"; }
+                if ReadState.continue-items.length > 0: Flickable {
+                    width: root.width;
+                    height: 230px;
+                    content-width: crow.preferred-width + 32px;
+                    crow := HorizontalLayout {
+                        x: 16px;
+                        spacing: 12px;
+                        for c in ReadState.continue-items: Poster { width: 112px; card: c; clicked => { ReadState.open-item(c.id); } }
+                    }
+                }
+                if ReadState.recent.length > 0: ListHeader { text: "Recently added"; }
+                if ReadState.recent.length > 0: Flickable {
+                    width: root.width;
+                    height: 230px;
+                    content-width: rrow.preferred-width + 32px;
+                    rrow := HorizontalLayout {
+                        x: 16px;
+                        spacing: 12px;
+                        for c in ReadState.recent: Poster { width: 112px; card: c; clicked => { ReadState.open-item(c.id); } }
+                    }
+                }
+                if ReadState.library.length > 0: ListHeader { text: ReadState.section == 3 ? "Your audiobooks" : ReadState.section == 2 ? "Your novels" : "Shelves"; }
+                if ReadState.library.length > 0: PosterGrid {
+                    width: root.width;
+                    height: self.content-height;
+                    interactive: false;
+                    cards: ReadState.library;
+                    open(c) => { ReadState.open-shelf(c.id); }
+                }
+            }
+        }
+    }
+}
+
+/// A manga, book series, novel or audiobook: cover, info, Start/Continue, chapters.
+export component ReadPageScreen inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    background: Theme.surface;
+    property <int> menu-row: -1;
+    property <bool> dl-menu;
+    TouchArea { }
+    Flickable {
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding-top: root.top-inset + 56px;
+            padding-bottom: root.bottom-inset + 24px;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 16px;
+                Rectangle {
+                    width: 112px; height: 160px;
+                    border-radius: Theme.corner-s;
+                    clip: true;
+                    background: Theme.surface-container-highest;
+                    if PageState.has-cover: Image { source: PageState.cover; width: parent.width; height: parent.height; image-fit: cover; }
+                    if !PageState.has-cover: Image { source: Icons.auto-stories; width: 36px; height: 36px; colorize: Theme.on-surface-variant; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Label { text: PageState.title; font-size: Type.title-large; wrap: word-wrap; }
+                    Label { text: PageState.sub; color: Theme.on-surface-variant; wrap: word-wrap; }
+                }
+            }
+            HorizontalLayout {
+                padding: 16px;
+                spacing: 8px;
+                FilledButton { text: PageState.resume-label; icon: Icons.menu-book; horizontal-stretch: 1; clicked => { PageState.resume(); } }
+                IconButton {
+                    icon: PageState.in-library ? Icons.favorite-fill : Icons.favorite;
+                    ink: PageState.in-library ? Theme.primary : Theme.on-surface-variant;
+                    clicked => { PageState.toggle-library(); }
+                }
+                IconButton { icon: Icons.download; clicked => { root.dl-menu = true; } }
+                IconButton { icon: Icons.refresh; clicked => { PageState.refresh(); } }
+            }
+            if PageState.warning != "": HorizontalLayout { padding-left: 16px; padding-right: 16px; Label { text: PageState.warning; color: Theme.error; wrap: word-wrap; font-size: Type.body-small; } }
+            if PageState.summary != "": VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-bottom: 8px;
+                Label { text: PageState.summary; color: Theme.on-surface-variant; wrap: word-wrap; max-height: 100px; overflow: elide; }
+            }
+            if PageState.loading: LinearProgress { }
+            ListHeader {
+                text: PageState.rows.length + (PageState.manga ? " chapters" : " items");
+                TextButton { y: 4px; text: PageState.newest-first ? "Newest first" : "Oldest first"; clicked => { PageState.flip-order(); } }
+            }
+            for r[i] in PageState.rows: ThumbRow {
+                r: r;
+                show-thumb: false;
+                clicked => { PageState.open-row(i); }
+                act => { if r.status == "remote" || r.status == "error" || r.status == "done" { root.menu-row = i; } else { PageState.download(i); } }
+            }
+        }
+    }
+    Rectangle {
+        y: 0;
+        height: root.top-inset + 56px;
+        background: Theme.surface.with-alpha(0.94);
+        IconButton { x: 4px; y: root.top-inset + 4px; icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { PageState.back(); } }
+    }
+
+    // chapter menu
+    if root.menu-row >= 0: Rectangle {
+        background: #00000088;
+        TouchArea { clicked => { root.menu-row = -1; } }
+        Rectangle {
+            y: parent.height - self.height;
+            height: mcol.preferred-height + root.bottom-inset;
+            border-radius: Theme.corner-xl;
+            background: Theme.surface-container-low;
+            TouchArea { }
+            mcol := VerticalLayout {
+                y: 0;
+                padding-top: 16px;
+                padding-bottom: 8px;
+                for o in [
+                    { key: "download", label: "Download" },
+                    { key: "read", label: "Mark as read" },
+                    { key: "unread", label: "Mark as unread" },
+                    { key: "read_before", label: "Mark everything before as read" },
+                    { key: "bookmark", label: "Bookmark" },
+                    { key: "remove-file", label: "Delete download" },
+                ]: Rectangle {
+                    height: 52px;
+                    StateLayer { pressed: ota.pressed; }
+                    ota := TouchArea { clicked => { if o.key == "download" { PageState.download(root.menu-row); } else { PageState.mark(root.menu-row, o.key); } root.menu-row = -1; } }
+                    Label { x: 24px; text: o.label; font-size: Type.body-large; }
+                }
+            }
+        }
+    }
+    if root.dl-menu: Dialog {
+        title: "Download";
+        confirm: "Close";
+        dismiss: "";
+        confirmed => { root.dl-menu = false; }
+        dismissed => { root.dl-menu = false; }
+        for o in [{ key: "5", label: "Next 5" }, { key: "10", label: "Next 10" }, { key: "unread", label: "Everything unread" }, { key: "all", label: "Everything" }]: Rectangle {
+            height: 48px;
+            StateLayer { pressed: dta.pressed; border-radius: 24px; }
+            dta := TouchArea { clicked => { PageState.download-what(o.key); root.dl-menu = false; } }
+            Label { x: 8px; text: o.label; font-size: Type.body-large; }
+        }
+    }
+}
+
+/// One manga source: Popular / Latest / Search, results as posters, more pages as you scroll.
+export component BrowseScreen inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    background: Theme.surface;
+    TouchArea { }
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Back || e.text == Key.Escape { BrowseState.back(); return EventResult.accept; }
+            EventResult.reject
+        }
+    VerticalLayout {
+        TopBar { title: BrowseState.title; top-inset: root.top-inset; back: true; back-clicked => { BrowseState.back(); } }
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 8px;
+            TextField {
+                horizontal-stretch: 1;
+                placeholder: "Search this source";
+                text <=> BrowseState.query;
+                accepted(t) => { BrowseState.search(t); }
+            }
+        }
+        HorizontalLayout {
+            padding: 12px;
+            padding-left: 16px;
+            spacing: 8px;
+            alignment: start;
+            Chip { text: "Popular"; selected: BrowseState.mode == 0; clicked => { BrowseState.set-mode(0); } }
+            if BrowseState.has-latest: Chip { text: "Latest"; selected: BrowseState.mode == 1; clicked => { BrowseState.set-mode(1); } }
+            if BrowseState.mode == 2: Chip { text: "Search"; selected: true; }
+        }
+        if BrowseState.busy: LinearProgress { }
+        if BrowseState.results.length == 0 && !BrowseState.busy: EmptyState {
+            vertical-stretch: 1;
+            icon: Icons.explore;
+            title: BrowseState.note != "" ? BrowseState.note : "Nothing here";
+            body: "";
+        }
+        if BrowseState.results.length > 0: grid := PosterGrid {
+            vertical-stretch: 1;
+            cards: BrowseState.results;
+            pad-bottom: root.bottom-inset + 72px;
+            open(c) => { BrowseState.open-result(c.id); }
+            // near the end: next page
+            changed content-y => { if BrowseState.has-next && !BrowseState.busy && -self.content-y + self.height > self.content-height - 400px { BrowseState.more(); } }
+        }
+    }
+    }
+}
+
+/// Free books (Project Gutenberg, Open Library), audiobooks (LibriVox) and your catalogs.
+export component BookSearchScreen inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    background: Theme.surface;
+    TouchArea { }
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Back || e.text == Key.Escape { BookSearchState.back(); return EventResult.accept; }
+            EventResult.reject
+        }
+    VerticalLayout {
+        TopBar { title: "Find something to read"; top-inset: root.top-inset; back: true; back-clicked => { BookSearchState.back(); } }
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            TextField {
+                horizontal-stretch: 1;
+                placeholder: "Title or author";
+                text <=> BookSearchState.query;
+                accepted(t) => { BookSearchState.search(t); }
+                init => { self.focus-input(); }
+            }
+        }
+        HorizontalLayout { padding-left: 16px; height: 32px; Label { text: BookSearchState.hint; font-size: Type.body-small; color: Theme.on-surface-variant; vertical-alignment: center; } }
+        if BookSearchState.busy: LinearProgress { }
+        if BookSearchState.results.length == 0 && !BookSearchState.busy: EmptyState {
+            vertical-stretch: 1;
+            icon: Icons.menu-book;
+            title: BookSearchState.note != "" ? BookSearchState.note : "Search free books";
+            body: "";
+        }
+        if BookSearchState.results.length > 0: Flickable {
+            vertical-stretch: 1;
+            content-height: rl.preferred-height;
+            rl := VerticalLayout {
+                padding-bottom: root.bottom-inset + 24px;
+                for r[i] in BookSearchState.results: Rectangle {
+                    min-height: 80px;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 8px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 16px;
+                        Rectangle {
+                            width: 44px; height: 64px;
+                            border-radius: Theme.corner-xs;
+                            clip: true;
+                            background: Theme.surface-container-highest;
+                            if r.has-image: Image { source: r.image; width: parent.width; height: parent.height; image-fit: cover; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Label { text: r.title; font-size: Type.body-large; wrap: word-wrap; max-height: 44px; overflow: elide; }
+                            Label { text: r.sub; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            TextButton { text: "Read"; clicked => { BookSearchState.add(i, true); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    }
+}

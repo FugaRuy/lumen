@@ -10,9 +10,11 @@ import { DownloadsTab, DownloadsState, Job } from "downloads.slint";
 import { StorageScreen, StorageState, StoreRow } from "storage.slint";
 import { AddScreen, AddState, Pick } from "addlink.slint";
 import { SettingsScreen, SettingsState, SetRow } from "settings.slint";
+import { ReadTab, ReadState, PageState, BrowseState, BookSearchState, Row, ReadPageScreen, BrowseScreen, BookSearchScreen } from "read.slint";
+import { ReaderScreen, ReaderState, PageImg, Block } from "reader.slint";
 import { MusicTab, MusicState, ListState, NowState, MusicSearchState, SongMenu, Song, ListScreen, MusicSearchScreen, MiniPlayer, FullPlayer, SongSheet } from "music.slint";
 
-export { Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicState, ListState, NowState, MusicSearchState, SongMenu, Song }
+export { Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicState, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, Row, ReaderState, PageImg, Block }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;
@@ -51,22 +53,9 @@ component WatchTab inherits Rectangle {
     }
 }
 
-component ComingTab inherits VerticalLayout {
-    in property <string> title;
-    in property <image> icon;
-    in property <length> top-inset;
-    TopBar { title: root.title; top-inset: root.top-inset; }
-    EmptyState {
-        vertical-stretch: 1;
-        icon: root.icon;
-        title: root.title;
-        body: "This part of the new app is being built next.";
-    }
-}
-
 export component AppWindow inherits Window {
     title: "Lumen";
-    background: PlayerState.open ? #000000 : Theme.surface;
+    background: PlayerState.open || ReaderState.open ? #000000 : Theme.surface;
     default-font-family: Theme.font;
     preferred-width: 412px;
     preferred-height: 915px;
@@ -121,7 +110,7 @@ export component AppWindow inherits Window {
                 settings => { root.settings(); }
             }
             if root.tab == 1: MusicTab { top-inset: root.top; settings => { root.settings(); } }
-            if root.tab == 2: ComingTab { title: "Read"; icon: Icons.menu-book; top-inset: root.top; }
+            if root.tab == 2: ReadTab { top-inset: root.top; settings => { root.settings(); } }
             if root.tab == 3: DownloadsTab { vertical-stretch: 1; top-inset: root.top; settings => { root.settings(); } }
         }
         if NowState.has && !NowState.full: MiniPlayer { }
@@ -174,6 +163,21 @@ export component AppWindow inherits Window {
     }
 
     // A show / movie / channel page over the tabs.
+    if BrowseState.open: BrowseScreen {
+        width: parent.width; height: parent.height;
+        top-inset: root.top; bottom-inset: root.bottom;
+        visible: !PlayerState.open && !PageState.open && !ReaderState.open && !NowState.full;
+    }
+    if BookSearchState.open: BookSearchScreen {
+        width: parent.width; height: parent.height;
+        top-inset: root.top; bottom-inset: root.bottom;
+        visible: !PlayerState.open && !PageState.open && !ReaderState.open && !NowState.full;
+    }
+    if PageState.open: ReadPageScreen {
+        width: parent.width; height: parent.height;
+        top-inset: root.top; bottom-inset: root.bottom;
+        visible: !PlayerState.open && !ReaderState.open && !NowState.full;
+    }
     if MusicSearchState.open: MusicSearchScreen {
         width: parent.width; height: parent.height;
         top-inset: root.top; bottom-inset: root.bottom;
@@ -187,6 +191,10 @@ export component AppWindow inherits Window {
     }
     if ListState.open && NowState.has && !NowState.full && !PlayerState.open: MiniPlayer { y: parent.height - self.height - root.bottom; }
     if NowState.full && !PlayerState.open: FullPlayer {
+        width: parent.width; height: parent.height;
+        top-inset: root.top; bottom-inset: root.bottom;
+    }
+    if ReaderState.open && !PlayerState.open && !NowState.full: ReaderScreen {
         width: parent.width; height: parent.height;
         top-inset: root.top; bottom-inset: root.bottom;
     }

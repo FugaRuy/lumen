@@ -18,6 +18,7 @@ fn local_path() -> Option<std::path::PathBuf> { engine().map(|e| e.app.data.join
 pub fn local() -> Value {
     local_path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(json!({}))
 }
+pub fn save_local_pub(v: &Value) { save_local(v) }
 fn save_local(v: &Value) { if let Some(p) = local_path() { let _ = std::fs::write(p, serde_json::to_vec_pretty(v).unwrap_or_default()); } }
 
 /// Applies saved look settings at start.

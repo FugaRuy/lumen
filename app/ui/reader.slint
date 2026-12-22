@@ -1,0 +1,283 @@
+// The reader: manga / comics (paged left-to-right, right-to-left, or webtoon scrolling) and
+// books / novels (text with your font size, spacing and colours). Tap the middle for controls.
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, Label, StateLayer, Chip, TextButton, LinearProgress } from "components.slint";
+
+export struct PageImg {
+    image: image,
+    has-image: bool,
+    ratio: float,     // height / width (until loaded: a guess)
+    failed: bool,
+}
+
+export struct Block {
+    kind: string,     // p | h | img | hr | quote
+    text: string,
+    image: image,
+    has-image: bool,
+    ratio: float,
+}
+
+export global ReaderState {
+    in-out property <bool> open;
+    in-out property <string> kind;        // images | text
+    in-out property <string> title;       // series / book
+    in-out property <string> chapter;     // chapter title
+    in-out property <bool> loading;
+    in-out property <string> error;
+    in-out property <bool> controls: true;
+    // images
+    in-out property <[PageImg]> pages;
+    in-out property <int> page;
+    in-out property <string> mode: "ltr";   // ltr | rtl | webtoon
+    in-out property <float> zoom: 1;
+    in-out property <length> jump-y: 0;   // webtoon: where to scroll to (set by Rust)
+    // text
+    in-out property <[Block]> blocks;
+    in-out property <float> font-size: 18;
+    in-out property <float> spacing: 1.5;
+    in-out property <int> theme;          // 0 dark · 1 sepia · 2 light · 3 black
+    in-out property <float> scroll: 0;    // 0..1 in the chapter (text)
+    in-out property <string> where-label; // "Chapter 3 of 20 · 45%"
+    in-out property <bool> has-prev;
+    in-out property <bool> has-next;
+    in-out property <bool> settings-open;
+    in-out property <float> restore-frac: -1;   // set by Rust after a chapter loads: where to scroll (0..1)
+    callback close();
+    callback go(int);           // page (images)
+    callback scrolled(length, length);   // content-y, content-height (webtoon / text)
+    callback chapter-step(int); // -1 / +1
+    callback set-mode(string);
+    callback setting-changed();
+}
+
+component PageView inherits Rectangle {
+    in property <PageImg> p;
+    clip: true;
+    if root.p.has-image: Image { source: root.p.image; width: parent.width; height: parent.height; image-fit: contain; }
+    if !root.p.has-image && !root.p.failed: LinearProgress { width: 120px; }
+    if root.p.failed: Label { text: "This page didn't load"; color: #bbbbbb; }
+}
+
+export component ReaderScreen inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    property <color> bg: ReaderState.kind == "images" ? #000000 : ReaderState.theme == 1 ? #f4ecd8 : ReaderState.theme == 2 ? #fafafa : ReaderState.theme == 3 ? #000000 : #1b1612;
+    property <color> fg: ReaderState.theme == 1 ? #3b2f20 : ReaderState.theme == 2 ? #1c1b1f : ReaderState.theme == 3 ? #cfcfcf : #e8dccf;
+    background: root.bg;
+
+    // ---------------- paged images
+    if ReaderState.kind == "images" && ReaderState.mode != "webtoon" && ReaderState.pages.length > 0: Rectangle {
+        // pinch / double-tap zoom with panning
+        zf := Flickable {
+            interactive: ReaderState.zoom > 1.01;
+            content-width: root.width * ReaderState.zoom;
+            content-height: root.height * ReaderState.zoom;
+            PageView { width: parent.content-width; height: parent.content-height; p: ReaderState.pages[ReaderState.page]; }
+        }
+        ScaleRotateGestureHandler {
+            property <float> start;
+            started => { self.start = ReaderState.zoom; }
+            updated => { ReaderState.zoom = clamp(self.start * self.scale, 1, 4); }
+        }
+        TouchArea {
+            enabled: ReaderState.zoom <= 1.01;
+            property <duration> last;
+            clicked => {
+                // thirds: previous · controls · next (reversed for right-to-left)
+                if self.mouse-x < self.width / 3 { ReaderState.go(ReaderState.mode == "rtl" ? ReaderState.page + 1 : ReaderState.page - 1); }
+                else if self.mouse-x > self.width * 2 / 3 { ReaderState.go(ReaderState.mode == "rtl" ? ReaderState.page - 1 : ReaderState.page + 1); }
+                else { ReaderState.controls = !ReaderState.controls; }
+            }
+            double-clicked => { ReaderState.zoom = 2; zf.content-x = -(self.mouse-x); zf.content-y = -(self.mouse-y); }
+        }
+        if ReaderState.zoom > 1.01: TouchArea {
+            double-clicked => { ReaderState.zoom = 1; zf.content-x = 0; zf.content-y = 0; }
+        }
+    }
+
+    // ---------------- webtoon (long strip)
+    if ReaderState.kind == "images" && ReaderState.mode == "webtoon": wf := Flickable {
+        content-height: strip.preferred-height;
+        property <length> j: ReaderState.jump-y;
+        init => { self.content-y = -ReaderState.jump-y; }
+        changed j => { self.content-y = -self.j; }
+        changed content-y => { ReaderState.scrolled(self.content-y, self.content-height); }
+        strip := VerticalLayout {
+            for p in ReaderState.pages: PageView { height: root.width * p.ratio; p: p; }
+            Rectangle {
+                height: 160px;
+                if ReaderState.has-next: TextButton { text: "Next chapter"; ink: #ffffff; clicked => { ReaderState.chapter-step(1); } }
+                if !ReaderState.has-next: Label { text: "That's the last chapter"; color: #bbbbbb; }
+            }
+        }
+        TouchArea { clicked => { ReaderState.controls = !ReaderState.controls; } }
+    }
+
+    // ---------------- text
+    if ReaderState.kind == "text": tf := Flickable {
+        content-height: tcol.preferred-height;
+        changed content-y => { ReaderState.scrolled(self.content-y, self.content-height); }
+        changed content-height => { if ReaderState.restore-frac >= 0 { self.content-y = -ReaderState.restore-frac * max(0, self.content-height - self.height); } }
+        TouchArea { clicked => { ReaderState.controls = !ReaderState.controls; } }
+        tcol := VerticalLayout {
+            padding-left: 24px;
+            padding-right: 24px;
+            padding-top: root.top-inset + 24px;
+            padding-bottom: root.bottom-inset + 48px;
+            spacing: ReaderState.font-size * 0.8 * 1px;
+            for b in ReaderState.blocks: Rectangle {
+                height: b.kind == "img" ? (self.width * b.ratio) : b.kind == "hr" ? 24px : t.preferred-height;
+                if b.kind == "img" && b.has-image: Image { source: b.image; width: parent.width; height: parent.height; image-fit: contain; }
+                if b.kind == "hr": Rectangle { height: 1px; width: 40%; background: root.fg.with-alpha(0.3); }
+                t := Text {
+                    visible: b.kind != "img" && b.kind != "hr";
+                    width: parent.width;
+                    text: b.text;
+                    wrap: word-wrap;
+                    color: b.kind == "quote" ? root.fg.with-alpha(0.75) : root.fg;
+                    font-size: (b.kind == "h" ? ReaderState.font-size * 1.35 : ReaderState.font-size) * 1px;
+                    font-weight: b.kind == "h" ? 600 : 400;
+                    font-italic: b.kind == "quote";
+                    // line spacing isn't settable on Text; spacing between paragraphs follows the setting
+                }
+            }
+            HorizontalLayout {
+                padding-top: 32px;
+                alignment: space-between;
+                if ReaderState.has-prev: TextButton { text: "‹ Previous chapter"; ink: root.fg; clicked => { ReaderState.chapter-step(-1); } }
+                Rectangle { }
+                if ReaderState.has-next: TextButton { text: "Next chapter ›"; ink: root.fg; clicked => { ReaderState.chapter-step(1); } }
+            }
+        }
+    }
+
+    if ReaderState.loading: LinearProgress { y: root.top-inset; width: root.width; }
+    if ReaderState.error != "": Rectangle {
+        VerticalLayout {
+            alignment: center;
+            padding: 32px;
+            spacing: 16px;
+            Label { text: ReaderState.error; color: root.kind-error-color(); wrap: word-wrap; horizontal-alignment: center; }
+            HorizontalLayout { alignment: center; TextButton { text: "Close"; clicked => { ReaderState.close(); } } }
+        }
+    }
+
+    pure function kind-error-color() -> color { return ReaderState.kind == "images" ? #ffffff : root.fg; }
+
+    // ---------------- controls
+    if ReaderState.controls: Rectangle {
+        y: 0;
+        height: root.top-inset + 64px;
+        background: Theme.surface-container.with-alpha(0.96);
+        TouchArea { }
+        HorizontalLayout {
+            padding-top: root.top-inset;
+            padding-left: 4px;
+            padding-right: 4px;
+            IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; y: 8px; clicked => { ReaderState.close(); } }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Label { text: ReaderState.title; font-size: Type.title-medium; overflow: elide; }
+                Label { text: ReaderState.chapter; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
+            }
+            IconButton { icon: Icons.tune; ink: Theme.on-surface; y: 8px; clicked => { ReaderState.settings-open = !ReaderState.settings-open; } }
+        }
+    }
+    if ReaderState.controls: Rectangle {
+        y: root.height - self.height;
+        height: bcol.preferred-height + root.bottom-inset;
+        background: Theme.surface-container.with-alpha(0.96);
+        TouchArea { }
+        bcol := VerticalLayout {
+            y: 0;
+            padding: 8px;
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 4px;
+                IconButton { icon: Icons.skip-previous; ink: ReaderState.has-prev ? Theme.on-surface : Theme.outline; clicked => { if ReaderState.has-prev { ReaderState.chapter-step(-1); } } }
+                // page / position slider
+                Rectangle {
+                    horizontal-stretch: 1;
+                    property <float> frac: ReaderState.kind == "images" && ReaderState.mode != "webtoon"
+                        ? (ReaderState.pages.length > 1 ? ReaderState.page / (ReaderState.pages.length - 1) : 1)
+                        : ReaderState.scroll;
+                    Rectangle { height: 4px; border-radius: 2px; background: Theme.surface-container-highest; }
+                    Rectangle { x: 0; height: 4px; width: parent.width * parent.frac; border-radius: 2px; background: Theme.primary; }
+                    Rectangle { x: parent.width * parent.frac - 8px; width: 16px; height: 16px; border-radius: 8px; background: Theme.primary; }
+                    sta := TouchArea {
+                        enabled: ReaderState.kind == "images" && ReaderState.mode != "webtoon";
+                        moved => { ReaderState.go(round(clamp(self.mouse-x / self.width, 0, 1) * (ReaderState.pages.length - 1))); }
+                        clicked => { ReaderState.go(round(clamp(self.mouse-x / self.width, 0, 1) * (ReaderState.pages.length - 1))); }
+                    }
+                }
+                IconButton { icon: Icons.skip-next; ink: ReaderState.has-next ? Theme.on-surface : Theme.outline; clicked => { if ReaderState.has-next { ReaderState.chapter-step(1); } } }
+            }
+            Label {
+                text: ReaderState.kind == "images" && ReaderState.mode != "webtoon" ? (ReaderState.page + 1) + " / " + ReaderState.pages.length : ReaderState.where-label;
+                font-size: Type.body-small;
+                color: Theme.on-surface-variant;
+                horizontal-alignment: center;
+            }
+        }
+    }
+
+    // ---------------- reading settings
+    if ReaderState.settings-open: Rectangle {
+        background: #00000066;
+        TouchArea { clicked => { ReaderState.settings-open = false; } }
+        Rectangle {
+            y: parent.height - self.height;
+            height: scol.preferred-height + root.bottom-inset;
+            border-radius: Theme.corner-xl;
+            background: Theme.surface-container-low;
+            TouchArea { }
+            scol := VerticalLayout {
+                y: 0;
+                padding: 24px;
+                spacing: 16px;
+                if ReaderState.kind == "images": VerticalLayout {
+                    spacing: 8px;
+                    Label { text: "Reading mode"; font-size: Type.title-small; color: Theme.primary; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Chip { text: "Left to right"; selected: ReaderState.mode == "ltr"; clicked => { ReaderState.set-mode("ltr"); } }
+                        Chip { text: "Right to left"; selected: ReaderState.mode == "rtl"; clicked => { ReaderState.set-mode("rtl"); } }
+                        Chip { text: "Webtoon"; selected: ReaderState.mode == "webtoon"; clicked => { ReaderState.set-mode("webtoon"); } }
+                    }
+                    Label { text: "Saved for this series."; font-size: Type.body-small; color: Theme.on-surface-variant; }
+                }
+                if ReaderState.kind == "text": VerticalLayout {
+                    spacing: 12px;
+                    Label { text: "Text size"; font-size: Type.title-small; color: Theme.primary; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        IconButton { icon: Icons.remove; ink: Theme.on-surface; clicked => { ReaderState.font-size = max(12, ReaderState.font-size - 1); ReaderState.setting-changed(); } }
+                        Label { text: round(ReaderState.font-size); vertical-alignment: center; width: 40px; horizontal-alignment: center; }
+                        IconButton { icon: Icons.add; ink: Theme.on-surface; clicked => { ReaderState.font-size = min(32, ReaderState.font-size + 1); ReaderState.setting-changed(); } }
+                    }
+                    Label { text: "Colours"; font-size: Type.title-small; color: Theme.primary; }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+                        for t[i] in [{ bg: #1b1612, fg: #e8dccf, name: "Dark" }, { bg: #f4ecd8, fg: #3b2f20, name: "Sepia" }, { bg: #fafafa, fg: #1c1b1f, name: "Light" }, { bg: #000000, fg: #cfcfcf, name: "Black" }]: Rectangle {
+                            width: 64px; height: 48px;
+                            border-radius: Theme.corner-m;
+                            background: t.bg;
+                            border-width: ReaderState.theme == i ? 3px : 1px;
+                            border-color: ReaderState.theme == i ? Theme.primary : Theme.outline-variant;
+                            Text { text: t.name; color: t.fg; font-size: 13px; }
+                            TouchArea { clicked => { ReaderState.theme = i; ReaderState.setting-changed(); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

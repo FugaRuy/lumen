@@ -553,7 +553,7 @@ export component FullPlayer inherits Rectangle {
             }
             if NowState.view == "queue": Flickable {
                 content-height: ql.preferred-height;
-                viewport-y: -max(0, NowState.index - 1) * 64px;
+                content-y: -max(0, NowState.index - 1) * 64px;
                 ql := VerticalLayout {
                     for q[i] in NowState.queue: SongRow {
                         song: q;
@@ -566,8 +566,8 @@ export component FullPlayer inherits Rectangle {
             }
             if NowState.view == "lyrics": Flickable {
                 content-height: ll.preferred-height;
-                viewport-y: NowState.lyric-line > 2 ? -(NowState.lyric-line - 2) * 44px : 0;
-                animate viewport-y { duration: 300ms; easing: ease-out; }
+                content-y: NowState.lyric-line > 2 ? -(NowState.lyric-line - 2) * 44px : 0;
+                animate content-y { duration: 300ms; easing: ease-out; }
                 ll := VerticalLayout {
                     padding-left: 24px;
                     padding-right: 24px;
@@ -674,7 +674,7 @@ export component SongSheet inherits Rectangle {
             y: 0;
             padding-bottom: 8px;
             Rectangle { height: 22px; Rectangle { width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant.with-alpha(0.4); } }
-            Label { x: 24px; text: SongMenu.picking ? "Add to playlist" : SongMenu.title; font-size: Type.title-medium; overflow: elide; height: 40px; vertical-alignment: center; }
+            HorizontalLayout { padding-left: 24px; padding-right: 24px; height: 40px; Label { text: SongMenu.picking ? "Add to playlist" : SongMenu.title; font-size: Type.title-medium; overflow: elide; vertical-alignment: center; } }
             if !SongMenu.picking: VerticalLayout {
                 for o in [
                     { key: "play-next", label: "Play next", icon: Icons.playlist-play },
