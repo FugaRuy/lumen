@@ -80,11 +80,14 @@ fn sapisid_hash(sapisid: &str, origin: &str) -> String {
 }
 
 /// POST to InnerTube. `music` = music.youtube.com (WEB_REMIX), else www.youtube.com (WEB).
-async fn call(app: &App, music: bool, endpoint: &str, mut body: Value) -> Result<Value> {
+async fn call(app: &App, music: bool, endpoint: &str, body: Value) -> Result<Value> { call_q(app, music, endpoint, "", body).await }
+
+/// The same, with extra query parameters (YouTube Music's next pages use "ctoken").
+async fn call_q(app: &App, music: bool, endpoint: &str, query: &str, mut body: Value) -> Result<Value> {
     let (host, client, ver, cid) = if music { ("music.youtube.com", "WEB_REMIX", REMIX_VERSION, "67") } else { ("www.youtube.com", "WEB", WEB_VERSION, "1") };
     body["context"] = context(client, ver, json!({}));
     let origin = format!("https://{host}");
-    let mut r = app.http.post(format!("{origin}/youtubei/v1/{endpoint}?prettyPrint=false"))
+    let mut r = app.http.post(format!("{origin}/youtubei/v1/{endpoint}?prettyPrint=false{query}"))
         .header("User-Agent", UA)
         .header("Origin", &origin)
         .header("X-Youtube-Client-Name", cid)
@@ -688,7 +691,10 @@ fn music_items(v: &Value) -> Vec<Value> {
 
 /// YouTube Music home: shelves (quick picks, new releases, charts, mixes…).
 pub async fn music_home(app: &App, cont: Option<&str>) -> Result<Value> {
-    let mut v = match cont { Some(c) => call(app, true, "browse", json!({ "continuation": c })).await?, None => call(app, true, "browse", json!({ "browseId": "FEmusic_home" })).await? };
+    let mut v = match cont {
+        Some(c) => call_q(app, true, "browse", &format!("&ctoken={0}&continuation={0}&type=next", crate::jobs::urlenc(c)), json!({})).await?,
+        None => call(app, true, "browse", json!({ "browseId": "FEmusic_home" })).await?,
+    };
     let mut shelves = vec![];
     // the first answer has only a couple of shelves: read a few more pages straight away
     for page in 0..4 {
@@ -702,9 +708,9 @@ pub async fn music_home(app: &App, cont: Option<&str>) -> Result<Value> {
         let next = find(&v, "nextContinuationData").and_then(|c| c["continuation"].as_str()).map(String::from).or_else(|| next_token(&v));
         match next {
             Some(n) if page < 3 && cont.is_none() => {
-                // WEB_REMIX continuations use the old "ctoken" form
-                let url_cont = json!({ "continuation": n });
-                match call(app, true, "browse", url_cont).await { Ok(nv) => v = nv, Err(_) => break }
+                // YouTube Music's next pages: the token goes in the address ("ctoken")
+                let q = format!("&ctoken={0}&continuation={0}&type=next", crate::jobs::urlenc(&n));
+                match call_q(app, true, "browse", &q, json!({})).await { Ok(nv) => v = nv, Err(_) => break }
             }
             n => return Ok(json!({ "shelves": shelves, "next": n })),
         }
@@ -824,12 +830,14 @@ mod tests {
         let t0 = Instant::now();
         let st = stream(&app, "dQw4w9WgXcQ", true).await;
         report("stream audio", &st, &|v| format!("client {} audio {} in {:?}", v["client"], v["audio"].is_string(), t0.elapsed()));
-        for vid in ["Pz-3ZUcwaQ8", "QQdM4Ixr8Ls", "4ajgylpJRf0", "UjtOGPJ0URM"] {
+        // a video that has skips: any id under a common hash prefix
+        let raw: Value = match app.http.get("https://sponsor.ajay.app/api/skipSegments/a1b2?categories=%5B%22sponsor%22%2C%22selfpromo%22%2C%22interaction%22%5D").timeout(Duration::from_secs(8)).send().await {
+            Ok(r) => r.json().await.unwrap_or(Value::Null), Err(e) => { println!("YT-LIVE sponsorblock: FAIL {e}"); Value::Null }
+        };
+        if let Some(vid) = raw.as_array().and_then(|a| a.first()).and_then(|v| v["videoID"].as_str()) {
             let sb = sponsor_segments(&app, vid).await;
-            let raw = app.http.get(format!("https://sponsor.ajay.app/api/skipSegments?videoID={vid}")).timeout(Duration::from_secs(8)).send().await;
-            println!("YT-LIVE sponsorblock {vid}: {} segments (direct: {})", sb.as_array().map(|a| a.len()).unwrap_or(0),
-                match raw { Ok(r) => format!("{} {}", r.status(), r.text().await.unwrap_or_default().chars().take(120).collect::<String>()), Err(e) => e.to_string() });
-        }
+            println!("YT-LIVE sponsorblock {vid}: {} segments: {}", sb.as_array().map(|a| a.len()).unwrap_or(0), sb.to_string().chars().take(200).collect::<String>());
+        } else { println!("YT-LIVE sponsorblock: no sample ({})", raw.to_string().chars().take(100).collect::<String>()); }
         let h = home(&app, None).await;
         report("home (signed out)", &h, &|v| format!("{} items", n(v)));
         let mh = music_home(&app, None).await;

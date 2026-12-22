@@ -26,6 +26,7 @@ struct Now {
     youtube: bool,
 }
 static NOW: Mutex<Option<Now>> = Mutex::new(None);
+thread_local! { static LAST_SIZE: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) }; }
 
 /// Touch tracking (UI thread only).
 #[derive(Default)]
@@ -293,6 +294,17 @@ fn start_polling(ui: &AppWindow) {
         if last_save.elapsed() > Duration::from_secs(10) && loaded {
             last_save = Instant::now();
             save_progress(pos, dur);
+        }
+        // Turning the phone: sideways on a watch page → full screen; upright again → back to the page.
+        {
+            let size = ui.window().size();
+            let landscape = size.width > size.height;
+            let last = LAST_SIZE.with(|l| l.replace((size.width, size.height)));
+            if last != (size.width, size.height) {
+                if ps.get_page() && landscape { ps.set_page(false); ps.set_can_shrink(true); crate::jvm::immersive(true); }
+                else if !ps.get_page() && ps.get_can_shrink() && !landscape && last.0 > last.1 { ps.set_page(true); ps.set_can_shrink(false); crate::jvm::immersive(false); }
+                layout(&ui);
+            }
         }
         // SponsorBlock: jump over sponsors, self-promotion, reminders to subscribe…
         if loaded && !paused {
