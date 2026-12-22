@@ -496,6 +496,11 @@ export component LinearProgress inherits Rectangle {
     }
 }
 
+/// Back pressed while a text box has the keyboard: handled by the app like any Back.
+export global AppKeys {
+    callback back();
+}
+
 /// Filled text field with a label line, Material style (56 dp).
 export component TextField inherits Rectangle {
     in property <string> label;
@@ -517,6 +522,13 @@ export component TextField inherits Rectangle {
         if root.label != "": Label { text: root.label; font-size: Type.body-small; color: input.has-focus ? Theme.primary : Theme.on-surface-variant; }
         Rectangle {
             vertical-stretch: 1;
+            FocusScope {
+                width: parent.width;
+                height: parent.height;
+                key-pressed(e) => {
+                    if e.text == Key.Back || e.text == Key.Escape { AppKeys.back(); return EventResult.accept; }
+                    EventResult.reject
+                }
             input := TextInput {
                 width: parent.width;
                 height: parent.height;
@@ -530,6 +542,7 @@ export component TextField inherits Rectangle {
                 selection-foreground-color: Theme.on-primary-container;
                 accepted => { root.accepted(self.text); }
                 edited => { root.edited(self.text); }
+            }
             }
             if root.text == "": Label {
                 x: 0;

@@ -119,6 +119,13 @@ fn wire(ui: &AppWindow) {
         if ui.get_tab() != 0 { ui.set_tab(0); return true; }
         false
     });
+    // Back from a text box (the keyboard had the focus)
+    let weak = ui.as_weak();
+    ui.global::<AppKeys>().on_back(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        ui.invoke_focus_keys();
+        ui.invoke_back();
+    });
     let weak = ui.as_weak();
     ui.on_see_all(move |k| { if let Some(ui) = weak.upgrade() { watch::see_all(&ui, k.to_string()); } });
     let gs = ui.global::<GridState>();
