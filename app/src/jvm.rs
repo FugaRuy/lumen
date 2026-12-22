@@ -7,15 +7,29 @@ use jni::JavaVM;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// Runs `f` with the Java environment and this app's activity.
+/// The app's Activity (a global reference Android keeps alive). The context `ndk_context` hands
+/// out is the Application, not the Activity, so Activity calls (intents, window, PiP) need this.
+static ACTIVITY: std::sync::atomic::AtomicPtr<std::ffi::c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+/// Called once at start-up with `AndroidApp::activity_as_ptr()`.
+pub fn set_activity(ptr: *mut std::ffi::c_void) { ACTIVITY.store(ptr, std::sync::atomic::Ordering::SeqCst); }
+
+/// Runs `f` with the Java environment and this app's activity. Each call gets its own local
+/// reference frame, so calls made over and over from the same long-lived thread don't pile up
+/// references.
 pub fn with_activity<T>(f: impl FnOnce(&mut jni::JNIEnv, &JObject) -> jni::errors::Result<T>) -> anyhow::Result<T> {
     if !cfg!(target_os = "android") { anyhow::bail!("not on Android"); }
+    let ptr = ACTIVITY.load(std::sync::atomic::Ordering::SeqCst);
+    if ptr.is_null() { anyhow::bail!("the activity isn't ready yet"); }
     let ctx = ndk_context::android_context();
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }?;
     let mut env = vm.attach_current_thread()?;
-    let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
-    let out = f(&mut env, &activity);
-    if env.exception_check().unwrap_or(false) { let _ = env.exception_describe(); let _ = env.exception_clear(); }
+    let activity = unsafe { JObject::from_raw(ptr.cast()) };
+    let out = env.with_local_frame(32, |env| {
+        let r = f(env, &activity);
+        if env.exception_check().unwrap_or(false) { let _ = env.exception_describe(); let _ = env.exception_clear(); }
+        r
+    });
     Ok(out?)
 }
 

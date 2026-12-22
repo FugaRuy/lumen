@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 fn android_main(app: AndroidApp) {
     log_output();
     log("Lumen starting");
+    crate::jvm::set_activity(app.activity_as_ptr());
     slint::android::init(app.clone()).expect("Slint Android backend");
     let files = app.internal_data_path().unwrap_or_else(|| "/data/local/tmp/lumen".into());
     match prepare(&app, &files) {
