@@ -92,7 +92,7 @@ def main():
 
     r = call("/api/track/trakt/connect", {})
     check("trakt: device code shown", r.get("code") == "ABCD1234" and "trakt.tv/activate" in r.get("url", ""), r)
-    t = wait(lambda: next((x for x in call("/api/track")["services"] if x["id"] == "trakt" and x["connected"]), None), 20)
+    t = wait(lambda: next((x for x in call("/api/track")["services"] if x["id"] == "trakt" and x["connected"] and x["user"]), None), 20)
     check("trakt: connected after approving", t is not None and t["user"] == "ruy_trakt", t)
 
     # ---- manga: local manga with 3 chapters ----

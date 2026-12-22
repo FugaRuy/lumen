@@ -127,6 +127,26 @@ timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 2
 shot 6-after-back
 timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while using it"
 
+# Every tab and the main screens.
+timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null
+sleep 3
+tap $((W * 3 / 8)) $NAVY ; sleep 3
+shot 7-music
+tap $((W * 5 / 8)) $NAVY ; sleep 3
+shot 8-read-manga
+tap $((W * 7 / 8)) $NAVY ; sleep 3
+shot 9-downloads
+# Settings (gear, top right)
+tap $((W - $(DP 28))) $(DP 52) ; sleep 3
+shot 10-settings
+timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
+# Add a link (+ in Downloads)
+tap $((W - $(DP 76))) $(DP 52) ; sleep 2
+shot 11-add-link
+timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
+timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while going through the tabs"
+timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|AndroidRuntime" | head -10
+
 timeout 30 adb shell "ls -la /sdcard/Android/media/$PKG/Lumen/ /sdcard/Android/media/$PKG/Lumen/*/ 2>&1" | head -20
 
 # YouTube needs QuickJS for its challenges; GitHub's servers are often blocked by YouTube, so only a warning.
