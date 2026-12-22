@@ -93,6 +93,9 @@ pub fn open(ui: &AppWindow, source: i64) {
     ds.set_follow(src.follow);
     ds.set_all_offline(!items.is_empty() && offline == items.len());
     ds.set_loading(false);
+    ds.set_titles(false);
+    ds.set_sheet(false);
+    ds.set_src_state("".into());
 
     // Start at the season of the episode you'd continue with.
     let resume = resume_item(&items);
@@ -228,6 +231,7 @@ fn current_ids(ui: &AppWindow) -> Vec<i64> {
 }
 
 pub fn close(ui: &AppWindow) {
+    if ui.global::<DetailState>().get_sheet() { crate::discover::close_sheet(ui); return; }
     PAGE.with(|p| *p.borrow_mut() = None);
     ui.global::<DetailState>().set_open(false);
     crate::watch::refresh(ui.as_weak());
@@ -248,6 +252,18 @@ pub fn wire(ui: &AppWindow) {
         let id = PAGE.with(|p| p.borrow().as_ref().and_then(|p| resume_item(&p.items).map(|i| i.id)));
         if let Some(id) = id { crate::player::open(w.clone(), id); }
     });
+    let w = ui.as_weak();
+    ds.on_play_source(move |i| { if let Some(ui) = w.upgrade() { crate::discover::play_source(&ui, i as usize); } });
+    let w = ui.as_weak();
+    ds.on_download_source(move |i| { if let Some(ui) = w.upgrade() { crate::discover::download_source(&ui, i as usize); } });
+    let w = ui.as_weak();
+    ds.on_pick_src_filter(move |i| { if let Some(ui) = w.upgrade() { crate::discover::pick_src_filter(&ui, i); } });
+    let w = ui.as_weak();
+    ds.on_add_torrentio(move || { if let Some(ui) = w.upgrade() { crate::discover::add_torrentio(&ui); } });
+    let w = ui.as_weak();
+    ds.on_episode_sources(move |n| { if let Some(ui) = w.upgrade() { crate::discover::episode_sources(&ui, n as usize); } });
+    let w = ui.as_weak();
+    ds.on_close_sheet(move || { if let Some(ui) = w.upgrade() { crate::discover::close_sheet(&ui); } });
     let w = ui.as_weak();
     ds.on_pick_season(move |i| { if let Some(ui) = w.upgrade() { ui.global::<DetailState>().set_season(i); show_season(&ui, i as usize); } });
     let w = ui.as_weak();

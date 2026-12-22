@@ -1,7 +1,7 @@
 // A show, movie, channel or podcast: cover, Play/Continue, Download all, follow, seasons, episodes.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, Label, StateLayer, FilledButton, Chip } from "components.slint";
+import { IconButton, Label, StateLayer, FilledButton, Chip, OutlinedButton, LinearProgress } from "components.slint";
 
 export struct Episode {
     id: int,
@@ -13,6 +13,16 @@ export struct Episode {
     pct: float,           // download progress 0..1
     image: image,
     has-image: bool,
+}
+
+/// One stream (a torrent or link) an add-on found for the title or episode.
+export struct SrcItem {
+    quality: string,      // "4K", "1080p", "720p", "SD", "?"
+    name: string,         // the release name
+    info: string,         // "12.4 GB · 230 seeders · ThePirateBay · Torrentio"
+    tags: string,         // "HDR · HEVC · Dual audio"
+    best: bool,           // what Play would pick
+    warn: bool,           // a cam copy or no seeders
 }
 
 /// Everything the page shows; Rust fills it and handles the actions.
@@ -40,6 +50,106 @@ export global DetailState {
     callback download-all();
     callback toggle-follow();
     callback pick-season(int);
+    // Sources (streams) for a movie, or for the episode picked in the sheet
+    in-out property <bool> titles: false;       // a Discover title (has sources)
+    in-out property <string> src-state;         // "" | loading | ready | empty | no-addon | error
+    in-out property <string> src-note;
+    in-out property <string> src-for;           // the episode the sheet is for
+    in-out property <[SrcItem]> sources;
+    in-out property <[string]> src-filters;
+    in-out property <int> src-filter;
+    in-out property <int> src-total;
+    in-out property <bool> sheet;               // sources sheet for an episode
+    callback play-source(int);
+    callback download-source(int);
+    callback pick-src-filter(int);
+    callback add-torrentio();
+    callback episode-sources(int);
+    callback close-sheet();
+}
+
+/// One source: quality badge, release name, size / seeders / site, tags, download button.
+component SourceRow inherits Rectangle {
+    in property <SrcItem> s;
+    callback play();
+    callback download();
+    min-height: 76px;
+    StateLayer { pressed: sta.pressed; hover: sta.has-hover; }
+    sta := TouchArea { clicked => { root.play(); } }
+    HorizontalLayout {
+        padding-left: Theme.margin;
+        padding-right: 4px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 14px;
+        Rectangle {
+            width: 56px;
+            height: 32px;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.corner-s;
+            background: root.s.best ? Theme.primary : Theme.surface-container-highest;
+            Label { text: root.s.quality; font-size: Type.label-large; font-weight: Type.medium; color: root.s.best ? Theme.on-primary : Theme.on-surface; horizontal-alignment: center; vertical-alignment: center; }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            if root.s.best: Label { text: "Best match"; font-size: Type.label-medium; color: Theme.primary; }
+            Label { text: root.s.name; font-size: Type.body-medium; color: root.s.warn ? Theme.on-surface-variant : Theme.on-surface; wrap: word-wrap; overflow: elide; max-height: 40px; }
+            Label { text: root.s.info; font-size: Type.body-small; color: Theme.on-surface-variant; wrap: word-wrap; }
+            if root.s.tags != "": Label { text: root.s.tags; font-size: Type.body-small; color: root.s.warn ? Theme.error : Theme.tertiary; wrap: word-wrap; }
+        }
+        IconButton { icon: Icons.download; y: (parent.height - self.height) / 2; clicked => { root.download(); } }
+    }
+}
+
+/// Filter chips, the list, and what to say while loading or when there's nothing.
+component SourceList inherits VerticalLayout {
+    if DetailState.src-filters.length > 1: Flickable {
+        height: 56px;
+        content-width: fchips.preferred-width;
+        fchips := HorizontalLayout {
+            padding-left: Theme.margin;
+            padding-right: Theme.margin;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 8px;
+            alignment: start;
+            for f[i] in DetailState.src-filters: Chip { text: f; selected: DetailState.src-filter == i; clicked => { DetailState.pick-src-filter(i); } }
+        }
+    }
+    if DetailState.src-state == "loading": VerticalLayout {
+        padding: Theme.margin;
+        spacing: 12px;
+        LinearProgress { }
+        Label { text: "Looking for sources…"; color: Theme.on-surface-variant; font-size: Type.body-medium; }
+    }
+    if DetailState.src-state == "empty" || DetailState.src-state == "error": HorizontalLayout {
+        padding-left: Theme.margin;
+        padding-right: Theme.margin;
+        padding-top: 16px;
+        padding-bottom: 16px;
+        Label {
+            text: DetailState.src-note;
+            color: Theme.on-surface-variant;
+            font-size: Type.body-medium;
+            wrap: word-wrap;
+        }
+    }
+    if DetailState.src-state == "no-addon": VerticalLayout {
+        padding-left: Theme.margin;
+        padding-right: Theme.margin;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 12px;
+        Label { text: "No torrent sources set up yet. Sources come from add-ons such as Torrentio — add it to see every torrent for movies and episodes."; color: Theme.on-surface-variant; font-size: Type.body-medium; wrap: word-wrap; }
+        HorizontalLayout { alignment: start; FilledButton { text: "Add Torrentio"; icon: Icons.extension; clicked => { DetailState.add-torrentio(); } } }
+    }
+    for x[i] in DetailState.sources: SourceRow {
+        s: x;
+        play => { DetailState.play-source(i); }
+        download => { DetailState.download-source(i); }
+    }
 }
 
 /// One episode: 16:9 picture, title, meta, download state.
@@ -186,6 +296,18 @@ export component DetailScreen inherits Rectangle {
                     wrap: word-wrap;
                 }
             }
+            // A movie's sources, right on the page
+            if DetailState.titles && DetailState.episodes.length == 0 && !DetailState.loading: VerticalLayout {
+                HorizontalLayout {
+                    padding-left: Theme.margin;
+                    padding-right: Theme.margin;
+                    padding-top: 24px;
+                    padding-bottom: 4px;
+                    Label { text: "Sources"; font-size: Type.title-medium; font-weight: Type.medium; horizontal-stretch: 1; }
+                    if DetailState.src-total > 0: Label { text: DetailState.src-total + " found"; font-size: Type.body-medium; color: Theme.on-surface-variant; vertical-alignment: center; }
+                }
+                SourceList { }
+            }
             // Seasons
             if DetailState.seasons.length > 1: Flickable {
                 height: 56px;
@@ -207,7 +329,7 @@ export component DetailScreen inherits Rectangle {
             Rectangle { height: 8px; }
             for e in DetailState.episodes: EpisodeRow {
                 ep: e;
-                play => { DetailState.play(e.id); }
+                play => { if DetailState.titles { DetailState.episode-sources(e.id); } else { DetailState.play(e.id); } }
                 download => { DetailState.download(e.id); }
             }
             if DetailState.loading: Label { text: "Loading…"; color: Theme.on-surface-variant; horizontal-alignment: center; height: 64px; vertical-alignment: center; }
@@ -222,5 +344,41 @@ export component DetailScreen inherits Rectangle {
         height: 48px;
         Rectangle { width: 40px; height: 40px; border-radius: 20px; background: #00000066; }
         IconButton { icon: Icons.arrow-back; ink: #ffffff; clicked => { DetailState.back(); } }
+    }
+
+    // Sources for one episode: a sheet over the page
+    if DetailState.sheet: Rectangle {
+        background: #00000099;
+        TouchArea { clicked => { DetailState.close-sheet(); } }
+        Rectangle {
+            y: root.top-inset + 48px;
+            height: parent.height - self.y;
+            border-radius: 28px;
+            background: Theme.surface-container-low;
+            TouchArea { }
+            VerticalLayout {
+                Rectangle { height: 22px; Rectangle { width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant; opacity: 0.4; } }
+                HorizontalLayout {
+                    padding-left: Theme.margin;
+                    padding-right: 4px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Label { text: DetailState.src-for; font-size: Type.title-medium; font-weight: Type.medium; wrap: word-wrap; overflow: elide; max-height: 48px; }
+                        Label { text: DetailState.src-total > 0 ? DetailState.src-total + " sources" : "Sources"; font-size: Type.body-medium; color: Theme.on-surface-variant; }
+                    }
+                    IconButton { icon: Icons.close; clicked => { DetailState.close-sheet(); } }
+                }
+                Flickable {
+                    vertical-stretch: 1;
+                    content-height: slist.preferred-height;
+                    slist := VerticalLayout {
+                        padding-bottom: root.bottom-inset + 16px;
+                        SourceList { }
+                    }
+                }
+            }
+        }
     }
 }

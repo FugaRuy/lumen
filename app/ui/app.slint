@@ -4,7 +4,7 @@ import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Card, Shelf, NavDest, NavBar, TopBar, IconButton, ShelfRow, EmptyState, Label } from "components.slint";
 import { PlayerScreen, PlayerState, Track } from "player.slint";
-import { DetailScreen, DetailState, Episode } from "detail.slint";
+import { DetailScreen, DetailState, Episode, SrcItem } from "detail.slint";
 import { SearchScreen, SearchState } from "search.slint";
 import { GridScreen, GridState } from "grid.slint";
 import { DownloadsTab, DownloadsState, Job } from "downloads.slint";
@@ -16,7 +16,7 @@ import { ReaderScreen, ReaderState, PageImg, Block } from "reader.slint";
 import { YouTubeTab, YtState, YtPage, YtWatch, Vid, YtPageScreen, YtWatchPanel } from "youtube.slint";
 import { MusicTab, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ListScreen, MusicSearchScreen, MiniPlayer, FullPlayer, SongSheet } from "music.slint";
 
-export { Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, Row, ReaderState, PageImg, Block , YtState, YtPage, YtWatch, Vid , AppKeys }
+export { Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, Row, ReaderState, PageImg, Block , YtState, YtPage, YtWatch, Vid , AppKeys, Icons }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;

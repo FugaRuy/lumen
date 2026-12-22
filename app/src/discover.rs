@@ -177,6 +177,9 @@ fn open_title(ui: &AppWindow, m: Meta) {
     ds.set_all_offline(false);
     ds.set_resume_label("Play".into());
     ds.set_loading(true);
+    ds.set_titles(true);
+    ds.set_sheet(false);
+    ds.set_src_state("".into());
     crate::detail::open_title(ui, Title { typ: m.typ.clone(), id: m.id.clone(), name: m.name.clone(), poster: m.poster.clone(), videos: vec![], seasons: vec![], season: 0, shown: vec![], have: HashMap::new() });
     let w = ui.as_weak();
     let scale = ui.window().scale_factor();
@@ -218,6 +221,7 @@ fn open_title(ui: &AppWindow, m: Meta) {
             crate::detail::with_title(|t| { t.videos = videos; t.seasons = seasons; t.have = have_map; t.poster = poster_ui; });
             show_season(&ui, start);
             refresh_labels(&ui);
+            if crate::detail::with_title(|t| t.videos.is_empty()).unwrap_or(false) { movie_sources(&ui); }
         });
         let path_p = poster.clone();
         if !path_p.is_empty() {
@@ -430,4 +434,263 @@ pub fn toggle_follow(ui: &AppWindow) {
         let _ = engine.call("POST", "/api/discover/follow", Some(body)).await;
         crate::toast(w, if on { "Following — new episodes download by themselves".into() } else { "Not following any more".into() });
     });
+}
+
+// ------------------------------------------------------------------ sources (every stream found)
+
+/// The streams found for the movie on screen, or for the episode in the sheet.
+#[derive(Default)]
+struct Src {
+    all: Vec<Value>,
+    /// Indices into `all` for the filter that's picked.
+    shown: Vec<usize>,
+    filters: Vec<String>,
+    typ: String,
+    vid: String,
+    /// The name given to what's added (the movie or the show).
+    name: String,
+    /// What the player shows while it starts.
+    label: String,
+    best: Option<usize>,
+    n: u64,
+}
+
+thread_local! { static SRC: RefCell<Src> = RefCell::new(Src::default()); }
+
+pub const TORRENTIO: &str = "https://torrentio.strem.fun/manifest.json";
+
+fn quality(res: i64) -> &'static str {
+    match res { r if r >= 2160 => "4K", 1440 => "1440p", 1080 => "1080p", 720 => "720p", r if r > 0 => "SD", _ => "?" }
+}
+
+/// The release name: the first line of the stream's title (Torrentio puts the file name there).
+fn release_name(st: &Value) -> String {
+    let t = st["title"].as_str().or(st["description"].as_str()).unwrap_or("");
+    let first = t.lines().map(str::trim).find(|l| !l.is_empty() && !l.contains('👤') && !l.contains('💾')).unwrap_or("");
+    if !first.is_empty() { return readable(first); }
+    st["name"].as_str().unwrap_or("Stream").replace('\n', " ")
+}
+
+/// "Red.Planet.2024.1080p.WEB-DL.DDP5.1.H.264.mkv" → "Red Planet 2024 1080p WEB-DL DDP5.1 H.264"
+fn readable(name: &str) -> String {
+    let lower = name.to_lowercase();
+    let name = [".mkv", ".mp4", ".avi", ".m4v", ".ts", ".webm"].iter().find(|e| lower.ends_with(*e)).map(|e| &name[..name.len() - e.len()]).unwrap_or(name);
+    if name.contains(' ') && !name.contains('.') { return name.to_string(); }
+    let c: Vec<char> = name.chars().collect();
+    let mut out = String::with_capacity(c.len());
+    for (i, ch) in c.iter().enumerate() {
+        let prev = if i > 0 { c[i - 1] } else { ' ' };
+        let next = c.get(i + 1).copied().unwrap_or(' ');
+        let keep = *ch == '.' && next.is_ascii_digit() && (prev.is_ascii_digit() || prev == 'H' || prev == 'h');
+        out.push(if (*ch == '.' || *ch == '_') && !keep { ' ' } else { *ch });
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn provider(st: &Value) -> String {
+    let t = format!("{}\n{}", st["title"].as_str().unwrap_or(""), st["description"].as_str().unwrap_or(""));
+    t.split('⚙').nth(1).map(|r| r.trim_start_matches('\u{fe0f}').trim().lines().next().unwrap_or("").trim().to_string()).unwrap_or_default()
+}
+
+fn src_item(st: &Value, best: bool) -> crate::SrcItem {
+    let a = &st["attrs"];
+    let mut info = vec![];
+    if let Some(gb) = a["size_gb"].as_f64().filter(|g| *g > 0.0) { info.push(if gb < 1.0 { format!("{:.0} MB", gb * 1024.0) } else { format!("{gb:.1} GB") }); }
+    if let Some(sd) = a["seeders"].as_i64() { info.push(format!("{sd} seeder{}", if sd == 1 { "" } else { "s" })); }
+    let p = provider(st);
+    if !p.is_empty() { info.push(p); }
+    if st["kind"] == "direct" { info.push("Direct link".into()); }
+    if st["kind"] == "youtube" { info.push("YouTube".into()); }
+    if let Some(ad) = st["addon"].as_str().filter(|x| !x.is_empty()) { info.push(ad.to_string()); }
+    let mut tags = vec![];
+    let cam = a["cam"] == true;
+    let dead = a["seeders"].as_i64() == Some(0);
+    if cam { tags.push("Cam copy — poor quality".to_string()); }
+    if dead { tags.push("No seeders — may not start".to_string()); }
+    if a["hdr"] == true { tags.push("HDR".into()); }
+    if a["hevc"] == true { tags.push("HEVC".into()); }
+    if a["av1"] == true { tags.push("AV1".into()); }
+    if a["remux"] == true { tags.push("Remux".into()); }
+    if a["dual"] == true { tags.push("Dual audio".into()); } else if a["eng_dub"] == true { tags.push("English dub".into()); }
+    match a["source"].as_str().unwrap_or("") { "bluray" => tags.push("Blu-ray".into()), "web" | "webrip" => tags.push("WEB".into()), "hdtv" => tags.push("TV".into()), _ => {} }
+    crate::SrcItem {
+        quality: quality(a["res"].as_i64().unwrap_or(0)).into(),
+        name: release_name(st).into(),
+        info: info.join(" · ").into(),
+        tags: tags.join(" · ").into(),
+        best,
+        warn: cam || dead,
+    }
+}
+
+fn matches(st: &Value, f: &str) -> bool {
+    let res = st["attrs"]["res"].as_i64().unwrap_or(0);
+    match f {
+        "All" => true,
+        "Dual audio" => st["attrs"]["dual"] == true,
+        q => quality(res) == q,
+    }
+}
+
+/// Shows the list for the picked filter.
+fn show_sources(ui: &AppWindow) {
+    let ds = ui.global::<DetailState>();
+    let (items, filters, total) = SRC.with(|s| {
+        let mut s = s.borrow_mut();
+        let f = s.filters.get(ds.get_src_filter() as usize).cloned().unwrap_or_else(|| "All".into());
+        let shown: Vec<usize> = (0..s.all.len()).filter(|n| matches(&s.all[*n], &f)).take(80).collect();
+        let items: Vec<crate::SrcItem> = shown.iter().map(|n| src_item(&s.all[*n], Some(*n) == s.best)).collect();
+        s.shown = shown;
+        (items, s.filters.clone(), s.all.len())
+    });
+    ds.set_src_filters(ModelRc::from(Rc::new(VecModel::from(filters.into_iter().map(SharedString::from).collect::<Vec<_>>()))));
+    ds.set_sources(ModelRc::from(Rc::new(VecModel::from(items))));
+    ds.set_src_total(total as i32);
+}
+
+/// Looks up every stream your add-ons have for a movie or an episode.
+fn load_sources(ui: &AppWindow, typ: String, vid: String, name: String, label: String) {
+    let Some(engine) = engine() else { return };
+    let ds = ui.global::<DetailState>();
+    ds.set_src_state("loading".into());
+    ds.set_src_note("".into());
+    ds.set_src_filter(0);
+    ds.set_sources(ModelRc::default());
+    ds.set_src_filters(ModelRc::default());
+    ds.set_src_total(0);
+    let n = SRC.with(|s| {
+        let mut s = s.borrow_mut();
+        let n = s.n + 1;
+        *s = Src { typ: typ.clone(), vid: vid.clone(), name, label, n, ..Default::default() };
+        n
+    });
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        let r = engine.call("GET", &format!("/api/discover/streams/{}/{}", enc(&typ), enc(&vid)), None).await;
+        let (streams, errors) = match &r {
+            Ok(v) => (v["streams"].as_array().cloned().unwrap_or_default(), v["errors"].as_array().cloned().unwrap_or_default()),
+            Err(_) => (vec![], vec![]),
+        };
+        let streams: Vec<Value> = streams.into_iter().filter(|s| s["kind"] != "external").collect();
+        // no add-on that gives streams at all?
+        let no_addon = streams.is_empty() && errors.is_empty() && r.is_ok() && {
+            let a = engine.call("GET", "/api/addons", None).await.unwrap_or(json!([]));
+            !a.as_array().into_iter().flatten().any(|x| x["resources"].as_array().is_some_and(|r| r.iter().any(|y| y == "stream")))
+        };
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = w.upgrade() else { return };
+            if SRC.with(|s| s.borrow().n) != n { return; }
+            let ds = ui.global::<DetailState>();
+            if streams.is_empty() {
+                let (state, note) = if no_addon { ("no-addon", String::new()) }
+                    else if let Err(e) = &r { ("error", format!("Couldn't look for sources: {e}")) }
+                    else if let Some(e) = errors.first() { ("error", format!("{} didn't answer: {}", e["addon"].as_str().unwrap_or("An add-on"), e["error"].as_str().unwrap_or(""))) }
+                    else { ("empty", "No sources found for this yet.".to_string()) };
+                ds.set_src_state(state.into());
+                ds.set_src_note(note.into());
+                return;
+            }
+            let best = streams.iter().position(|s| s["attrs"]["cam"] != true && s["attrs"]["seeders"] != 0);
+            let mut filters = vec!["All".to_string()];
+            for q in ["4K", "1440p", "1080p", "720p", "SD"] {
+                if streams.iter().any(|s| matches(s, q)) { filters.push(q.into()); }
+            }
+            if streams.iter().any(|s| s["attrs"]["dual"] == true) { filters.push("Dual audio".into()); }
+            if filters.len() == 2 { filters.truncate(1); } // one quality only: no point filtering
+            SRC.with(|s| { let mut s = s.borrow_mut(); s.all = streams; s.best = best; s.filters = filters; });
+            ds.set_src_state("ready".into());
+            show_sources(&ui);
+        });
+    });
+}
+
+fn src_take(ui: &AppWindow, row: usize, download: bool) {
+    let Some(engine) = engine() else { return };
+    let Some((st, typ, vid, name, label)) = SRC.with(|s| {
+        let s = s.borrow();
+        let n = *s.shown.get(row)?;
+        Some((s.all.get(n)?.clone(), s.typ.clone(), s.vid.clone(), s.name.clone(), s.label.clone()))
+    }) else { return };
+    let w = ui.as_weak();
+    if !download { crate::player::show_loading(ui, &label, "Starting this source…"); }
+    crate::rt().spawn(async move {
+        let body = json!({ "stream": st, "title": name, "download": download, "meta_type": typ, "meta_id": vid });
+        let r = engine.call("POST", "/api/discover/take", Some(body)).await;
+        match (r, download) {
+            (Ok(res), false) => match res["item"].as_i64() {
+                Some(item) => crate::player::open(w, item),
+                None => crate::player::fail(w, "That source couldn't be added.".into()),
+            },
+            (Ok(_), true) => crate::toast(w, format!("Downloading {label} — see Downloads")),
+            (Err(e), false) => crate::player::fail(w, format!("Couldn't start it: {e}")),
+            (Err(e), true) => crate::toast(w, format!("Couldn't download: {e}")),
+        }
+    });
+}
+
+pub fn play_source(ui: &AppWindow, row: usize) { src_take(ui, row, false); }
+pub fn download_source(ui: &AppWindow, row: usize) { src_take(ui, row, true); }
+
+pub fn pick_src_filter(ui: &AppWindow, i: i32) {
+    ui.global::<DetailState>().set_src_filter(i);
+    show_sources(ui);
+}
+
+/// Adds the Torrentio add-on, then looks again.
+pub fn add_torrentio(ui: &AppWindow) {
+    let Some(engine) = engine() else { return };
+    ui.global::<DetailState>().set_src_state("loading".into());
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        let r = engine.call("POST", "/api/addons", Some(json!({ "url": TORRENTIO }))).await;
+        let w2 = w.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = w2.upgrade() else { return };
+            match r {
+                Ok(_) => {
+                    let (typ, vid, name, label) = SRC.with(|s| { let s = s.borrow(); (s.typ.clone(), s.vid.clone(), s.name.clone(), s.label.clone()) });
+                    load_sources(&ui, typ, vid, name, label);
+                }
+                Err(e) => {
+                    let ds = ui.global::<DetailState>();
+                    ds.set_src_state("error".into());
+                    ds.set_src_note(format!("Couldn't add Torrentio: {e}").into());
+                }
+            }
+        });
+    });
+}
+
+/// An episode was tapped: play it if it's downloaded, else show its sources.
+pub fn episode_sources(ui: &AppWindow, n: usize) {
+    let Some((typ, name, vid, label, have)) = crate::detail::with_title(|t| {
+        let v = t.videos.get(n)?;
+        let vid = v["id"].as_str().unwrap_or("").to_string();
+        let ep = v["name"].as_str().or(v["title"].as_str()).unwrap_or("").to_string();
+        let se = format!("S{} E{}", v["season"].as_i64().unwrap_or(1), v["episode"].as_i64().unwrap_or(1));
+        let label = if ep.is_empty() { format!("{} · {se}", t.name) } else { format!("{se} · {ep}") };
+        Some((t.typ.clone(), t.name.clone(), vid.clone(), label, t.have.get(&vid).cloned()))
+    }).flatten() else { return };
+    if let Some(id) = have.as_ref().filter(|h| h["status"] == "done").and_then(|h| h["id"].as_i64()) {
+        crate::player::open(ui.as_weak(), id);
+        return;
+    }
+    let ds = ui.global::<DetailState>();
+    ds.set_src_for(label.as_str().into());
+    ds.set_sheet(true);
+    let player_label = format!("{name} · {}", label);
+    load_sources(ui, typ, vid, name, player_label);
+}
+
+pub fn close_sheet(ui: &AppWindow) {
+    let ds = ui.global::<DetailState>();
+    ds.set_sheet(false);
+    SRC.with(|s| { let mut s = s.borrow_mut(); let n = s.n + 1; *s = Src { n, ..Default::default() }; });
+    ds.set_src_state("".into());
+}
+
+/// A movie's own sources, shown on its page.
+fn movie_sources(ui: &AppWindow) {
+    let Some((typ, id, name)) = crate::detail::with_title(|t| (t.typ.clone(), t.id.clone(), t.name.clone())) else { return };
+    load_sources(ui, typ, id, name.clone(), name);
 }

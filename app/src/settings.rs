@@ -9,7 +9,11 @@ use std::rc::Rc;
 
 thread_local! {
     static CUR: RefCell<Value> = const { RefCell::new(Value::Null) };
+    /// Open pages, innermost last ("" = the list of categories).
+    static STACK: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
+
+fn at() -> String { STACK.with(|s| s.borrow().last().cloned().unwrap_or_default()) }
 
 fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
 
@@ -33,7 +37,7 @@ pub fn apply_look(ui: &AppWindow) {
 }
 
 fn r(key: &str, kind: &str, title: &str, sub: &str) -> SetRow {
-    SetRow { key: key.into(), kind: kind.into(), title: title.into(), sub: sub.into(), on: false, value: "".into(), options: ModelRc::default(), min: 0, max: 0, action: "".into(), danger: false }
+    SetRow { key: key.into(), kind: kind.into(), title: title.into(), sub: sub.into(), on: false, value: "".into(), options: ModelRc::default(), min: 0, max: 0, action: "".into(), danger: false, icon: Default::default() }
 }
 fn header(t: &str) -> SetRow { r("", "header", t, "") }
 fn switch(key: &str, title: &str, sub: &str, on: bool) -> SetRow { SetRow { on, ..r(key, "switch", title, sub) } }
@@ -57,107 +61,167 @@ fn label<'a>(table: &'a [(&str, &'a str)], v: &str) -> &'a str { table.iter().fi
 fn labels(table: &[(&str, &str)]) -> Vec<String> { table.iter().map(|x| x.1.to_string()).collect() }
 fn value_of(table: &[(&str, &str)], l: &str) -> Option<String> { table.iter().find(|x| x.1 == l).map(|x| x.0.to_string()) }
 
-fn build(s: &Value, addons: &Value, track: &Value, info_v: &Value) -> Vec<SetRow> {
+fn page(key: &str, icon: slint::Image, title: &str, sub: &str) -> SetRow { SetRow { icon, ..r(key, "page", title, sub) } }
+
+/// The settings pages: a short list of categories, each opening its own page (Advanced has its
+/// own categories inside). Returns the page title and its rows.
+fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ic: &crate::Icons) -> (String, Vec<SetRow>) {
     let b = |k: &str| s[k] == true;
     let st = |k: &str| s[k].as_str().unwrap_or("").to_string();
     let n = |k: &str| s[k].as_f64().unwrap_or(0.0);
     let l = local();
+    let onoff = |x: bool| if x { "on" } else { "off" };
     let mut v = vec![];
-
-    v.push(header("Watching"));
-    v.push(switch("autoplay_next", "Play the next episode", "Starts the next one when an episode ends", b("autoplay_next")));
-    v.push(switch("cache_on_play", "Keep what you stream", "Saves a copy while you watch, so it plays offline next time", b("cache_on_play")));
-    {
-        let q = label(QUALITY, &st("pref_quality"));
-        let opts = labels(QUALITY);
-        v.push(choice("pref_quality", "Preferred stream quality", "Used to pick the best stream when you tap Play", q, &opts.iter().map(String::as_str).collect::<Vec<_>>()));
-    }
-    v.push(number("max_size_gb", "Largest stream", "In GB — bigger ones are skipped when picking (0 = no limit)", n("max_size_gb"), 0, 200));
-    v.push(switch("prefer_dual", "Prefer dual audio", "Picks streams with two languages when there's a choice", b("prefer_dual")));
-    v.push(switch("prefer_dub", "Prefer dubbed anime", "", b("prefer_dub")));
-    v.push(text("sub_langs", "Subtitle languages", "In order, e.g. en,de", &st("sub_langs")));
-    v.push(switch("auto_subs", "Find subtitles online", "Searches OpenSubtitles when a video has none in your language", b("auto_subs")));
-
-    v.push(header("Downloads"));
-    {
-        let presets = s["presets"].as_array().cloned().unwrap_or_default();
-        let names: Vec<String> = presets.iter().map(|p| p["name"].as_str().unwrap_or("").to_string()).collect();
-        let cur = presets.iter().find(|p| p["id"].as_str() == Some(&st("default_preset"))).and_then(|p| p["name"].as_str()).unwrap_or("");
-        v.push(choice("default_preset", "Video quality", "For YouTube and other sites", cur, &names.iter().map(String::as_str).collect::<Vec<_>>()));
-    }
-    v.push(number("concurrency", "Downloads at once", "", n("concurrency"), 1, 8));
-    v.push(text("rate_limit", "Speed limit", "e.g. 2M for 2 MB/s — empty for no limit", &st("rate_limit")));
-    v.push(switch("subtitles", "Download subtitles", "Saves subtitles next to videos", b("subtitles")));
-    v.push(switch("sponsorblock", "Skip sponsors (SponsorBlock)", "Jumps over sponsors, self-promotion and subscribe reminders while you watch, and cuts them from downloads", b("sponsorblock")));
-    v.push(number("check_hours", "Check followed channels and shows", "Every this many hours", n("check_hours"), 1, 168));
-
-    v.push(header("Music"));
-    {
-        let opts = labels(MUSIC);
-        v.push(choice("music_format", "Song format", "", label(MUSIC, &st("music_format")), &opts.iter().map(String::as_str).collect::<Vec<_>>()));
-    }
-
-    v.push(header("Reading"));
-    v.push(number("manga_update_hours", "Check manga for new chapters", "Every this many hours (0 = only when you ask)", n("manga_update_hours"), 0, 168));
-    v.push(switch("manga_auto_dl", "Download new chapters", "Of manga in your library", b("manga_auto_dl")));
-    v.push(number("manga_ahead", "Download ahead while reading", "Chapters (0 = off)", n("manga_ahead"), 0, 20));
-    v.push(switch("manga_skip_completed", "Skip finished series when checking", "", b("manga_skip_completed")));
-
-    v.push(header("Torrents"));
-    {
-        let opts = labels(SEED);
-        v.push(choice("seed_mode", "After downloading", "", label(SEED, &st("seed_mode")), &opts.iter().map(String::as_str).collect::<Vec<_>>()));
-    }
-    if st("seed_mode") == "ratio" { v.push(number("seed_ratio", "Seed until ratio", "", n("seed_ratio"), 0, 10)); }
-    v.push(number("dl_limit_kb", "Download limit", "KB/s (0 = no limit)", n("dl_limit_kb"), 0, 1_000_000));
-    v.push(number("ul_limit_kb", "Upload limit", "KB/s (0 = no limit)", n("ul_limit_kb"), 0, 1_000_000));
-    v.push(switch("block_risky", "Skip risky files", "Never downloads programs and scripts from torrents", b("block_risky")));
-
-    v.push(header("Add-ons"));
-    for a in addons.as_array().into_iter().flatten() {
-        let mut sub = vec![];
-        if let Some(d) = a["description"].as_str().filter(|d| !d.is_empty()) { sub.push(d.chars().take(90).collect::<String>()); }
-        v.push(action(&format!("addon-remove:{}", a["id"]), a["name"].as_str().unwrap_or("Add-on"), &sub.join(""), "Remove", true));
-    }
-    v.push(text("addon-url", "Add an add-on", "Paste the link to a Stremio add-on's manifest.json", ""));
-
-    v.push(header("Tracking"));
-    for t in track.as_array().into_iter().flatten() {
-        let id = t["id"].as_str().unwrap_or("");
-        let name = t["name"].as_str().unwrap_or(id);
-        if t["connected"] == true {
-            let user = t["user"].as_str().unwrap_or("");
-            v.push(action(&format!("track-off:{id}"), name, &format!("Connected{}", if user.is_empty() { String::new() } else { format!(" as {user}") }), "Disconnect", false));
-        } else if t["has_keys"] == true {
-            let err = t["error"].as_str().unwrap_or("");
-            v.push(action(&format!("track-on:{id}"), name, if err.is_empty() { "Not connected" } else { err }, "Connect", false));
-        } else {
-            v.push(text(&format!("track-key:{id}"), &format!("{name}: app key"), &format!("Your own {name} app's client ID (redirect: {})", t["redirect"].as_str().unwrap_or("")), ""));
+    let addon_list: Vec<Value> = addons.as_array().cloned().unwrap_or_default();
+    let streams_from: Vec<String> = addon_list.iter().filter(|a| a["resources"].as_array().is_some_and(|r| r.iter().any(|y| y == "stream"))).filter_map(|a| a["name"].as_str().map(String::from)).collect();
+    let title = match at {
+        "" => {
+            v.push(page("playback", ic.get_play_arrow(), "Playback", &format!("Next episode {} · keep what you stream {}", onoff(b("autoplay_next")), onoff(b("cache_on_play")))));
+            v.push(page("sources", ic.get_hd(), "Quality & sources", &format!("{} · {}", label(QUALITY, &st("pref_quality")), if streams_from.is_empty() { "no torrent sources yet".to_string() } else { streams_from.join(", ") })));
+            v.push(page("subtitles", ic.get_subtitles(), "Subtitles", &format!("{} · find online {}", if st("sub_langs").is_empty() { "en".to_string() } else { st("sub_langs") }, onoff(b("auto_subs")))));
+            v.push(page("downloads", ic.get_download(), "Downloads", &format!("{} at once", n("concurrency") as i64)));
+            v.push(page("youtube", ic.get_smart_display(), "YouTube", &format!("Skip sponsors {}", onoff(b("sponsorblock")))));
+            v.push(page("music", ic.get_music_note(), "Music", label(MUSIC, &st("music_format"))));
+            v.push(page("reading", ic.get_menu_book(), "Reading", "Manga updates and downloads"));
+            let connected: Vec<String> = track.as_array().into_iter().flatten().filter(|t| t["connected"] == true).filter_map(|t| t["name"].as_str().map(String::from)).collect();
+            v.push(page("accounts", ic.get_sync(), "Accounts & sync", &if connected.is_empty() { "Trakt, AniList, MyAnimeList".to_string() } else { format!("Connected: {}", connected.join(", ")) }));
+            v.push(page("look", ic.get_palette(), "Appearance", if l["oled"] == true { "Pure black" } else { "Dark" }));
+            v.push(page("advanced", ic.get_tune(), "Advanced", "Torrents, speed limits, tools"));
+            v.push(page("about", ic.get_info(), "About", &format!("Lumen {}", info_v["version"].as_str().unwrap_or(""))));
+            "Settings"
         }
-        if t["has_keys"] == true && t["has_secret"] != true && id != "anilist" {
-            v.push(text(&format!("track-secret:{id}"), &format!("{name}: client secret"), "", ""));
+        "playback" => {
+            v.push(switch("autoplay_next", "Play the next episode", "Starts the next one when an episode ends", b("autoplay_next")));
+            v.push(switch("cache_on_play", "Keep what you stream", "Saves a copy while you watch, so it plays offline next time", b("cache_on_play")));
+            "Playback"
         }
-    }
-    if track.as_array().is_some_and(|a| a.iter().any(|t| t["connected"] == true)) {
-        v.push(action("track-sync", "Sync now", "Sends what you've watched and read", "Sync", false));
-    }
-
-    v.push(header("Look"));
-    v.push(switch("oled", "Pure black", "Black background — saves battery on OLED screens", l["oled"] == true));
-
-    v.push(header("About"));
-    let tools = &info_v["tools"];
-    let build = crate::jvm::app_version();
-    v.push(info(&format!("Lumen {}{}", info_v["version"].as_str().unwrap_or(""), if build.is_empty() { String::new() } else { format!(" · build {build}") }), &format!("yt-dlp {} · ffmpeg {}", tools["ytdlp"].as_str().unwrap_or("?"), tools["ffmpeg"].as_str().unwrap_or("?").split_whitespace().next().unwrap_or("?"))));
-    v.push(action("ytdlp-update", "Update yt-dlp", "Gets the newest version (fixes sites that stopped working)", "Update", false));
-    v.push(action("github", "Lumen on GitHub", "Updates and source code", "", false));
-    v
+        "sources" => {
+            v.push(header("Picking a stream"));
+            let opts = labels(QUALITY);
+            v.push(choice("pref_quality", "Preferred quality", "What Play picks first, and the best match in the sources list", label(QUALITY, &st("pref_quality")), &opts.iter().map(String::as_str).collect::<Vec<_>>()));
+            v.push(number("max_size_gb", "Largest file", "In GB — bigger ones are ranked last (0 = no limit)", n("max_size_gb"), 0, 200));
+            v.push(switch("prefer_dual", "Prefer dual audio", "Ranks streams with two languages higher", b("prefer_dual")));
+            v.push(switch("prefer_dub", "Prefer dubbed anime", "", b("prefer_dub")));
+            v.push(header("Add-ons"));
+            for a in &addon_list {
+                let sub = a["description"].as_str().filter(|d| !d.is_empty()).map(|d| d.chars().take(90).collect::<String>()).unwrap_or_default();
+                v.push(action(&format!("addon-remove:{}", a["id"]), a["name"].as_str().unwrap_or("Add-on"), &sub, "Remove", true));
+            }
+            if !addon_list.iter().any(|a| a["url"].as_str().is_some_and(|u| u.contains("torrentio"))) {
+                v.push(action("add-torrentio", "Add Torrentio", "Torrents for movies, shows and anime", "Add", false));
+            }
+            v.push(text("addon-url", "Add another add-on", "Paste the link to a Stremio add-on's manifest.json", ""));
+            "Quality & sources"
+        }
+        "subtitles" => {
+            v.push(text("sub_langs", "Languages", "In order, e.g. en,de", &st("sub_langs")));
+            v.push(switch("auto_subs", "Find subtitles online", "Searches OpenSubtitles when a video has none in your language", b("auto_subs")));
+            v.push(switch("subtitles", "Save subtitles with downloads", "Keeps them next to downloaded videos", b("subtitles")));
+            "Subtitles"
+        }
+        "downloads" => {
+            let presets = s["presets"].as_array().cloned().unwrap_or_default();
+            let names: Vec<String> = presets.iter().map(|p| p["name"].as_str().unwrap_or("").to_string()).collect();
+            let cur = presets.iter().find(|p| p["id"].as_str() == Some(&st("default_preset"))).and_then(|p| p["name"].as_str()).unwrap_or("");
+            v.push(choice("default_preset", "Video quality", "For YouTube and other sites", cur, &names.iter().map(String::as_str).collect::<Vec<_>>()));
+            v.push(number("concurrency", "Downloads at once", "", n("concurrency"), 1, 8));
+            v.push(number("check_hours", "Check followed shows and channels", "Every this many hours", n("check_hours"), 1, 168));
+            v.push(page("storage", ic.get_storage(), "Storage", "What's taking space, export to a folder"));
+            "Downloads"
+        }
+        "youtube" => {
+            v.push(switch("sponsorblock", "Skip sponsors (SponsorBlock)", "Jumps over sponsors, self-promotion and subscribe reminders, and cuts them from downloads", b("sponsorblock")));
+            v.push(switch("autoplay_next", "Autoplay", "Plays the next video when one ends", b("autoplay_next")));
+            "YouTube"
+        }
+        "music" => {
+            let opts = labels(MUSIC);
+            v.push(choice("music_format", "Song format", "For downloaded songs", label(MUSIC, &st("music_format")), &opts.iter().map(String::as_str).collect::<Vec<_>>()));
+            "Music"
+        }
+        "reading" => {
+            v.push(number("manga_update_hours", "Check manga for new chapters", "Every this many hours (0 = only when you ask)", n("manga_update_hours"), 0, 168));
+            v.push(switch("manga_auto_dl", "Download new chapters", "Of manga in your library", b("manga_auto_dl")));
+            v.push(number("manga_ahead", "Download ahead while reading", "Chapters (0 = off)", n("manga_ahead"), 0, 20));
+            v.push(switch("manga_skip_completed", "Skip finished series when checking", "", b("manga_skip_completed")));
+            "Reading"
+        }
+        "accounts" => {
+            for t in track.as_array().into_iter().flatten() {
+                let id = t["id"].as_str().unwrap_or("");
+                let name = t["name"].as_str().unwrap_or(id);
+                v.push(header(name));
+                if t["connected"] == true {
+                    let user = t["user"].as_str().unwrap_or("");
+                    v.push(action(&format!("track-off:{id}"), name, &format!("Connected{}", if user.is_empty() { String::new() } else { format!(" as {user}") }), "Disconnect", false));
+                } else if t["has_keys"] == true {
+                    let err = t["error"].as_str().unwrap_or("");
+                    v.push(action(&format!("track-on:{id}"), name, if err.is_empty() { "Not connected" } else { err }, "Connect", false));
+                } else {
+                    v.push(text(&format!("track-key:{id}"), "App key", &format!("Your own {name} app's client ID (redirect: {})", t["redirect"].as_str().unwrap_or("")), ""));
+                }
+                if t["has_keys"] == true && t["has_secret"] != true && id != "anilist" {
+                    v.push(text(&format!("track-secret:{id}"), "Client secret", "", ""));
+                }
+            }
+            if track.as_array().is_some_and(|a| a.iter().any(|t| t["connected"] == true)) {
+                v.push(header(""));
+                v.push(action("track-sync", "Sync now", "Sends what you've watched and read", "Sync", false));
+            }
+            "Accounts & sync"
+        }
+        "look" => {
+            v.push(switch("oled", "Pure black", "Black background — saves battery on OLED screens", l["oled"] == true));
+            "Appearance"
+        }
+        "advanced" => {
+            v.push(page("torrents", ic.get_swap_horiz(), "Torrents", &format!("{} · risky files {}", label(SEED, &st("seed_mode")), if b("block_risky") { "skipped" } else { "allowed" })));
+            v.push(page("network", ic.get_speed(), "Speed limits", "Downloads and uploads"));
+            v.push(page("tools", ic.get_update(), "Tools", &info_v["tools"]["ytdlp"].as_str().map(|x| format!("yt-dlp {x}")).unwrap_or_else(|| "Update yt-dlp".into())));
+            "Advanced"
+        }
+        "torrents" => {
+            let opts = labels(SEED);
+            v.push(choice("seed_mode", "After downloading", "Share back, or stop when it's done", label(SEED, &st("seed_mode")), &opts.iter().map(String::as_str).collect::<Vec<_>>()));
+            if st("seed_mode") == "ratio" { v.push(number("seed_ratio", "Seed until ratio", "", n("seed_ratio"), 0, 10)); }
+            v.push(switch("block_risky", "Skip risky files", "Never downloads programs and scripts from torrents", b("block_risky")));
+            "Torrents"
+        }
+        "network" => {
+            v.push(header("Torrents"));
+            v.push(number("dl_limit_kb", "Download limit", "KB/s (0 = no limit)", n("dl_limit_kb"), 0, 1_000_000));
+            v.push(number("ul_limit_kb", "Upload limit", "KB/s (0 = no limit)", n("ul_limit_kb"), 0, 1_000_000));
+            v.push(header("Websites"));
+            v.push(text("rate_limit", "Download limit", "e.g. 2M for 2 MB/s — empty for no limit", &st("rate_limit")));
+            "Speed limits"
+        }
+        "tools" => {
+            let tools = &info_v["tools"];
+            v.push(info("yt-dlp", tools["ytdlp"].as_str().unwrap_or("?")));
+            v.push(info("ffmpeg", tools["ffmpeg"].as_str().unwrap_or("?").split_whitespace().next().unwrap_or("?")));
+            v.push(action("ytdlp-update", "Update yt-dlp", "Gets the newest version (fixes sites that stopped working)", "Update", false));
+            "Tools"
+        }
+        "about" => {
+            let build = crate::jvm::app_version();
+            v.push(info(&format!("Lumen {}", info_v["version"].as_str().unwrap_or("")), &if build.is_empty() { String::new() } else { format!("Build {build}") }));
+            v.push(action("github", "Lumen on GitHub", "Updates and source code", "", false));
+            "About"
+        }
+        _ => "Settings",
+    };
+    (title.to_string(), v)
 }
 
 pub fn wire(ui: &AppWindow) {
     let ss = ui.global::<SettingsState>();
     let w = ui.as_weak();
-    ss.on_back(move || { if let Some(ui) = w.upgrade() { ui.global::<SettingsState>().set_open(false); ui.invoke_focus_keys(); } });
+    ss.on_back(move || {
+        let Some(ui) = w.upgrade() else { return };
+        if STACK.with(|s| s.borrow_mut().pop().is_some()) { load(&ui); return; }
+        ui.global::<SettingsState>().set_open(false);
+        ui.invoke_focus_keys();
+    });
     let w = ui.as_weak();
     ss.on_set_switch(move |k, on| {
         let Some(ui) = w.upgrade() else { return };
@@ -222,7 +286,23 @@ pub fn wire(ui: &AppWindow) {
         let Some(engine) = engine() else { return };
         let k = k.to_string();
         let w = w.clone();
+        if k.starts_with("page:") {
+            let p = k.trim_start_matches("page:").to_string();
+            if p == "storage" { crate::storage::open(&ui); return; }
+            STACK.with(|s| s.borrow_mut().push(p));
+            load(&ui);
+            return;
+        }
         match k.as_str() {
+            "add-torrentio" => {
+                crate::rt().spawn(async move {
+                    match engine.call("POST", "/api/addons", Some(json!({ "url": crate::discover::TORRENTIO }))).await {
+                        Ok(_) => crate::toast(w.clone(), "Added Torrentio — movies and episodes now list their torrents".into()),
+                        Err(e) => crate::toast(w.clone(), format!("Couldn't add it: {e}")),
+                    }
+                    reload(w);
+                });
+            }
             "github" => crate::jvm::open_url("https://github.com/FugaRuy/lumen/releases"),
             "ytdlp-update" => {
                 ui.global::<SettingsState>().set_busy(true);
@@ -300,6 +380,7 @@ fn change(ui: &AppWindow, f: impl FnOnce(&mut Value) -> Result<(), String> + Sen
 }
 
 pub fn open(ui: &AppWindow) {
+    STACK.with(|s| s.borrow_mut().clear());
     ui.global::<SettingsState>().set_open(true);
     load(ui);
 }
@@ -317,8 +398,9 @@ fn load(ui: &AppWindow) {
             let ss = ui.global::<SettingsState>();
             ss.set_busy(false);
             if s.is_null() { return; }
-            let rows = build(&s, &addons, &track, &info_v);
+            let (title, rows) = build(&at(), &s, &addons, &track, &info_v, &ui.global::<crate::Icons>());
             CUR.with(|c| *c.borrow_mut() = s);
+            ss.set_title(title.into());
             ss.set_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
         });
     });
