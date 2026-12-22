@@ -692,32 +692,47 @@ fn music_items(v: &Value) -> Vec<Value> {
     out
 }
 
-/// YouTube Music home: shelves (quick picks, new releases, charts, mixes…).
-pub async fn music_home(app: &App, cont: Option<&str>) -> Result<Value> {
-    let mut v = match cont {
-        Some(c) => call_q(app, true, "browse", &format!("&ctoken={0}&continuation={0}&type=next", crate::jobs::urlenc(c)), json!({ "browseId": "FEmusic_home" })).await?,
-        None => call(app, true, "browse", json!({ "browseId": "FEmusic_home" })).await?,
+/// Every shelf on a YouTube Music page: carousels, grids (new releases) and lists (charts).
+fn music_shelves(v: &Value, out: &mut Vec<Value>) {
+    let mut add = |title: String, list: Vec<Value>| {
+        let title = if title.is_empty() { "More music".to_string() } else { title };
+        if list.len() >= 2 && !out.iter().any(|x: &Value| x["title"] == title.as_str()) { out.push(json!({ "title": title, "items": list })); }
     };
+    let mut cs = vec![];
+    find_all(v, "musicCarouselShelfRenderer", &mut cs);
+    for s in cs { add(txt(&s["header"]["musicCarouselShelfBasicHeaderRenderer"]["title"]), music_items(&s["contents"])); }
+    let mut gs = vec![];
+    find_all(v, "gridRenderer", &mut gs);
+    for g in gs { add(txt(&g["header"]["gridHeaderRenderer"]["title"]), music_items(&g["items"])); }
+    let mut ls = vec![];
+    find_all(v, "musicShelfRenderer", &mut ls);
+    for l in ls { add(txt(&l["title"]), music_items(&l["contents"])); }
+}
+
+/// YouTube Music home: its own shelves, a mix from what was played last, then the Explore page
+/// (new releases, trending, music videos) and the charts. YouTube's home page only gives a couple
+/// of shelves to a phone that isn't signed in and ignores its "next page" tokens, so the rest is
+/// read from those pages, all at the same time.
+pub async fn music_home(app: &App, cont: Option<&str>) -> Result<Value> {
+    if cont.is_some() { return Ok(json!({ "shelves": [], "next": null })); }
+    let recent = music_recent(app, 1);
+    let seed = recent.first().and_then(|r| Some((r["id"].as_str()?.to_string(), r["title"].as_str().unwrap_or("").to_string())));
+    let (home, explore, charts, radio) = tokio::join!(
+        call(app, true, "browse", json!({ "browseId": "FEmusic_home" })),
+        call(app, true, "browse", json!({ "browseId": "FEmusic_explore" })),
+        call(app, true, "browse", json!({ "browseId": "FEmusic_charts" })),
+        async { match &seed { Some((id, _)) if !id.is_empty() => music_radio(app, id).await.ok(), _ => None } },
+    );
     let mut shelves = vec![];
-    // the first answer has only a couple of shelves: read a few more pages straight away
-    for page in 0..4 {
-        let mut cs = vec![];
-        find_all(&v, "musicCarouselShelfRenderer", &mut cs);
-        for s in cs {
-            let title = txt(&s["header"]["musicCarouselShelfBasicHeaderRenderer"]["title"]);
-            let list = music_items(&s["contents"]);
-            if !list.is_empty() && !shelves.iter().any(|x: &Value| x["title"] == title.as_str()) { shelves.push(json!({ "title": title, "items": list })); }
-        }
-        let next = find(&v, "nextContinuationData").and_then(|c| c["continuation"].as_str()).map(String::from).or_else(|| next_token(&v));
-        match next {
-            Some(n) if page < 3 && cont.is_none() => {
-                // YouTube Music's next pages: the token goes in the address ("ctoken")
-                let q = format!("&ctoken={0}&continuation={0}&type=next", crate::jobs::urlenc(&n));
-                match call_q(app, true, "browse", &q, json!({ "browseId": "FEmusic_home" })).await { Ok(nv) => v = nv, Err(_) => break }
-            }
-            n => return Ok(json!({ "shelves": shelves, "next": n })),
-        }
+    let mut first_err = None;
+    match home { Ok(v) => music_shelves(&v, &mut shelves), Err(e) => first_err = Some(e) }
+    if let (Some(list), Some((id, title))) = (radio, &seed) {
+        let list: Vec<Value> = list.into_iter().filter(|x| x["id"] != id.as_str()).collect();
+        if list.len() >= 2 { shelves.insert(shelves.len().min(1), json!({ "title": format!("Because you played {title}"), "items": list })); }
     }
+    if let Ok(v) = explore { music_shelves(&v, &mut shelves); }
+    if let Ok(v) = charts { music_shelves(&v, &mut shelves); }
+    if shelves.is_empty() { if let Some(e) = first_err { return Err(e); } }
     Ok(json!({ "shelves": shelves, "next": null }))
 }
 
@@ -843,30 +858,6 @@ mod tests {
         } else { println!("YT-LIVE sponsorblock: no sample ({})", raw.to_string().chars().take(100).collect::<String>()); }
         let h = home(&app, None).await;
         report("home (signed out)", &h, &|v| format!("{} items", n(v)));
-        if let Ok(raw) = call(&app, true, "browse", json!({ "browseId": "FEmusic_home" })).await {
-            let mut conts = vec![]; find_all(&raw, "continuations", &mut conts);
-            let mut cc = vec![]; find_all(&raw, "continuationCommand", &mut cc);
-            println!("YT-LIVE music home raw: continuations {} {} | commands {} | next {:?}", conts.len(), conts.first().map(|c| c.to_string().chars().take(160).collect::<String>()).unwrap_or_default(), cc.len(),
-                find(&raw, "nextContinuationData").map(|c| c.to_string().chars().take(80).collect::<String>()));
-            if let Some(n) = find(&raw, "nextContinuationData").and_then(|c| c["continuation"].as_str()) {
-                let q = format!("&ctoken={0}&continuation={0}&type=next", crate::jobs::urlenc(n));
-                match call_q(&app, true, "browse", &q, json!({ "browseId": "FEmusic_home" })).await {
-                    Ok(v) => { let mut cs = vec![]; find_all(&v, "musicCarouselShelfRenderer", &mut cs); println!("YT-LIVE music home page 2: {} shelves, start {}", cs.len(), v["contents"].to_string().chars().take(300).collect::<String>()); }
-                    Err(e) => println!("YT-LIVE music home page 2: FAIL {e:#}"),
-                }
-                // the token in the body instead
-                match call(&app, true, "browse", json!({ "continuation": n })).await {
-                    Ok(v) => { let mut cs = vec![]; find_all(&v, "musicCarouselShelfRenderer", &mut cs); println!("YT-LIVE music home page 2 (body): {} shelves, keys {:?}", cs.len(), v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>())); }
-                    Err(e) => println!("YT-LIVE music home page 2 (body): FAIL {e:#}"),
-                }
-                // ctoken without a browse id, and without "type"
-                let q2 = format!("&ctoken={0}&continuation={0}", crate::jobs::urlenc(n));
-                match call_q(&app, true, "browse", &q2, json!({})).await {
-                    Ok(v) => { let mut cs = vec![]; find_all(&v, "musicCarouselShelfRenderer", &mut cs); println!("YT-LIVE music home page 2 (ctoken only): {} shelves, keys {:?}", cs.len(), v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>())); }
-                    Err(e) => println!("YT-LIVE music home page 2 (ctoken only): FAIL {e:#}"),
-                }
-            }
-        }
         let mh = music_home(&app, None).await;
         report("music home", &mh, &|v| format!("{} shelves: {:?}", v["shelves"].as_array().map(|a| a.len()).unwrap_or(0), v["shelves"].as_array().map(|a| a.iter().map(|s| s["title"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>())));
         if let Ok(m) = &mh {
