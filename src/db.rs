@@ -223,7 +223,7 @@ pub fn music_preset(id: &str) -> Option<Preset> {
     Some(Preset { id: id.into(), name: name.into(), args, audio: true })
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Item {
     pub id: i64,
     pub source_id: Option<i64>,

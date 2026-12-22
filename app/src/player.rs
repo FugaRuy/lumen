@@ -123,7 +123,13 @@ pub fn fail(ui: slint::Weak<AppWindow>, msg: String) {
 }
 
 /// Opens an item in the player.
+/// Pauses the video player if it's open (music started).
+pub fn pause_if_open(ui: &AppWindow) {
+    if ui.global::<PlayerState>().get_open() { if let Some(m) = mpv() { let _ = m.set("pause", "yes"); } }
+}
+
 pub fn open(ui: slint::Weak<AppWindow>, id: i64) {
+    crate::music::pause();
     let Some(engine) = crate::ENGINE.get().cloned() else { return };
     let draws_before = crate::video::DRAWS.load(std::sync::atomic::Ordering::Relaxed);
     {

@@ -1,0 +1,727 @@
+// Music: library (albums, playlists, songs), album / playlist pages, YouTube Music search,
+// the mini player above the navigation bar and the full player (queue, lyrics).
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Card, IconButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader } from "components.slint";
+
+export struct Song {
+    id: int,             // item id (library) or result index (search)
+    title: string,
+    sub: string,         // "Artist · Album"
+    duration: string,
+    offline: bool,
+    current: bool,       // the song playing now
+    image: image,
+    has-image: bool,
+}
+
+export global MusicState {
+    in-out property <int> filter;   // 0 albums · 1 playlists · 2 songs
+    in-out property <bool> loading;
+    in-out property <[Card]> albums;
+    in-out property <[Card]> playlists;
+    in-out property <[Song]> songs;
+    callback open-album(int);
+    callback open-playlist(int);
+    callback new-playlist(string);
+    callback play-song(int);       // row in `songs`
+    callback shuffle-all();
+    callback more(int, string);    // item id, context ("" | "playlist:<id>")
+    callback search();
+}
+
+export global ListState {
+    in-out property <bool> open;
+    in-out property <bool> is-playlist;
+    in-out property <int> id;
+    in-out property <string> title;
+    in-out property <string> sub;
+    in-out property <image> cover;
+    in-out property <bool> has-cover;
+    in-out property <[Song]> songs;
+    in-out property <bool> all-offline;
+    callback back();
+    callback play(int);
+    callback shuffle();
+    callback download();
+    callback rename(string);
+    callback delete();
+}
+
+export global NowState {
+    in-out property <bool> has;
+    in-out property <string> title;
+    in-out property <string> artist;
+    in-out property <string> album;
+    in-out property <image> cover;
+    in-out property <bool> has-cover;
+    in-out property <bool> playing;
+    in-out property <bool> loading;
+    in-out property <float> position;
+    in-out property <float> duration;
+    in-out property <bool> shuffle;
+    in-out property <int> repeat;        // 0 off · 1 all · 2 one
+    in-out property <bool> full;
+    in-out property <string> view;       // "" | "queue" | "lyrics"
+    in-out property <[Song]> queue;
+    in-out property <int> index;
+    in-out property <[string]> lyrics;
+    in-out property <int> lyric-line: -1;
+    in-out property <string> lyrics-note;
+    in-out property <int> sleep-min;     // 0 off
+    callback toggle();
+    callback next();
+    callback previous();
+    callback seek(float);
+    callback toggle-shuffle();
+    callback cycle-repeat();
+    callback show(string);
+    callback play-at(int);
+    callback remove-at(int);
+    callback more();
+    callback sleep(int);
+    callback stop();
+}
+
+export global MusicSearchState {
+    in-out property <bool> open;
+    in-out property <string> query;
+    in-out property <int> kind;      // 0 songs · 1 albums
+    in-out property <bool> busy;
+    in-out property <string> note;
+    in-out property <[Song]> results;
+    callback search(string, int);
+    callback play(int);
+    callback add(int);          // add album / save song
+    callback download(int);
+    callback back();
+}
+
+/// The song menu (bottom sheet) and "Add to playlist" picker.
+export global SongMenu {
+    in-out property <bool> open;
+    in-out property <int> id;
+    in-out property <string> title;
+    in-out property <string> context;    // "" | "playlist:<id>" | "queue:<row>"
+    in-out property <bool> picking;      // choosing a playlist
+    in-out property <[Card]> playlists;
+    callback act(string);                // play-next | queue | playlist | download | album | remove | remove-file
+    callback add-to(int);                // playlist id (-1 = new, with name)
+    callback new-and-add(string);
+}
+
+component SquareArt inherits Rectangle {
+    in property <image> image;
+    in property <bool> has-image;
+    in property <image> placeholder: Icons.music-note;
+    clip: true;
+    background: Theme.surface-container-highest;
+    if root.has-image: Image { source: root.image; width: parent.width; height: parent.height; image-fit: cover; }
+    if !root.has-image: Image { source: root.placeholder; width: parent.width * 0.4; height: parent.width * 0.4; colorize: Theme.on-surface-variant; }
+}
+
+export component SongRow inherits Rectangle {
+    in property <Song> song;
+    in property <bool> numbered: false;
+    in property <int> number;
+    in property <bool> show-more: true;
+    in property <image> more-icon: Icons.more-vert;
+    callback clicked();
+    callback more();
+    height: 64px;
+    StateLayer { pressed: ta.pressed; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 4px;
+        spacing: 16px;
+        if root.numbered: Label {
+            width: 24px;
+            text: root.number;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: root.song.current ? Theme.primary : Theme.on-surface-variant;
+        }
+        if !root.numbered: SquareArt {
+            width: 48px; height: 48px; y: 8px;
+            border-radius: Theme.corner-xs;
+            image: root.song.image; has-image: root.song.has-image;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Label { text: root.song.title; font-size: Type.body-large; overflow: elide; color: root.song.current ? Theme.primary : Theme.on-surface; }
+            HorizontalLayout {
+                spacing: 4px;
+                if root.song.offline: Image { source: Icons.download-done; width: 14px; height: 14px; y: 2px; colorize: Theme.on-surface-variant; }
+                Label { text: root.song.sub; font-size: Type.body-medium; color: Theme.on-surface-variant; overflow: elide; horizontal-stretch: 1; }
+            }
+        }
+        Label { text: root.song.duration; font-size: Type.body-small; color: Theme.on-surface-variant; vertical-alignment: center; }
+        if root.show-more: IconButton { icon: root.more-icon; y: (parent.height - self.height) / 2; clicked => { root.more(); } }
+    }
+}
+
+component AlbumTile inherits Rectangle {
+    in property <Card> card;
+    in property <image> placeholder: Icons.album;
+    callback clicked();
+    height: col.preferred-height;
+    StateLayer { pressed: ta.pressed; border-radius: Theme.corner-m; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    col := VerticalLayout {
+        spacing: 6px;
+        SquareArt { height: self.width; border-radius: Theme.corner-m; image: root.card.image; has-image: root.card.has-image; placeholder: root.placeholder; }
+        Label { text: root.card.title; font-size: Type.title-small; font-weight: Type.medium; overflow: elide; }
+        Label { text: root.card.sub; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
+    }
+}
+
+export component MusicTab inherits Rectangle {
+    in property <length> top-inset;
+    callback settings();
+    property <bool> naming;
+    property <string> new-name;
+    property <int> cols: max(2, floor((self.width - 32px + 16px) / (150px + 16px)));
+    property <length> cell: (self.width - 32px - (root.cols - 1) * 16px) / root.cols;
+
+    VerticalLayout {
+        TopBar {
+            title: "Music";
+            top-inset: root.top-inset;
+            IconButton { icon: Icons.search; ink: Theme.on-surface; clicked => { MusicState.search(); } }
+            IconButton { icon: Icons.settings; ink: Theme.on-surface; clicked => { root.settings(); } }
+        }
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 8px;
+            spacing: 8px;
+            alignment: start;
+            Chip { text: "Albums"; selected: MusicState.filter == 0; clicked => { MusicState.filter = 0; } }
+            Chip { text: "Playlists"; selected: MusicState.filter == 1; clicked => { MusicState.filter = 1; } }
+            Chip { text: "Songs"; selected: MusicState.filter == 2; clicked => { MusicState.filter = 2; } }
+        }
+        if MusicState.loading: LinearProgress { }
+
+        // Albums grid
+        if MusicState.filter == 0 && MusicState.albums.length == 0 && !MusicState.loading: EmptyState {
+            vertical-stretch: 1;
+            icon: Icons.album;
+            title: "No albums yet";
+            body: "Search YouTube Music for an album and add it, or paste a Spotify or YouTube playlist link in search.";
+        }
+        if MusicState.filter == 0 && MusicState.albums.length > 0: Flickable {
+            vertical-stretch: 1;
+            content-height: ceil(MusicState.albums.length / root.cols) * (root.cell + 64px) + 24px;
+            for a[i] in MusicState.albums: AlbumTile {
+                x: 16px + mod(i, root.cols) * (root.cell + 16px);
+                y: floor(i / root.cols) * (root.cell + 64px);
+                width: root.cell;
+                card: a;
+                clicked => { MusicState.open-album(a.id); }
+            }
+        }
+
+        // Playlists
+        if MusicState.filter == 1: Flickable {
+            vertical-stretch: 1;
+            content-height: plist.preferred-height;
+            plist := VerticalLayout {
+                padding-bottom: 24px;
+                Rectangle {
+                    height: 72px;
+                    StateLayer { pressed: nta.pressed; }
+                    nta := TouchArea { clicked => { root.new-name = ""; root.naming = true; } }
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        spacing: 16px;
+                        Rectangle { width: 56px; height: 56px; y: 8px; border-radius: Theme.corner-s; background: Theme.secondary-container; Image { source: Icons.add; width: 28px; height: 28px; colorize: Theme.on-secondary-container; } }
+                        Label { text: "New playlist"; font-size: Type.body-large; vertical-alignment: center; }
+                    }
+                }
+                for p in MusicState.playlists: Rectangle {
+                    height: 72px;
+                    StateLayer { pressed: pta.pressed; }
+                    pta := TouchArea { clicked => { MusicState.open-playlist(p.id); } }
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        spacing: 16px;
+                        SquareArt { width: 56px; height: 56px; y: 8px; border-radius: Theme.corner-s; image: p.image; has-image: p.has-image; placeholder: Icons.queue-music; }
+                        VerticalLayout {
+                            alignment: center;
+                            Label { text: p.title; font-size: Type.body-large; overflow: elide; }
+                            Label { text: p.sub; font-size: Type.body-medium; color: Theme.on-surface-variant; }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Songs
+        if MusicState.filter == 2 && MusicState.songs.length == 0 && !MusicState.loading: EmptyState {
+            vertical-stretch: 1;
+            icon: Icons.music-note;
+            title: "No songs yet";
+            body: "Search for a song and tap it to play — it's saved here.";
+        }
+        if MusicState.filter == 2 && MusicState.songs.length > 0: VerticalLayout {
+            vertical-stretch: 1;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-bottom: 4px;
+                alignment: start;
+                OutlinedButton { text: "Shuffle all"; icon: Icons.shuffle; has-icon: true; clicked => { MusicState.shuffle-all(); } }
+            }
+            Flickable {
+                vertical-stretch: 1;
+                content-height: slist.preferred-height;
+                slist := VerticalLayout {
+                    padding-bottom: 24px;
+                    for s[i] in MusicState.songs: SongRow {
+                        song: s;
+                        clicked => { MusicState.play-song(i); }
+                        more => { MusicState.more(s.id, ""); }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.naming: Dialog {
+        title: "New playlist";
+        confirm: "Create";
+        confirmed => { MusicState.new-playlist(root.new-name); root.naming = false; }
+        dismissed => { root.naming = false; }
+        TextField { label: "Name"; text <=> root.new-name; init => { self.focus-input(); } accepted(t) => { MusicState.new-playlist(t); root.naming = false; } }
+    }
+}
+
+/// An album or playlist: big cover, Play / Shuffle / Download, songs.
+export component ListScreen inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    background: Theme.surface;
+    property <bool> renaming;
+    property <bool> deleting;
+    property <string> new-name;
+    TouchArea { }
+    Flickable {
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding-top: root.top-inset + 56px;
+            padding-bottom: root.bottom-inset + 24px;
+            HorizontalLayout {
+                alignment: center;
+                SquareArt {
+                    width: min(root.width - 96px, 240px);
+                    height: self.width;
+                    border-radius: Theme.corner-l;
+                    image: ListState.cover;
+                    has-image: ListState.has-cover;
+                    placeholder: ListState.is-playlist ? Icons.queue-music : Icons.album;
+                    drop-shadow-blur: 24px;
+                    drop-shadow-color: #00000080;
+                }
+            }
+            VerticalLayout {
+                padding: 16px;
+                spacing: 4px;
+                Label { text: ListState.title; font-size: Type.headline-small; horizontal-alignment: center; wrap: word-wrap; }
+                Label { text: ListState.sub; color: Theme.on-surface-variant; horizontal-alignment: center; wrap: word-wrap; }
+            }
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                FilledButton { text: "Play"; icon: Icons.play-arrow-fill; horizontal-stretch: 1; clicked => { ListState.play(0); } }
+                FilledButton { text: "Shuffle"; icon: Icons.shuffle; tonal: true; horizontal-stretch: 1; clicked => { ListState.shuffle(); } }
+                IconButton {
+                    icon: ListState.all-offline ? Icons.download-done : Icons.download;
+                    ink: ListState.all-offline ? Theme.primary : Theme.on-surface-variant;
+                    clicked => { ListState.download(); }
+                }
+            }
+            Rectangle { height: 8px; }
+            for s[i] in ListState.songs: SongRow {
+                song: s;
+                numbered: !ListState.is-playlist;
+                number: i + 1;
+                clicked => { ListState.play(i); }
+                more => { MusicState.more(s.id, ListState.is-playlist ? "playlist:" + ListState.id : ""); }
+            }
+            if ListState.songs.length == 0: Label { text: "No songs here yet"; color: Theme.on-surface-variant; horizontal-alignment: center; }
+            if ListState.is-playlist: HorizontalLayout {
+                padding: 16px;
+                spacing: 8px;
+                alignment: center;
+                TextButton { text: "Rename"; clicked => { root.new-name = ListState.title; root.renaming = true; } }
+                TextButton { text: "Delete playlist"; ink: Theme.error; clicked => { root.deleting = true; } }
+            }
+        }
+    }
+    Rectangle {
+        y: 0;
+        height: root.top-inset + 56px;
+        background: Theme.surface.with-alpha(0.92);
+        IconButton { x: 4px; y: root.top-inset + 4px; icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { ListState.back(); } }
+    }
+    if root.renaming: Dialog {
+        title: "Rename playlist";
+        confirm: "Save";
+        confirmed => { ListState.rename(root.new-name); root.renaming = false; }
+        dismissed => { root.renaming = false; }
+        TextField { label: "Name"; text <=> root.new-name; init => { self.focus-input(); } }
+    }
+    if root.deleting: Dialog {
+        title: "Delete “" + ListState.title + "”?";
+        body: "The playlist goes; the songs stay in your library.";
+        confirm: "Delete";
+        confirmed => { ListState.delete(); root.deleting = false; }
+        dismissed => { root.deleting = false; }
+    }
+}
+
+/// YouTube Music search (songs / albums), also takes pasted links (YouTube, Spotify).
+export component MusicSearchScreen inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    background: Theme.surface;
+    init => { input.focus(); }
+    TouchArea { }
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Back || e.text == Key.Escape { MusicSearchState.back(); return EventResult.accept; }
+            EventResult.reject
+        }
+    VerticalLayout {
+        Rectangle {
+            height: 56px + 16px + root.top-inset;
+            Rectangle {
+                x: 16px; y: root.top-inset + 8px;
+                width: parent.width - 32px; height: 56px;
+                border-radius: 28px;
+                background: Theme.surface-container-high;
+                HorizontalLayout {
+                    padding-left: 4px; padding-right: 4px;
+                    IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { MusicSearchState.back(); } }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        input := TextInput {
+                            width: parent.width; height: parent.height;
+                            text <=> MusicSearchState.query;
+                            font-size: Type.body-large;
+                            color: Theme.on-surface;
+                            vertical-alignment: center;
+                            single-line: true;
+                            accepted => { MusicSearchState.search(self.text, MusicSearchState.kind); }
+                        }
+                        if MusicSearchState.query == "": Label { x: 0; height: parent.height; text: "Songs, albums, or paste a link"; color: Theme.on-surface-variant; font-size: Type.body-large; vertical-alignment: center; }
+                    }
+                    if MusicSearchState.query != "": IconButton { icon: Icons.close; clicked => { MusicSearchState.query = ""; input.focus(); } }
+                }
+            }
+        }
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-bottom: 8px;
+            spacing: 8px;
+            alignment: start;
+            Chip { text: "Songs"; selected: MusicSearchState.kind == 0; clicked => { MusicSearchState.kind = 0; if MusicSearchState.query != "" { MusicSearchState.search(MusicSearchState.query, 0); } } }
+            Chip { text: "Albums"; selected: MusicSearchState.kind == 1; clicked => { MusicSearchState.kind = 1; if MusicSearchState.query != "" { MusicSearchState.search(MusicSearchState.query, 1); } } }
+        }
+        if MusicSearchState.busy: LinearProgress { }
+        if MusicSearchState.results.length == 0 && !MusicSearchState.busy: EmptyState {
+            vertical-stretch: 1;
+            icon: Icons.music-note;
+            title: MusicSearchState.note != "" ? MusicSearchState.note : "Find music";
+            body: MusicSearchState.note != "" ? "" : "Search YouTube Music, or paste a YouTube, YouTube Music or Spotify playlist / album link to add all of it.";
+        }
+        if MusicSearchState.results.length > 0: Flickable {
+            vertical-stretch: 1;
+            content-height: rl.preferred-height;
+            rl := VerticalLayout {
+                padding-bottom: root.bottom-inset + 24px;
+                for r[i] in MusicSearchState.results: Rectangle {
+                    height: 64px;
+                    StateLayer { pressed: rta.pressed; }
+                    rta := TouchArea { clicked => { if MusicSearchState.kind == 0 { MusicSearchState.play(i); } else { MusicSearchState.add(i); } } }
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 4px;
+                        spacing: 16px;
+                        SquareArt { width: 48px; height: 48px; y: 8px; border-radius: MusicSearchState.kind == 1 ? Theme.corner-s : Theme.corner-xs; image: r.image; has-image: r.has-image; placeholder: MusicSearchState.kind == 1 ? Icons.album : Icons.music-note; }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Label { text: r.title; font-size: Type.body-large; overflow: elide; }
+                            Label { text: r.sub; font-size: Type.body-medium; color: Theme.on-surface-variant; overflow: elide; }
+                        }
+                        Label { text: r.duration; font-size: Type.body-small; color: Theme.on-surface-variant; vertical-alignment: center; }
+                        IconButton { icon: MusicSearchState.kind == 1 ? Icons.library-add : Icons.download; y: (parent.height - self.height) / 2; clicked => { if MusicSearchState.kind == 1 { MusicSearchState.add(i); } else { MusicSearchState.download(i); } } }
+                    }
+                }
+            }
+        }
+    }
+    }
+}
+
+/// The bar above the navigation bar while something plays.
+export component MiniPlayer inherits Rectangle {
+    height: 64px;
+    background: Theme.surface-container-high;
+    StateLayer { pressed: ta.pressed; }
+    ta := TouchArea { clicked => { NowState.full = true; } }
+    // progress line
+    Rectangle { y: 0; height: 2px; x: 0; width: parent.width * (NowState.duration > 0 ? NowState.position / NowState.duration : 0); background: Theme.primary; }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 4px;
+        spacing: 12px;
+        SquareArt { width: 44px; height: 44px; y: 10px; border-radius: Theme.corner-xs; image: NowState.cover; has-image: NowState.has-cover; }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Label { text: NowState.title; font-size: Type.body-large; overflow: elide; }
+            Label { text: NowState.artist; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
+        }
+        IconButton { icon: NowState.playing ? Icons.pause-fill : Icons.play-arrow-fill; ink: Theme.on-surface; y: (parent.height - self.height) / 2; clicked => { NowState.toggle(); } }
+        IconButton { icon: Icons.skip-next-fill; ink: Theme.on-surface; y: (parent.height - self.height) / 2; clicked => { NowState.next(); } }
+    }
+}
+
+component Seek inherits Rectangle {
+    height: 32px;
+    property <float> frac: NowState.duration > 0 ? clamp((ta.pressed ? root.drag : NowState.position) / NowState.duration, 0, 1) : 0;
+    property <float> drag;
+    Rectangle { y: 14px; height: 4px; border-radius: 2px; background: Theme.surface-container-highest; }
+    Rectangle { x: 0; y: 14px; height: 4px; border-radius: 2px; width: parent.width * root.frac; background: Theme.primary; }
+    Rectangle { x: parent.width * root.frac - self.width / 2; y: (parent.height - self.height) / 2; width: ta.pressed ? 20px : 14px; height: self.width; border-radius: self.width / 2; background: Theme.primary; animate width { duration: 100ms; } }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down { root.drag = clamp(self.mouse-x / self.width, 0, 1) * NowState.duration; }
+            if e.kind == PointerEventKind.up { NowState.seek(root.drag); }
+        }
+        moved => { root.drag = clamp(self.mouse-x / self.width, 0, 1) * NowState.duration; }
+    }
+}
+
+export component FullPlayer inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    background: Theme.surface-container-low;
+    property <bool> sleeping;
+    pure function clock(s: float) -> string {
+        if s <= 0 { return "0:00"; }
+        let t = floor(s);
+        let m = floor(t / 60);
+        let sec = mod(t, 60);
+        return m + ":" + (sec < 10 ? "0" : "") + sec;
+    }
+    TouchArea { }
+
+    VerticalLayout {
+        padding-top: root.top-inset;
+        padding-bottom: root.bottom-inset + 16px;
+        HorizontalLayout {
+            height: 56px;
+            vertical-stretch: 0;
+            padding-left: 4px;
+            padding-right: 4px;
+            IconButton { icon: Icons.keyboard-arrow-down; ink: Theme.on-surface; y: 4px; clicked => { NowState.full = false; } }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Label { text: NowState.view == "queue" ? "Up next" : NowState.view == "lyrics" ? "Lyrics" : "Now playing"; horizontal-alignment: center; font-size: Type.label-large; color: Theme.on-surface-variant; }
+                if NowState.album != "" && NowState.view == "": Label { text: NowState.album; horizontal-alignment: center; font-size: Type.body-small; overflow: elide; }
+            }
+            IconButton { icon: Icons.more-vert; ink: Theme.on-surface; y: 4px; clicked => { NowState.more(); } }
+        }
+
+        // Middle: cover / queue / lyrics
+        Rectangle {
+            vertical-stretch: 1;
+            if NowState.view == "": SquareArt {
+                width: min(parent.width - 48px, parent.height - 16px);
+                height: self.width;
+                border-radius: Theme.corner-l;
+                image: NowState.cover;
+                has-image: NowState.has-cover;
+                drop-shadow-blur: 32px;
+                drop-shadow-color: #00000090;
+            }
+            if NowState.view == "queue": Flickable {
+                content-height: ql.preferred-height;
+                viewport-y: -max(0, NowState.index - 1) * 64px;
+                ql := VerticalLayout {
+                    for q[i] in NowState.queue: SongRow {
+                        song: q;
+                        show-more: true;
+                        more-icon: Icons.close;
+                        clicked => { NowState.play-at(i); }
+                        more => { NowState.remove-at(i); }
+                    }
+                }
+            }
+            if NowState.view == "lyrics": Flickable {
+                content-height: ll.preferred-height;
+                viewport-y: NowState.lyric-line > 2 ? -(NowState.lyric-line - 2) * 44px : 0;
+                animate viewport-y { duration: 300ms; easing: ease-out; }
+                ll := VerticalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    padding-top: 16px;
+                    padding-bottom: 200px;
+                    if NowState.lyrics.length == 0: Label { text: NowState.lyrics-note; color: Theme.on-surface-variant; wrap: word-wrap; horizontal-alignment: center; }
+                    for l[i] in NowState.lyrics: Label {
+                        min-height: 44px;
+                        text: l;
+                        wrap: word-wrap;
+                        font-size: Type.title-large;
+                        font-weight: i == NowState.lyric-line ? Type.medium : 400;
+                        color: NowState.lyric-line < 0 || i == NowState.lyric-line ? Theme.on-surface : Theme.on-surface-variant.with-alpha(0.6);
+                    }
+                }
+            }
+        }
+
+        // Title / artist
+        VerticalLayout {
+            vertical-stretch: 0;
+            padding-left: 24px;
+            padding-right: 24px;
+            padding-top: 16px;
+            spacing: 2px;
+            Label { text: NowState.title; font-size: Type.title-large; overflow: elide; }
+            Label { text: NowState.artist; font-size: Type.body-large; color: Theme.on-surface-variant; overflow: elide; }
+        }
+        // Seek
+        VerticalLayout {
+            vertical-stretch: 0;
+            padding-left: 24px;
+            padding-right: 24px;
+            Seek { }
+            HorizontalLayout {
+                Label { text: clock(NowState.position); font-size: Type.body-small; color: Theme.on-surface-variant; }
+                Rectangle { horizontal-stretch: 1; }
+                Label { text: clock(NowState.duration); font-size: Type.body-small; color: Theme.on-surface-variant; }
+            }
+        }
+        // Controls
+        HorizontalLayout {
+            vertical-stretch: 0;
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 8px;
+            alignment: space-between;
+            IconButton { icon: Icons.shuffle; ink: NowState.shuffle ? Theme.primary : Theme.on-surface-variant; y: 16px; clicked => { NowState.toggle-shuffle(); } }
+            IconButton { icon: Icons.skip-previous-fill; ink: Theme.on-surface; size: 56px; icon-size: 36px; y: 8px; clicked => { NowState.previous(); } }
+            Rectangle {
+                width: 80px; height: 80px;
+                border-radius: Theme.corner-xl;
+                background: Theme.primary-container;
+                StateLayer { border-radius: parent.border-radius; pressed: pta.pressed; tint: Theme.on-primary-container; }
+                pta := TouchArea { clicked => { NowState.toggle(); } }
+                if !NowState.loading: Image { source: NowState.playing ? Icons.pause-fill : Icons.play-arrow-fill; width: 40px; height: 40px; colorize: Theme.on-primary-container; }
+                if NowState.loading: Rectangle { width: 40px; height: 4px; LinearProgress { width: parent.width; ink: Theme.on-primary-container; } }
+            }
+            IconButton { icon: Icons.skip-next-fill; ink: Theme.on-surface; size: 56px; icon-size: 36px; y: 8px; clicked => { NowState.next(); } }
+            IconButton { icon: NowState.repeat == 2 ? Icons.repeat-one : Icons.repeat; ink: NowState.repeat > 0 ? Theme.primary : Theme.on-surface-variant; y: 16px; clicked => { NowState.cycle-repeat(); } }
+        }
+        // Bottom row: queue · lyrics · sleep timer
+        HorizontalLayout {
+            vertical-stretch: 0;
+            padding-top: 16px;
+            alignment: space-around;
+            IconButton { icon: Icons.queue-music; ink: NowState.view == "queue" ? Theme.primary : Theme.on-surface-variant; clicked => { NowState.show(NowState.view == "queue" ? "" : "queue"); } }
+            IconButton { icon: Icons.lyrics; ink: NowState.view == "lyrics" ? Theme.primary : Theme.on-surface-variant; clicked => { NowState.show(NowState.view == "lyrics" ? "" : "lyrics"); } }
+            IconButton { icon: Icons.bedtime; ink: NowState.sleep-min > 0 ? Theme.primary : Theme.on-surface-variant; clicked => { root.sleeping = true; } }
+        }
+    }
+
+    if root.sleeping: Dialog {
+        title: "Sleep timer";
+        body: NowState.sleep-min > 0 ? "Music stops in " + NowState.sleep-min + " min" : "Stop the music after…";
+        confirm: "Close";
+        dismiss: NowState.sleep-min > 0 ? "Turn off" : "";
+        confirmed => { root.sleeping = false; }
+        dismissed => { NowState.sleep(0); root.sleeping = false; }
+        HorizontalLayout {
+            spacing: 8px;
+            Chip { text: "15 min"; clicked => { NowState.sleep(15); root.sleeping = false; } }
+            Chip { text: "30 min"; clicked => { NowState.sleep(30); root.sleeping = false; } }
+            Chip { text: "1 hour"; clicked => { NowState.sleep(60); root.sleeping = false; } }
+            Chip { text: "End of song"; clicked => { NowState.sleep(-1); root.sleeping = false; } }
+        }
+    }
+}
+
+/// Bottom sheet with what you can do with a song.
+export component SongSheet inherits Rectangle {
+    in property <length> bottom-inset;
+    background: #00000088;
+    property <string> new-name;
+    property <bool> naming;
+    TouchArea { clicked => { SongMenu.open = false; SongMenu.picking = false; } }
+    Rectangle {
+        y: parent.height - self.height;
+        height: col.preferred-height + root.bottom-inset;
+        border-radius: Theme.corner-xl;
+        background: Theme.surface-container-low;
+        TouchArea { }
+        col := VerticalLayout {
+            y: 0;
+            padding-bottom: 8px;
+            Rectangle { height: 22px; Rectangle { width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant.with-alpha(0.4); } }
+            Label { x: 24px; text: SongMenu.picking ? "Add to playlist" : SongMenu.title; font-size: Type.title-medium; overflow: elide; height: 40px; vertical-alignment: center; }
+            if !SongMenu.picking: VerticalLayout {
+                for o in [
+                    { key: "play-next", label: "Play next", icon: Icons.playlist-play },
+                    { key: "queue", label: "Add to queue", icon: Icons.queue-music },
+                    { key: "playlist", label: "Add to playlist", icon: Icons.playlist-add },
+                    { key: "download", label: "Download", icon: Icons.download },
+                    { key: "album", label: "Go to album", icon: Icons.album },
+                ]: Rectangle {
+                    height: 56px;
+                    StateLayer { pressed: ota.pressed; }
+                    ota := TouchArea { clicked => { SongMenu.act(o.key); } }
+                    HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: o.icon; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: o.label; font-size: Type.body-large; vertical-alignment: center; } }
+                }
+                if SongMenu.context != "": Rectangle {
+                    height: 56px;
+                    StateLayer { pressed: rta.pressed; }
+                    rta := TouchArea { clicked => { SongMenu.act("remove"); } }
+                    HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: Icons.remove; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: "Remove from playlist"; font-size: Type.body-large; vertical-alignment: center; } }
+                }
+                Rectangle {
+                    height: 56px;
+                    StateLayer { pressed: dta.pressed; }
+                    dta := TouchArea { clicked => { SongMenu.act("remove-file"); } }
+                    HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: Icons.delete; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: "Delete download"; font-size: Type.body-large; vertical-alignment: center; } }
+                }
+            }
+            if SongMenu.picking: VerticalLayout {
+                Rectangle {
+                    height: 56px;
+                    StateLayer { pressed: nta.pressed; }
+                    nta := TouchArea { clicked => { root.new-name = ""; root.naming = true; } }
+                    HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: Icons.add; width: 24px; height: 24px; y: 16px; colorize: Theme.primary; } Label { text: "New playlist"; font-size: Type.body-large; color: Theme.primary; vertical-alignment: center; } }
+                }
+                for p in SongMenu.playlists: Rectangle {
+                    height: 56px;
+                    StateLayer { pressed: pta.pressed; }
+                    pta := TouchArea { clicked => { SongMenu.add-to(p.id); } }
+                    HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: Icons.queue-music; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: p.title; font-size: Type.body-large; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; } Label { text: p.sub; color: Theme.on-surface-variant; vertical-alignment: center; } Rectangle { width: 16px; } }
+                }
+            }
+        }
+    }
+    if root.naming: Dialog {
+        title: "New playlist";
+        confirm: "Create";
+        confirmed => { SongMenu.new-and-add(root.new-name); root.naming = false; }
+        dismissed => { root.naming = false; }
+        TextField { label: "Name"; text <=> root.new-name; init => { self.focus-input(); } }
+    }
+}

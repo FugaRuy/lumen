@@ -10,8 +10,9 @@ import { DownloadsTab, DownloadsState, Job } from "downloads.slint";
 import { StorageScreen, StorageState, StoreRow } from "storage.slint";
 import { AddScreen, AddState, Pick } from "addlink.slint";
 import { SettingsScreen, SettingsState, SetRow } from "settings.slint";
+import { MusicTab, MusicState, ListState, NowState, MusicSearchState, SongMenu, Song, ListScreen, MusicSearchScreen, MiniPlayer, FullPlayer, SongSheet } from "music.slint";
 
-export { Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow }
+export { Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicState, ListState, NowState, MusicSearchState, SongMenu, Song }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;
@@ -119,10 +120,11 @@ export component AppWindow inherits Window {
                 search => { root.search(); }
                 settings => { root.settings(); }
             }
-            if root.tab == 1: ComingTab { title: "Music"; icon: Icons.music-note; top-inset: root.top; }
+            if root.tab == 1: MusicTab { top-inset: root.top; settings => { root.settings(); } }
             if root.tab == 2: ComingTab { title: "Read"; icon: Icons.menu-book; top-inset: root.top; }
             if root.tab == 3: DownloadsTab { vertical-stretch: 1; top-inset: root.top; settings => { root.settings(); } }
         }
+        if NowState.has && !NowState.full: MiniPlayer { }
         NavBar {
             current <=> root.tab;
             bottom-inset: root.bottom;
@@ -172,6 +174,24 @@ export component AppWindow inherits Window {
     }
 
     // A show / movie / channel page over the tabs.
+    if MusicSearchState.open: MusicSearchScreen {
+        width: parent.width; height: parent.height;
+        top-inset: root.top; bottom-inset: root.bottom;
+        visible: !PlayerState.open && !ListState.open && !NowState.full;
+    }
+    if ListState.open: ListScreen {
+        x: 0; y: 0;
+        width: parent.width; height: parent.height - (NowState.has && !NowState.full ? 64px + root.bottom : 0);
+        top-inset: root.top; bottom-inset: 0;
+        visible: !PlayerState.open && !NowState.full;
+    }
+    if ListState.open && NowState.has && !NowState.full && !PlayerState.open: MiniPlayer { y: parent.height - self.height - root.bottom; }
+    if NowState.full && !PlayerState.open: FullPlayer {
+        width: parent.width; height: parent.height;
+        top-inset: root.top; bottom-inset: root.bottom;
+    }
+    if SongMenu.open: SongSheet { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
+
     if DetailState.open && !PlayerState.open: DetailScreen {
         width: parent.width;
         height: parent.height;

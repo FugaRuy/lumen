@@ -187,3 +187,43 @@ pub fn give_ffmpeg_java_vm() {
         set(ndk_context::android_context().vm(), std::ptr::null_mut());
     }
 }
+
+fn app_class<'a>(env: &mut jni::JNIEnv<'a>, act: &JObject, name: &str) -> jni::errors::Result<jni::objects::JClass<'a>> {
+    let cl = env.call_method(act, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+    let name = env.new_string(format!("io.github.fugaruy.lumen.{name}"))?;
+    Ok(jni::objects::JClass::from(env.call_method(&cl, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?))
+}
+
+/// What's playing, for the notification, lock screen and headphone buttons (Playback.java).
+pub fn media_update(title: &str, artist: &str, album: &str, art: &str, playing: bool, pos_ms: i64, dur_ms: i64) {
+    if !cfg!(target_os = "android") { return; }
+    let r = with_activity(|env, act| {
+        let cls = app_class(env, act, "Playback")?;
+        let (t, a, al, ap) = (env.new_string(title)?, env.new_string(artist)?, env.new_string(album)?, env.new_string(art)?);
+        env.call_static_method(&cls, "update", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJJ)V",
+            &[JValue::Object(act), JValue::Object(&t), JValue::Object(&a), JValue::Object(&al), JValue::Object(&ap), JValue::Bool(playing as u8), JValue::Long(pos_ms), JValue::Long(dur_ms)])?;
+        Ok(())
+    });
+    if let Err(e) = r { eprintln!("media update: {e:#}"); }
+}
+
+/// Removes the music notification.
+pub fn media_stop() {
+    if !cfg!(target_os = "android") { return; }
+    let _ = with_activity(|env, act| {
+        let cls = app_class(env, act, "Playback")?;
+        env.call_static_method(&cls, "stop", "(Landroid/content/Context;)V", &[JValue::Object(act)])?;
+        Ok(())
+    });
+}
+
+/// The next button press from the notification / lock screen / headphones ("" if none).
+pub fn media_poll() -> Option<String> {
+    if !cfg!(target_os = "android") { return None; }
+    with_activity(|env, act| {
+        let cls = app_class(env, act, "Playback")?;
+        let v = env.call_static_method(&cls, "poll", "()Ljava/lang/String;", &[])?.l()?;
+        let s: String = env.get_string(&jni::objects::JString::from(v))?.into();
+        Ok(s)
+    }).ok().filter(|s| !s.is_empty())
+}

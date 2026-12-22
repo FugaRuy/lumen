@@ -11,6 +11,7 @@ pub mod settings;
 pub mod storage;
 pub mod images;
 pub mod jvm;
+pub mod music;
 pub mod mpv;
 pub mod player;
 pub mod video;
@@ -57,6 +58,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     storage::wire(&ui);
     addlink::wire(&ui);
     settings::wire(&ui);
+    music::wire(&ui);
     let weak = ui.as_weak();
     rt().spawn(async move {
         match engine(data).await {
@@ -88,6 +90,7 @@ fn wire(ui: &AppWindow) {
             if !ps.get_sheet().is_empty() { ps.set_sheet("".into()); } else { player::close(&ui); }
             return true;
         }
+        if music::back(&ui) { return true; }
         if ui.global::<DetailState>().get_open() { detail::close(&ui); return true; }
         if ui.global::<AddState>().get_open() { ui.global::<AddState>().invoke_back(); return true; }
         if ui.global::<StorageState>().get_open() { ui.global::<StorageState>().set_open(false); return true; }
@@ -109,7 +112,7 @@ fn wire(ui: &AppWindow) {
     let weak = ui.as_weak();
     ui.on_tab_changed(move |t| {
         let Some(ui) = weak.upgrade() else { return };
-        match t { 0 => watch::refresh(ui.as_weak()), 3 => downloads::show(&ui), _ => {} }
+        match t { 0 => watch::refresh(ui.as_weak()), 1 => music::refresh(&ui), 3 => downloads::show(&ui), _ => {} }
     });
     let weak = ui.as_weak();
     ui.on_search(move || { if let Some(ui) = weak.upgrade() { discover::open(&ui); } });
@@ -131,7 +134,7 @@ pub fn open_item(ui: &AppWindow, id: i64) {
     let Some(it) = engine.app.db.item(id) else { return };
     match it.section.as_str() {
         "" | "audiobook" => player::open(ui.as_weak(), id),
-        "music" => player::open(ui.as_weak(), id),
+        "music" => music::play_ids(ui, vec![id], 0, false),
         _ => player::open(ui.as_weak(), id),
     }
 }
