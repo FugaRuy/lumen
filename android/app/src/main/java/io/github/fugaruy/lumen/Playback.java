@@ -17,7 +17,9 @@ import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
@@ -29,6 +31,8 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 public class Playback extends Service {
     private static final String CHANNEL = "lumen-music";
     private static final ConcurrentLinkedQueue<String> presses = new ConcurrentLinkedQueue<>();
+    /** Android's main thread: the session, focus and notification are only touched there. */
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static MediaSession session;
     private static AudioManager audio;
     private static AudioFocusRequest focus;
@@ -44,24 +48,32 @@ public class Playback extends Service {
     public static String poll() { String s = presses.poll(); return s == null ? "" : s; }
 
     public static void update(Context c, String t, String ar, String al, String ap, boolean p, long positionMs, long durationMs) {
-        title = t; artist = ar; album = al; artPath = ap; playing = p; pos = positionMs; dur = durationMs;
         Context app = c.getApplicationContext();
-        if (session == null) setUp(app);
-        if (p) takeFocus(app);
-        show(app);
-        if (running == null) {
-            Intent i = new Intent(app, Playback.class);
-            if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(i); else app.startService(i);
-        } else {
-            running.post();
-        }
+        MAIN.post(() -> {
+            try {
+                title = t; artist = ar; album = al; artPath = ap; playing = p; pos = positionMs; dur = durationMs;
+                if (session == null) setUp(app);
+                if (p) takeFocus(app);
+                show(app);
+                if (running == null) {
+                    Intent i = new Intent(app, Playback.class);
+                    if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(i); else app.startService(i);
+                } else {
+                    running.post();
+                }
+            } catch (Exception e) {
+                android.util.Log.w("Lumen", "music notification: " + e);
+            }
+        });
     }
 
     public static void stop(Context c) {
-        playing = false;
-        if (session != null) { session.setActive(false); }
-        if (audio != null && focus != null) audio.abandonAudioFocusRequest(focus);
-        if (running != null) { running.stopForeground(STOP_FOREGROUND_REMOVE); running.stopSelf(); }
+        MAIN.post(() -> {
+            playing = false;
+            if (session != null) { session.setActive(false); }
+            if (audio != null && focus != null) audio.abandonAudioFocusRequest(focus);
+            if (running != null) { running.stopForeground(STOP_FOREGROUND_REMOVE); running.stopSelf(); }
+        });
     }
 
     private static void setUp(Context app) {
@@ -73,7 +85,7 @@ public class Playback extends Service {
             @Override public void onSkipToPrevious() { presses.add("previous"); }
             @Override public void onStop() { presses.add("stop"); }
             @Override public void onSeekTo(long ms) { presses.add("seek:" + ms); }
-        });
+        }, MAIN);
         Intent open = app.getPackageManager().getLaunchIntentForPackage(app.getPackageName());
         session.setSessionActivity(PendingIntent.getActivity(app, 10, open, PendingIntent.FLAG_IMMUTABLE));
         audio = (AudioManager) app.getSystemService(Context.AUDIO_SERVICE);
@@ -81,9 +93,10 @@ public class Playback extends Service {
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(attrs)
                 .setOnAudioFocusChangeListener(change -> {
-                    if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) presses.add("pause");
+                    if (change == AudioManager.AUDIOFOCUS_LOSS) presses.add("pause");
+                    else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) presses.add("focus-pause");
                     else if (change == AudioManager.AUDIOFOCUS_GAIN) presses.add("resume-after-focus");
-                })
+                }, MAIN)
                 .build();
         NotificationManager nm = app.getSystemService(NotificationManager.class);
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Music", NotificationManager.IMPORTANCE_LOW);

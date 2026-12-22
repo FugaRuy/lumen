@@ -487,6 +487,8 @@ fn tick(ui: &AppWindow) {
         match press.as_str() {
             "play" => { let _ = m.set("pause", "no"); with(|p| p.focus_paused = false); }
             "pause" => { let _ = m.set("pause", "yes"); }
+            // a call or another app's sound: pause, and carry on when it's over (if we were playing)
+            "focus-pause" => { if m.get_flag("pause") == Some(false) { let _ = m.set("pause", "yes"); with(|p| p.focus_paused = true); } }
             "resume-after-focus" => { if with(|p| std::mem::take(&mut p.focus_paused)) { let _ = m.set("pause", "no"); } }
             "next" => step(ui, true, true),
             "previous" => ns.invoke_previous(),
