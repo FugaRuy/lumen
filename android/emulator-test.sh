@@ -143,6 +143,8 @@ timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 # Add a link (+ in Downloads)
 tap $((W - $(DP 76))) $(DP 52) ; sleep 2
 shot 11-add-link
+# the first Back hides the keyboard, the second closes the screen
+timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while going through the tabs"
 
