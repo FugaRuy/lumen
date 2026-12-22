@@ -202,6 +202,8 @@ pub fn open(ui: slint::Weak<AppWindow>, id: i64) {
             let _ = m.set("start", &if now.start > 0.0 { format!("{}", now.start) } else { "none".into() });
             let _ = m.set("pause", "no");
             let _ = m.set("speed", "1");
+            // the phone's volume is the volume (swipes change it too); the player itself stays at full
+            if cfg!(target_os = "android") { let _ = m.set("volume", "100"); }
             // YouTube sends picture and sound as two streams
             let _ = m.command(&["change-list", "audio-files", "clr", ""]);
             if let Some(a) = src["audio_url"].as_str().filter(|a| !a.is_empty()) { let _ = m.command(&["change-list", "audio-files", "append", a]); }
@@ -434,6 +436,8 @@ pub fn close(ui: &AppWindow) {
     }
     *NOW.lock().unwrap() = None;
     POLL.with(|p| *p.borrow_mut() = None);
+    // the phone's own brightness again
+    if BRIGHTNESS.with(|b| *b.borrow()) >= 0.0 { crate::jvm::set_brightness(-1.0); BRIGHTNESS.with(|b| *b.borrow_mut() = -1.0); }
     ps.set_open(false);
     ps.set_sheet("".into());
     ps.set_page(false);
@@ -675,6 +679,14 @@ fn touch(ui: &AppWindow, kind: &str, x: f32, y: f32) {
                 let Some((_, x0, y0)) = t.down else { return };
                 if ps.get_locked() { return; }
                 let (dx, dy) = (x - x0, y - y0);
+                // A swipe that starts at the very edge belongs to the phone (pulling down the
+                // control center, the home bar, the back gesture), never to the player.
+                let edge = !ps.get_page() && (y0 < 56.0 || y0 > h - 48.0 || x0 < 28.0 || x0 > w - 28.0);
+                if t.mode == Mode::None && edge && (dx.abs() > 16.0 || dy.abs() > 16.0) {
+                    t.long_press = None;
+                    t.down = None;
+                    return;
+                }
                 if t.mode == Mode::None && (dx.abs() > 16.0 || dy.abs() > 16.0) {
                     t.long_press = None;
                     if dx.abs() > dy.abs() {
@@ -686,7 +698,7 @@ fn touch(ui: &AppWindow, kind: &str, x: f32, y: f32) {
                     } else {
                         t.mode = Mode::Brightness;
                         let b = BRIGHTNESS.with(|b| *b.borrow());
-                        t.start_value = if b >= 0.0 { b } else { crate::jvm::brightness().unwrap_or(0.5) };
+                        t.start_value = crate::jvm::brightness().unwrap_or(if b >= 0.0 { b } else { 0.5 });
                     }
                 }
                 match t.mode {

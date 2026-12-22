@@ -115,7 +115,7 @@ fn search(ui: &AppWindow, q: String) {
                         None => groups.push((label, metas)),
                     }
                 }
-                if groups.is_empty() { note = if q.is_empty() { "Nothing to show yet — check your add-ons in Settings".into() } else { format!("Nothing found for “{q}”") }; }
+                if groups.is_empty() { note = if q.is_empty() { "Nothing to show yet — add a source in Settings → Sources (add-ons)".into() } else { format!("Nothing found for “{q}”") }; }
             }
             Err(e) => note = format!("Couldn't search: {e}"),
         }

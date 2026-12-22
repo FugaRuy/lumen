@@ -77,7 +77,8 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ic:
     let title = match at {
         "" => {
             v.push(page("playback", ic.get_play_arrow(), "Playback", &format!("Next episode {} · keep what you stream {}", onoff(b("autoplay_next")), onoff(b("cache_on_play")))));
-            v.push(page("sources", ic.get_hd(), "Quality & sources", &format!("{} · {}", label(QUALITY, &st("pref_quality")), if streams_from.is_empty() { "no torrent sources yet".to_string() } else { streams_from.join(", ") })));
+            v.push(page("addons", ic.get_extension(), "Sources (add-ons)", &if streams_from.is_empty() { "None yet — tap to add Torrentio".to_string() } else { streams_from.join(", ") }));
+            v.push(page("sources", ic.get_hd(), "Stream quality", &format!("{} · dual audio {}", label(QUALITY, &st("pref_quality")), onoff(b("prefer_dual")))));
             v.push(page("subtitles", ic.get_subtitles(), "Subtitles", &format!("{} · find online {}", if st("sub_langs").is_empty() { "en".to_string() } else { st("sub_langs") }, onoff(b("auto_subs")))));
             v.push(page("downloads", ic.get_download(), "Downloads", &format!("{} at once", n("concurrency") as i64)));
             v.push(page("youtube", ic.get_smart_display(), "YouTube", &format!("Skip sponsors {}", onoff(b("sponsorblock")))));
@@ -102,16 +103,23 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ic:
             v.push(number("max_size_gb", "Largest file", "In GB — bigger ones are ranked last (0 = no limit)", n("max_size_gb"), 0, 200));
             v.push(switch("prefer_dual", "Prefer dual audio", "Ranks streams with two languages higher", b("prefer_dual")));
             v.push(switch("prefer_dub", "Prefer dubbed anime", "", b("prefer_dub")));
-            v.push(header("Add-ons"));
+            "Stream quality"
+        }
+        "addons" => {
+            v.push(header("Add a source"));
+            if !addon_list.iter().any(|a| a["url"].as_str().is_some_and(|u| u.contains("torrentio"))) {
+                v.push(action("add-torrentio", "Torrentio", "Torrents for movies, shows and anime — one tap", "Add", false));
+            }
+            v.push(action("addon-paste", "Paste a link", "Copy an add-on's link (manifest.json or stremio://) in your browser, then tap here", "Paste", false));
+            v.push(text("addon-url", "Type a link", "The add-on's manifest.json link", ""));
+            v.push(header("Your add-ons"));
+            if addon_list.is_empty() { v.push(info("None yet", "")); }
             for a in &addon_list {
-                let sub = a["description"].as_str().filter(|d| !d.is_empty()).map(|d| d.chars().take(90).collect::<String>()).unwrap_or_default();
+                let res: Vec<String> = a["resources"].as_array().into_iter().flatten().filter_map(|r| r.as_str()).map(|r| match r { "stream" => "sources", "catalog" => "browse", "meta" => "details", "subtitles" => "subtitles", x => x }.to_string()).collect();
+                let sub = if res.is_empty() { String::new() } else { format!("Gives {}", res.join(", ")) };
                 v.push(action(&format!("addon-remove:{}", a["id"]), a["name"].as_str().unwrap_or("Add-on"), &sub, "Remove", true));
             }
-            if !addon_list.iter().any(|a| a["url"].as_str().is_some_and(|u| u.contains("torrentio"))) {
-                v.push(action("add-torrentio", "Add Torrentio", "Torrents for movies, shows and anime", "Add", false));
-            }
-            v.push(text("addon-url", "Add another add-on", "Paste the link to a Stremio add-on's manifest.json", ""));
-            "Quality & sources"
+            "Sources (add-ons)"
         }
         "subtitles" => {
             v.push(text("sub_langs", "Languages", "In order, e.g. en,de", &st("sub_langs")));
@@ -251,6 +259,7 @@ pub fn wire(ui: &AppWindow) {
         }
         if k == "addon-url" {
             let Some(engine) = engine() else { return };
+            ui.global::<SettingsState>().set_busy(true);
             let w = w.clone();
             crate::rt().spawn(async move {
                 match engine.call("POST", "/api/addons", Some(json!({ "url": val }))).await {
@@ -294,7 +303,20 @@ pub fn wire(ui: &AppWindow) {
             return;
         }
         match k.as_str() {
+            "addon-paste" => {
+                let Some(link) = crate::jvm::clipboard().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) else { crate::toast(w, "The clipboard is empty — copy the add-on's link first".into()); return };
+                let link = link.split_whitespace().find(|x| x.starts_with("http") || x.starts_with("stremio://")).unwrap_or(&link).to_string();
+                ui.global::<SettingsState>().set_busy(true);
+                crate::rt().spawn(async move {
+                    match engine.call("POST", "/api/addons", Some(json!({ "url": link }))).await {
+                        Ok(m) => crate::toast(w.clone(), format!("Added {}", m["name"].as_str().unwrap_or("the add-on"))),
+                        Err(e) => crate::toast(w.clone(), format!("Couldn't add it: {e}")),
+                    }
+                    reload(w);
+                });
+            }
             "add-torrentio" => {
+                ui.global::<SettingsState>().set_busy(true);
                 crate::rt().spawn(async move {
                     match engine.call("POST", "/api/addons", Some(json!({ "url": crate::discover::TORRENTIO }))).await {
                         Ok(_) => crate::toast(w.clone(), "Added Torrentio — movies and episodes now list their torrents".into()),

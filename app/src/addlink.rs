@@ -35,7 +35,7 @@ fn dur(s: f64) -> String {
 
 /// Finds a link in shared text ("Look at this https://…").
 fn pick_link(t: &str) -> String {
-    t.split_whitespace().find(|w| w.starts_with("http://") || w.starts_with("https://") || w.starts_with("magnet:")).unwrap_or(t.trim()).to_string()
+    t.split_whitespace().find(|w| w.starts_with("http://") || w.starts_with("https://") || w.starts_with("magnet:") || w.starts_with("stremio://")).unwrap_or(t.trim()).to_string()
 }
 
 pub fn wire(ui: &AppWindow) {
@@ -117,8 +117,32 @@ fn look_up(ui: &AppWindow, url: String) {
     let a = ui.global::<AddState>();
     reset_result(&a);
     if url.is_empty() { return; }
-    if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("magnet:")) {
+    if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("magnet:") || url.starts_with("stremio://")) {
         a.set_error("That doesn't look like a link. Links start with https:// or magnet:".into());
+        return;
+    }
+    // A Stremio add-on (Torrentio and the like): install it as a source.
+    if url.starts_with("stremio://") || url.split(['?', '#']).next().unwrap_or("").ends_with("/manifest.json") {
+        a.set_busy(true);
+        a.set_busy_text("Adding the add-on…".into());
+        let w = ui.as_weak();
+        crate::rt().spawn(async move {
+            let r = engine.call("POST", "/api/addons", Some(json!({ "url": url }))).await;
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = w.upgrade() else { return };
+                let a = ui.global::<AddState>();
+                a.set_busy(false);
+                match r {
+                    Ok(m) => {
+                        a.set_url("".into());
+                        a.set_open(false);
+                        ui.invoke_focus_keys();
+                        crate::toast(ui.as_weak(), format!("Added {} — movies and episodes now list its sources", m["name"].as_str().unwrap_or("the add-on")));
+                    }
+                    Err(e) => a.set_error(format!("Couldn't add it: {e}").into()),
+                }
+            });
+        });
         return;
     }
     if url.contains("open.spotify.com") {
