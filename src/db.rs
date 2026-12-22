@@ -500,6 +500,10 @@ impl Db {
         self.c().query_row("SELECT id FROM items WHERE url=?1", params![url], |r| r.get(0)).ok()
     }
 
+    pub fn item_by_url(&self, url: &str) -> Option<i64> {
+        self.c().query_row("SELECT id FROM items WHERE url=?1", params![url], |r| r.get(0)).optional().ok().flatten()
+    }
+
     pub fn has_url(&self, url: &str) -> bool {
         self.c().query_row("SELECT 1 FROM items WHERE url=?1", params![url], |_| Ok(())).is_ok()
     }

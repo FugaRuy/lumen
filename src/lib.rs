@@ -20,6 +20,7 @@ pub mod torrent;
 pub mod track;
 pub mod tools;
 pub mod ytdlp;
+pub mod yt;
 
 use std::{collections::HashMap, net::SocketAddr, path::PathBuf, sync::{Arc, Mutex, RwLock}, time::Instant};
 

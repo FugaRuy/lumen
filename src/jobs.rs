@@ -599,11 +599,19 @@ pub async fn check_source(app: &App, source_id: i64) -> Result<usize> {
     if src.url.starts_with("lumen:") {
         return Ok(0);
     }
-    let probe = ytdlp::probe(app, &src.url, Some(30)).await;
-    app.db.touch_source(source_id);
-    let probe = probe?;
+    // YouTube channels and playlists: their public feed (one small request, no yt-dlp).
+    // yt-dlp only starts if something new is to be downloaded.
+    let entries = if src.url.contains("youtube.com/") || src.url.contains("youtu.be/") {
+        let r = youtube_entries(app, source_id, &src.url).await;
+        app.db.touch_source(source_id);
+        r?
+    } else {
+        let probe = ytdlp::probe(app, &src.url, Some(30)).await;
+        app.db.touch_source(source_id);
+        probe?.entries
+    };
     let mut new_ids = vec![];
-    for e in probe.entries.iter().filter(|e| !app.db.has_url(&e.url)) {
+    for e in entries.iter().filter(|e| !app.db.has_url(&e.url)) {
         if let Ok((id, true)) = app.db.insert_item(source_id, e) {
             new_ids.push((id, e.audio));
         }
@@ -614,6 +622,36 @@ pub async fn check_source(app: &App, source_id: i64) -> Result<usize> {
         enqueue_download(app, id, &preset);
     }
     Ok(n)
+}
+
+/// New uploads of a followed YouTube channel or playlist, from its feed.
+async fn youtube_entries(app: &App, source_id: i64, url: &str) -> Result<Vec<crate::db::Entry>> {
+    let list = if let Some(pl) = url.split("list=").nth(1).map(|x| x.split('&').next().unwrap_or("").to_string()).filter(|x| !x.is_empty()) {
+        crate::yt::playlist_feed(app, &pl).await?
+    } else {
+        let key = format!("ytcid:{source_id}");
+        let cid = match url.split("/channel/").nth(1).map(|x| x.split(['/', '?']).next().unwrap_or("").to_string()).filter(|x| x.starts_with("UC")) {
+            Some(c) => c,
+            None => match app.db.kv(&key) {
+                Some(c) => c,
+                None => {
+                    let ep = crate::yt::resolve_url(app, url).await?;
+                    let c = ep["browseEndpoint"]["browseId"].as_str().filter(|b| b.starts_with("UC")).ok_or_else(|| anyhow!("Couldn't find that YouTube channel"))?.to_string();
+                    app.db.set_kv(&key, &c);
+                    c
+                }
+            },
+        };
+        crate::yt::channel_feed(app, &cid).await?
+    };
+    Ok(list.into_iter().filter(|v| v["kind"] != "short").map(|v| crate::db::Entry {
+        url: format!("https://www.youtube.com/watch?v={}", v["id"].as_str().unwrap_or("")),
+        title: v["title"].as_str().unwrap_or("").to_string(),
+        uploader: v["channel"].as_str().unwrap_or("").to_string(),
+        thumb: v["thumb"].as_str().unwrap_or("").to_string(),
+        idx: v["ts"].as_i64().unwrap_or(0),
+        ..Default::default()
+    }).collect())
 }
 
 pub fn urlenc(x: &str) -> String {

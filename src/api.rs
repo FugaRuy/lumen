@@ -104,6 +104,22 @@ pub fn router(app: App) -> Router {
         .route("/api/catalogs/open", get(catalogs_open))
         .route("/api/reveal", post(reveal))
         .route("/api/discover/have/{id}", get(discover_have))
+        .route("/api/yt/home", get(yt_home))
+        .route("/api/yt/subs", get(yt_subs_feed))
+        .route("/api/yt/subs/list", get(yt_subs_list))
+        .route("/api/yt/subscribe", post(yt_subscribe))
+        .route("/api/yt/history", get(yt_history))
+        .route("/api/yt/search", get(yt_search))
+        .route("/api/yt/suggest", get(yt_suggest))
+        .route("/api/yt/video/{id}", get(yt_video))
+        .route("/api/yt/channel/{id}", get(yt_channel))
+        .route("/api/yt/playlist/{id}", get(yt_playlist))
+        .route("/api/yt/open", post(yt_open))
+        .route("/api/yt/sponsor/{id}", get(yt_sponsor))
+        .route("/api/ytm/home", get(ytm_home))
+        .route("/api/ytm/browse/{id}", get(ytm_browse))
+        .route("/api/ytm/radio/{id}", get(ytm_radio))
+        .route("/api/ytm/search", get(ytm_search))
         .route("/api/music", get(music_home))
         .route("/api/music/search", get(music_search))
         .route("/api/music/add", post(music_add))
@@ -323,13 +339,65 @@ async fn play(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<PlayQ
 
 /// For players that read everything themselves (the Android app's mpv): where to read the video,
 /// where to resume, and subtitle files next to it. No repackaging or transcoding.
+// ---------------- YouTube / YouTube Music (no yt-dlp) ----------------
+
+type Q = Query<HashMap<String, String>>;
+fn qs<'a>(q: &'a Q, k: &str) -> Option<&'a str> { q.get(k).map(String::as_str).filter(|s| !s.is_empty()) }
+
+async fn yt_home(State(app): State<App>, q: Q) -> R { Ok(Json(crate::yt::home(&app, qs(&q, "next")).await?)) }
+async fn yt_subs_feed(State(app): State<App>) -> R { Ok(Json(crate::yt::subscriptions(&app).await?)) }
+async fn yt_subs_list(State(app): State<App>) -> R { Ok(Json(crate::yt::subs(&app))) }
+async fn yt_subscribe(State(app): State<App>, Json(b): Json<Value>) -> R {
+    let id = b["id"].as_str().unwrap_or("");
+    if !id.starts_with("UC") { return Err(anyhow::anyhow!("That isn't a channel").into()); }
+    crate::yt::subscribe(&app, id, b["title"].as_str().unwrap_or(""), b["avatar"].as_str().unwrap_or(""), b["on"] != false);
+    Ok(Json(json!({ "ok": true })))
+}
+async fn yt_history(State(app): State<App>) -> R { Ok(Json(json!({ "items": crate::yt::history(&app, 300), "next": null }))) }
+async fn yt_search(State(app): State<App>, q: Q) -> R {
+    Ok(Json(crate::yt::search(&app, qs(&q, "q").unwrap_or(""), qs(&q, "filter").unwrap_or(""), qs(&q, "next")).await?))
+}
+async fn yt_suggest(State(app): State<App>, q: Q) -> R { Ok(Json(json!(crate::yt::suggestions(&app, qs(&q, "q").unwrap_or("")).await.unwrap_or_default()))) }
+async fn yt_video(State(app): State<App>, Path(id): Path<String>) -> R {
+    let mut v = crate::yt::watch_next(&app, &id).await?;
+    let cid = v["channel_id"].as_str().unwrap_or("").to_string();
+    v["subscribed"] = json!(crate::yt::is_subscribed(&app, &cid));
+    v["downloaded"] = json!(app.db.item_by_url(&format!("https://www.youtube.com/watch?v={id}")).and_then(|i| app.db.item(i)).is_some_and(|i| i.status == "done"));
+    Ok(Json(v))
+}
+async fn yt_channel(State(app): State<App>, Path(id): Path<String>, q: Q) -> R { Ok(Json(crate::yt::channel(&app, &id, qs(&q, "tab").unwrap_or("videos"), qs(&q, "next")).await?)) }
+async fn yt_playlist(State(app): State<App>, Path(id): Path<String>, q: Q) -> R { Ok(Json(crate::yt::playlist(&app, &id, qs(&q, "next")).await?)) }
+/// A video or song you tap: its library item (made on first play; keeps your place and history).
+async fn yt_open(State(app): State<App>, Json(b): Json<Value>) -> R {
+    let item = crate::yt::item_for(&app, &b)?;
+    // start fetching the stream now, so it's ready when the player asks
+    let (a2, id, audio) = (app.clone(), b["id"].as_str().unwrap_or("").to_string(), b["audio"] == true);
+    tokio::spawn(async move { let _ = crate::yt::stream(&a2, &id, audio).await; });
+    Ok(Json(json!({ "item": item })))
+}
+async fn yt_sponsor(State(app): State<App>, Path(id): Path<String>) -> R { Ok(Json(crate::yt::sponsor_segments(&app, &id).await)) }
+async fn ytm_home(State(app): State<App>, q: Q) -> R { Ok(Json(crate::yt::music_home(&app, qs(&q, "next")).await?)) }
+async fn ytm_browse(State(app): State<App>, Path(id): Path<String>) -> R { Ok(Json(crate::yt::music_browse(&app, &id).await?)) }
+async fn ytm_radio(State(app): State<App>, Path(id): Path<String>) -> R { Ok(Json(json!(crate::yt::music_radio(&app, &id).await?))) }
+async fn ytm_search(State(app): State<App>, q: Q) -> R { Ok(Json(json!(crate::yt::music_search(&app, qs(&q, "q").unwrap_or(""), qs(&q, "filter").unwrap_or("songs")).await?))) }
+
 async fn native_source(State(app): State<App>, Path(id): Path<i64>) -> R {
     let it = app.db.item(id).ok_or_else(|| anyhow::anyhow!("Not found"))?;
     app.db.touch_played(id);
     let dur = it.duration.unwrap_or(0.0);
     let start = if !it.watched && it.position > 10.0 && (dur <= 0.0 || it.position < dur - 30.0) { it.position } else { 0.0 };
     let mut caching = false;
-    let url = if let Some(input) = media::input_for(&app, &it) {
+    let mut extra = json!({});
+    let yt_id = crate::yt::video_id(&it.url);
+    let url = if let (Some(vid), None) = (&yt_id, media::input_for(&app, &it)) {
+        // YouTube: straight from YouTube in one request (no yt-dlp); streams aren't saved unless you download.
+        if it.status == "done" { app.db.clear_file(id); }
+        let audio_only = it.is_audio || it.section == "music";
+        let (st, sb) = tokio::join!(crate::yt::stream(&app, vid, audio_only), crate::yt::sponsor_segments(&app, vid));
+        let st = st?;
+        extra = json!({ "audio_url": if audio_only { Value::Null } else { st["audio"].clone() }, "user_agent": st["ua"], "live": st["live"], "skip": sb, "height": st["height"] });
+        if audio_only { st["audio"].as_str().unwrap_or("").to_string() } else { st["video"].as_str().or(st["audio"].as_str()).unwrap_or("").to_string() }
+    } else if let Some(input) = media::input_for(&app, &it) {
         if it.url.starts_with("torrent:") && it.status != "done" {
             if app.torrents.blocked.load(std::sync::atomic::Ordering::Relaxed) {
                 return Err(anyhow::anyhow!("Kill switch: connect your VPN to stream torrents").into());
@@ -355,11 +423,13 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>) -> R {
         media::sidecars(&it).into_iter().filter(|(p, _)| p.exists()).map(|(p, lang)| json!({ "path": p, "lang": lang })).collect()
     } else { vec![] };
     let next = app.db.next_item(id).map(|n| json!({ "id": n.id, "title": n.title, "season": n.season, "episode": n.episode }));
-    Ok(Json(json!({
+    let mut out = json!({
         "url": url, "start": start, "subs": subs, "audio": it.is_audio, "caching": caching,
         "title": it.title, "show": it.source_title, "season": it.season, "episode": it.episode,
-        "duration": dur, "next": next,
-    })))
+        "duration": dur, "next": next, "youtube": yt_id,
+    });
+    if let (Some(o), Some(e)) = (out.as_object_mut(), extra.as_object()) { for (k, v) in e { o.insert(k.clone(), v.clone()); } }
+    Ok(Json(out))
 }
 
 /// Resolved stream links are kept for a few hours so reopening a video is instant.
@@ -380,6 +450,9 @@ fn prefetch_next(app: &App, id: i64) {
     let app = app.clone();
     tokio::spawn(async move {
         if let Some(n) = app.db.next_item(id) {
+            if n.status != "done" {
+                if let Some(vid) = crate::yt::video_id(&n.url) { let _ = crate::yt::stream(&app, &vid, n.is_audio || n.section == "music").await; return; }
+            }
             if n.status != "done" && !n.url.starts_with("torrent:") && !app.streams.lock().unwrap().contains_key(&n.id) {
                 let _ = stream_url(&app, n.id, &n.url, n.is_audio, false).await;
             }
