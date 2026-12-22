@@ -525,6 +525,9 @@ pub async fn stream(app: &App, id: &str, audio_only: bool) -> Result<Value> {
         STREAMS.lock().unwrap().push((id.to_string(), audio_only, Instant::now(), out.clone()));
         return Ok(out);
     }
+    if last_err.to_lowercase().contains("not a bot") || last_err.to_lowercase().contains("sign in to confirm") {
+        bail!("YouTube wants to check this network isn't a robot (it does this for VPNs and data centres). Turn off the VPN or try again in a minute.");
+    }
     bail!("{last_err}")
 }
 

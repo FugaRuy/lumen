@@ -431,7 +431,7 @@ jobs:
           # The emulator sometimes never exits after the test; don't wait for it.
           ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL: 5
         with:
-          api-level: 30
+          api-level: 34
           arch: x86_64
           target: default
           disable-animations: true
