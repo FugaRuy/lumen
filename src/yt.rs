@@ -692,7 +692,7 @@ fn music_items(v: &Value) -> Vec<Value> {
 /// YouTube Music home: shelves (quick picks, new releases, charts, mixes…).
 pub async fn music_home(app: &App, cont: Option<&str>) -> Result<Value> {
     let mut v = match cont {
-        Some(c) => call_q(app, true, "browse", &format!("&ctoken={0}&continuation={0}&type=next", crate::jobs::urlenc(c)), json!({})).await?,
+        Some(c) => call_q(app, true, "browse", &format!("&ctoken={0}&continuation={0}&type=next", crate::jobs::urlenc(c)), json!({ "browseId": "FEmusic_home" })).await?,
         None => call(app, true, "browse", json!({ "browseId": "FEmusic_home" })).await?,
     };
     let mut shelves = vec![];
@@ -703,14 +703,14 @@ pub async fn music_home(app: &App, cont: Option<&str>) -> Result<Value> {
         for s in cs {
             let title = txt(&s["header"]["musicCarouselShelfBasicHeaderRenderer"]["title"]);
             let list = music_items(&s["contents"]);
-            if !list.is_empty() { shelves.push(json!({ "title": title, "items": list })); }
+            if !list.is_empty() && !shelves.iter().any(|x: &Value| x["title"] == title.as_str()) { shelves.push(json!({ "title": title, "items": list })); }
         }
         let next = find(&v, "nextContinuationData").and_then(|c| c["continuation"].as_str()).map(String::from).or_else(|| next_token(&v));
         match next {
             Some(n) if page < 3 && cont.is_none() => {
                 // YouTube Music's next pages: the token goes in the address ("ctoken")
                 let q = format!("&ctoken={0}&continuation={0}&type=next", crate::jobs::urlenc(&n));
-                match call_q(app, true, "browse", &q, json!({})).await { Ok(nv) => v = nv, Err(_) => break }
+                match call_q(app, true, "browse", &q, json!({ "browseId": "FEmusic_home" })).await { Ok(nv) => v = nv, Err(_) => break }
             }
             n => return Ok(json!({ "shelves": shelves, "next": n })),
         }
@@ -847,7 +847,7 @@ mod tests {
                 find(&raw, "nextContinuationData").map(|c| c.to_string().chars().take(80).collect::<String>()));
             if let Some(n) = find(&raw, "nextContinuationData").and_then(|c| c["continuation"].as_str()) {
                 let q = format!("&ctoken={0}&continuation={0}&type=next", crate::jobs::urlenc(n));
-                match call_q(&app, true, "browse", &q, json!({})).await {
+                match call_q(&app, true, "browse", &q, json!({ "browseId": "FEmusic_home" })).await {
                     Ok(v) => { let mut cs = vec![]; find_all(&v, "musicCarouselShelfRenderer", &mut cs); println!("YT-LIVE music home page 2: {} shelves, keys {:?}", cs.len(), v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>())); }
                     Err(e) => println!("YT-LIVE music home page 2: FAIL {e:#}"),
                 }
