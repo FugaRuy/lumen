@@ -142,6 +142,7 @@ pub fn router(app: App) -> Router {
         .route("/api/net/ip", get(net_ip))
         .route("/api/scan/test", post(scan_test))
         .route("/torrent/{hash}/{idx}", get(torrent_stream))
+        .route("/stream/yt/{token}", get(yt_proxy))
         .route("/stream/{id}", get(stream_media))
         .route("/subs/{id}/{key}", get(subs_vtt))
         .route("/subs/live/{sid}/{key}", get(subs_live))
@@ -377,6 +378,11 @@ async fn yt_open(State(app): State<App>, Json(b): Json<Value>) -> R {
     Ok(Json(json!({ "item": item })))
 }
 async fn yt_sponsor(State(app): State<App>, Path(id): Path<String>) -> R { Ok(Json(crate::yt::sponsor_segments(&app, &id).await)) }
+async fn yt_proxy(State(app): State<App>, Path(token): Path<String>, headers: axum::http::HeaderMap) -> Response {
+    let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).map(String::from);
+    crate::yt::proxy_serve(&app, &token, range.as_deref()).await
+}
+
 async fn ytm_home(State(app): State<App>, q: Q) -> R { Ok(Json(crate::yt::music_home(&app, qs(&q, "next")).await?)) }
 async fn ytm_browse(State(app): State<App>, Path(id): Path<String>) -> R { Ok(Json(crate::yt::music_browse(&app, &id).await?)) }
 async fn ytm_radio(State(app): State<App>, Path(id): Path<String>) -> R { Ok(Json(json!(crate::yt::music_radio(&app, &id).await?))) }
@@ -397,8 +403,12 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>) -> R {
         let audio_only = it.is_audio || it.section == "music";
         let (st, sb) = tokio::join!(crate::yt::stream(&app, vid, audio_only), crate::yt::sponsor_segments(&app, vid));
         let st = st?;
-        extra = json!({ "audio_url": if audio_only { Value::Null } else { st["audio"].clone() }, "user_agent": st["ua"], "live": st["live"], "skip": sb, "height": st["height"] });
-        if audio_only { st["audio"].as_str().unwrap_or("").to_string() } else { st["video"].as_str().or(st["audio"].as_str()).unwrap_or("").to_string() }
+        let ua = st["ua"].as_str().unwrap_or("").to_string();
+        let live = st["live"] == true;
+        let px = |u: &str| if live { u.to_string() } else { crate::yt::proxied(&app, u, &ua) };
+        let audio = st["audio"].as_str().map(|a| px(a));
+        extra = json!({ "audio_url": if audio_only { Value::Null } else { json!(audio) }, "user_agent": st["ua"], "live": st["live"], "skip": sb, "height": st["height"] });
+        if audio_only { audio.unwrap_or_default() } else { st["video"].as_str().map(|v| px(v)).or(audio).unwrap_or_default() }
     } else if let Some(input) = media::input_for(&app, &it) {
         if it.url.starts_with("torrent:") && it.status != "done" {
             if app.torrents.blocked.load(std::sync::atomic::Ordering::Relaxed) {

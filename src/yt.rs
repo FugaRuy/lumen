@@ -820,6 +820,50 @@ mod tests {
         assert_eq!(chrono_ts("2024-01-01T00:00:00+00:00"), 1704067200);
     }
 
+    /// The relay serves any byte range, fetching from the host in small pieces.
+    #[tokio::test]
+    async fn relay_serves_ranges_in_pieces() {
+        use axum::http::{header, HeaderMap, StatusCode};
+        use axum::response::IntoResponse;
+        // a fake video host that answers Range requests (and nothing else)
+        let data: std::sync::Arc<Vec<u8>> = std::sync::Arc::new((0..9_500_000u32).map(|i| (i % 251) as u8).collect());
+        let d2 = data.clone();
+        let host = axum::Router::new().route("/v", axum::routing::get(move |h: HeaderMap| {
+            let d = d2.clone();
+            async move {
+                let Some(r) = h.get(header::RANGE).and_then(|v| v.to_str().ok()).and_then(|r| r.strip_prefix("bytes=")) else { return StatusCode::FORBIDDEN.into_response() };
+                let (a, b) = r.split_once('-').unwrap();
+                let a: usize = a.parse().unwrap();
+                let b: usize = b.parse::<usize>().unwrap_or(d.len() - 1).min(d.len() - 1);
+                assert!(b - a < 4 << 20, "pieces stay small");
+                let mut resp = d[a..=b].to_vec().into_response();
+                *resp.status_mut() = StatusCode::PARTIAL_CONTENT;
+                resp.headers_mut().insert(header::CONTENT_RANGE, format!("bytes {a}-{b}/{}", d.len()).parse().unwrap());
+                resp
+            }
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(l, host).await.unwrap() });
+        let dir = std::env::temp_dir().join(format!("lumen-relay-{}", std::process::id()));
+        let (app, _) = crate::boot(dir, 0).await.expect("engine");
+        let tok = "t".repeat(32);
+        PROXY.lock().unwrap().insert(tok.clone(), Proxied { url: format!("http://127.0.0.1:{port}/v?clen={}&mime=video%2Fmp4", data.len()), ua: "x".into(), made: std::time::Instant::now() });
+        async fn body(r: axum::response::Response) -> Vec<u8> { axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap().to_vec() }
+        let whole = proxy_serve(&app, &tok, None).await;
+        assert_eq!(whole.status(), StatusCode::OK);
+        assert_eq!(whole.headers()[header::CONTENT_TYPE], "video/mp4");
+        assert_eq!(body(whole).await, *data);
+        let part = proxy_serve(&app, &tok, Some("bytes=5000000-")).await;
+        assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(part.headers()[header::CONTENT_RANGE], format!("bytes 5000000-{}/{}", data.len() - 1, data.len()).as_str());
+        assert_eq!(body(part).await, data[5_000_000..]);
+        let mid = proxy_serve(&app, &tok, Some("bytes=10-19")).await;
+        assert_eq!(body(mid).await, data[10..20]);
+        assert_eq!(proxy_serve(&app, &tok, Some("bytes=99999999-")).await.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(proxy_serve(&app, "nope", None).await.status(), StatusCode::NOT_FOUND);
+    }
+
     /// Talks to the real YouTube; run with LUMEN_LIVE_YT=1 (the CI does, on GitHub's machines).
     #[tokio::test]
     async fn live_youtube() {
@@ -858,6 +902,15 @@ mod tests {
         } else { println!("YT-LIVE sponsorblock: no sample ({})", raw.to_string().chars().take(100).collect::<String>()); }
         let h = home(&app, None).await;
         report("home (signed out)", &h, &|v| format!("{} items", n(v)));
+        if let Ok(st) = stream(&app, "dQw4w9WgXcQ", true).await {
+            let link = proxied(&app, st["audio"].as_str().unwrap_or(""), st["ua"].as_str().unwrap_or(""));
+            let tok = link.rsplit('/').next().unwrap_or("").to_string();
+            let t0 = std::time::Instant::now();
+            let r = proxy_serve(&app, &tok, Some("bytes=0-")).await;
+            let status = r.status();
+            let n = axum::body::to_bytes(r.into_body(), usize::MAX).await.map(|b| b.len()).unwrap_or(0);
+            println!("YT-LIVE relay: status {status} {n} bytes in {:?}", t0.elapsed());
+        }
         let mh = music_home(&app, None).await;
         report("music home", &mh, &|v| format!("{} shelves: {:?}", v["shelves"].as_array().map(|a| a.len()).unwrap_or(0), v["shelves"].as_array().map(|a| a.iter().map(|s| s["title"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>())));
         if let Ok(m) = &mh {
@@ -873,4 +926,122 @@ mod tests {
         let sg = suggestions(&app, "minecr").await.map(|l| json!({ "items": l }));
         report("suggestions", &sg, &|v| format!("{:?}", v["items"]));
     }
+}
+
+// ------------------------------------------------------------------ playback through the engine
+//
+// The player doesn't open YouTube's addresses itself: on some phones and networks those requests
+// are refused (the link is tied to the network address that asked for it, and a phone can reach
+// YouTube both by IPv4 and IPv6), and YouTube slows down one long request. The engine asked for
+// the link, so it fetches the file in pieces and hands it to the player over the phone's own
+// loopback address. Only links the engine made are served: each gets a random token.
+
+struct Proxied { url: String, ua: String, made: std::time::Instant }
+
+static PROXY: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Proxied>>> = std::sync::LazyLock::new(Default::default);
+
+/// A loopback address for a YouTube stream link, for the player.
+pub fn proxied(app: &App, url: &str, ua: &str) -> String {
+    if url.is_empty() || !url.starts_with("https://") || url.contains(".m3u8") || url.contains("/manifest/") { return url.to_string(); }
+    let mut seed = [0u8; 16];
+    getrandom_fill(&mut seed);
+    let token: String = seed.iter().map(|b| format!("{b:02x}")).collect();
+    let mut m = PROXY.lock().unwrap();
+    m.retain(|_, p| p.made.elapsed() < Duration::from_secs(6 * 3600));
+    m.insert(token.clone(), Proxied { url: url.to_string(), ua: ua.to_string(), made: std::time::Instant::now() });
+    format!("http://127.0.0.1:{}/stream/yt/{token}", app.port)
+}
+
+fn getrandom_fill(buf: &mut [u8]) {
+    use std::io::Read;
+    if std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(buf)).is_ok() { return; }
+    // fallback (Windows): hash of time + address
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let h = sha1_smol_like(&format!("{t}{:p}", buf));
+    for (i, b) in buf.iter_mut().enumerate() { *b = h[i % h.len()]; }
+}
+
+fn sha1_smol_like(s: &str) -> Vec<u8> {
+    use sha1::Digest;
+    sha1::Sha1::digest(s.as_bytes()).to_vec()
+}
+
+fn param<'a>(url: &'a str, key: &str) -> Option<&'a str> {
+    let q = url.split_once('?')?.1;
+    q.split('&').find_map(|kv| kv.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
+}
+
+/// Serves a proxied stream with Range support, fetching from YouTube in 4 MB pieces.
+pub async fn proxy_serve(app: &App, token: &str, range: Option<&str>) -> axum::response::Response {
+    use axum::http::{header, HeaderValue, StatusCode};
+    use axum::response::IntoResponse;
+    let Some((url, ua)) = PROXY.lock().unwrap().get(token).map(|p| (p.url.clone(), p.ua.clone())) else { return StatusCode::NOT_FOUND.into_response() };
+    // total size: from the link (clen) or by asking for one byte
+    let mut total: Option<u64> = param(&url, "clen").and_then(|c| c.parse().ok());
+    if total.is_none() {
+        if let Ok(r) = app.http.get(&url).header("User-Agent", &ua).header("Range", "bytes=0-0").timeout(Duration::from_secs(15)).send().await {
+            total = r.headers().get("content-range").and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit('/').next()).and_then(|t| t.parse().ok());
+        }
+    }
+    let Some(total) = total.filter(|t| *t > 0) else { return (StatusCode::BAD_GATEWAY, "YouTube didn't say how big this is").into_response() };
+    let (start, end) = match range.and_then(|r| r.strip_prefix("bytes=")).and_then(|r| r.split(',').next()) {
+        Some(r) => {
+            let (a, b) = r.split_once('-').unwrap_or((r, ""));
+            match (a.trim().parse::<u64>().ok(), b.trim().parse::<u64>().ok()) {
+                (Some(a), Some(b)) => (a, b.min(total - 1)),
+                (Some(a), None) => (a, total - 1),
+                (None, Some(n)) => (total.saturating_sub(n), total - 1), // the last n bytes
+                _ => (0, total - 1),
+            }
+        }
+        None => (0, total - 1),
+    };
+    if start >= total || start > end {
+        let mut r = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+        if let Ok(v) = HeaderValue::from_str(&format!("bytes */{total}")) { r.headers_mut().insert(header::CONTENT_RANGE, v); }
+        return r;
+    }
+    let mime = param(&url, "mime").map(|m| m.replace("%2F", "/")).unwrap_or_else(|| "application/octet-stream".into());
+    let (mut tx, rx) = tokio::io::duplex(1 << 20);
+    let http = app.http.clone();
+    tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt;
+        const PIECE: u64 = 4 << 20;
+        let mut pos = start;
+        'pieces: while pos <= end {
+            let last = (pos + PIECE - 1).min(end);
+            let mut tries = 0;
+            loop {
+                let resp = http.get(&url).header("User-Agent", &ua).header("Range", format!("bytes={pos}-{last}")).timeout(Duration::from_secs(60)).send().await;
+                let mut resp = match resp { Ok(r) if r.status().is_success() => r, _ => { tries += 1; if tries > 2 { break 'pieces; } tokio::time::sleep(Duration::from_millis(400)).await; continue; } };
+                let mut got = 0u64;
+                let mut broke = false;
+                loop {
+                    match resp.chunk().await {
+                        Ok(Some(b)) => {
+                            if tx.write_all(&b).await.is_err() { break 'pieces; } // the player stopped reading
+                            got += b.len() as u64;
+                        }
+                        Ok(None) => break,
+                        Err(_) => { broke = true; break; }
+                    }
+                }
+                pos += got;
+                if pos > last || (!broke && got > 0) { break; }
+                tries += 1;
+                if tries > 2 { break 'pieces; }
+            }
+        }
+        let _ = tx.shutdown().await;
+    });
+    let body = axum::body::Body::from_stream(tokio_util::io::ReaderStream::with_capacity(rx, 256 * 1024));
+    let mut r = axum::response::Response::new(body);
+    *r.status_mut() = if range.is_some() { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK };
+    let h = r.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(&mime) { h.insert(header::CONTENT_TYPE, v); }
+    h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    if let Ok(v) = HeaderValue::from_str(&(end - start + 1).to_string()) { h.insert(header::CONTENT_LENGTH, v); }
+    if range.is_some() { if let Ok(v) = HeaderValue::from_str(&format!("bytes {start}-{end}/{total}")) { h.insert(header::CONTENT_RANGE, v); } }
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
 }
