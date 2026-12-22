@@ -851,8 +851,19 @@ mod tests {
             if let Some(n) = find(&raw, "nextContinuationData").and_then(|c| c["continuation"].as_str()) {
                 let q = format!("&ctoken={0}&continuation={0}&type=next", crate::jobs::urlenc(n));
                 match call_q(&app, true, "browse", &q, json!({ "browseId": "FEmusic_home" })).await {
-                    Ok(v) => { let mut cs = vec![]; find_all(&v, "musicCarouselShelfRenderer", &mut cs); println!("YT-LIVE music home page 2: {} shelves, keys {:?}", cs.len(), v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>())); }
+                    Ok(v) => { let mut cs = vec![]; find_all(&v, "musicCarouselShelfRenderer", &mut cs); println!("YT-LIVE music home page 2: {} shelves, start {}", cs.len(), v["contents"].to_string().chars().take(300).collect::<String>()); }
                     Err(e) => println!("YT-LIVE music home page 2: FAIL {e:#}"),
+                }
+                // the token in the body instead
+                match call(&app, true, "browse", json!({ "continuation": n })).await {
+                    Ok(v) => { let mut cs = vec![]; find_all(&v, "musicCarouselShelfRenderer", &mut cs); println!("YT-LIVE music home page 2 (body): {} shelves, keys {:?}", cs.len(), v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>())); }
+                    Err(e) => println!("YT-LIVE music home page 2 (body): FAIL {e:#}"),
+                }
+                // ctoken without a browse id, and without "type"
+                let q2 = format!("&ctoken={0}&continuation={0}", crate::jobs::urlenc(n));
+                match call_q(&app, true, "browse", &q2, json!({})).await {
+                    Ok(v) => { let mut cs = vec![]; find_all(&v, "musicCarouselShelfRenderer", &mut cs); println!("YT-LIVE music home page 2 (ctoken only): {} shelves, keys {:?}", cs.len(), v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>())); }
+                    Err(e) => println!("YT-LIVE music home page 2 (ctoken only): FAIL {e:#}"),
                 }
             }
         }
