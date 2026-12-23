@@ -634,15 +634,12 @@ pub fn wire(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return };
         let Some(engine) = engine() else { return };
         let Some(r) = ui.global::<PageState>().get_rows().row_data(i as usize) else { return };
+        if !crate::get::go_ahead(&ui, &r.status) { return; }
         let manga = ui.global::<PageState>().get_manga();
         let id = r.id;
         let w = w.clone();
         crate::rt().spawn(async move {
-            let res = if r.status == "queued" || r.status == "downloading" {
-                // cancel
-                let job = engine.app.jobs.snapshot().into_iter().find(|j| j.item_id == Some(id as i64) && (j.status == "running" || j.status == "queued"));
-                match job { Some(j) => engine.call("POST", &format!("/api/jobs/{}/cancel", j.id), None).await, None => Ok(Value::Null) }
-            } else if manga { engine.call("POST", "/api/manga/chapters", Some(json!({ "ids": [id], "action": "download" }))).await }
+            let res = if manga { engine.call("POST", "/api/manga/chapters", Some(json!({ "ids": [id], "action": "download" }))).await }
             else { engine.call("POST", "/api/read/download", Some(json!({ "ids": [id] }))).await };
             if let Err(e) = res { crate::toast(w.clone(), format!("{e}")); }
             let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { load_page(&ui, false); } });

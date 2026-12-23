@@ -557,7 +557,6 @@ async fn opens(app: &App, v: &Value, ua: &str) -> bool {
 /// Asks YouTube for a video as one kind of client.
 async fn ask(app: &App, n: usize, id: &str, audio_only: bool) -> Result<Answer> {
     let c = &PLAYER_CLIENTS[n];
-    let max_h: u64 = match app.settings().pref_quality.trim_end_matches('p') { "2160" => 2160, "1440" => 1440, "720" => 720, "480" => 480, "any" => 4320, _ => 1080 };
     let mut extra = (c.extra)();
     extra["userAgent"] = json!(c.ua);
     let body = json!({
@@ -583,25 +582,27 @@ async fn ask(app: &App, n: usize, id: &str, audio_only: bool) -> Result<Answer> 
     let live = details["isLive"] == true || details["isLiveContent"] == true && sd["hlsManifestUrl"].is_string() && sd["adaptiveFormats"].as_array().is_none_or(|a| a.is_empty());
     let fmts: Vec<&Value> = sd["adaptiveFormats"].as_array().into_iter().flatten().filter(|f| f["url"].is_string()).collect();
     let mime = |f: &Value, m: &str| f["mimeType"].as_str().unwrap_or("").contains(m);
-    let audio = fmts.iter().filter(|f| mime(f, "audio/"))
+    let rate = |f: &Value| f["averageBitrate"].as_u64().or(f["bitrate"].as_u64()).unwrap_or(0);
+    let sound = fmts.iter().filter(|f| mime(f, "audio/"))
         // the original language track, not a dub
         .filter(|f| f["audioTrack"].is_null() || f["audioTrack"]["audioIsDefault"] == true)
-        .max_by_key(|f| f["bitrate"].as_u64().unwrap_or(0))
-        .map(|f| f["url"].as_str().unwrap_or("").to_string());
-    let video = if audio_only { None } else {
-        fmts.iter().filter(|f| mime(f, "video/") && f["height"].as_u64().unwrap_or(0) <= max_h && !mime(f, "av01"))
-            // biggest that fits; at the same size prefer H.264 (every phone decodes it in hardware), then the higher bitrate
-            .max_by_key(|f| (f["height"].as_u64().unwrap_or(0), f["fps"].as_u64().unwrap_or(30).min(60), mime(f, "avc1") as u8, f["bitrate"].as_u64().unwrap_or(0)))
-            .map(|f| (f["url"].as_str().unwrap_or("").to_string(), f["height"].as_u64().unwrap_or(0)))
-    };
+        .max_by_key(|f| f["bitrate"].as_u64().unwrap_or(0));
+    let audio = sound.map(|f| f["url"].as_str().unwrap_or("").to_string());
+    // The best file of each size this device plays well, biggest first (`choose` picks one when it's played).
+    let mut videos: Vec<Value> = vec![];
+    if !audio_only {
+        let mut v: Vec<&&Value> = fmts.iter().filter(|f| mime(f, "video/") && side(f) > 0 && (!mime(f, "av01") || device::decodes("av1"))).collect();
+        // At the same size: smooth motion, then H.264 (every phone decodes it in hardware), then the higher bitrate.
+        v.sort_by_key(|f| std::cmp::Reverse((side(f), f["fps"].as_u64().unwrap_or(30).min(60), mime(f, "avc1") as u8, !mime(f, "av01") as u8, rate(f))));
+        for f in v { if videos.last().is_none_or(|l| l["h"] != side(f)) { videos.push(json!({ "h": side(f), "fps": f["fps"], "rate": rate(f), "url": f["url"] })); } }
+    }
     let hls = sd["hlsManifestUrl"].as_str().map(String::from);
-    if !live && (audio.is_none() || !audio_only && video.is_none()) { bail!("link refused: no direct links as {}", c.name); }
+    if !live && (audio.is_none() || !audio_only && videos.is_empty()) { bail!("link refused: no direct links as {}", c.name); }
     if live && hls.is_none() { bail!("This live video can't be played yet"); }
     let out = json!({
         "id": id, "client": c.name, "ua": c.ua, "live": live,
-        "video": if live { hls } else { video.as_ref().map(|x| x.0.clone()) },
+        "video": if live { hls } else { None }, "videos": videos, "audio_rate": sound.map(|f| rate(f)),
         "audio": if live { None } else { audio },
-        "height": video.as_ref().map(|x| x.1),
         "title": details["title"], "channel": details["author"], "channel_id": details["channelId"],
         "duration": details["lengthSeconds"].as_str().and_then(|s| s.parse::<f64>().ok()),
         "thumb": format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),
@@ -610,6 +611,88 @@ async fn ask(app: &App, n: usize, id: &str, audio_only: bool) -> Result<Answer> 
     let ad = ad_seconds(&v);
     if ad > 0.0 && ad < 40.0 { return Ok(Answer::Later(asked + Duration::from_secs_f64(ad), out)); }
     bail!("link refused as {}", c.name)
+}
+
+/// The size people know a video by: its short side (a tall video of 1080×1920 is "1080p" too).
+fn side(f: &Value) -> u64 {
+    let (w, h) = (f["width"].as_u64().unwrap_or(0), f["height"].as_u64().unwrap_or(0));
+    if w > 0 { w.min(h) } else { h }
+}
+
+/// Which size to play. `want`: picked by you (the biggest up to that). Otherwise by itself: up to your preferred
+/// quality, not more than the screen can show, and what the connection and the phone have shown they can keep up with.
+pub fn choose(app: &App, st: &Value, want: Option<u64>, limit: Option<u64>) -> Option<Value> {
+    let pref = match app.settings().pref_quality.trim_end_matches('p') { "2160" => 2160, "1440" => 1440, "720" => 720, "480" => 480, "any" => 4320, _ => 1080 }.min(limit.unwrap_or(4320));
+    pick(st["videos"].as_array()?, st["audio_rate"].as_u64().unwrap_or(0), want, pref, device::screen(), device::smooth(), device::speed()).cloned()
+}
+
+fn pick(videos: &[Value], sound: u64, want: Option<u64>, pref: u64, screen: u64, smooth: u64, speed: u64) -> Option<&Value> {
+    let h = |v: &Value| v["h"].as_u64().unwrap_or(0);
+    let limit = |max: u64| videos.iter().find(|v| h(v) <= max).or(videos.last()); // (biggest first)
+    if let Some(w) = want { return limit(w); }
+    // A screen of 720 lines still gets 720p, one of 1080 gets 1080p; 1220 lines (many phones) gets 1440p at most.
+    let screen = [480, 720, 1080, 1440, 2160].into_iter().find(|s| screen > 0 && *s >= screen).unwrap_or(4320);
+    let max = pref.min(screen).min(if smooth > 0 { smooth } else { 4320 });
+    let best = limit(max)?;
+    if speed == 0 { return Some(best); }
+    // Leave some room: a connection isn't always as fast as it was. Never below 360p by itself unless there's no such size.
+    videos.iter().filter(|v| h(v) <= h(best)).find(|v| (v["rate"].as_u64().unwrap_or(0) + sound) as f64 * 1.35 <= speed as f64)
+        .filter(|v| h(v) >= 360)
+        .or_else(|| videos.iter().rev().find(|v| h(v) >= 360 && h(v) <= h(best)))
+        .or(Some(best))
+}
+
+/// What this device can do. The phone app fills it in; everything is "don't know" (0) until then.
+pub mod device {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::sync::{Mutex, RwLock};
+    use std::time::{Duration, Instant};
+    static SCREEN: AtomicU64 = AtomicU64::new(0);
+    static SMOOTH: AtomicU64 = AtomicU64::new(0);
+    static SPEED: AtomicU64 = AtomicU64::new(0);
+    static CODECS: RwLock<String> = RwLock::new(String::new());
+    /// The screen's short side in pixels.
+    pub fn set_screen(px: u64) { SCREEN.store(px, Relaxed); }
+    pub fn screen() -> u64 { SCREEN.load(Relaxed) }
+    /// The biggest size that plays without stuttering, once something bigger did stutter.
+    pub fn set_smooth(h: u64) { SMOOTH.store(h, Relaxed); }
+    pub fn smooth() -> u64 { SMOOTH.load(Relaxed) }
+    /// Kinds of video the phone's own chip decodes, e.g. "h264 hevc vp9".
+    pub fn set_codecs(list: &str) { *CODECS.write().unwrap() = list.to_string(); }
+    pub fn decodes(codec: &str) -> bool { CODECS.read().unwrap().split(' ').any(|c| c == codec) }
+    /// The list is known, and this kind isn't in it (it would be decoded by the processor: slow and hot).
+    pub fn lacks(codec: &str) -> bool { !CODECS.read().unwrap().is_empty() && !decodes(codec) }
+
+    /// How fast the connection is (bits per second), measured while videos come in.
+    pub fn speed() -> u64 { SPEED.load(Relaxed) }
+    /// Another network: measure again.
+    pub fn forget_speed() { SPEED.store(0, Relaxed); }
+    struct Meter { waiting: u32, since: Option<Instant>, busy: Duration, bytes: u64 }
+    static METER: Mutex<Meter> = Mutex::new(Meter { waiting: 0, since: None, busy: Duration::ZERO, bytes: 0 });
+    /// Someone waits for data from the internet, until this is dropped. Only that time counts: when the player has
+    /// enough, nothing is asked for and the connection isn't slow. Picture and sound come at the same time: counted together.
+    pub struct Waiting;
+    impl Waiting {
+        pub fn start() -> Self { let mut m = METER.lock().unwrap(); if m.waiting == 0 { m.since = Some(Instant::now()); } m.waiting += 1; Waiting }
+        pub fn got(self, bytes: usize) { METER.lock().unwrap().bytes += bytes as u64; }
+    }
+    impl Drop for Waiting {
+        fn drop(&mut self) {
+            let mut m = METER.lock().unwrap();
+            m.waiting = m.waiting.saturating_sub(1);
+            if m.waiting == 0 { if let Some(t) = m.since.take() { m.busy += t.elapsed(); } }
+            let busy = m.busy + m.since.map(|t| t.elapsed()).unwrap_or_default();
+            // Enough to say something: a second of waiting, or a good piece in less.
+            if (busy.as_millis() >= 1000 && m.bytes > 0) || m.bytes >= 2 << 20 {
+                let now = (m.bytes as f64 * 8.0 / busy.as_secs_f64().max(0.02)) as u64;
+                let old = SPEED.load(Relaxed);
+                // The harmonic mean: one slow second counts at once, one fast second not too much.
+                SPEED.store(if old == 0 { now.max(1) } else { (2.0 / (1.0 / old as f64 + 1.0 / now.max(1) as f64)) as u64 }.max(1), Relaxed);
+                m.busy = Duration::ZERO; m.bytes = 0;
+                if m.since.is_some() { m.since = Some(Instant::now()); }
+            }
+        }
+    }
 }
 
 /// How long YouTube's ad before this video would take (until it can be skipped). Its links don't open before that.
@@ -631,7 +714,7 @@ pub async fn test_play(app: &App, id: &str) -> Vec<Value> {
     for (n, c) in PLAYER_CLIENTS.iter().enumerate() {
         let t = Instant::now();
         let r = match ask(app, n, id, false).await {
-            Ok(Answer::Works(v)) => format!("works, {}p", v["height"]),
+            Ok(Answer::Works(v)) => format!("works, {}p", v["videos"][0]["h"]),
             Ok(Answer::Later(at, _)) => format!("must wait {} s", at.saturating_duration_since(Instant::now()).as_secs()),
             Err(e) => e.to_string(),
         };
@@ -907,6 +990,20 @@ fn _keep(_: Map<String, Value>) {}
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn picks_a_size_that_fits() {
+        let v: Vec<serde_json::Value> = [(2160, 12_000_000u64), (1080, 3_000_000), (720, 1_500_000), (480, 700_000), (360, 400_000), (144, 80_000)].iter().map(|(h, r)| serde_json::json!({ "h": h, "rate": r })).collect();
+        let p = |want, pref, screen, smooth, speed| super::pick(&v, 130_000, want, pref, screen, smooth, speed).unwrap()["h"].as_u64().unwrap();
+        assert_eq!(p(None, 1080, 0, 0, 0), 1080, "nothing known: what you prefer");
+        assert_eq!(p(None, 2160, 1080, 0, 0), 1080, "no more than the screen shows");
+        assert_eq!(p(None, 1080, 720, 0, 50_000_000), 720);
+        assert_eq!(p(None, 1080, 1080, 0, 2_500_000), 720, "a slower connection");
+        assert_eq!(p(None, 1080, 1080, 0, 300_000), 360, "very slow: still something you can watch");
+        assert_eq!(p(None, 1080, 1080, 480, 50_000_000), 480, "the phone couldn't keep up with more");
+        assert_eq!(p(Some(2160), 1080, 720, 480, 300_000), 2160, "picked by you");
+        assert_eq!(p(Some(100), 1080, 0, 0, 0), 144);
+    }
+
     use super::*;
 
     #[tokio::test]
@@ -1051,7 +1148,7 @@ mod tests {
         report("playlist", &p, &|v| format!("{:?} {} items", v["title"], n(v)));
         let t0 = Instant::now();
         let st = stream(&app, "dQw4w9WgXcQ", false).await;
-        report("stream", &st, &|v| format!("client {} height {:?} video {} audio {} in {:?}", v["client"], v["height"], v["video"].is_string(), v["audio"].is_string(), t0.elapsed()));
+        report("stream", &st, &|v| format!("client {} sizes {:?} audio {} in {:?}", v["client"], v["videos"].as_array().map(|a| a.iter().map(|x| x["h"].as_u64().unwrap_or(0)).collect::<Vec<_>>()), v["audio"].is_string(), t0.elapsed()));
         let t0 = Instant::now();
         let st = stream(&app, "dQw4w9WgXcQ", true).await;
         report("stream audio", &st, &|v| format!("client {} audio {} in {:?}", v["client"], v["audio"].is_string(), t0.elapsed()));
@@ -1112,16 +1209,17 @@ async fn renew(app: &App, old: &str, of: &Option<(String, bool, bool)>) -> Optio
     let (id, audio_only, sound) = of.as_ref()?;
     STREAMS.lock().unwrap().retain(|x| x.0 != *id);
     let v = stream(app, id, *audio_only).await.ok()?;
-    let url = v[if *sound { "audio" } else { "video" }].as_str()?.to_string();
-    let same = |k: &str| param(&url, k) == param(old, k);
-    (same("itag") && same("clen")).then(|| (url, v["ua"].as_str().unwrap_or("").to_string()))
+    let links: Vec<&str> = if *sound { v["audio"].as_str().into_iter().collect() } else { v["videos"].as_array().into_iter().flatten().filter_map(|x| x["url"].as_str()).collect() };
+    let url = links.into_iter().find(|url| ["itag", "clen"].iter().all(|k| param(url, k) == param(old, k)))?;
+    Some((url.to_string(), v["ua"].as_str().unwrap_or("").to_string()))
 }
 
 static PROXY: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Proxied>>> = std::sync::LazyLock::new(Default::default);
 
 /// A loopback address for a YouTube stream link, for the player.
 pub fn proxied(app: &App, url: &str, ua: &str, of: Option<(String, bool, bool)>) -> String {
-    if url.is_empty() || !url.starts_with("https://") || url.contains(".m3u8") || url.contains("/manifest/") { return url.to_string(); }
+    let ours = url.starts_with("https://") || url.starts_with(&api_base("https://")); // (or the pretend YouTube of a test)
+    if url.is_empty() || !ours || url.contains(".m3u8") || url.contains("/manifest/") { return url.to_string(); }
     let mut seed = [0u8; 16];
     getrandom_fill(&mut seed);
     let token: String = seed.iter().map(|b| format!("{b:02x}")).collect();
@@ -1191,8 +1289,13 @@ pub async fn proxy_serve(app: &App, token: &str, range: Option<&str>) -> axum::r
         'pieces: while pos <= end {
             let last = (pos + PIECE - 1).min(end);
             let mut tries = 0;
+            // (no limit on the whole piece: a slow connection may need minutes for it, and a paused video doesn't read)
             loop {
-                let resp = http.get(&url).header("User-Agent", &ua).header("Range", format!("bytes={pos}-{last}")).timeout(Duration::from_secs(60)).send().await;
+                let w = device::Waiting::start();
+                let ask = http.get(&url).header("User-Agent", &ua).header("Range", format!("bytes={pos}-{last}")).send();
+                let resp = tokio::time::timeout(Duration::from_secs(20), ask).await;
+                drop(w);
+                let resp = match resp { Ok(r) => r.map_err(|e| e.to_string()), Err(_) => Err("no answer".into()) };
                 let refused = resp.as_ref().is_ok_and(|r| r.status().is_client_error());
                 if refused && !renewed {
                     renewed = true;
@@ -1206,7 +1309,10 @@ pub async fn proxy_serve(app: &App, token: &str, range: Option<&str>) -> axum::r
                 let mut got = 0u64;
                 let mut broke = false;
                 loop {
-                    match resp.chunk().await {
+                    let w = device::Waiting::start();
+                    let part = tokio::time::timeout(Duration::from_secs(20), resp.chunk()).await;
+                    if let Ok(Ok(Some(b))) = &part { w.got(b.len()); } else { drop(w); }
+                    match part.map_err(|_| ()).and_then(|r| r.map_err(|_| ())) {
                         Ok(Some(b)) => {
                             if tx.write_all(&b).await.is_err() { break 'pieces; } // the player stopped reading
                             got += b.len() as u64;
@@ -1217,7 +1323,8 @@ pub async fn proxy_serve(app: &App, token: &str, range: Option<&str>) -> axum::r
                 }
                 pos += got;
                 if pos > last || (!broke && got > 0) { break; }
-                tries += 1;
+                // Something came in: the connection is slow or shaky, not gone.
+                if got > 0 { tries = 0; } else { tries += 1; }
                 if tries > 2 { break 'pieces; }
             }
         }

@@ -134,7 +134,12 @@ export component VideoCard inherits Rectangle {
                 padding-bottom: 16px;
                 spacing: 2px;
                 horizontal-stretch: 1;
-                Label { text: root.v.title; font-size: Type.body-large; font-weight: Type.medium; wrap: word-wrap; max-height: 44px; overflow: elide; }
+                // Two lines, also for scripts with taller letters.
+                Rectangle {
+                    height: min(44px, tl.preferred-height);
+                    clip: true;
+                    tl := Label { width: parent.width; height: parent.height; text: root.v.title; font-size: Type.body-large; font-weight: Type.medium; wrap: word-wrap; overflow: elide; vertical-alignment: top; }
+                }
                 Label {
                     text: root.v.channel != "" && root.v.meta != "" ? root.v.channel + " · " + root.v.meta : root.v.channel + root.v.meta;
                     font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide;
@@ -169,7 +174,12 @@ export component VideoRow inherits Rectangle {
         VerticalLayout {
             alignment: start;
             spacing: 4px;
-            Label { text: root.v.title; font-size: Type.body-medium; font-weight: Type.medium; wrap: word-wrap; max-height: 40px; overflow: elide; }
+            // Two lines, also for scripts with taller letters.
+                Rectangle {
+                    height: min(40px, tl.preferred-height);
+                    clip: true;
+                    tl := Label { width: parent.width; height: parent.height; text: root.v.title; font-size: Type.body-medium; font-weight: Type.medium; wrap: word-wrap; overflow: elide; vertical-alignment: top; }
+                }
             Label { text: root.v.channel; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
             Label { text: root.v.meta; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
         }

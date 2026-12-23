@@ -2,7 +2,7 @@
 //! no Java activity. Before the engine starts, its tools are made ready: Python (for yt-dlp and
 //! gallery-dl) and ffmpeg ship packed inside the app and are unpacked once per app version.
 
-use crate::jvm::{app_version, keep_alive, media_dir, native_dir, unpack};
+use crate::jvm::{app_version, media_dir, native_dir, unpack};
 use slint::android::AndroidApp;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ fn android_main(app: AndroidApp) {
         Ok(()) => log("tools ready"),
         Err(e) => log(&format!("tools not ready: {e:#}")), // the app still opens; downloads say what's missing
     }
-    if let Err(e) = keep_alive() { log(&format!("background service: {e:#}")); }
+    crate::jvm::ask_notifications();
     if let Err(e) = crate::run(files.join("lumen")) {
         log(&format!("Lumen stopped: {e:#}"));
     }

@@ -187,6 +187,18 @@ pub fn current(app: &App) -> Option<Arc<Session>> {
     app.torrents.session.read().unwrap().clone()
 }
 
+/// Torrents that are downloading now: name and how far (0..100).
+pub fn downloading(app: &App) -> Vec<(String, f32)> {
+    app.db.torrents().iter().filter_map(|t| {
+        let st = handle(app, &t.hash).ok()?.stats();
+        if st.finished || !matches!(st.state, TorrentStatsState::Live | TorrentStatsState::Initializing { paused: false }) { return None; }
+        Some((t.name.clone(), if st.total_bytes > 0 { (st.progress_bytes as f64 / st.total_bytes as f64 * 100.0) as f32 } else { 0.0 }))
+    }).collect()
+}
+pub fn seeding(app: &App) -> bool {
+    app.db.torrents().iter().any(|t| handle(app, &t.hash).is_ok_and(|h| { let st = h.stats(); st.finished && matches!(st.state, TorrentStatsState::Live) }))
+}
+
 fn parse_hash(h: &str) -> Result<Id20> {
     Id20::from_str(h).map_err(|_| anyhow!("bad torrent hash"))
 }

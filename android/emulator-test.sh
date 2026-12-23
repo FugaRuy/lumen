@@ -208,7 +208,10 @@ if command -v aria2c >/dev/null; then
   I=$(python3 -c "import json; print(json.load(open('/tmp/take.json'))['item'])" 2>/dev/null)
   curl -s -m 30 -X POST $B/api/items/$I/source -H 'content-type: application/json' -d '{}' -o /tmp/src.json
   U=$(python3 -c "import json; print(json.load(open('/tmp/src.json'))['url'])" 2>/dev/null)
-  timeout 60 curl -s -r 0-3000000 -o /tmp/part.mp4 "$U"
+  case "$U" in
+    http*) timeout 60 curl -s -r 0-3000000 -o /tmp/part.mp4 "$U" ;;
+    *) sleep 8; timeout 60 adb pull "$U" /tmp/part.mp4 >/dev/null ;;   # the engine hands out the file itself once it's complete
+  esac
   if [ "$(stat -c %s /tmp/part.mp4 2>/dev/null || echo 0)" -gt 2000000 ]; then ok "a movie from a torrent source streams"; else echo "::warning::the torrent movie didn't stream ($U)"; timeout 30 adb logcat -d -s Lumen:* | tail -30; fi
 fi
 
@@ -236,6 +239,9 @@ timeout 30 adb root >/dev/null 2>&1; sleep 3; timeout 60 adb wait-for-device
 timeout 30 adb shell "kill -9 \$(pidof $PKG)" ; sleep 3
 [ -z "$(timeout 30 adb shell pidof $PKG)" ] || echo "  (the app is still running)"
 timeout 30 adb logcat -c
+# Followed things are looked at every 6 hours: let that much time pass.
+timeout 30 adb shell settings put global auto_time 0
+timeout 30 adb shell "date $(date -u -d '+7 hours' +%m%d%H%M%Y.%S)"
 timeout 30 adb shell cmd jobscheduler run -f $PKG 7
 for i in $(seq 1 30); do timeout 20 adb logcat -d -s Lumen:* | grep -q "check while closed" && break; sleep 2; done
 timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E DEBUG:* | tail -8

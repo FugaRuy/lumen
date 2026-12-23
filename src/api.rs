@@ -408,7 +408,11 @@ async fn ytm_taste(State(app): State<App>, Json(b): Json<Value>) -> R { Ok(Json(
 async fn ytm_recent(State(app): State<App>) -> R { Ok(Json(json!(crate::yt::music_recent(&app, 30)))) }
 async fn ytm_search(State(app): State<App>, q: Q) -> R { Ok(Json(json!(crate::yt::music_search(&app, qs(&q, "q").unwrap_or(""), qs(&q, "filter").unwrap_or("songs")).await?))) }
 
-async fn native_source(State(app): State<App>, Path(id): Path<i64>) -> R {
+/// For YouTube, `quality` is the size you picked in the player; without it it's the best this connection and phone can
+/// handle, and not more than `limit` (a bigger one just stalled).
+async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option<Json<Value>>) -> R {
+    let want = body.as_ref().and_then(|b| b["quality"].as_u64());
+    let limit = body.as_ref().and_then(|b| b["limit"].as_u64()).filter(|l| *l > 0);
     let it = app.db.item(id).ok_or_else(|| anyhow::anyhow!("Not found"))?;
     app.db.touch_played(id);
     let dur = it.duration.unwrap_or(0.0);
@@ -426,8 +430,10 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>) -> R {
         // (the player asks for the parts to skip by itself: waiting for them here would hold up the start)
         let px = |u: &str, sound: bool| if live { u.to_string() } else { crate::yt::proxied(&app, u, &ua, Some((vid.clone(), audio_only, sound))) };
         let audio = st["audio"].as_str().map(|a| px(a, true));
-        extra = json!({ "audio_url": if audio_only { Value::Null } else { json!(audio) }, "user_agent": st["ua"], "live": st["live"], "height": st["height"] });
-        if audio_only { audio.unwrap_or_default() } else { st["video"].as_str().map(|v| px(v, false)).or(audio).unwrap_or_default() }
+        let video = if audio_only { None } else { crate::yt::choose(&app, &st, want, limit) };
+        let sizes: Vec<Value> = st["videos"].as_array().into_iter().flatten().map(|v| json!({ "h": v["h"], "fps": v["fps"], "rate": v["rate"] })).collect();
+        extra = json!({ "audio_url": if audio_only { Value::Null } else { json!(audio) }, "user_agent": st["ua"], "live": st["live"], "height": video.as_ref().map(|v| v["h"].clone()), "sizes": sizes });
+        if audio_only { audio.unwrap_or_default() } else { video.as_ref().and_then(|v| v["url"].as_str()).or(st["video"].as_str()).map(|v| px(v, false)).or(audio).unwrap_or_default() }
     } else if let Some(input) = media::input_for(&app, &it) {
         if it.url.starts_with("torrent:") && it.status != "done" {
             if app.torrents.blocked.load(std::sync::atomic::Ordering::Relaxed) {

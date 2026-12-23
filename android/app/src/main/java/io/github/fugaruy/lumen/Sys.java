@@ -23,6 +23,8 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.media.AudioManager;
+import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
@@ -171,7 +173,8 @@ public final class Sys {
                 Uri u = i.getData();
                 if (u != null) out = u.toString();
             }
-            a.setIntent(new Intent(a, a.getClass()));
+            // Only a link is used up here: a tapped notification is for newsTap.
+            if (!out.isEmpty()) a.setIntent(new Intent(a, a.getClass()));
             return out;
         } catch (Exception e) { return ""; }
     }
@@ -311,6 +314,38 @@ public final class Sys {
             ConnectivityManager cm = (ConnectivityManager) a.getSystemService(Context.CONNECTIVITY_SERVICE);
             return cm != null && cm.isActiveNetworkMetered() ? 1f : 0f;
         } catch (Exception e) { return 0f; }
+    }
+
+    /** Downloads going on: shows them as a notification, which also keeps them going in the background. "" = nothing
+     *  to do any more. "42|Downloading 3 files" (-1 = no progress bar). 0 when Android doesn't allow it now. */
+    public static float working(Activity a, String what) {
+        Context c = a.getApplicationContext();
+        int bar = what.indexOf('|');
+        if (bar < 0) { KeepAlive.stop(c); return 1f; }
+        return KeepAlive.show(c, what.substring(bar + 1), Integer.parseInt(what.substring(0, bar))) ? 1f : 0f;
+    }
+
+    /** Notifications need to be allowed on Android 13 and later. */
+    public static void askNotifications(Activity a) {
+        if (Build.VERSION.SDK_INT >= 33) a.requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 1);
+    }
+
+    /** Kinds of video this phone's own chip decodes ("h264 hevc vp9 av1"); others would be left to the processor. */
+    public static String codecs(Activity a) {
+        java.util.TreeSet<String> out = new java.util.TreeSet<>();
+        for (MediaCodecInfo c : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+            if (c.isEncoder()) continue;
+            String n = c.getName().toLowerCase(java.util.Locale.ROOT);
+            boolean chip = Build.VERSION.SDK_INT >= 29 ? c.isHardwareAccelerated() : !(n.startsWith("omx.google.") || n.startsWith("c2.android."));
+            if (!chip) continue;
+            for (String t : c.getSupportedTypes()) switch (t.toLowerCase(java.util.Locale.ROOT)) {
+                case "video/avc": out.add("h264"); break;
+                case "video/hevc": out.add("hevc"); break;
+                case "video/x-vnd.on2.vp9": out.add("vp9"); break;
+                case "video/av01": out.add("av1"); break;
+            }
+        }
+        return String.join(" ", out);
     }
 
     // ---------------- videos and music already on the phone ----------------

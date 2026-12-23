@@ -73,25 +73,19 @@ pub fn app_version() -> String {
     }).map(|v| v.to_string()).unwrap_or_default()
 }
 
-/// Starts the small foreground service that keeps downloads going while you use other apps
-/// (Android only allows that from a service, which must be declared in Java).
-pub fn keep_alive() -> anyhow::Result<()> {
+/// Shows what's being downloaded as a notification, which also keeps it going while you use other apps ("" = nothing
+/// any more; see `Sys.working`). false = Android doesn't allow it now.
+pub fn working(what: &str) -> bool {
+    if !cfg!(target_os = "android") { return true; }
     with_activity(|env, act| {
-        let cl = env.call_method(act, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
-        let name = env.new_string("io.github.fugaruy.lumen.KeepAlive")?;
-        let cls = env.call_method(&cl, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
-        let intent = env.new_object("android/content/Intent", "(Landroid/content/Context;Ljava/lang/Class;)V", &[JValue::Object(act), JValue::Object(&cls)])?;
-        env.call_method(act, "startForegroundService", "(Landroid/content/Intent;)Landroid/content/ComponentName;", &[JValue::Object(&intent)])?;
-        // Android 13+: notifications need permission (the download progress lives there).
-        let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()?;
-        if sdk >= 33 {
-            let perm = env.new_string("android.permission.POST_NOTIFICATIONS")?;
-            let arr = env.new_object_array(1, "java/lang/String", &perm)?;
-            env.call_method(act, "requestPermissions", "([Ljava/lang/String;I)V", &[JValue::Object(&arr), JValue::Int(1)])?;
-        }
-        Ok(())
-    })
+        let cls = sys_class(env, act)?;
+        let t = env.new_string(what)?;
+        env.call_static_method(&cls, "working", "(Landroid/app/Activity;Ljava/lang/String;)F", &[JValue::Object(act), JValue::Object(&t)])?.f()
+    }).unwrap_or(0.0) > 0.0
 }
+/// Kinds of video the phone's chip decodes.
+pub fn codecs() -> Option<String> { sys_string("codecs") }
+pub fn ask_notifications() { sys("askNotifications", "(Landroid/app/Activity;)V", &[]); }
 
 /// Unpacks a bundled zip (python, ffmpeg) when it is new or changed, keeping its symbolic links
 /// (libssl.so → libssl.so.3) and never writing outside `dest`.

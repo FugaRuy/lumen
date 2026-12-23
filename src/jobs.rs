@@ -604,6 +604,22 @@ async fn run_gallery(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Res
     Ok(())
 }
 
+/// What's going on that should continue while other apps are used: how far (0..100, -1 = can't say) and in words.
+/// None = nothing.
+pub fn working(app: &App) -> Option<(i32, String)> {
+    let jobs: Vec<Job> = app.jobs.snapshot().into_iter().filter(|j| j.status == "running" || j.status == "queued" && !(held(app) && uses_data(j))).collect();
+    let torrents = crate::torrent::downloading(app);
+    let mut parts: Vec<f32> = jobs.iter().map(|j| if j.status == "running" { j.progress.clamp(0.0, 100.0) } else { 0.0 }).collect();
+    parts.extend(torrents.iter().map(|t| t.1));
+    if parts.is_empty() {
+        if crate::manga::updating() { return Some((-1, "Looking for new chapters".into())); }
+        return crate::torrent::seeding(app).then(|| (-1, "Sharing torrents".into()));
+    }
+    let one = if parts.len() > 1 { None } else { torrents.first().map(|t| t.0.clone()).or_else(|| jobs.first().map(|j| j.title.clone())) };
+    let text = match one.filter(|t| !t.is_empty()) { Some(t) => format!("Downloading {t}"), None => format!("Downloading {} files", parts.len()) };
+    Some(((parts.iter().sum::<f32>() / parts.len() as f32) as i32, text))
+}
+
 /// Every few minutes, check followed sources that are due and pull in new uploads/episodes.
 pub async fn follow_loop(app: App) {
     tokio::time::sleep(Duration::from_secs(20)).await;

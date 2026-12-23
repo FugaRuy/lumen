@@ -163,6 +163,7 @@ component Player inherits Rectangle {
     in property <int> ripple-side;      // -1 left, 1 right, 0 none (double-tap skip)
     in property <string> ripple-text;
     in property <string> speed-label: "1×";
+    in property <string> quality-label;  // "720p" (YouTube, where there's a choice)
     in property <bool> has-next;
     in property <string> next-title;
     in property <bool> show-next-card;
@@ -192,6 +193,8 @@ component Player inherits Rectangle {
     callback next();
     callback rotate();
     callback fullscreen();
+    callback retry();
+    in property <bool> can-retry;
 
     // The picture is drawn underneath by mpv (whole window), so the player itself is see-through.
     background: transparent;
@@ -261,11 +264,11 @@ component Player inherits Rectangle {
 
     // Loading spinner substitute: "Loading…" pill (no animation needed to be clear).
     if root.loading && root.error == "": Rectangle {
-        width: 120px;
+        width: max(120px, lt.preferred-width + 40px);
         height: 40px;
         border-radius: 20px;
         background: #000000a0;
-        Label { text: root.loading-text; color: #ffffff; }
+        lt := Label { text: root.loading-text; color: #ffffff; }
     }
 
     if root.error != "": VerticalLayout {
@@ -276,10 +279,16 @@ component Player inherits Rectangle {
         Label { text: root.error; color: #ffffff; wrap: word-wrap; horizontal-alignment: center; font-size: Type.body-large; }
         HorizontalLayout {
             alignment: center;
+            spacing: 12px;
             Rectangle {
-                width: 120px; height: 40px; border-radius: 20px; background: Theme.primary;
-                Label { text: "Close"; color: Theme.on-primary; font-weight: Type.medium; }
+                width: 120px; height: 48px; border-radius: 24px; background: root.can-retry ? Theme.secondary-container : Theme.primary;
+                Label { text: "Close"; color: root.can-retry ? Theme.on-secondary-container : Theme.on-primary; font-weight: Type.medium; }
                 TouchArea { clicked => { root.close(); } }
+            }
+            if root.can-retry: Rectangle {
+                width: 120px; height: 48px; border-radius: 24px; background: Theme.primary;
+                Label { text: "Try again"; color: Theme.on-primary; font-weight: Type.medium; }
+                TouchArea { clicked => { root.retry(); } }
             }
         }
     }
@@ -310,6 +319,11 @@ component Player inherits Rectangle {
                 padding-left: 4px;
                 Label { text: root.title; color: #ffffff; font-size: Type.title-medium; font-weight: Type.medium; overflow: elide; }
                 if root.subtitle != "": Label { text: root.subtitle; color: #ffffffb0; font-size: Type.body-small; overflow: elide; }
+            }
+            if root.quality-label != "": Rectangle {
+                width: 60px;
+                Label { text: root.quality-label; color: #ffffff; font-size: Type.label-large; font-weight: Type.medium; }
+                TouchArea { clicked => { root.open-sheet("quality"); } }
             }
             IconButton { icon: Icons.subtitles; ink: #ffffff; clicked => { root.open-sheet("sub"); } }
             IconButton { icon: Icons.graphic-eq; ink: #ffffff; clicked => { root.open-sheet("audio"); } }
@@ -436,7 +450,7 @@ component Player inherits Rectangle {
     }
 
     if root.sheet != "" && !root.compact: TrackSheet {
-        title: root.sheet == "audio" ? "Audio" : root.sheet == "sub" ? "Subtitles" : root.sheet == "speed" ? "Playback speed" : "More";
+        title: root.sheet == "audio" ? "Audio" : root.sheet == "sub" ? "Subtitles" : root.sheet == "speed" ? "Playback speed" : root.sheet == "quality" ? "Quality" : "More";
         tracks: root.sheet-tracks;
         bottom-inset: root.bottom-inset;
         pick(t) => { root.pick(t); }
@@ -476,6 +490,9 @@ export global PlayerState {
     in-out property <int> ripple-side;
     in-out property <string> ripple-text;
     in-out property <string> speed-label: "1×";
+    in-out property <string> quality-label;
+    in-out property <bool> can-retry;
+    callback retry();
     in-out property <bool> has-next;
     in-out property <string> next-title;
     in-out property <bool> show-next-card;
@@ -537,6 +554,9 @@ export component PlayerScreen inherits Rectangle {
         ripple-side: PlayerState.ripple-side;
         ripple-text: PlayerState.ripple-text;
         speed-label: PlayerState.speed-label;
+        quality-label: PlayerState.quality-label;
+        can-retry: PlayerState.can-retry;
+        retry => { PlayerState.retry(); }
         has-next: PlayerState.has-next;
         next-title: PlayerState.next-title;
         show-next-card: PlayerState.show-next-card;
@@ -566,7 +586,7 @@ export component PlayerScreen inherits Rectangle {
     @children
     // track sheets over the whole screen on a watch page
     if PlayerState.page && PlayerState.sheet != "": TrackSheet {
-        title: PlayerState.sheet == "audio" ? "Audio" : PlayerState.sheet == "sub" ? "Subtitles" : PlayerState.sheet == "speed" ? "Playback speed" : "More";
+        title: PlayerState.sheet == "audio" ? "Audio" : PlayerState.sheet == "sub" ? "Subtitles" : PlayerState.sheet == "speed" ? "Playback speed" : PlayerState.sheet == "quality" ? "Quality" : "More";
         tracks: PlayerState.sheet-tracks;
         bottom-inset: root.bottom-inset;
         pick(t) => { PlayerState.pick(t); }

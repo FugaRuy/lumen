@@ -106,6 +106,8 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
         "playback" => {
             v.push(switch("autoplay_next", "Play the next episode", "Starts the next one when an episode ends", b("autoplay_next")));
             v.push(switch("cache_on_play", "Keep what you stream", "Saves a copy while you watch, so it plays offline next time", b("cache_on_play")));
+            let names: Vec<&str> = crate::player::DECODING.iter().map(|d| d.1).collect();
+            v.push(choice("decoding", "Video decoding", "If videos stutter or the phone gets hot, try Direct: less work for the phone. No picture? Go back to Standard.", l["decoding"].as_str().unwrap_or(names[0]), &names));
             "Playback"
         }
         "sources" => {
@@ -313,6 +315,12 @@ pub fn wire(ui: &AppWindow) {
                 if let Err(e) = engine.call("POST", &format!("/api/track/{svc}/keys"), Some(body)).await { crate::toast(w.clone(), format!("Couldn't save it: {e}")); }
                 reload(w);
             });
+            return;
+        }
+        if k == "decoding" {
+            crate::player::set_decoding(&val);
+            let mut l = local(); l["decoding"] = json!(val); save_local(&l);
+            reload(w.clone());
             return;
         }
         if k.starts_with("manga-") && !matches!(k.as_str(), "manga-done") { crate::manga::set_text(&ui, &k, val); return; }

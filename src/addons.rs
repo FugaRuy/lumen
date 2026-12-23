@@ -320,6 +320,8 @@ pub fn score(a: &Value, set: &crate::db::Settings) -> f64 {
     if let (Some(gb), true) = (a["size_gb"].as_f64(), set.max_size_gb > 0.0) {
         if gb > set.max_size_gb { sc -= 60.0; }
     }
+    // The phone's chip can't decode it: the processor would, slowly.
+    if ["av1", "hevc"].iter().any(|c| a[*c] == true && crate::yt::device::lacks(c)) { sc -= 45.0; }
     if a["remux"] == true { sc -= 4.0; } // enormous files for little visible gain
     sc
 }

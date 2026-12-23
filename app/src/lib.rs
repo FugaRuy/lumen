@@ -10,6 +10,7 @@ pub mod discover;
 pub mod downloads;
 pub mod export;
 pub mod get;
+pub mod keep;
 pub mod settings;
 pub mod storage;
 pub mod images;
@@ -91,6 +92,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     wire(&ui);
     jvm::give_ffmpeg_java_vm();
     player::setup(&ui);
+    if let Some(c) = jvm::codecs() { eprintln!("video chip: {c}"); lumen::yt::device::set_codecs(&c); }
     detail::wire(&ui);
     discover::wire(&ui);
     downloads::wire(&ui);
@@ -108,7 +110,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
         match engine(data).await {
             Ok(_) => {
                 let w = weak.clone();
-                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { settings::apply_look(&ui); backup::auto(); own::refresh(ui.as_weak()); news::start(&ui); } });
+                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { settings::apply_look(&ui); player::set_decoding(settings::local()["decoding"].as_str().unwrap_or("")); backup::auto(); own::refresh(ui.as_weak()); news::start(&ui); } });
                 watch::refresh(weak.clone())
             }
             Err(e) => toast(weak, format!("Lumen couldn't start: {e:#}")),
@@ -191,6 +193,8 @@ fn wire(ui: &AppWindow) {
         settings::refresh_vpn(&ui);
         news::poll(&ui);
         news::bell(&ui);
+        let size = ui.window().size();
+        lumen::yt::device::set_screen(std::env::var("LUMEN_SCREEN").ok().and_then(|s| s.parse().ok()).unwrap_or(size.width.min(size.height) as u64));
     });
     let weak = ui.as_weak();
     let g = slint::Timer::default();
@@ -200,11 +204,14 @@ fn wire(ui: &AppWindow) {
     // Which network is in use: asked on its own thread, so it goes on while the app is in the background.
     // (Once: Android can close the window and open it again while the app keeps running.)
     static NETWORK: std::sync::Once = std::sync::Once::new();
-    NETWORK.call_once(|| { let _ = std::thread::Builder::new().name("network".into()).spawn(|| loop {
-        lumen::jobs::METERED.store(jvm::metered(), std::sync::atomic::Ordering::Relaxed);
-        lumen::protect::set_phone_vpn(jvm::vpn());
+    NETWORK.call_once(|| { let _ = std::thread::Builder::new().name("network".into()).spawn(|| { let mut last = None; loop {
+        let (metered, vpn) = (jvm::metered(), jvm::vpn());
+        if last.as_ref() != Some(&(metered, vpn.clone())) { player::new_network(); last = Some((metered, vpn.clone())); }
+        lumen::jobs::METERED.store(metered, std::sync::atomic::Ordering::Relaxed);
+        lumen::protect::set_phone_vpn(vpn);
+        keep::tick();
         std::thread::sleep(std::time::Duration::from_secs(2));
-    }); });
+    } }); });
 }
 
 /// Opens a library item the right way for what it is.

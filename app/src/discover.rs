@@ -583,8 +583,9 @@ fn src_item(st: &Value, best: bool) -> crate::SrcItem {
     if cam { tags.push("Cam copy — poor quality".to_string()); }
     if dead { tags.push("No seeders — may not start".to_string()); }
     if a["hdr"] == true { tags.push("HDR".into()); }
-    if a["hevc"] == true { tags.push("HEVC".into()); }
-    if a["av1"] == true { tags.push("AV1".into()); }
+    for (key, name) in [("hevc", "HEVC"), ("av1", "AV1")] {
+        if a[key] == true { tags.push(if lumen::yt::device::lacks(key) { format!("{name}, heavy for this phone") } else { name.to_string() }); }
+    }
     if a["remux"] == true { tags.push("Remux".into()); }
     if a["dual"] == true { tags.push("Dual audio".into()); } else if a["eng_dub"] == true { tags.push("English dub".into()); }
     match a["source"].as_str().unwrap_or("") { "bluray" => tags.push("Blu-ray".into()), "web" | "webrip" => tags.push("WEB".into()), "hdtv" => tags.push("TV".into()), _ => {} }
