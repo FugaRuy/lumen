@@ -674,12 +674,23 @@ pub mod device {
     pub struct Waiting;
     impl Waiting {
         pub fn start() -> Self { let mut m = METER.lock(); if m.waiting == 0 { m.since = Some(Instant::now()); } m.waiting += 1; Waiting }
-        pub fn got(self, bytes: usize) { METER.lock().bytes += bytes as u64; }
+        pub fn got(self, bytes: usize) {
+            let back = gone();
+            let mut m = METER.lock();
+            if back { (m.busy, m.bytes, m.since) = (Duration::ZERO, 0, Some(Instant::now())); } // the time without a connection says nothing about its speed
+            m.bytes += bytes as u64;
+            *LAST.lock() = Some(Instant::now());
+        }
     }
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    /// Nothing came in for a few seconds: the connection isn't slow, it's gone.
+    pub fn gone() -> bool { METER.lock().waiting > 0 && LAST.lock().is_some_and(|t| t.elapsed() > Duration::from_secs(3)) }
     impl Drop for Waiting {
         fn drop(&mut self) {
+            let gone = gone();
             let mut m = METER.lock();
             m.waiting = m.waiting.saturating_sub(1);
+            if gone { (m.busy, m.bytes, m.since) = (Duration::ZERO, 0, (m.waiting > 0).then(Instant::now)); return; }
             if m.waiting == 0 { if let Some(t) = m.since.take() { m.busy += t.elapsed(); } }
             let busy = m.busy + m.since.map(|t| t.elapsed()).unwrap_or_default();
             // Enough to say something: a second of waiting, or a good piece in less.

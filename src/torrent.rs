@@ -196,6 +196,10 @@ pub fn downloading(app: &App) -> Vec<(String, f32)> {
         Some((t.name.clone(), if st.total_bytes > 0 { (st.progress_bytes as f64 / st.total_bytes as f64 * 100.0) as f32 } else { 0.0 }))
     }).collect()
 }
+/// Unfinished ones that were paused because there's no Wi-Fi or VPN.
+pub fn waiting(app: &App) -> bool {
+    app.db.torrents().iter().any(|t| t.auto_paused && handle(app, &t.hash).map_or(true, |h| !h.stats().finished))
+}
 pub fn seeding(app: &App) -> bool {
     app.db.torrents().iter().any(|t| handle(app, &t.hash).is_ok_and(|h| { let st = h.stats(); st.finished && matches!(st.state, TorrentStatsState::Live) }))
 }

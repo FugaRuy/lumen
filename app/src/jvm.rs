@@ -76,7 +76,7 @@ pub fn app_version() -> String {
 /// Shows what's being downloaded as a notification, which also keeps it going while you use other apps ("" = nothing
 /// any more; see `Sys.working`). false = Android doesn't allow it now.
 pub fn working(what: &str) -> bool {
-    if !cfg!(target_os = "android") { return true; }
+    if !cfg!(target_os = "android") { if let Ok(p) = std::env::var("LUMEN_KEEP") { let _ = std::fs::write(p, what); } return true; } // (what the preview would show)
     with_activity(|env, act| {
         let cls = sys_class(env, act)?;
         let t = env.new_string(what)?;
