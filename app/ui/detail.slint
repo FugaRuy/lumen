@@ -43,6 +43,8 @@ export global DetailState {
     in-out property <bool> can-follow;
     in-out property <bool> follow;
     in-out property <bool> all-offline;
+    in-out property <bool> any-offline;         // something here can be exported
+    callback export(int);                       // an episode, or -1 for all that's downloaded here
     callback back();
     callback play-resume();
     callback play(int);
@@ -157,6 +159,7 @@ component EpisodeRow inherits Rectangle {
     in property <Episode> ep;
     callback play();
     callback download();
+    callback export();
     height: 88px;
     StateLayer { pressed: ta.pressed; hover: ta.has-hover; }
     ta := TouchArea { clicked => { root.play(); } }
@@ -209,7 +212,7 @@ component EpisodeRow inherits Rectangle {
                     Rectangle { x: 0; width: parent.width * root.ep.pct; border-radius: 2px; background: Theme.primary; }
                 }
             }
-            if root.ep.status == "done": Image { source: Icons.download-done; width: 24px; height: 24px; colorize: Theme.primary; }
+            if root.ep.status == "done": IconButton { icon: Icons.download-done; ink: Theme.primary; clicked => { root.export(); } }
             if root.ep.status == "error": IconButton { icon: Icons.error; ink: Theme.error; clicked => { root.download(); } }
             if root.ep.status == "remote": IconButton { icon: Icons.download; clicked => { root.download(); } }
         }
@@ -331,6 +334,7 @@ export component DetailScreen inherits Rectangle {
                 ep: e;
                 play => { if DetailState.titles { DetailState.episode-sources(e.id); } else { DetailState.play(e.id); } }
                 download => { DetailState.download(e.id); }
+                export => { DetailState.export(e.id); }
             }
             if DetailState.loading: Label { text: "Loading…"; color: Theme.on-surface-variant; horizontal-alignment: center; height: 64px; vertical-alignment: center; }
         }
@@ -344,6 +348,16 @@ export component DetailScreen inherits Rectangle {
         height: 48px;
         Rectangle { width: 40px; height: 40px; border-radius: 20px; background: #00000066; }
         IconButton { icon: Icons.arrow-back; ink: #ffffff; clicked => { DetailState.back(); } }
+    }
+
+    // Export what's downloaded here (top right)
+    if DetailState.any-offline: Rectangle {
+        x: parent.width - 52px;
+        y: root.top-inset + 4px;
+        width: 48px;
+        height: 48px;
+        Rectangle { width: 40px; height: 40px; border-radius: 20px; background: #00000066; }
+        IconButton { icon: Icons.folder-open; ink: #ffffff; clicked => { DetailState.export(-1); } }
     }
 
     // Sources for one episode: a sheet over the page

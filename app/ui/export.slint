@@ -1,0 +1,50 @@
+// "Export": which kind of file to make. It ends up in the phone's Downloads/Lumen folder.
+import { Theme, Type } from "theme.slint";
+import { Label, ListRow } from "components.slint";
+
+export struct ExportKind { key: string, name: string, hint: string }
+
+export global ExportState {
+    in-out property <bool> open;
+    in-out property <string> title;
+    in-out property <string> sub;
+    in-out property <[ExportKind]> kinds;
+    callback pick(string);
+}
+
+export component ExportSheet inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    background: Theme.scrim;
+    TouchArea { clicked => { ExportState.open = false; } }
+    Rectangle {
+        y: parent.height - self.height;
+        height: min(parent.height - root.top-inset - 48px, col.preferred-height + root.bottom-inset);
+        border-top-left-radius: Theme.corner-xl;
+        border-top-right-radius: Theme.corner-xl;
+        background: Theme.surface-container-low;
+        clip: true;
+        TouchArea { }
+        Flickable {
+            content-height: col.preferred-height + root.bottom-inset;
+            col := VerticalLayout {
+                y: 0;
+                padding-bottom: 8px;
+                Rectangle { height: 22px; Rectangle { width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant.with-alpha(0.4); } }
+                VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-bottom: 8px;
+                    spacing: 2px;
+                    Label { text: ExportState.title; font-size: Type.title-medium; font-weight: Type.medium; wrap: word-wrap; overflow: elide; max-height: 48px; }
+                    Label { text: ExportState.sub; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; }
+                }
+                for k in ExportState.kinds: ListRow {
+                    headline: k.name;
+                    supporting: k.hint;
+                    clicked => { ExportState.open = false; ExportState.pick(k.key); }
+                }
+            }
+        }
+    }
+}

@@ -54,6 +54,7 @@ fn job_row(j: &lumen::jobs::Job, engine: &lumen::Embedded) -> Job {
         }
         "error" => if j.error.is_empty() { "Failed".into() } else { j.error.lines().next().unwrap_or("").to_string() },
         "cancelled" => "Cancelled".into(),
+        _ if j.kind == "export" => format!("Saved in {}", j.out.replace('/', " → ")),
         _ => "Finished".into(),
     };
     let can_open = j.status == "done" && j.item_id.is_some();
@@ -158,7 +159,6 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
     let mut failed = vec![];
     let mut finished = vec![];
     for j in jobs.iter().rev() {
-        if j.kind == "export" && j.status == "done" { continue; }
         let r = job_row(j, &engine);
         match j.status.as_str() {
             "running" | "queued" | "paused" => active.push(r),

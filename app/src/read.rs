@@ -660,6 +660,19 @@ pub fn wire(ui: &AppWindow) {
         });
     });
     let w = ui.as_weak();
+    ps.on_export(move |i| {
+        let Some(ui) = w.upgrade() else { return };
+        let ps = ui.global::<PageState>();
+        if i >= 0 {
+            let Some(r) = ps.get_rows().row_data(i as usize) else { return };
+            crate::export::open_ids(&ui, &[r.id as i64], &format!("Export “{}”", r.title));
+            return;
+        }
+        let Some(engine) = engine() else { return };
+        let items = engine.app.db.items(&lumen::db::ItemQuery { source: Some(ps.get_id() as i64), section: Some("*".into()), sort: Some("idx".into()), limit: Some(100_000), ..Default::default() }).unwrap_or_default();
+        crate::export::open(&ui, items, &format!("Export “{}”", ps.get_title()));
+    });
+    let w = ui.as_weak();
     ps.on_toggle_library(move || {
         let Some(ui) = w.upgrade() else { return };
         let Some(engine) = engine() else { return };

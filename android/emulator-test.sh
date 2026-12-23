@@ -98,6 +98,9 @@ st = call("/api/storage")
 print("storage: free", st["free"], "sections", st["sections"])
 EOF
 ok "downloaded with yt-dlp (Python) and exported with ffmpeg on the phone"
+timeout 30 adb shell "ls -laR /sdcard/Download/Lumen/" | head -20
+[ "$(timeout 30 adb shell "find /sdcard/Download/Lumen -name '*.mp4' -o -name '*.mp3'" | grep -c .)" -ge 2 ] || fail "exports didn't reach Downloads/Lumen"
+ok "exports are in the phone's Downloads/Lumen folder"
 
 # The library now has a video.
 read W H <<<"$(timeout 30 adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /')"

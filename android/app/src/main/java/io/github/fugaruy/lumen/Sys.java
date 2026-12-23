@@ -25,6 +25,7 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.webkit.MimeTypeMap;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -216,23 +217,24 @@ public final class Sys {
 
     /**
      * Saves a copy in the phone's Downloads/Lumen folder, which stays when Lumen is uninstalled.
-     * With replace, Lumen's earlier file of that name goes once the new one is complete.
+     * Lumen's earlier file of that name goes once the new one is complete. "folder" is a sub-folder ("" = none).
      * Returns "ok", or "!…" with what went wrong.
      */
-    public static String saveToDownloads(Activity a, String path, String name, String mime, boolean replace) {
+    public static String saveToDownloads(Activity a, String path, String sub, String name) {
         if (Build.VERSION.SDK_INT < 29) return "!This needs Android 10 or newer";
         ContentResolver cr = a.getContentResolver();
         Uri all = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
-        String folder = Environment.DIRECTORY_DOWNLOADS + "/Lumen/";
+        String folder = Environment.DIRECTORY_DOWNLOADS + "/Lumen/" + (sub.isEmpty() ? "" : sub + "/");
+        String ext = name.substring(name.lastIndexOf('.') + 1).toLowerCase(java.util.Locale.ROOT);
+        String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+        if (mime == null) mime = "application/octet-stream"; // keeps the name as it is
         Uri u = null;
         try {
             java.util.ArrayList<Uri> old = new java.util.ArrayList<>();
-            if (replace) {
-                try (Cursor c = cr.query(all, new String[]{MediaStore.MediaColumns._ID},
-                        MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + "=? AND " + MediaStore.MediaColumns.OWNER_PACKAGE_NAME + "=?",
-                        new String[]{name, folder, a.getPackageName()}, null)) {
-                    while (c != null && c.moveToNext()) old.add(ContentUris.withAppendedId(all, c.getLong(0)));
-                }
+            try (Cursor c = cr.query(all, new String[]{MediaStore.MediaColumns._ID},
+                    MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + "=? AND " + MediaStore.MediaColumns.OWNER_PACKAGE_NAME + "=?",
+                    new String[]{name, folder, a.getPackageName()}, null)) {
+                while (c != null && c.moveToNext()) old.add(ContentUris.withAppendedId(all, c.getLong(0)));
             }
             ContentValues v = new ContentValues();
             v.put(MediaStore.MediaColumns.DISPLAY_NAME, old.isEmpty() ? name : "new " + name);

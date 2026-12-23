@@ -183,19 +183,21 @@ pub fn picked_file() -> Option<Result<PathBuf, String>> {
     Some(match p.strip_prefix('!') { Some(e) => Err(e.to_string()), None => Ok(PathBuf::from(p)) })
 }
 
-/// Saves a copy in Downloads/Lumen (kept when Lumen is uninstalled). Desktop preview: LUMEN_DOWNLOADS.
-pub fn save_to_downloads(path: &Path, name: &str, mime: &str, replace: bool) -> anyhow::Result<()> {
+/// Saves a copy in Downloads/Lumen (kept when Lumen is uninstalled), in a sub-folder if given; Lumen's
+/// earlier file of that name is replaced. Desktop preview: LUMEN_DOWNLOADS.
+pub fn save_to_downloads(path: &Path, folder: &str, name: &str) -> anyhow::Result<()> {
     if !cfg!(target_os = "android") {
         let d = PathBuf::from(std::env::var("LUMEN_DOWNLOADS").map_err(|_| anyhow::anyhow!("There's no Downloads folder here"))?);
+        let d = d.join(folder);
         std::fs::create_dir_all(&d)?;
         std::fs::copy(path, d.join(name))?;
         return Ok(());
     }
     let r = with_activity(|env, act| {
         let cls = sys_class(env, act)?;
-        let (p, n, m) = (env.new_string(path.to_string_lossy())?, env.new_string(name)?, env.new_string(mime)?);
-        let v = env.call_static_method(&cls, "saveToDownloads", "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Ljava/lang/String;",
-            &[JValue::Object(act), JValue::Object(&p), JValue::Object(&n), JValue::Object(&m), JValue::Bool(replace as u8)])?.l()?;
+        let (p, f, n) = (env.new_string(path.to_string_lossy())?, env.new_string(folder)?, env.new_string(name)?);
+        let v = env.call_static_method(&cls, "saveToDownloads", "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            &[JValue::Object(act), JValue::Object(&p), JValue::Object(&f), JValue::Object(&n)])?.l()?;
         jstring(env, v)
     })?;
     match r.strip_prefix('!') { Some(e) => anyhow::bail!("{e}"), None => Ok(()) }

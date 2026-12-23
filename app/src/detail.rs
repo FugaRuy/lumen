@@ -92,6 +92,7 @@ pub fn open(ui: &AppWindow, source: i64) {
     ds.set_can_follow(src.kind != "movie");
     ds.set_follow(src.follow);
     ds.set_all_offline(!items.is_empty() && offline == items.len());
+    ds.set_any_offline(offline > 0);
     ds.set_loading(false);
     ds.set_titles(false);
     ds.set_sheet(false);
@@ -207,6 +208,7 @@ fn update(ui: &AppWindow) {
         ds.set_resume_label(resume_label(&p.items).into());
     });
     ds.set_all_offline(all_done);
+    ds.set_any_offline(PAGE.with(|p| p.borrow().as_ref().is_some_and(|p| p.items.iter().any(|i| i.status == "done"))));
 }
 
 fn is_title() -> bool { PAGE.with(|p| p.borrow().as_ref().is_some_and(|p| p.title.is_some())) }
@@ -275,6 +277,19 @@ pub fn wire(ui: &AppWindow) {
             let r = engine.call("POST", &format!("/api/items/{id}/download"), Some(serde_json::json!({}))).await;
             if let Err(e) = r { crate::toast(w, format!("Couldn't download: {e}")); }
         });
+    });
+    let w = ui.as_weak();
+    ds.on_export(move |id| {
+        let Some(ui) = w.upgrade() else { return };
+        let ds = ui.global::<DetailState>();
+        let ids = if is_title() { crate::discover::downloaded(if id < 0 { None } else { Some(id as usize) }) }
+            else if id < 0 { PAGE.with(|p| p.borrow().as_ref().map(|p| p.items.iter().map(|i| i.id).collect()).unwrap_or_default()) }
+            else { vec![id as i64] };
+        let name = if id < 0 { ds.get_title() } else {
+            let eps = ds.get_episodes();
+            (0..eps.row_count()).filter_map(|n| eps.row_data(n)).find(|e| e.id == id).map(|e| e.title).unwrap_or(ds.get_title())
+        };
+        crate::export::open_ids(&ui, &ids, &format!("Export “{name}”"));
     });
     let w = ui.as_weak();
     ds.on_download_all(move || {

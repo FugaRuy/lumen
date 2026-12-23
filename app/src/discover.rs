@@ -313,6 +313,7 @@ fn refresh_labels(ui: &AppWindow) {
     }).unwrap_or(("Play".into(), false));
     ds.set_resume_label(label.into());
     ds.set_all_offline(all_done);
+    ds.set_any_offline(!downloaded(None).is_empty());
 }
 
 /// The episode to continue with: one you started, else the first you haven't watched (aired ones first).
@@ -421,6 +422,16 @@ pub fn download(ui: &AppWindow, n: Option<usize>) {
             Err(e) => crate::toast(w, format!("Couldn't download: {e}")),
         }
     });
+}
+
+/// The library items downloaded for the open title (or for one episode of it).
+pub fn downloaded(n: Option<usize>) -> Vec<i64> {
+    crate::detail::with_title(|t| {
+        let one = n.and_then(|n| t.videos.get(n)).and_then(|v| v["id"].as_str()).map(String::from);
+        let mut v: Vec<i64> = t.have.iter().filter(|(k, h)| h["status"] == "done" && one.as_ref().is_none_or(|o| o == *k)).filter_map(|(_, h)| h["id"].as_i64()).collect();
+        v.sort();
+        v
+    }).unwrap_or_default()
 }
 
 pub fn toggle_follow(ui: &AppWindow) {

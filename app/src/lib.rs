@@ -8,6 +8,7 @@ pub mod backup;
 pub mod detail;
 pub mod discover;
 pub mod downloads;
+pub mod export;
 pub mod settings;
 pub mod storage;
 pub mod images;
@@ -74,6 +75,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     discover::wire(&ui);
     downloads::wire(&ui);
     storage::wire(&ui);
+    export::wire(&ui);
     addlink::wire(&ui);
     settings::wire(&ui);
     music::wire(&ui);
@@ -108,6 +110,7 @@ fn wire(ui: &AppWindow) {
         let Some(ui) = weak.upgrade() else { return false };
         let ps = ui.global::<PlayerState>();
         if ps.get_open() { player::back(&ui); return true; }
+        if ui.global::<ExportState>().get_open() { ui.global::<ExportState>().set_open(false); return true; }
         if read::back(&ui) { return true; }
         if youtube::back(&ui) { return true; }
         if music::back(&ui) { return true; }

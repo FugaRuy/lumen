@@ -21,6 +21,8 @@ export global StorageState {
     in-out property <[StoreRow]> kinds;
     in-out property <[StoreRow]> cleanups;
     in-out property <[StoreRow]> biggest;
+    in-out property <[StoreRow]> exports;
+    callback export(string);         // "video" | "music" | "read"
     callback back();
     callback clean(string);          // cleanup id
     callback remove-file(string);    // item id
@@ -75,6 +77,13 @@ export component StorageScreen inherits Rectangle {
 
                 if StorageState.kinds.length > 0: ListHeader { text: "What's using it"; }
                 for k in StorageState.kinds: ListRow { headline: k.title; supporting: k.sub; tappable: false; }
+
+                if StorageState.exports.length > 0: ListHeader { text: "Export to Downloads"; }
+                for e in StorageState.exports: ListRow {
+                    headline: e.title;
+                    supporting: e.sub;
+                    clicked => { StorageState.export(e.key); }
+                }
 
                 if StorageState.cleanups.length > 0: ListHeader { text: "Free up space"; }
                 for c in StorageState.cleanups: ListRow {

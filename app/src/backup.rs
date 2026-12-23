@@ -33,7 +33,7 @@ async fn make(auto: bool) -> anyhow::Result<u64> {
         let b = lumen::backup::create(&app)?;
         let (y, m, d) = civil(lumen::db::now());
         let name = if auto { "Lumen automatic backup.zip".to_string() } else { format!("Lumen backup {y}-{m:02}-{d:02}.zip") };
-        let r = crate::jvm::save_to_downloads(&b.path, &name, "application/zip", true);
+        let r = crate::jvm::save_to_downloads(&b.path, "", &name);
         let _ = std::fs::remove_file(&b.path);
         r.map(|_| b.size)
     }).await?

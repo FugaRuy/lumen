@@ -43,6 +43,29 @@ pub fn is_audio_item(it: &Item) -> bool {
     it.section == "music" || it.section == "audiobook" || it.is_audio
 }
 
+/// Set by the phone app: puts a finished file where every app can see it (Downloads/Lumen on
+/// Android), given the file, a sub-folder and a name. Lumen's own copy goes afterwards.
+pub type Save = fn(&Path, &str, &str) -> Result<()>;
+pub static SAVE: std::sync::OnceLock<Save> = std::sync::OnceLock::new();
+
+/// Hands a finished export (and the subtitle files next to it) to `SAVE`, if there is one.
+async fn hand_over(app: &App, jid: u64, dest: &Path, extras: Vec<PathBuf>) -> Result<Option<String>> {
+    let Some(save) = SAVE.get().copied() else { return Ok(None) };
+    app.jobs.update(jid, |j| { j.stage = "saving to Downloads".into(); j.speed.clear(); j.eta.clear(); });
+    let base = root(app);
+    let dest = dest.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        // "Phone/My Show" → "My Show": on a phone the kind of file doesn't need its own folder.
+        let folder: PathBuf = dest.parent().and_then(|p| p.strip_prefix(&base).ok()).map(|p| p.components().skip(1).collect()).unwrap_or_default();
+        let folder = folder.to_string_lossy().replace('\\', "/");
+        let files: Vec<PathBuf> = std::iter::once(dest).chain(extras).filter(|f| f.is_file()).collect();
+        let r = files.iter().try_for_each(|f| save(f, &folder, &f.file_name().unwrap_or_default().to_string_lossy()));
+        for f in &files { let _ = std::fs::remove_file(f); }
+        if let Some(d) = files[0].parent() { let _ = std::fs::remove_dir(d); } // only when empty
+        r.map(|_| Some(if folder.is_empty() { "Downloads/Lumen".to_string() } else { format!("Downloads/Lumen/{folder}") }))
+    }).await?
+}
+
 /// Queue exports for these items. Returns how many were queued.
 pub fn enqueue(app: &App, ids: &[i64], profile_id: &str) -> Result<usize> {
     let p = profile(profile_id).ok_or_else(|| anyhow!("Unknown export format"))?;
@@ -173,10 +196,11 @@ pub async fn run(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<
             r = tokio::task::spawn_blocking(move || std::fs::copy(&src, &d)) => { r??; }
             _ = cancel => { let _ = std::fs::remove_file(&dest); bail!("Cancelled"); }
         }
+        let mut extras = vec![];
         for (s, _) in sidecar_subs(&it) {
-            if let Some(n) = s.file_name() { let _ = std::fs::copy(&s, dest.with_file_name(n)); }
+            if let Some(n) = s.file_name() { let to = dest.with_file_name(n); if std::fs::copy(&s, &to).is_ok() { extras.push(to); } }
         }
-        finish(app, jid, &dest);
+        finish(app, jid, &dest, extras).await?;
         return Ok(());
     }
     let info = media::probe(app, &it.file).await?;
@@ -277,16 +301,17 @@ pub async fn run(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<
             if dest.exists() { let _ = std::fs::remove_file(&dest); }
             std::fs::rename(&part, &dest)?;
             // Also keep subtitle files next to the video: many phone players look for them.
+            let mut extras = vec![];
             if !p.audio {
                 for (s, lang) in &subs {
                     let ext = s.extension().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "srt".into());
                     let stem = dest.file_stem().unwrap_or_default().to_string_lossy().to_string();
                     let name = if lang.is_empty() { format!("{stem}.{ext}") } else { format!("{stem}.{lang}.{ext}") };
-                    let _ = std::fs::copy(s, dest.with_file_name(name));
+                    let to = dest.with_file_name(name);
+                    if std::fs::copy(s, &to).is_ok() { extras.push(to); }
                 }
             }
-            finish(app, jid, &dest);
-            Ok(())
+            finish(app, jid, &dest, extras).await
         }
         Ok((false, errs)) => { let _ = std::fs::remove_file(&part); bail!("{}", errs.first().cloned().unwrap_or_else(|| "ffmpeg couldn't convert this file".into())) }
         Err(e) => { let _ = std::fs::remove_file(&part); Err(e) }
@@ -304,10 +329,11 @@ async fn verify(app: &App, file: &Path, src: &Value, p: &Profile) -> Result<()> 
     Ok(())
 }
 
-fn finish(app: &App, jid: u64, dest: &Path) {
+async fn finish(app: &App, jid: u64, dest: &Path, extras: Vec<PathBuf>) -> Result<()> {
     let size = std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
-    let shown = dest.to_string_lossy().to_string();
+    let shown = hand_over(app, jid, dest, extras).await?.unwrap_or_else(|| dest.to_string_lossy().to_string());
     app.jobs.update(jid, |j| { j.out = shown.clone(); j.stage = format!("saved · {}", crate::export::human(size)); });
+    Ok(())
 }
 
 pub fn human(b: u64) -> String {

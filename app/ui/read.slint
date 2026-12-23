@@ -58,6 +58,7 @@ export global PageState {
     in-out property <string> resume-label: "Start reading";
     in-out property <[Row]> rows;
     in-out property <bool> newest-first;
+    callback export(int);                       // a row, or -1 for everything downloaded
     callback back();
     callback resume();
     callback open-row(int);       // row index
@@ -412,6 +413,7 @@ export component ReadPageScreen inherits Rectangle {
         height: root.top-inset + 56px;
         background: Theme.surface.with-alpha(0.94);
         IconButton { x: 4px; y: root.top-inset + 4px; icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { PageState.back(); } }
+        IconButton { x: parent.width - 52px; y: root.top-inset + 4px; icon: Icons.folder-open; clicked => { PageState.export(-1); } }
     }
 
     // chapter menu
@@ -434,11 +436,12 @@ export component ReadPageScreen inherits Rectangle {
                     { key: "unread", label: "Mark as unread" },
                     { key: "read_before", label: "Mark everything before as read" },
                     { key: "bookmark", label: "Bookmark" },
+                    { key: "export", label: "Export to Downloads" },
                     { key: "remove-file", label: "Delete download" },
                 ]: Rectangle {
                     height: 52px;
                     StateLayer { pressed: ota.pressed; }
-                    ota := TouchArea { clicked => { if o.key == "download" { PageState.download(root.menu-row); } else { PageState.mark(root.menu-row, o.key); } root.menu-row = -1; } }
+                    ota := TouchArea { clicked => { if o.key == "download" { PageState.download(root.menu-row); } else if o.key == "export" { PageState.export(root.menu-row); } else { PageState.mark(root.menu-row, o.key); } root.menu-row = -1; } }
                     Label { x: 24px; text: o.label; font-size: Type.body-large; }
                 }
             }

@@ -880,6 +880,13 @@ pub fn wire(ui: &AppWindow) {
         play_ids(&ui, ids, i as usize, false);
     });
     let w = ui.as_weak();
+    ls.on_export(move || {
+        let Some(ui) = w.upgrade() else { return };
+        let ids = LIST_IDS.with(|l| l.borrow().clone());
+        let name = ui.global::<ListState>().get_title();
+        crate::export::open_ids(&ui, &ids, &format!("Export “{name}”"));
+    });
+    let w = ui.as_weak();
     ls.on_shuffle(move || {
         let Some(ui) = w.upgrade() else { return };
         if ui.global::<ListState>().get_remote() {
@@ -1108,6 +1115,11 @@ pub fn wire(ui: &AppWindow) {
                         Err(e) => crate::toast(w, format!("Couldn't download: {e}")),
                     }
                 });
+            }
+            "export" => {
+                sm.set_open(false);
+                let name = sm.get_title();
+                crate::export::open_ids(&ui, &[id], &format!("Export “{name}”"));
             }
             "album" => {
                 sm.set_open(false);

@@ -27,6 +27,12 @@ pub fn wire(ui: &AppWindow) {
         });
     });
     let w = ui.as_weak();
+    ss.on_export(move |what| {
+        let Some(ui) = w.upgrade() else { return };
+        let name = match what.as_str() { "read" => "Export manga and books", "music" => "Export music and audio", _ => "Export videos" };
+        crate::export::open(&ui, crate::export::all_of(&what), name);
+    });
+    let w = ui.as_weak();
     ss.on_remove_file(move |id| {
         let Some(engine) = crate::ENGINE.get().cloned() else { return };
         let Ok(id) = id.parse::<i64>() else { return };
@@ -83,6 +89,12 @@ fn apply(ss: &StorageState, s: &Value) {
     if caches > 0 { kinds.push(row("", "Caches", size(caches), "")); }
     if ex > 0 { kinds.push(row("", "Exports", size(ex), "")); }
     ss.set_kinds(rows(kinds));
+
+    let exports: Vec<StoreRow> = [("video", "Videos"), ("music", "Music and audio"), ("read", "Manga and books")].iter().filter_map(|(k, t)| {
+        let n = crate::export::all_of(k).len() as u64;
+        (n > 0).then(|| row(k, t, format!("{}, for other apps and devices", files(n)), ""))
+    }).collect();
+    ss.set_exports(rows(exports));
 
     let mut clean = vec![];
     let w = &s["cleanup"]["watched"];

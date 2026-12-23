@@ -52,6 +52,7 @@ export global ListState {
     in-out property <bool> all-offline;
     /// A YouTube Music album / playlist / artist (not saved in your library).
     in-out property <bool> remote;
+    callback export();
     callback back();
     callback play(int);
     callback shuffle();
@@ -408,6 +409,7 @@ export component ListScreen inherits Rectangle {
         height: root.top-inset + 56px;
         background: Theme.surface.with-alpha(0.92);
         IconButton { x: 4px; y: root.top-inset + 4px; icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { ListState.back(); } }
+        if !ListState.remote: IconButton { x: parent.width - 52px; y: root.top-inset + 4px; icon: Icons.folder-open; clicked => { ListState.export(); } }
     }
     if root.renaming: Dialog {
         title: "Rename playlist";
@@ -724,6 +726,7 @@ export component SongSheet inherits Rectangle {
                     { key: "queue", label: "Add to queue", icon: Icons.queue-music },
                     { key: "playlist", label: "Add to playlist", icon: Icons.playlist-add },
                     { key: "download", label: "Download", icon: Icons.download },
+                    { key: "export", label: "Export to Downloads", icon: Icons.folder-open },
                     { key: "album", label: "Go to album", icon: Icons.album },
                 ]: Rectangle {
                     height: 56px;

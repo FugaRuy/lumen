@@ -150,7 +150,8 @@ billing message.
 ## Plan (Ruy said yes to all of it, 23 Dec 2026; one at a time, each verified)
 
 1. Finish what's half done (the engine has most of it, the phone has no buttons):
-   - [ ] Export videos, music and books as normal files (the Storage row already promises it)
+   - [x] Export videos, music and books as normal files. `app/src/export.rs` shows the sheet; the engine
+     converts, then `export::SAVE` moves the result to Downloads/Lumen (`Sys.saveToDownloads`)
    - [ ] Import own music, videos and books
    - [ ] Podcast search by name (`/api/podcasts`)
    - [ ] Manga: Mihon backup import, categories, add sources, move a series to another source
