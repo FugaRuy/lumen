@@ -27,6 +27,8 @@ pub struct Torrents {
     pending: Mutex<HashMap<String, (bytes::Bytes, String, Vec<(usize, String, u64)>)>>,
     /// True while the kill switch is holding torrents back (VPN down).
     pub blocked: AtomicBool,
+    /// Torrents being played: how many readers, and when the last one was there.
+    watched: Mutex<HashMap<String, (usize, std::time::Instant)>>,
     bound_to: Mutex<Option<String>>,
 }
 
@@ -52,6 +54,31 @@ fn kill_switch_blocks(app: &App) -> Option<String> {
     } else {
         None
     }
+}
+
+/// A reader of a torrent's file; while one is around (and shortly after) the torrent counts as being watched.
+pub struct Watching(App, String);
+impl Drop for Watching {
+    fn drop(&mut self) {
+        if let Some(w) = self.0.torrents.watched.lock().unwrap().get_mut(&self.1) { *w = (w.0.saturating_sub(1), std::time::Instant::now()); }
+    }
+}
+/// The stream together with its `Watching`, so both end at the same moment.
+pub struct Watched<R>(pub R, pub Watching);
+impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Watched<R> {
+    fn poll_read(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.0).poll_read(cx, buf)
+    }
+}
+
+/// Marks a torrent as being watched, and wakes it if it was only waiting for Wi-Fi.
+pub async fn watch(app: &App, hash: &str) -> Watching {
+    app.torrents.watched.lock().unwrap().entry(hash.to_string()).or_insert((0, std::time::Instant::now())).0 += 1;
+    if app.db.torrents().iter().any(|t| t.hash == hash && t.auto_paused) { let _ = set_paused(app, hash, false).await; }
+    Watching(app.clone(), hash.to_string())
+}
+fn is_watched(app: &App, hash: &str) -> bool {
+    app.torrents.watched.lock().unwrap().get(hash).is_some_and(|(n, at)| *n > 0 || at.elapsed() < Duration::from_secs(30))
 }
 
 /// Start (or restart) the torrent engine.
@@ -495,8 +522,11 @@ pub async fn sync_loop(app: App) {
             }
             last_blocked = Some(blocked);
         }
+        // ...and downloads that wait for Wi-Fi (unless you're watching that one).
+        let no_wifi = crate::jobs::held(&app);
         for t in &rows {
             let Ok(h) = handle(&app, &t.hash) else { continue };
+            let blocked = blocked || (no_wifi && !is_watched(&app, &t.hash));
             if blocked && !h.is_paused() {
                 let _ = sess.pause(&h).await;
                 app.db.set_auto_paused(&t.hash, true);

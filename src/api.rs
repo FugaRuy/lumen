@@ -200,7 +200,7 @@ async fn save_settings(State(app): State<App>, Extension(Local(local)): Extensio
         s = Settings {
             default_preset: s.default_preset, subtitles: s.subtitles, sub_langs: s.sub_langs,
             sponsorblock: s.sponsorblock, sb_categories: s.sb_categories, embed_meta: s.embed_meta,
-            concurrency: s.concurrency, cache_on_play: s.cache_on_play, check_hours: s.check_hours,
+            concurrency: s.concurrency, cache_on_play: s.cache_on_play, wifi_only: s.wifi_only, check_hours: s.check_hours,
             autoplay_next: s.autoplay_next, seed_mode: s.seed_mode, seed_ratio: s.seed_ratio,
             prefer_dub: s.prefer_dub, auto_subs: s.auto_subs, stream_profile: s.stream_profile, pref_quality: s.pref_quality, prefer_dual: s.prefer_dual, max_size_gb: s.max_size_gb,
             music_format: s.music_format,
@@ -828,6 +828,8 @@ async fn torrent_stream(State(app): State<App>, Path((hash, idx)): Path<(String,
     let Ok(id) = <librqbit::dht::Id20 as std::str::FromStr>::from_str(&hash) else { return StatusCode::BAD_REQUEST.into_response() };
     let Some(h) = sess.get(librqbit::api::TorrentIdOrHash::Hash(id)) else { return StatusCode::NOT_FOUND.into_response() };
     let name = h.with_metadata(|m| m.file_infos.get(idx).map(|f| f.relative_filename.to_string_lossy().to_string())).ok().flatten().unwrap_or_default();
+    // Being watched: it keeps loading even while downloads wait for Wi-Fi.
+    let watching = torrent::watch(&app, &hash).await;
     let mut stream = match h.clone().stream(idx).await {
         Ok(s) => s,
         Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
@@ -857,7 +859,7 @@ async fn torrent_stream(State(app): State<App>, Path((hash, idx)): Path<(String,
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     let count = end + 1 - from;
-    let body = Body::from_stream(tokio_util::io::ReaderStream::with_capacity(stream.take(count), 256 * 1024));
+    let body = Body::from_stream(tokio_util::io::ReaderStream::with_capacity(torrent::Watched(stream.take(count), watching), 256 * 1024));
     let mut res = Response::new(body);
     *res.status_mut() = if start.is_some() { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK };
     let hd = res.headers_mut();

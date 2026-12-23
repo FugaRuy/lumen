@@ -27,6 +27,14 @@ pub struct Job {
     pub out: String,
 }
 
+/// Set by the phone app: the network in use is mobile data (or another connection that counts data).
+pub static METERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Are downloads waiting for Wi-Fi right now?
+pub fn held(app: &App) -> bool { METERED.load(Ordering::Relaxed) && app.settings.read().unwrap().wifi_only }
+/// The stage of a download that was stopped because Wi-Fi went away.
+const WIFI: &str = "waiting for Wi-Fi";
+fn uses_data(j: &Job) -> bool { j.kind == "download" || j.kind == "gallery" }
+
 #[derive(Default)]
 pub struct Jobs {
     list: Mutex<Vec<Job>>,
@@ -117,6 +125,17 @@ impl Jobs {
             if let Some(tx) = self.cancels.lock().unwrap().remove(&id) { let _ = tx.send(()); }
         }
         changed
+    }
+
+    /// Wi-Fi is gone: running downloads stop (keeping what they have) and go back in the queue.
+    fn hold_running(&self) {
+        let ids: Vec<u64> = {
+            let started = self.cancels.lock().unwrap();
+            self.lock().iter().filter(|j| j.status == "running" && uses_data(j) && started.contains_key(&j.id)).map(|j| j.id).collect()
+        };
+        for id in ids {
+            if self.pause(id) { self.update(id, |j| j.stage = WIFI.into()); }
+        }
     }
 
     pub fn resume(&self, id: u64) -> bool {
@@ -246,11 +265,13 @@ pub async fn dispatcher(app: App) {
     loop {
         tokio::time::sleep(Duration::from_millis(600)).await;
         let limit = app.settings().concurrency.clamp(1, 8) as usize;
+        let held = held(&app);
+        if held { app.jobs.hold_running(); }
         let start: Vec<u64> = {
             let mut l = app.jobs.lock();
             let running = l.iter().filter(|j| j.status == "running").count();
             let mut ids = vec![];
-            for j in l.iter_mut().filter(|j| j.status == "queued") {
+            for j in l.iter_mut().filter(|j| j.status == "queued" && !(held && uses_data(j))) {
                 if running + ids.len() >= limit {
                     break;
                 }
@@ -277,6 +298,13 @@ async fn run(app: App, id: u64) {
     };
     app.jobs.cancels.lock().unwrap().remove(&id);
     let paused = app.jobs.get(id).map_or(false, |j| j.status == "paused");
+    if paused && app.jobs.get(id).is_some_and(|j| j.stage == WIFI) {
+        if let Some(item) = job.item_id {
+            if app.db.item(item).map_or(false, |i| i.status != "done") { app.db.set_status(item, "queued", None, ""); }
+        }
+        app.jobs.resume(id); // back in the queue, which starts again on Wi-Fi
+        return;
+    }
     if paused {
         if let Some(item) = job.item_id {
             if app.db.item(item).map_or(false, |i| i.status != "done") { app.db.set_status(item, "paused", None, ""); }
@@ -683,4 +711,32 @@ fn named_in(dir: &Path, stem: &str) -> Option<String> {
         p.file_stem().map(|x| x.to_string_lossy() == stem).unwrap_or(false)
             && p.extension().and_then(|x| x.to_str()).map(|x| !["part", "jpg", "webp", "png", "ytdl", "temp"].contains(&x.to_lowercase().as_str())).unwrap_or(false)
     }).map(|p| p.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod wifi_tests {
+    use super::*;
+
+    /// On mobile data with "Only on Wi-Fi": nothing starts, and it goes ahead once Wi-Fi is back.
+    #[tokio::test]
+    async fn downloads_wait_for_wifi() {
+        let dir = std::env::temp_dir().join(format!("lumen-wifi-{}", std::process::id()));
+        let app = crate::boot(dir.clone(), 0).await.unwrap().0;
+        app.settings.write().unwrap().wifi_only = true;
+        METERED.store(true, Ordering::Relaxed);
+        let id = app.jobs.add(Job { kind: "download".into(), url: "http://127.0.0.1:1/x".into(), ..Default::default() });
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(app.jobs.get(id).unwrap().status, "queued");
+
+        // One that was already running stops and goes back in the queue by itself.
+        let r = app.jobs.add_running(Job { kind: "download".into(), url: "http://127.0.0.1:1/y".into(), ..Default::default() });
+        let (tx, rx) = oneshot::channel();
+        app.jobs.cancels.lock().unwrap().insert(r, tx);
+        tokio::time::timeout(Duration::from_secs(3), rx).await.expect("the running download should be told to stop").unwrap();
+
+        METERED.store(false, Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_ne!(app.jobs.get(id).unwrap().status, "queued", "it should start on Wi-Fi");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

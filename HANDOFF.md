@@ -1,6 +1,6 @@
 # Lumen — handoff
 
-Last updated: 22 Dec 2026. For the next person (or Claude session) picking this up. Read this
+Last updated: 23 Dec 2026. For the next person (or Claude session) picking this up. Read this
 before touching anything.
 
 ## What Lumen is
@@ -64,7 +64,7 @@ second mpv instance with no video.
 
 ## Build and test
 
-- Engine tests: `cargo test --release --no-default-features` (59 pass).
+- Engine tests: `cargo test --release --no-default-features` (62 pass).
 - Desktop preview of the phone UI:
   - Start a virtual screen: `Xvfb :9 -screen 0 1080x1300x24`
   - Run: `SLINT_SCALE_FACTOR=1 target/debug/lumen-preview --data /tmp/sdata`
@@ -131,6 +131,41 @@ spending limit. Ruy made the repo public on 23 Dec 2026, because standard runner
 public repos. If a run fails within seconds with no steps, check its annotations for the same
 billing message.
 
+## Work of 23 Dec 2026
+
+- **Backup and restore** (`src/backup.rs`, `app/src/backup.rs`, Settings → Backup). One zip in the phone's
+  Downloads/Lumen (MediaStore, so it survives an uninstall), plus a weekly automatic one. Sign-ins are
+  scrubbed from the copy. A restore is prepared in `restore/` and swapped in at the next start; the old
+  library stays as `before-restore.db` for Undo. No HTTP route on purpose.
+- **Wi-Fi only downloads** (Settings → Downloads → Only on Wi-Fi). `jobs::METERED` is set by the phone app.
+  Torrents wait too, except one that's being watched (`torrent::watch`).
+- Preferred quality: the PC saves "1080p", the phone "1080"; both are understood now.
+- New Java for this is in `Sys.java` (`pickFile`, `pickedFile`, `saveToDownloads`, `restart`, `metered`).
+  Reuse the first three for import and export.
+- **The signing secrets were not on GitHub yet on 23 Dec** (the build log warns about a temporary key).
+  Until Ruy adds them, every APK has another key and won't install over the last one.
+- Preview needs `libmpv-dev xvfb xdotool imagemagick`. `LUMEN_PICK` = the file the picker returns,
+  `LUMEN_DOWNLOADS` = the Downloads folder, `LUMEN_METERED` = a file that, when it exists, means mobile data.
+
+## Plan (Ruy said yes to all of it, 23 Dec 2026; one at a time, each verified)
+
+1. Finish what's half done (the engine has most of it, the phone has no buttons):
+   - [ ] Export videos, music and books as normal files (the Storage row already promises it)
+   - [ ] Import own music, videos and books
+   - [ ] Podcast search by name (`/api/podcasts`)
+   - [ ] Manga: Mihon backup import, categories, add sources, move a series to another source
+   - [ ] VPN protection for torrents (check `protect::adapter_up` on Android first)
+   - [ ] Songs list includes songs played from YouTube Music
+2. Better offline:
+   - [x] Backup and restore
+   - [x] Wi-Fi only downloads
+   - [ ] Notifications for new episodes, chapters and uploads
+   - [ ] "Get me ready for offline": next episodes, chapters and songs, up to a chosen size
+3. Comfort: [ ] one search for everything, [ ] PDF reader, [ ] equalizer and smoother song changes,
+   [ ] release calendar, [ ] statistics
+4. Bigger: [ ] cast to TV, [ ] widgets, [ ] read aloud for novels, [ ] phone and PC sync,
+   [ ] new Windows app that matches the phone app
+
 ## Known problems and open work
 
 - **Ruy's last complaints were gestures and phone controls** (fixed, unconfirmed) **and adding
@@ -139,7 +174,6 @@ billing message.
   which gesture (player swipes, Back, scrolling lists).
 - The music library's "Songs" list doesn't include songs played from YouTube Music. They show
   under Home → Recently played.
-- The PDF reader is missing.
 - Without YouTube sign-in, the Home feeds are built from history, subscriptions and public
   pages. Signing in on the PC gives his personal feed.
 - YouTube may ask "not a robot" on VPNs and data-centre IPs. The app says to turn off the VPN.

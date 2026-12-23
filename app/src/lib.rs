@@ -156,6 +156,7 @@ fn wire(ui: &AppWindow) {
         let Some(ui) = weak.upgrade() else { return };
         if let Some(link) = jvm::shared_link() { addlink::open(&ui, link); }
         backup::poll(&ui);
+        lumen::jobs::METERED.store(jvm::metered(), std::sync::atomic::Ordering::Relaxed);
     });
     std::mem::forget(t);
 }

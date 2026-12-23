@@ -9,6 +9,7 @@ import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
@@ -263,5 +264,13 @@ public final class Sys {
             if (i != null && i.getComponent() != null) a.startActivity(Intent.makeRestartActivityTask(i.getComponent()));
             Runtime.getRuntime().exit(0);
         });
+    }
+
+    /** 1 while the connection in use counts data (mobile data, a metered hotspot), else 0. */
+    public static float metered(Activity a) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) a.getSystemService(Context.CONNECTIVITY_SERVICE);
+            return cm != null && cm.isActiveNetworkMetered() ? 1f : 0f;
+        } catch (Exception e) { return 0f; }
     }
 }

@@ -82,7 +82,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ic:
             v.push(page("addons", ic.get_extension(), "Sources (add-ons)", &if streams_from.is_empty() { "None yet — tap to add Torrentio".to_string() } else { streams_from.join(", ") }));
             v.push(page("sources", ic.get_hd(), "Stream quality", &format!("{} · dual audio {}", label(QUALITY, &quality), onoff(b("prefer_dual")))));
             v.push(page("subtitles", ic.get_subtitles(), "Subtitles", &format!("{} · find online {}", if st("sub_langs").is_empty() { "en".to_string() } else { st("sub_langs") }, onoff(b("auto_subs")))));
-            v.push(page("downloads", ic.get_download(), "Downloads", &format!("{} at once", n("concurrency") as i64)));
+            v.push(page("downloads", ic.get_download(), "Downloads", &format!("{} at once{}", n("concurrency") as i64, if b("wifi_only") { " · only on Wi-Fi" } else { "" })));
             v.push(page("youtube", ic.get_smart_display(), "YouTube", &format!("Skip sponsors {}", onoff(b("sponsorblock")))));
             v.push(page("music", ic.get_music_note(), "Music", label(MUSIC, &st("music_format"))));
             v.push(page("reading", ic.get_menu_book(), "Reading", "Manga updates and downloads"));
@@ -135,6 +135,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ic:
             let names: Vec<String> = presets.iter().map(|p| p["name"].as_str().unwrap_or("").to_string()).collect();
             let cur = presets.iter().find(|p| p["id"].as_str() == Some(&st("default_preset"))).and_then(|p| p["name"].as_str()).unwrap_or("");
             v.push(choice("default_preset", "Video quality", "For YouTube and other sites", cur, &names.iter().map(String::as_str).collect::<Vec<_>>()));
+            v.push(switch("wifi_only", "Only on Wi-Fi", "Downloads wait while you're on mobile data. Watching and listening still work.", b("wifi_only")));
             v.push(number("concurrency", "Downloads at once", "", n("concurrency"), 1, 8));
             v.push(number("check_hours", "Check followed shows and channels", "Every this many hours", n("check_hours"), 1, 168));
             v.push(page("storage", ic.get_storage(), "Storage", "What's taking space, export to a folder"));

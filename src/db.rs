@@ -63,6 +63,8 @@ pub struct Settings {
     pub concurrency: u32,
     pub rate_limit: String,
     pub cache_on_play: bool,
+    /// Downloads (torrents too) wait while the device is on mobile data. Playing isn't affected.
+    pub wifi_only: bool,
     pub check_hours: u32,
     pub autoplay_next: bool,
     pub presets: Vec<Preset>,
@@ -146,6 +148,7 @@ impl Default for Settings {
             concurrency: 2,
             rate_limit: String::new(),
             cache_on_play: true,
+            wifi_only: false,
             check_hours: 6,
             autoplay_next: true,
             presets: vec![

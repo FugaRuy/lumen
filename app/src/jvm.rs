@@ -230,6 +230,11 @@ pub fn orientation(mode: &str) {
 }
 pub fn picture_in_picture() { sys("pictureInPicture", "(Landroid/app/Activity;II)V", &[JValue::Int(16), JValue::Int(9)]); }
 pub fn volume() -> Option<f64> { sys("volume", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).map(|f| f as f64) }
+/// Is the phone on mobile data (or a hotspot that counts data)? Desktop preview: when the file in LUMEN_METERED exists.
+pub fn metered() -> bool {
+    if !cfg!(target_os = "android") { return std::env::var("LUMEN_METERED").is_ok_and(|p| Path::new(&p).exists()); }
+    sys("metered", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).is_some_and(|f| f > 0.5)
+}
 /// false = not on Android (the caller changes mpv's own volume instead).
 pub fn set_volume(v: f64) -> bool { sys("setVolume", "(Landroid/app/Activity;F)V", &[JValue::Float(v as f32)]).is_some() }
 pub fn brightness() -> Option<f64> { sys("brightness", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).map(|f| f as f64) }

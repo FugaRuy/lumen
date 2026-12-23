@@ -139,6 +139,15 @@ shot 9-downloads
 # Settings (gear, top right)
 tap $((W - $(DP 28))) $(DP 52) ; sleep 3
 shot 10-settings
+# Settings → Backup (4th row from the end) → "Back up": the file must land in the phone's Downloads.
+timeout 30 adb shell input swipe $((W / 2)) $((H * 8 / 10)) $((W / 2)) $((H / 10)) 200 ; sleep 1
+timeout 30 adb shell input swipe $((W / 2)) $((H * 8 / 10)) $((W / 2)) $((H / 10)) 200 ; sleep 2
+shot 10b-settings-end
+tap $(DP 100) $((H - $(DP 276))) ; sleep 2
+tap $((W - $(DP 55))) $(DP 124) ; sleep 6
+shot 10c-backup
+if timeout 30 adb shell "ls -la /sdcard/Download/Lumen/" | grep "Lumen backup"; then ok "backup saved in Downloads/Lumen"; else echo "::warning::no backup file in Downloads/Lumen (see screenshots 10b and 10c)"; timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E | tail -20; fi
+timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 # Add a link (+ in Downloads)
 tap $((W - $(DP 76))) $(DP 52) ; sleep 2

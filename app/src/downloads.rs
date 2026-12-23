@@ -43,7 +43,7 @@ fn eta_text(eta: &str) -> String {
 fn job_row(j: &lumen::jobs::Job, engine: &lumen::Embedded) -> Job {
     let pct = j.progress / 100.0;
     let line = match j.status.as_str() {
-        "queued" => "Waiting".to_string(),
+        "queued" => if (j.kind == "download" || j.kind == "gallery") && lumen::jobs::held(&engine.app) { "Waiting for Wi-Fi".to_string() } else { "Waiting".to_string() },
         "paused" => format!("Paused · {:.0}%", j.progress),
         "running" => {
             let mut p = vec![format!("{:.0}%", j.progress)];
@@ -177,6 +177,7 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
     if let Some(m) = update_rows(ds.get_finished(), finished) { ds.set_finished(m); }
 
     let w = ui.as_weak();
+    let held = lumen::jobs::held(&engine.app);
     crate::rt().spawn(async move {
         let torrents = engine.call("GET", "/api/torrents", None).await.unwrap_or(Value::Null);
         let storage = if with_storage { engine.call("GET", "/api/storage", None).await.ok() } else { None };
@@ -194,6 +195,7 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                 let status = if !err.is_empty() || state == "error" || state == "missing" { "error" } else if paused { "paused" } else if finished { "done" } else { "running" };
                 let line = match status {
                     "error" => if err.is_empty() { "Not running".to_string() } else { err.to_string() },
+                    "paused" if held && t["auto_paused"] == true => format!("Waiting for Wi-Fi · {} of {}", size(done), size(total)),
                     "paused" => format!("Paused · {} of {}", size(done), size(total)),
                     "done" => format!("{} · seeding {:.1} MB/s up", size(total), t["up_mbps"].as_f64().unwrap_or(0.0)),
                     _ => {
