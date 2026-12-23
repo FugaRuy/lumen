@@ -4,6 +4,7 @@
 slint::include_modules!();
 
 pub mod addlink;
+pub mod backup;
 pub mod detail;
 pub mod discover;
 pub mod downloads;
@@ -84,7 +85,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
         match engine(data).await {
             Ok(_) => {
                 let w = weak.clone();
-                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { settings::apply_look(&ui); } });
+                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { settings::apply_look(&ui); backup::auto(); } });
                 watch::refresh(weak.clone())
             }
             Err(e) => toast(weak, format!("Lumen couldn't start: {e:#}")),
@@ -113,6 +114,7 @@ fn wire(ui: &AppWindow) {
         if ui.global::<DetailState>().get_open() { detail::close(&ui); return true; }
         if ui.global::<AddState>().get_open() { ui.global::<AddState>().invoke_back(); return true; }
         if ui.global::<StorageState>().get_open() { ui.global::<StorageState>().set_open(false); return true; }
+        if ui.global::<SettingsState>().get_confirm_key() != "" { ui.global::<SettingsState>().set_confirm_key("".into()); return true; }
         if ui.global::<SettingsState>().get_open() { ui.global::<SettingsState>().invoke_back(); return true; }
         if ui.global::<GridState>().get_open() { ui.global::<GridState>().set_open(false); return true; }
         if ui.global::<SearchState>().get_open() { discover::close(&ui); return true; }
@@ -153,6 +155,7 @@ fn wire(ui: &AppWindow) {
     t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1500), move || {
         let Some(ui) = weak.upgrade() else { return };
         if let Some(link) = jvm::shared_link() { addlink::open(&ui, link); }
+        backup::poll(&ui);
     });
     std::mem::forget(t);
 }

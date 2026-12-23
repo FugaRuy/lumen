@@ -24,6 +24,11 @@ export global SettingsState {
     in-out property <bool> busy;
     in-out property <[SetRow]> rows;
     in-out property <string> title: "Settings";
+    /// A question before something big ("" = none); yes runs action(confirm-key).
+    in-out property <string> confirm-key;
+    in-out property <string> confirm-title;
+    in-out property <string> confirm-body;
+    in-out property <string> confirm-yes;
     callback back();
     callback set-switch(string, bool);
     callback set-value(string, string);
@@ -174,5 +179,13 @@ export component SettingsScreen inherits Rectangle {
             accepted(t) => { SettingsState.set-value(root.editing.key, t); root.typing = false; }
             init => { self.focus-input(); }
         }
+    }
+
+    if SettingsState.confirm-key != "": Dialog {
+        title: SettingsState.confirm-title;
+        body: SettingsState.confirm-body;
+        confirm: SettingsState.confirm-yes;
+        confirmed => { SettingsState.action(SettingsState.confirm-key); SettingsState.confirm-key = ""; }
+        dismissed => { SettingsState.confirm-key = ""; }
     }
 }

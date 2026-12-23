@@ -1,0 +1,368 @@
+//! Backup and restore: the library (what you follow, playlists, progress, history), add-ons,
+//! manga sources and settings in one small zip. Downloads themselves aren't in it.
+//!
+//! Sign-ins never go in a backup: tracker keys and tokens, YouTube cookies, paired devices,
+//! catalog and proxy passwords are removed from the copy first. Restoring checks the file, prepares
+//! it next to the running library, and `apply_pending` swaps it in at the next start.
+use crate::{db::{now, Db, Settings}, App};
+use anyhow::{anyhow, bail, Context, Result};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use serde_json::{json, Value};
+use std::{fs::File, io::{Read, Write}, path::{Path, PathBuf}};
+
+const FORMAT: u64 = 1;
+const APP_SETTINGS: &str = "app-settings.json";
+/// Far above any real library; stops a broken or hostile zip from filling the phone.
+const MAX_DB: u64 = 4 << 30;
+const UNDO: &str = "before-restore.db";
+
+pub struct Made { pub path: PathBuf, pub size: u64, pub items: i64 }
+
+/// What's in a backup, shown before anything is replaced.
+#[derive(Clone, Debug)]
+pub struct About { pub created: i64, pub items: i64, pub sources: i64 }
+
+fn count(c: &Connection, table: &str) -> i64 { c.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap_or(0) }
+
+/// "http://me:secret@host:1" → "http://host:1" (then the proxy refuses, rather than the password leaking).
+fn without_login(url: &str) -> String {
+    match (url.find("://"), url.rfind('@')) {
+        (Some(a), Some(b)) if b > a => format!("{}{}", &url[..a + 3], &url[b + 1..]),
+        (None, Some(b)) => url[b + 1..].to_string(),
+        _ => url.to_string(),
+    }
+}
+
+fn read_settings(c: &Connection) -> Settings {
+    c.query_row("SELECT value FROM settings WHERE key='settings'", [], |r| r.get::<_, String>(0)).optional().ok().flatten()
+        .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+fn write_settings(c: &Connection, s: &Settings) -> Result<()> {
+    c.execute("INSERT INTO settings(key,value) VALUES('settings',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![serde_json::to_string(s)?])?;
+    Ok(())
+}
+
+/// Takes sign-ins and this-device-only things out of the copy.
+fn scrub(c: &Connection) -> Result<()> {
+    c.execute_batch(
+        "PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON;
+         DELETE FROM devices; DELETE FROM torrents;
+         DELETE FROM settings WHERE key LIKE 'kv:track:%' OR key IN ('kv:job_history','kv:restore_missing');",
+    )?;
+    c.execute("UPDATE catalogs SET password=''", [])?;
+    let mut s = read_settings(c);
+    s.proxy_url = without_login(&s.proxy_url);
+    s.yt_cookies.clear();
+    s.yt_cookies_file.clear();
+    write_settings(c, &s)?;
+    c.execute_batch("VACUUM")?; // rewrites the file, so removed values leave no trace in it
+    Ok(())
+}
+
+/// Makes a backup in Lumen's temporary folder; the caller moves it where the user can find it.
+pub fn create(app: &App) -> Result<Made> {
+    let dir = app.data.join("tmp").join("backup");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    let snap = dir.join("library.db");
+    app.db.conn().execute("VACUUM INTO ?1", params![snap.to_string_lossy()]).context("couldn't copy the library")?;
+    let (items, sources) = {
+        let c = Connection::open(&snap)?;
+        scrub(&c)?;
+        (count(&c, "items"), count(&c, "sources"))
+    };
+    let path = dir.join("backup.zip");
+    let mut z = zip::ZipWriter::new(File::create(&path)?);
+    let opt = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).large_file(true);
+    z.start_file("lumen.json", opt)?;
+    z.write_all(&serde_json::to_vec_pretty(&json!({
+        "app": "lumen", "format": FORMAT, "version": env!("CARGO_PKG_VERSION"), "platform": std::env::consts::OS,
+        "created": now(), "items": items, "sources": sources,
+    }))?)?;
+    z.start_file("library.db", opt)?;
+    std::io::copy(&mut File::open(&snap)?, &mut z)?;
+    if let Ok(b) = std::fs::read(app.data.join(APP_SETTINGS)) {
+        z.start_file(APP_SETTINGS, opt)?;
+        z.write_all(&b)?;
+    }
+    z.finish()?.sync_all()?;
+    let _ = std::fs::remove_file(&snap);
+    let size = std::fs::metadata(&path)?.len();
+    Ok(Made { path, size, items })
+}
+
+fn open_zip(file: &Path) -> Result<(zip::ZipArchive<File>, Value)> {
+    let not = || anyhow!("That file isn't a Lumen backup");
+    let mut z = zip::ZipArchive::new(File::open(file)?).map_err(|_| not())?;
+    let mut m = String::new();
+    z.by_name("lumen.json").map_err(|_| not())?.take(64 << 10).read_to_string(&mut m).map_err(|_| not())?;
+    let m: Value = serde_json::from_str(&m).map_err(|_| not())?;
+    if m["app"] != "lumen" { return Err(not()); }
+    if m["format"].as_u64().unwrap_or(0) > FORMAT { bail!("This backup was made by a newer Lumen. Update Lumen first"); }
+    Ok((z, m))
+}
+
+pub fn about(file: &Path) -> Result<About> {
+    let (_, m) = open_zip(file)?;
+    let n = |k: &str| m[k].as_i64().unwrap_or(0);
+    Ok(About { created: n("created"), items: n("items"), sources: n("sources") })
+}
+
+/// Is this really a healthy Lumen library, and nothing more than tables?
+fn check(path: &Path) -> Result<()> {
+    let bad = || anyhow!("This backup is damaged, so nothing was changed");
+    let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|_| bad())?;
+    let ok: String = c.query_row("PRAGMA quick_check(1)", [], |r| r.get(0)).map_err(|_| bad())?;
+    if ok != "ok" { return Err(bad()); }
+    let n = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0)).map_err(|_| bad());
+    if n("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('items','sources','settings')")? != 3 { return Err(bad()); }
+    if n("SELECT COUNT(*) FROM sqlite_master WHERE type IN ('trigger','view')")? != 0 { return Err(bad()); }
+    Ok(())
+}
+
+/// Checks a backup and prepares it. Nothing changes until Lumen starts again.
+pub fn stage(app: &App, file: &Path) -> Result<()> {
+    let (mut z, m) = open_zip(file)?;
+    let dir = app.data.join("restore");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    let r = (|| -> Result<()> {
+        let to = dir.join("library.db");
+        {
+            let mut f = File::create(&to)?;
+            let e = z.by_name("library.db").map_err(|_| anyhow!("This backup is damaged, so nothing was changed"))?;
+            let n = std::io::copy(&mut e.take(MAX_DB + 1), &mut f).map_err(|e| anyhow!("Couldn't read the backup, so nothing was changed ({e})"))?;
+            if n > MAX_DB { bail!("This backup is too big to be a Lumen library"); }
+        }
+        check(&to)?;
+        adapt(app, &to, m["platform"].as_str() == Some(std::env::consts::OS))?;
+        if let Ok(e) = z.by_name(APP_SETTINGS) {
+            let mut b = vec![];
+            e.take(1 << 20).read_to_end(&mut b)?;
+            if serde_json::from_slice::<Value>(&b).is_ok_and(|v| v.is_object()) { std::fs::write(dir.join(APP_SETTINGS), b)?; }
+        }
+        std::fs::write(dir.join("ready"), b"1")?;
+        Ok(())
+    })();
+    if r.is_err() { let _ = std::fs::remove_dir_all(&dir); }
+    r
+}
+
+/// Fits a restored library to this device: its own folders and sign-ins stay, and downloads whose
+/// files aren't here any more go back to "not downloaded" (remembered, to download again).
+fn adapt(app: &App, path: &Path, same_platform: bool) -> Result<()> {
+    let d = Db::open(path)?; // also brings a library from an older Lumen up to date
+    let (mut s, cur) = (d.settings(), app.settings());
+    let old_media = s.media_dir.clone();
+    s.media_dir = cur.media_dir.clone();
+    s.torrent_dir = cur.torrent_dir.clone();
+    s.export_dir = cur.export_dir.clone();
+    s.manga_local_dir = cur.manga_local_dir.clone();
+    s.yt_cookies = cur.yt_cookies.clone();
+    s.yt_cookies_file = cur.yt_cookies_file.clone();
+    s.allow_lan = cur.allow_lan;
+    // VPN adapters have other names on another kind of device; protection that's on now stays on.
+    if !same_platform || cur.killswitch { s.killswitch = cur.killswitch; s.vpn_adapter = cur.vpn_adapter.clone(); }
+    if !cur.proxy_url.is_empty() { s.proxy_url = cur.proxy_url.clone(); }
+    d.save_settings(&s)?;
+
+    let keep: Vec<(String, String)> = {
+        let c = app.db.conn();
+        let mut q = c.prepare("SELECT key,value FROM settings WHERE key LIKE 'kv:track:%'")?;
+        let v = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        v
+    };
+    let devices: Vec<(String, String, i64, i64)> = {
+        let c = app.db.conn();
+        let mut q = c.prepare("SELECT token_hash,name,created,last_seen FROM devices")?;
+        let v = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
+        v
+    };
+    let source_urls: std::collections::HashMap<i64, String> = app.db.sources()?.into_iter().map(|s| (s.id, s.url)).collect();
+    let torrents = app.db.torrents();
+
+    let mut c = d.conn();
+    let tx = c.transaction()?;
+    for (k, v) in keep { tx.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?1,?2)", params![k, v])?; }
+    for (h, n, a, b) in devices { tx.execute("INSERT OR IGNORE INTO devices(token_hash,name,created,last_seen) VALUES(?1,?2,?3,?4)", params![h, n, a, b])?; }
+    // Torrents belong to this device's torrent engine: keep the current ones, under their own entry.
+    tx.execute("DELETE FROM torrents", [])?;
+    for t in torrents {
+        let src: Option<i64> = match t.source_id.and_then(|i| source_urls.get(&i)) {
+            Some(u) => tx.query_row("SELECT id FROM sources WHERE url=?1", params![u], |r| r.get(0)).optional()?,
+            None => None,
+        };
+        tx.execute("INSERT INTO torrents(hash,name,source_id,folder,files,added_at,auto_paused) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            params![t.hash, t.name, src, t.folder, serde_json::to_string(&t.files)?, t.added_at, t.auto_paused as i64])?;
+    }
+
+    let done: Vec<(i64, String, String, String, String)> = {
+        let mut q = tx.prepare("SELECT id,file,url,preset,subs FROM items WHERE status='done'")?;
+        let v = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect::<rusqlite::Result<_>>()?;
+        v
+    };
+    let mut missing: Vec<i64> = vec![];
+    for (id, file, url, preset, subs) in done {
+        if file.is_empty() || Path::new(&file).exists() { continue; }
+        if url.starts_with("file:") || preset == "file" { continue; } // your own file: it may come back
+        // The same download, under this device's folder?
+        if let Some(rest) = file.strip_prefix(old_media.as_str()).filter(|_| !old_media.is_empty()) {
+            let here = format!("{}{}", s.media_dir, rest);
+            if Path::new(&here).exists() {
+                let esc = |p: &str| serde_json::to_string(p).map(|j| j.trim_matches('"').to_string()).unwrap_or_default();
+                tx.execute("UPDATE items SET file=?2, subs=?3 WHERE id=?1", params![id, here, subs.replace(&esc(&old_media), &esc(&s.media_dir))])?;
+                continue;
+            }
+        }
+        tx.execute("UPDATE items SET status='remote', file='', subs='[]' WHERE id=?1", params![id])?;
+        // A torrent's files need the torrent itself, which a backup doesn't hold.
+        if !url.starts_with("torrent:") { missing.push(id); }
+    }
+    tx.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('kv:restore_missing',?1)", params![serde_json::to_string(&missing)?])?;
+    tx.commit()?;
+    let _: String = c.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))?; // one file, nothing left beside it
+    Ok(())
+}
+
+/// Downloads that were on the device when the backup was made but aren't here now.
+pub fn missing(app: &App) -> Vec<i64> {
+    let v: Vec<i64> = app.db.kv("restore_missing").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    v.into_iter().filter(|id| app.db.item(*id).is_some_and(|i| i.status == "remote")).collect()
+}
+pub fn clear_missing(app: &App) { app.db.set_kv("restore_missing", "[]"); }
+
+pub fn can_undo(app: &App) -> bool { app.data.join(UNDO).exists() }
+
+/// Prepares going back to the library from before the last restore.
+pub fn stage_undo(app: &App) -> Result<()> {
+    let old = app.data.join(UNDO);
+    if !old.exists() { bail!("There's no earlier library to go back to"); }
+    let dir = app.data.join("restore");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    // A copy through SQLite, so changes still in its side file (-wal) are included.
+    Connection::open(&old)?.execute("VACUUM INTO ?1", params![dir.join("library.db").to_string_lossy()])?;
+    if let Ok(b) = std::fs::read(app.data.join("before-restore.json")) { std::fs::write(dir.join(APP_SETTINGS), b)?; }
+    std::fs::write(dir.join("ready"), b"1")?;
+    Ok(())
+}
+
+/// At start, before the library opens: swaps in a prepared backup. The old library is kept for undo.
+/// Safe to run again if the app was closed half-way.
+pub fn apply_pending(data: &Path) {
+    let dir = data.join("restore");
+    if !dir.join("ready").exists() { let _ = std::fs::remove_dir_all(&dir); return; }
+    let new = dir.join("library.db");
+    if new.exists() {
+        let cur = |s: &str| data.join(format!("library.db{s}"));
+        let old = |s: &str| data.join(format!("{UNDO}{s}"));
+        if cur("").exists() {
+            for s in ["", "-wal", "-shm"] { let _ = std::fs::remove_file(old(s)); }
+            // Side files first: a library must never be left next to another one's.
+            for s in ["-wal", "-shm", ""] { if cur(s).exists() { if let Err(e) = std::fs::rename(cur(s), old(s)) { eprintln!("restore: {e}"); return; } } }
+        }
+        if let Err(e) = std::fs::rename(&new, cur("")) {
+            eprintln!("restore: {e}");
+            for s in ["-wal", "-shm", ""] { let _ = std::fs::rename(old(s), cur(s)); }
+            return;
+        }
+        // Pictures, lyrics and subtitles are cached by entry number, which now means something else.
+        for d in ["covers", "lyrics", "subs"] { let _ = std::fs::remove_dir_all(data.join(d)); }
+    }
+    if dir.join(APP_SETTINGS).exists() {
+        let _ = std::fs::rename(data.join(APP_SETTINGS), data.join("before-restore.json"));
+        let _ = std::fs::rename(dir.join(APP_SETTINGS), data.join(APP_SETTINGS));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("  Library restored from a backup");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Entry;
+
+    async fn app(dir: &Path) -> App { crate::boot(dir.to_path_buf(), 0).await.unwrap().0 }
+    fn tmp(n: &str) -> PathBuf { let d = std::env::temp_dir().join(format!("lumen-backup-{n}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&d); d }
+
+    #[tokio::test]
+    async fn backup_and_restore() {
+        let (a_dir, b_dir) = (tmp("a"), tmp("b"));
+        let a = app(&a_dir).await;
+        let src = a.db.upsert_source("https://example.org/show", "Show", "show", "").unwrap();
+        let add = |u: &str| a.db.insert_item(src, &Entry { url: u.into(), title: u.into(), ..Default::default() }).unwrap().0;
+        let (gone, own, tor, moved) = (add("https://example.org/1"), add("file:/nowhere/own.mp4"), add("torrent:abc/0"), add("https://example.org/2"));
+        let media = a.settings().media_dir;
+        for (id, f) in [(gone, "/nowhere/1.mp4".to_string()), (own, "/nowhere/own.mp4".into()), (tor, "/nowhere/t.mkv".into()), (moved, format!("{media}/Show/2.mp4"))] { a.db.set_done(id, &f, &json!([]), false); }
+        a.db.set_progress(gone, 42.0, Some(100.0));
+        a.db.set_kv("track:trakt", "SECRET-TOKEN-A");
+        a.db.device_add("SECRET-DEVICE-A", "pc");
+        a.db.catalog_add("https://example.org/opds", "Mine", "me", "SECRET-PASS-A", false).unwrap();
+        let mut s = a.settings();
+        s.proxy_url = "socks5://me:SECRET-PROXY-A@host:1".into(); s.concurrency = 7; s.yt_cookies_file = "SECRET-COOKIE-A".into();
+        a.db.save_settings(&s).unwrap();
+        std::fs::write(a_dir.join(APP_SETTINGS), br#"{"oled":true}"#).unwrap();
+        let made = create(&a).unwrap();
+        assert!(made.items >= 4);
+
+        // No sign-in is anywhere in the backup, not even in unused parts of the file.
+        let mut z = zip::ZipArchive::new(File::open(&made.path).unwrap()).unwrap();
+        for i in 0..z.len() {
+            let mut b = vec![]; z.by_index(i).unwrap().read_to_end(&mut b).unwrap();
+            assert!(!b.windows(7).any(|w| w == b"SECRET-"), "a sign-in is in the backup");
+        }
+
+        // Another device, with its own library and sign-in.
+        let b = app(&b_dir).await;
+        b.db.upsert_source("https://example.org/before", "Before", "show", "").unwrap();
+        b.db.set_kv("track:trakt", "TOKEN-B");
+        let b_media = b.settings().media_dir;
+        std::fs::create_dir_all(format!("{b_media}/Show")).unwrap();
+        std::fs::write(format!("{b_media}/Show/2.mp4"), b"x").unwrap();
+        assert_eq!(about(&made.path).unwrap().items, made.items);
+        stage(&b, &made.path).unwrap();
+        assert!(b.db.sources().unwrap().iter().any(|s| s.title == "Before"), "nothing changes before the restart");
+        apply_pending(&b_dir);
+        let c = app(&b_dir).await;
+        assert!(c.db.sources().unwrap().iter().any(|s| s.title == "Show"));
+        let it = c.db.item(gone).unwrap();
+        assert_eq!((it.status.as_str(), it.position), ("remote", 42.0));
+        assert_eq!(c.db.item(own).unwrap().status, "done");
+        assert_eq!(c.db.item(tor).unwrap().status, "remote");
+        assert_eq!(c.db.item(moved).unwrap().file, format!("{b_media}/Show/2.mp4"));
+        assert_eq!(missing(&c), vec![gone]);
+        assert_eq!(c.db.kv("track:trakt").as_deref(), Some("TOKEN-B"));
+        assert_eq!((c.settings().concurrency, c.settings().media_dir), (7, b_media));
+        assert_eq!(std::fs::read(b_dir.join(APP_SETTINGS)).unwrap(), br#"{"oled":true}"#);
+
+        // And back again.
+        assert!(can_undo(&c));
+        stage_undo(&c).unwrap();
+        apply_pending(&b_dir);
+        let d = app(&b_dir).await;
+        assert!(d.db.sources().unwrap().iter().any(|s| s.title == "Before"));
+        for d in [a_dir, b_dir] { let _ = std::fs::remove_dir_all(d); }
+    }
+
+    #[tokio::test]
+    async fn bad_files_change_nothing() {
+        let dir = tmp("bad");
+        let a = app(&dir).await;
+        let f = dir.join("x.zip");
+        let zipped = |files: &[(&str, &[u8])]| {
+            let mut z = zip::ZipWriter::new(File::create(&f).unwrap());
+            for (n, b) in files { z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap(); z.write_all(b).unwrap(); }
+            z.finish().unwrap();
+        };
+        std::fs::write(&f, b"hello").unwrap();
+        assert!(stage(&a, &f).unwrap_err().to_string().contains("isn't a Lumen backup"));
+        zipped(&[("a.txt", b"x")]);
+        assert!(stage(&a, &f).unwrap_err().to_string().contains("isn't a Lumen backup"));
+        zipped(&[("lumen.json", br#"{"app":"lumen","format":99}"#)]);
+        assert!(stage(&a, &f).unwrap_err().to_string().contains("newer Lumen"));
+        zipped(&[("lumen.json", br#"{"app":"lumen","format":1}"#), ("library.db", b"not a database, really not one")]);
+        assert!(stage(&a, &f).unwrap_err().to_string().contains("damaged"));
+        assert!(!dir.join("restore").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

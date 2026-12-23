@@ -4,13 +4,19 @@ import android.app.Activity;
 import android.app.PictureInPictureParams;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ContentResolver;
+import android.content.ContentUris;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
+import android.database.Cursor;
 import android.media.AudioManager;
 import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Rational;
 import android.view.View;
@@ -18,6 +24,12 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 
 /**
  * Window and sound settings the Rust app asks for. Android only allows changing a window from its
@@ -154,6 +166,102 @@ public final class Sys {
     public static void openUrl(Activity a, String url) {
         a.runOnUiThread(() -> {
             try { a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) { }
+        });
+    }
+
+    // ---------------- files the user chooses, and files saved for them ----------------
+
+    static final int PICK = 41;
+    private static volatile String picked = "";
+
+    /** Opens Android's file picker. The chosen file is copied in and handed over by pickedFile(). */
+    public static void pickFile(Activity a) {
+        picked = "";
+        a.runOnUiThread(() -> {
+            try {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                a.startActivityForResult(i, PICK);
+            } catch (Exception e) { picked = "!This phone has no file picker"; }
+        });
+    }
+
+    /** From LumenActivity: copies the chosen file into Lumen's cache (it may live in a cloud app). */
+    static void onPicked(Activity a, Uri u) {
+        if (u == null) return;
+        new Thread(() -> {
+            File out = new File(a.getCacheDir(), "picked.tmp");
+            try (InputStream in = a.getContentResolver().openInputStream(u); OutputStream o = new FileOutputStream(out)) {
+                if (in == null) throw new java.io.IOException("empty");
+                copy(in, o);
+                picked = out.getAbsolutePath();
+            } catch (Exception e) {
+                out.delete();
+                picked = "!Couldn't read that file";
+            }
+        }, "picked").start();
+    }
+
+    /** The chosen file's copy, once ("" = nothing yet, "!…" = what went wrong). */
+    public static String pickedFile(Activity a) {
+        String p = picked;
+        if (!p.isEmpty()) picked = "";
+        return p;
+    }
+
+    private static void copy(InputStream in, OutputStream out) throws java.io.IOException {
+        byte[] buf = new byte[1 << 16];
+        for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+    }
+
+    /**
+     * Saves a copy in the phone's Downloads/Lumen folder, which stays when Lumen is uninstalled.
+     * With replace, Lumen's earlier file of that name goes once the new one is complete.
+     * Returns "ok", or "!…" with what went wrong.
+     */
+    public static String saveToDownloads(Activity a, String path, String name, String mime, boolean replace) {
+        if (Build.VERSION.SDK_INT < 29) return "!This needs Android 10 or newer";
+        ContentResolver cr = a.getContentResolver();
+        Uri all = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        String folder = Environment.DIRECTORY_DOWNLOADS + "/Lumen/";
+        Uri u = null;
+        try {
+            java.util.ArrayList<Uri> old = new java.util.ArrayList<>();
+            if (replace) {
+                try (Cursor c = cr.query(all, new String[]{MediaStore.MediaColumns._ID},
+                        MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + "=? AND " + MediaStore.MediaColumns.OWNER_PACKAGE_NAME + "=?",
+                        new String[]{name, folder, a.getPackageName()}, null)) {
+                    while (c != null && c.moveToNext()) old.add(ContentUris.withAppendedId(all, c.getLong(0)));
+                }
+            }
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, old.isEmpty() ? name : "new " + name);
+            v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, folder);
+            v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+            u = cr.insert(all, v);
+            if (u == null) return "!Android didn't allow saving to Downloads";
+            try (InputStream in = new FileInputStream(path); OutputStream out = cr.openOutputStream(u)) {
+                if (out == null) throw new java.io.IOException("empty");
+                copy(in, out);
+            }
+            for (Uri o : old) cr.delete(o, null, null);
+            v.clear();
+            v.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            if (!old.isEmpty()) v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            cr.update(u, v, null, null);
+            return "ok";
+        } catch (Exception e) {
+            if (u != null) try { cr.delete(u, null, null); } catch (Exception ignored) { }
+            return "!Couldn't save it to Downloads (is the phone full?)";
+        }
+    }
+
+    /** Closes Lumen completely and opens it again. */
+    public static void restart(Activity a) {
+        a.runOnUiThread(() -> {
+            Intent i = a.getPackageManager().getLaunchIntentForPackage(a.getPackageName());
+            if (i != null && i.getComponent() != null) a.startActivity(Intent.makeRestartActivityTask(i.getComponent()));
+            Runtime.getRuntime().exit(0);
         });
     }
 }

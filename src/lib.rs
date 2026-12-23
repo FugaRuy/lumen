@@ -2,6 +2,7 @@
 pub mod addons;
 pub mod api;
 pub mod auth;
+pub mod backup;
 pub mod covers;
 #[cfg(feature = "app")]
 pub mod desktop;
@@ -172,6 +173,7 @@ pub async fn boot(data: PathBuf, port: u16) -> anyhow::Result<(App, axum::Router
     let d = data.clone();
     let tools = tokio::task::spawn_blocking(move || tools::prepare(&d)).await?;
 
+    backup::apply_pending(&data);
     let db = db::Db::open(&data.join("library.db"))?;
     db.init_reading();
     let mut settings = db.settings();

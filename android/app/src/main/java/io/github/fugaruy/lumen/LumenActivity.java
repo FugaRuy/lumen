@@ -17,6 +17,13 @@ public class LumenActivity extends NativeActivity {
         setIntent(intent);
     }
 
+    /** A file was chosen in Android's file picker (Sys.pickFile). */
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == Sys.PICK && result == RESULT_OK && data != null) Sys.onPicked(this, data.getData());
+    }
+
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);

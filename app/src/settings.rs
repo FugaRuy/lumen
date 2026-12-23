@@ -70,6 +70,8 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ic:
     let st = |k: &str| s[k].as_str().unwrap_or("").to_string();
     let n = |k: &str| s[k].as_f64().unwrap_or(0.0);
     let l = local();
+    // The PC saves "1080p", this app "1080": the same choice.
+    let quality = st("pref_quality").trim_end_matches('p').to_string();
     let onoff = |x: bool| if x { "on" } else { "off" };
     let mut v = vec![];
     let addon_list: Vec<Value> = addons.as_array().cloned().unwrap_or_default();
@@ -78,7 +80,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ic:
         "" => {
             v.push(page("playback", ic.get_play_arrow(), "Playback", &format!("Next episode {} · keep what you stream {}", onoff(b("autoplay_next")), onoff(b("cache_on_play")))));
             v.push(page("addons", ic.get_extension(), "Sources (add-ons)", &if streams_from.is_empty() { "None yet — tap to add Torrentio".to_string() } else { streams_from.join(", ") }));
-            v.push(page("sources", ic.get_hd(), "Stream quality", &format!("{} · dual audio {}", label(QUALITY, &st("pref_quality")), onoff(b("prefer_dual")))));
+            v.push(page("sources", ic.get_hd(), "Stream quality", &format!("{} · dual audio {}", label(QUALITY, &quality), onoff(b("prefer_dual")))));
             v.push(page("subtitles", ic.get_subtitles(), "Subtitles", &format!("{} · find online {}", if st("sub_langs").is_empty() { "en".to_string() } else { st("sub_langs") }, onoff(b("auto_subs")))));
             v.push(page("downloads", ic.get_download(), "Downloads", &format!("{} at once", n("concurrency") as i64)));
             v.push(page("youtube", ic.get_smart_display(), "YouTube", &format!("Skip sponsors {}", onoff(b("sponsorblock")))));
@@ -86,6 +88,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ic:
             v.push(page("reading", ic.get_menu_book(), "Reading", "Manga updates and downloads"));
             let connected: Vec<String> = track.as_array().into_iter().flatten().filter(|t| t["connected"] == true).filter_map(|t| t["name"].as_str().map(String::from)).collect();
             v.push(page("accounts", ic.get_sync(), "Accounts & sync", &if connected.is_empty() { "Trakt, AniList, MyAnimeList".to_string() } else { format!("Connected: {}", connected.join(", ")) }));
+            v.push(page("backup", ic.get_cloud_upload(), "Backup", &l["last_backup"].as_i64().map(|t| format!("Last one: {}", crate::backup::date(t))).unwrap_or("Keep your library safe".into())));
             v.push(page("look", ic.get_palette(), "Appearance", if l["oled"] == true { "Pure black" } else { "Dark" }));
             v.push(page("advanced", ic.get_tune(), "Advanced", "Torrents, speed limits, tools"));
             v.push(page("about", ic.get_info(), "About", &format!("Lumen {}", info_v["version"].as_str().unwrap_or(""))));
@@ -99,7 +102,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ic:
         "sources" => {
             v.push(header("Picking a stream"));
             let opts = labels(QUALITY);
-            v.push(choice("pref_quality", "Preferred quality", "What Play picks first, and the best match in the sources list", label(QUALITY, &st("pref_quality")), &opts.iter().map(String::as_str).collect::<Vec<_>>()));
+            v.push(choice("pref_quality", "Preferred quality", "What Play picks first, and the best match in the sources list", label(QUALITY, &quality), &opts.iter().map(String::as_str).collect::<Vec<_>>()));
             v.push(number("max_size_gb", "Largest file", "In GB — bigger ones are ranked last (0 = no limit)", n("max_size_gb"), 0, 200));
             v.push(switch("prefer_dual", "Prefer dual audio", "Ranks streams with two languages higher", b("prefer_dual")));
             v.push(switch("prefer_dub", "Prefer dubbed anime", "", b("prefer_dub")));
@@ -178,6 +181,20 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ic:
             }
             "Accounts & sync"
         }
+        "backup" => {
+            v.push(action("backup-now", "Back up now", &format!("Saved in Downloads → Lumen on this phone{}", l["last_backup"].as_i64().map(|t| format!(". Last one: {}", crate::backup::date(t))).unwrap_or_default()), "Back up", false));
+            v.push(switch("auto_backup", "Every week by itself", "Replaces the last automatic one", l["auto_backup"] != false));
+            v.push(action("backup-restore", "Restore a backup", "Choose the backup file", "Choose", false));
+            if let Some(e) = engine() {
+                let n = lumen::backup::missing(&e.app).len();
+                if n > 0 { v.push(action("backup-redownload", "Download everything again", &format!("{n} {} in your backup, but not on this phone", if n == 1 { "file was" } else { "files were" }), "Download", false)); }
+                if lumen::backup::can_undo(&e.app) { v.push(action("backup-undo", "Undo the last restore", "Goes back to the library from before it", "Undo", false)); }
+            }
+            v.push(header("What's in it"));
+            v.push(info("Library, progress, history, playlists, sources and settings", "Not your downloaded files. You sign in to Trakt, AniList and MyAnimeList again on a new phone."));
+            v.push(info("Keep the file to yourself", "It shows what you watch and read, and add-on links can hold private keys."));
+            "Backup"
+        }
         "look" => {
             v.push(switch("oled", "Pure black", "Black background — saves battery on OLED screens", l["oled"] == true));
             "Appearance"
@@ -236,6 +253,12 @@ pub fn wire(ui: &AppWindow) {
         if k == "oled" {
             let mut l = local(); l["oled"] = json!(on); save_local(&l);
             ui.global::<crate::Theme>().set_oled(on);
+            load(&ui);
+            return;
+        }
+        if k == "auto_backup" {
+            let mut l = local(); l["auto_backup"] = json!(on); save_local(&l);
+            if on { crate::backup::auto(); }
             load(&ui);
             return;
         }
@@ -325,6 +348,12 @@ pub fn wire(ui: &AppWindow) {
                     reload(w);
                 });
             }
+            "backup-now" => crate::backup::now(&ui),
+            "backup-restore" => crate::backup::choose(),
+            "restore-yes" => crate::backup::restore(&ui),
+            "backup-undo" => crate::backup::ask(&ui, "undo-yes", "Undo the last restore?", "Your library goes back to how it was before you restored a backup. Lumen restarts.", "Undo"),
+            "undo-yes" => crate::backup::undo(&ui),
+            "backup-redownload" => crate::backup::redownload(&ui),
             "github" => crate::jvm::open_url("https://github.com/FugaRuy/lumen/releases"),
             "ytdlp-update" => {
                 ui.global::<SettingsState>().set_busy(true);
@@ -383,7 +412,7 @@ fn current_id(engine: &lumen::Embedded, svc: &str) -> String {
     lumen::track::client_id(&engine.app, svc)
 }
 
-fn reload(w: slint::Weak<AppWindow>) {
+pub fn reload(w: slint::Weak<AppWindow>) {
     let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { load(&ui); } });
 }
 

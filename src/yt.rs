@@ -470,7 +470,7 @@ pub async fn stream(app: &App, id: &str, audio_only: bool) -> Result<Value> {
         c.retain(|x| x.2.elapsed() < Duration::from_secs(4 * 3600));
         if let Some(x) = c.iter().find(|x| x.0 == id && x.1 == audio_only) { return Ok(x.3.clone()); }
     }
-    let max_h: u64 = match app.settings().pref_quality.as_str() { "2160" => 2160, "1440" => 1440, "720" => 720, "480" => 480, "any" => 4320, _ => 1080 };
+    let max_h: u64 = match app.settings().pref_quality.trim_end_matches('p') { "2160" => 2160, "1440" => 1440, "720" => 720, "480" => 480, "any" => 4320, _ => 1080 };
     let mut last_err = String::from("YouTube didn't give a stream");
     for c in PLAYER_CLIENTS {
         let body = json!({

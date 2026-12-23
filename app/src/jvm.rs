@@ -171,6 +171,41 @@ pub fn set_clipboard(text: &str) {
     });
 }
 
+/// Opens the phone's file picker; `picked_file` hands over a copy of what was chosen.
+/// (Desktop preview: the file named in LUMEN_PICK.)
+pub fn pick_file() { sys("pickFile", "(Landroid/app/Activity;)V", &[]); PICKING.store(true, std::sync::atomic::Ordering::SeqCst); }
+static PICKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn picked_file() -> Option<Result<PathBuf, String>> {
+    use std::sync::atomic::Ordering::SeqCst;
+    if !PICKING.load(SeqCst) { return None; }
+    let p = if cfg!(target_os = "android") { sys_string("pickedFile")? } else { std::env::var("LUMEN_PICK").ok()? };
+    PICKING.store(false, SeqCst);
+    Some(match p.strip_prefix('!') { Some(e) => Err(e.to_string()), None => Ok(PathBuf::from(p)) })
+}
+
+/// Saves a copy in Downloads/Lumen (kept when Lumen is uninstalled). Desktop preview: LUMEN_DOWNLOADS.
+pub fn save_to_downloads(path: &Path, name: &str, mime: &str, replace: bool) -> anyhow::Result<()> {
+    if !cfg!(target_os = "android") {
+        let d = PathBuf::from(std::env::var("LUMEN_DOWNLOADS").map_err(|_| anyhow::anyhow!("There's no Downloads folder here"))?);
+        std::fs::create_dir_all(&d)?;
+        std::fs::copy(path, d.join(name))?;
+        return Ok(());
+    }
+    let r = with_activity(|env, act| {
+        let cls = sys_class(env, act)?;
+        let (p, n, m) = (env.new_string(path.to_string_lossy())?, env.new_string(name)?, env.new_string(mime)?);
+        let v = env.call_static_method(&cls, "saveToDownloads", "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Ljava/lang/String;",
+            &[JValue::Object(act), JValue::Object(&p), JValue::Object(&n), JValue::Object(&m), JValue::Bool(replace as u8)])?.l()?;
+        jstring(env, v)
+    })?;
+    match r.strip_prefix('!') { Some(e) => anyhow::bail!("{e}"), None => Ok(()) }
+}
+
+/// Closes Lumen and opens it again (Desktop preview: just closes).
+pub fn restart() {
+    if cfg!(target_os = "android") { sys("restart", "(Landroid/app/Activity;)V", &[]); } else { std::process::exit(0); }
+}
+
 /// Opens a page in the phone's browser.
 pub fn open_url(url: &str) {
     if !cfg!(target_os = "android") { return; }
