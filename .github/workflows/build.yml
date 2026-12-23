@@ -3,8 +3,15 @@ name: Build
 on:
   push:
     branches: [main]
+    # Notes don't need a build.
+    paths-ignore: ["**.md"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      windows:
+        description: "Also build Lumen.exe for Windows"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -29,6 +36,8 @@ jobs:
 
   windows:
     name: Lumen.exe (Windows)
+    # Only when asked for (Actions > Build > Run workflow, tick the box): Android is the focus.
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.windows }}
     runs-on: windows-latest
     needs: test
     steps:

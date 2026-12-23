@@ -8,7 +8,7 @@ Download **Lumen.exe** from the repository's **Releases → Latest build** page 
 
 Lumen opens in its own window. Closing the window keeps it running in the tray next to the clock (downloads continue); right-click the tray icon → **Quit Lumen** to exit. Starting it again just brings the window back.
 
-Building it yourself (optional): install Rust, then run `build.bat`. Every push to `main` is built and tested on Windows by GitHub Actions automatically.
+Building it yourself (optional): install Rust, then run `build.bat`. GitHub Actions builds the Android app on every push to `main`. For a tested Windows build, use Actions → Build → Run workflow and tick "Also build Lumen.exe for Windows".
 
 ## Where things are stored
 

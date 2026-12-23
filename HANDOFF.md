@@ -9,7 +9,7 @@ Ruy's personal all-in-one media app, written in Rust. It watches, downloads and 
 movies/shows (via Stremio add-ons such as Torrentio), YouTube, YouTube Music, music, podcasts,
 manga, books and novels, with everything playable offline.
 
-- Repo: `FugaRuy/lumen` (private). Pushing to `main` builds everything on GitHub Actions.
+- Repo: `FugaRuy/lumen` (**public** since 23 Dec 2026: never commit anything personal). Pushing to `main` builds the Android app on GitHub Actions.
 - **Android is the focus right now.** It must be a 100% native Rust app: Slint UI, no WebView,
   no web pages, Material 3 / Android look. The phone is a Samsung Galaxy S24+ on Android 14.
 - The Windows app keeps its web-UI window for now. Don't work on it unless asked.
@@ -72,7 +72,8 @@ second mpv instance with no video.
   - Mock Stremio add-on: `/tmp/mockaddon/server.py` on port 7811. It gives Torrentio-style
     sources with direct links, so the sources list can be played locally.
 - CI:
-  - Every push to `main` builds. **A new push cancels the running build**, so wait for the
+  - Every push to `main` builds Android, except pushes that only change `.md` files. Windows builds only
+    from Run workflow with "Also build Lumen.exe for Windows" ticked. **A new push cancels the running build**, so wait for the
     Android job to finish before pushing again.
   - Android job: about 35 min. It runs `android/emulator-test.sh` and prints screenshots as
     base64 between `SHOT-BEGIN` and `SHOT-END` markers in the log.
@@ -123,23 +124,12 @@ All of this is pushed.
    playlists, watch page with related videos, SponsorBlock, Listen, Download, and a Music home
    with about 10 shelves (home, mix from the last song, Explore, charts).
 
-## BLOCKER: GitHub Actions stopped running (22 Dec 2026)
+## GitHub Actions billing block (22-23 Dec 2026)
 
-Run 51084598665 (commit 0af2f1c) never started. GitHub said: "The job was not started because
-recent account payments have failed or your spending limit needs to be increased."
-
-The private repo has used its free Actions minutes for the month. So the newest APK on the
-release page is from commit **40810c2**: it has the stream relay, the sources list and the
-Settings categories, but **not** the phone-controls fix or the Sources page from 0af2f1c.
-
-Ways forward (Ruy decides):
-- raise the Actions spending limit or fix billing on github.com (Settings → Billing and plans);
-- make the repo public (public repos get unlimited free minutes);
-- wait for the monthly minutes to reset;
-- or build the APK somewhere else. The CI steps in `build.yml` are the recipe: NDK, cargo-ndk,
-  libmpv AAR, phone tools, Gradle.
-
-Once builds run again, just re-run the latest workflow or push; nothing else needs changing.
+Runs 51084598665 (0af2f1c) and 51084916916 never started: the private repo had hit its billing or
+spending limit. Ruy made the repo public on 23 Dec 2026, because standard runners are free for
+public repos. If a run fails within seconds with no steps, check its annotations for the same
+billing message.
 
 ## Known problems and open work
 
@@ -157,8 +147,7 @@ Once builds run again, just re-run the latest workflow or push; nothing else nee
 
 ## Next steps
 
-1. Get CI running again (see the blocker above), let the 0af2f1c build finish, then check the
-   emulator screenshots.
+1. Check that the first build after going public finished, then check the emulator screenshots.
 2. Ask Ruy to test in this order:
    1. Play a YouTube video and a Music song.
    2. Settings → Sources → Torrentio → Add, then open a movie and look at Sources.
