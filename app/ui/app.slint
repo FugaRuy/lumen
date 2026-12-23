@@ -202,6 +202,20 @@ export component AppWindow inherits Window {
         visible: !PlayerState.open && !NowState.full;
     }
     if ListState.open && NowState.has && !NowState.full && !PlayerState.open: MiniPlayer { y: parent.height - self.height - root.bottom; }
+    if DetailState.open && !PlayerState.open: DetailScreen {
+        x: 0; y: 0;
+        width: parent.width;
+        height: parent.height - (NowState.has && !NowState.full ? 64px + root.bottom : 0);
+        visible: !NowState.full;
+        top-inset: root.top;
+        bottom-inset: NowState.has ? 0 : root.bottom;
+    }
+    if DetailState.open && NowState.has && !NowState.full && !PlayerState.open: Rectangle {
+        y: parent.height - self.height;
+        height: 64px + root.bottom;
+        background: Theme.surface-container;
+        MiniPlayer { y: 0; }
+    }
     if NowState.full && !PlayerState.open: FullPlayer {
         width: parent.width; height: parent.height;
         top-inset: root.top; bottom-inset: root.bottom;
@@ -212,12 +226,6 @@ export component AppWindow inherits Window {
     }
     if SongMenu.open: SongSheet { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
 
-    if DetailState.open && !PlayerState.open: DetailScreen {
-        width: parent.width;
-        height: parent.height;
-        top-inset: root.top;
-        bottom-inset: root.bottom;
-    }
 
     if ExportState.open && !PlayerState.open: ExportSheet {
         width: parent.width; height: parent.height;

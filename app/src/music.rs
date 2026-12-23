@@ -22,6 +22,8 @@ struct Q {
     duration: f64,
     thumb: String,
     offline: bool,
+    /// A podcast episode or audiobook chapter: keeps its place, has a speed, no lyrics.
+    talk: bool,
     /// A YouTube Music song not opened yet (made into a library item when it plays).
     yt: Option<Value>,
 }
@@ -45,6 +47,8 @@ struct Player {
     last_media: (bool, i64),
     /// Start the next song here (seconds), e.g. "Listen" from a video.
     start_at: f64,
+    /// The place last saved for a podcast or audiobook (item, 5-second step).
+    saved: (i64, i64),
 }
 
 static AUDIO: OnceLock<Arc<Mpv>> = OnceLock::new();
@@ -77,11 +81,44 @@ fn audio() -> Option<Arc<Mpv>> {
     }
 }
 
+/// Podcast episodes and audiobook chapters (sound you come back to), as opposed to songs.
+pub fn is_talk(it: &Item) -> bool {
+    it.is_audio && (it.section == "audiobook" || it.section.is_empty() && it.source_id.and_then(|s| engine()?.app.db.source(s)).is_some_and(|s| s.kind == "feed" || s.kind == "podcast"))
+}
+
+/// Plays an episode or chapter where you left off, and then what comes after it.
+pub fn play_talk(ui: &AppWindow, id: i64) {
+    let Some(engine) = engine() else { return };
+    let Some(it) = engine.app.db.item(id) else { return };
+    let mut all = it.source_id.map(|s| engine.app.db.items(&lumen::db::ItemQuery { source: Some(s), section: Some("*".into()), sort: Some("idx".into()), limit: Some(5000), ..Default::default() }).unwrap_or_default()).unwrap_or_default();
+    all.retain(|i| i.is_audio);
+    // Feeds list the newest first; what comes next is the episode that came out after this one.
+    if it.section != "audiobook" { all.reverse(); }
+    let mut ids: Vec<i64> = all.iter().skip_while(|i| i.id != id).filter(|i| i.id == id || !i.watched).map(|i| i.id).collect();
+    if ids.is_empty() { ids.push(id); }
+    if !crate::settings::engine_flag("autoplay_next") { ids.truncate(1); }
+    play_ids(ui, ids, 0, false);
+}
+
+fn talk_speed() -> f64 { crate::settings::local()["talk_speed"].as_f64().unwrap_or(1.0).clamp(0.5, 3.0) }
+
+/// Remembers the place in an episode or chapter. `finished`: it was heard to the end.
+fn save_place(id: i64, pos: f64, dur: f64, finished: bool) {
+    let Some(engine) = engine() else { return };
+    let mut b = json!({ "position": pos });
+    if dur > 0.0 { b["duration"] = json!(dur); }
+    // The last minute is usually goodbyes: that counts as heard.
+    if finished || (dur > 180.0 && dur - pos < 60.0) { b["watched"] = json!(true); }
+    crate::rt().spawn(async move { let _ = engine.call("POST", &format!("/api/items/{id}/progress"), Some(b)).await; });
+}
+
 fn q_of(it: &Item) -> Q {
+    let talk = is_talk(it);
     Q {
         id: it.id,
+        talk,
         title: it.title.clone(),
-        artist: if it.artist.is_empty() { it.uploader.clone() } else { it.artist.clone() },
+        artist: if talk && it.artist.is_empty() { it.source_title.clone() } else if it.artist.is_empty() { it.uploader.clone() } else { it.artist.clone() },
         album: it.album.clone(),
         duration: it.duration.unwrap_or(0.0),
         thumb: it.thumb.clone(),
@@ -97,7 +134,7 @@ fn q_of_yt(v: &Value) -> Q {
         (!p.is_empty()).then(|| p.iter().fold(0.0, |a, x| a * 60.0 + x))
     }).unwrap_or(0.0);
     Q {
-        id: 0, title: v["title"].as_str().unwrap_or("").to_string(), artist: v["artist"].as_str().or(v["channel"].as_str()).unwrap_or("").to_string(),
+        id: 0, talk: false, title: v["title"].as_str().unwrap_or("").to_string(), artist: v["artist"].as_str().or(v["channel"].as_str()).unwrap_or("").to_string(),
         album: v["album"].as_str().unwrap_or("").to_string(), duration: dur, thumb: v["thumb"].as_str().unwrap_or("").to_string(), offline: false, yt: Some(v.clone()),
     }
 }
@@ -153,7 +190,7 @@ fn song_of(q: &Q, current: Option<i64>) -> Song {
 fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> { ModelRc::from(Rc::new(VecModel::from(v))) }
 
 /// Where a song's picture comes from: the file's own cover if downloaded, else its thumbnail.
-fn art_path(q: &Q) -> String { if q.offline { format!("/api/music/cover/{}", q.id) } else { q.thumb.clone() } }
+fn art_path(q: &Q) -> String { if q.talk { format!("/api/cover/i/{}", q.id) } else if q.offline { format!("/api/music/cover/{}", q.id) } else { q.thumb.clone() } }
 
 /// Loads pictures for the songs in a model (48 dp squares).
 fn load_song_art(ui: &AppWindow, which: &'static str, qs: Vec<Q>) {
@@ -357,15 +394,23 @@ fn load_current(ui: &AppWindow) {
     let Some(m) = audio() else { crate::toast(ui.as_weak(), "Music can't play on this phone (no audio player)".into()); return };
     let Some(q) = with(|p| current(p)) else { return };
     with(|p| { p.loaded = Some(q.id); p.lyrics.clear(); p.synced = false; });
-    let start_at = with(|p| std::mem::take(&mut p.start_at));
+    let mut start_at = with(|p| std::mem::take(&mut p.start_at));
+    if q.talk && start_at == 0.0 {
+        if let Some(i) = engine.app.db.item(q.id).filter(|i| !i.watched && i.position > 10.0) { start_at = i.position; }
+    }
+    let speed = if q.talk { talk_speed() } else { 1.0 };
+    let _ = m.set("speed", &format!("{speed}"));
     let ns = ui.global::<NowState>();
     ns.set_has(true);
     ns.set_title(q.title.as_str().into());
     ns.set_artist(q.artist.as_str().into());
     ns.set_album(q.album.as_str().into());
+    ns.set_talk(q.talk);
+    ns.set_speed(speed as f32);
+    if q.talk && ns.get_view() == "lyrics" { ns.set_view("".into()); }
     ns.set_loading(true);
     ns.set_playing(true);
-    ns.set_position(0.0);
+    ns.set_position(start_at as f32);
     ns.set_duration(q.duration as f32);
     ns.set_lyrics(ModelRc::default());
     ns.set_lyric_line(-1);
@@ -438,6 +483,7 @@ fn load_current(ui: &AppWindow) {
             let w = w.clone();
             let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { ui.global::<NowState>().set_has_cover(false); } });
         }
+        if q.talk { return; }
         // lyrics
         let lyr = engine.call("GET", &format!("/api/music/lyrics/{}", q.id), None).await.unwrap_or(Value::Null);
         let (lines, synced) = parse_lyrics(&lyr);
@@ -517,6 +563,9 @@ pub fn pause() {
     if let Some(m) = AUDIO.get() { let _ = m.set("pause", "yes"); }
 }
 
+/// Stops when what's playing is about to leave the library.
+pub fn stop_if(ui: &AppWindow, ids: &[i64]) { if with(|p| p.loaded).is_some_and(|l| ids.contains(&l)) { stop(ui); } }
+
 fn stop(ui: &AppWindow) {
     if let Some(m) = AUDIO.get() { let _ = m.command(&["stop"]); }
     with(|p| { *p = Player::default(); });
@@ -537,6 +586,8 @@ fn events(w: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                 let w = w.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = w.upgrade() else { return };
+                    let ns = ui.global::<NowState>();
+                    if ns.get_talk() { if let Some(id) = with(|p| p.loaded) { save_place(id, ns.get_position() as f64, ns.get_duration() as f64, true); } }
                     if with(|p| { let s = p.sleep_end_of_song; p.sleep_end_of_song = false; s }) {
                         pause(); ui.global::<NowState>().set_playing(false); ui.global::<NowState>().set_sleep_min(0); return;
                     }
@@ -587,6 +638,10 @@ fn tick(ui: &AppWindow) {
     ns.set_position(pos as f32);
     if dur > 0.0 { ns.set_duration(dur as f32); }
     ns.set_playing(!paused || ns.get_loading());
+    if ns.get_talk() && !ns.get_loading() && pos > 1.0 {
+        let step = (pos / 5.0) as i64;
+        if let Some(id) = with(|p| { let id = p.loaded?; if p.saved == (id, step) { return None; } p.saved = (id, step); Some(id) }) { save_place(id, pos, dur, false); }
+    }
     // synced lyrics
     let line = with(|p| if p.synced { p.lyrics.iter().rposition(|l| l.0 <= pos + 0.3).map(|i| i as i32).unwrap_or(-1) } else { -1 });
     if line != ns.get_lyric_line() { ns.set_lyric_line(line); }
@@ -979,6 +1034,14 @@ pub fn wire(ui: &AppWindow) {
         if AUDIO.get().and_then(|m| m.get_f64("time-pos")).unwrap_or(0.0) > 3.0 {
             if let Some(m) = AUDIO.get() { let _ = m.command(&["seek", "0", "absolute"]); }
         } else { step(&ui, false, true); }
+    });
+    ns.on_skip(move |s| { if let Some(m) = AUDIO.get() { let _ = m.command(&["seek", &format!("{s}"), "relative"]); } });
+    let w = ui.as_weak();
+    ns.on_set_speed(move |s| {
+        let Some(ui) = w.upgrade() else { return };
+        if let Some(m) = AUDIO.get() { let _ = m.set("speed", &format!("{s:.2}")); }
+        ui.global::<NowState>().set_speed(s);
+        let mut l = crate::settings::local(); l["talk_speed"] = json!((s as f64 * 100.0).round() / 100.0); crate::settings::save_local_pub(&l);
     });
     ns.on_seek(move |s| { if let Some(m) = AUDIO.get() { let _ = m.command(&["seek", &format!("{s}"), "absolute"]); } });
     let w = ui.as_weak();

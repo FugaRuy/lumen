@@ -21,6 +21,8 @@ struct Page {
     /// A Discover title (movie or series from Cinemeta / add-ons) instead of a library source.
     title: Option<crate::discover::Title>,
     timer: slint::Timer,
+    /// Opened from a search: it goes from the library again unless you did something with it.
+    looking: bool,
 }
 
 fn season_name(s: Option<i64>) -> String {
@@ -89,6 +91,8 @@ pub fn open(ui: &AppWindow, source: i64) {
     ds.set_has_cover(false);
     ds.set_has_backdrop(false);
     ds.set_seasons(ModelRc::from(Rc::new(VecModel::from(seasons.iter().map(|s| SharedString::from(season_name(*s))).collect::<Vec<_>>()))));
+    ds.set_removing(false);
+    ds.set_can_remove(!src.url.starts_with("local:")); // your own folders: Settings → Your own files
     ds.set_can_follow(src.kind != "movie");
     ds.set_follow(src.follow);
     ds.set_all_offline(!items.is_empty() && offline == items.len());
@@ -108,7 +112,7 @@ pub fn open(ui: &AppWindow, source: i64) {
     let timer = slint::Timer::default();
     let w = ui.as_weak();
     timer.start(slint::TimerMode::Repeated, Duration::from_secs(2), move || { if let Some(ui) = w.upgrade() { update(&ui); } });
-    PAGE.with(|p| *p.borrow_mut() = Some(Page { source, items, seasons, title: None, timer }));
+    PAGE.with(|p| *p.borrow_mut() = Some(Page { source, items, seasons, title: None, timer, looking: false }));
     show_season(ui, start_season);
 
     // Pictures: the cover (poster + backdrop) and each episode's picture.
@@ -218,8 +222,23 @@ pub fn open_title(ui: &AppWindow, title: crate::discover::Title) {
     let timer = slint::Timer::default();
     let w = ui.as_weak();
     timer.start(slint::TimerMode::Repeated, Duration::from_secs(2), move || { if let Some(ui) = w.upgrade() { update(&ui); } });
-    PAGE.with(|p| *p.borrow_mut() = Some(Page { source: 0, items: vec![], seasons: vec![], title: Some(title), timer }));
+    PAGE.with(|p| *p.borrow_mut() = Some(Page { source: 0, items: vec![], seasons: vec![], title: Some(title), timer, looking: false }));
+    ui.global::<DetailState>().set_can_remove(false);
+    ui.global::<DetailState>().set_removing(false);
     ui.global::<DetailState>().set_open(true);
+}
+
+/// The page on screen was only opened to look at (a podcast from a search).
+pub fn only_looking() { PAGE.with(|p| if let Some(p) = p.borrow_mut().as_mut() { p.looking = true; }); }
+
+/// Takes it out of the library again if nothing was followed, played or downloaded.
+fn forget_if_unused(p: &Page) {
+    let Some(engine) = crate::ENGINE.get().cloned() else { return };
+    if !p.looking || engine.app.db.source(p.source).is_none_or(|s| s.follow) { return; }
+    let jobs = engine.app.jobs.snapshot();
+    let used = p.items.iter().any(|i| engine.app.db.item(i.id).is_some_and(|i| i.status != "remote" || i.last_played > 0 || i.watched)
+        || jobs.iter().any(|j| j.item_id == Some(i.id)));
+    if !used { let _ = engine.app.db.delete_source(p.source); }
 }
 
 /// The open Discover title, if any (to read or change it).
@@ -233,8 +252,9 @@ fn current_ids(ui: &AppWindow) -> Vec<i64> {
 }
 
 pub fn close(ui: &AppWindow) {
+    if ui.global::<DetailState>().get_removing() { ui.global::<DetailState>().set_removing(false); return; }
     if ui.global::<DetailState>().get_sheet() { crate::discover::close_sheet(ui); return; }
-    PAGE.with(|p| *p.borrow_mut() = None);
+    if let Some(p) = PAGE.with(|p| p.borrow_mut().take()) { forget_if_unused(&p); }
     ui.global::<DetailState>().set_open(false);
     crate::watch::refresh(ui.as_weak());
 }
@@ -246,13 +266,13 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ds.on_play(move |id| {
         if is_title() { if let Some(ui) = w.upgrade() { crate::discover::play(&ui, id as usize); } return; }
-        crate::player::open(w.clone(), id as i64);
+        if let Some(ui) = w.upgrade() { crate::open_item(&ui, id as i64); }
     });
     let w = ui.as_weak();
     ds.on_play_resume(move || {
         if is_title() { if let Some(ui) = w.upgrade() { crate::discover::play_resume(&ui); } return; }
         let id = PAGE.with(|p| p.borrow().as_ref().and_then(|p| resume_item(&p.items).map(|i| i.id)));
-        if let Some(id) = id { crate::player::open(w.clone(), id); }
+        if let (Some(id), Some(ui)) = (id, w.upgrade()) { crate::open_item(&ui, id); }
     });
     let w = ui.as_weak();
     ds.on_play_source(move |i| { if let Some(ui) = w.upgrade() { crate::discover::play_source(&ui, i as usize); } });
@@ -276,6 +296,28 @@ pub fn wire(ui: &AppWindow) {
         crate::rt().spawn(async move {
             let r = engine.call("POST", &format!("/api/items/{id}/download"), Some(serde_json::json!({}))).await;
             if let Err(e) = r { crate::toast(w, format!("Couldn't download: {e}")); }
+        });
+    });
+    let w = ui.as_weak();
+    ds.on_remove(move || {
+        let Some(ui) = w.upgrade() else { return };
+        let Some(engine) = crate::ENGINE.get().cloned() else { return };
+        let Some((source, items)) = PAGE.with(|p| p.borrow().as_ref().map(|p| (p.source, p.items.iter().map(|i| i.id).collect::<Vec<_>>()))) else { return };
+        // Downloads that are still going stop first, so nothing is left behind.
+        for j in engine.app.jobs.snapshot() {
+            if j.finished == 0 && j.item_id.is_some_and(|i| items.contains(&i)) { engine.app.jobs.cancel(j.id); }
+        }
+        crate::music::stop_if(&ui, &items);
+        let name = ui.global::<DetailState>().get_title();
+        PAGE.with(|p| *p.borrow_mut() = None);
+        ui.global::<DetailState>().set_open(false);
+        let w = ui.as_weak();
+        crate::rt().spawn(async move {
+            match engine.call("DELETE", &format!("/api/sources/{source}?files=true"), None).await {
+                Ok(_) => crate::toast(w.clone(), format!("Removed “{name}”")),
+                Err(e) => crate::toast(w.clone(), format!("Couldn't remove it: {e}")),
+            }
+            crate::watch::refresh(w);
         });
     });
     let w = ui.as_weak();

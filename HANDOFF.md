@@ -155,7 +155,10 @@ billing message.
    - [x] Import own files (Settings → Your own files; `src/own.rs`, `app/src/own.rs`). Video and music folders
      come from MediaStore with READ_MEDIA_VIDEO / AUDIO and stay in place; books and comics are picked and
      copied to `My files` in Lumen's folder. Subtitle files next to own videos aren't readable that way
-   - [ ] Podcast search by name (`/api/podcasts`)
+   - [x] Podcast search by name: a row in the Watch search. Opening one adds its feed; `detail::close` takes it
+     out again if nothing was followed, played or downloaded. Pages of library entries also got Remove.
+     Podcasts and audiobooks play in the music player with their place, speed and skips (`music::is_talk`).
+     `LUMEN_PODCAST_API` points the search at a pretend service
    - [ ] Manga: Mihon backup import, categories, add sources, move a series to another source
    - [ ] VPN protection for torrents (check `protect::adapter_up` on Android first)
    - [ ] Songs list includes songs played from YouTube Music

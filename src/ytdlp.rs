@@ -216,7 +216,9 @@ pub async fn podcast_search(app: &App, q: &str) -> Result<Value> {
         }
         note = format!("Spotify can't be downloaded, so here are free feeds for \"{term}\".");
     }
-    let v: Value = app.http.get("https://itunes.apple.com/search")
+    // (LUMEN_PODCAST_API: a pretend service for tests.)
+    let api = std::env::var("LUMEN_PODCAST_API").unwrap_or_else(|_| "https://itunes.apple.com/search".into());
+    let v: Value = app.http.get(api)
         .query(&[("media", "podcast"), ("entity", "podcast"), ("limit", "15"), ("term", term.as_str())])
         .send().await?.json().await?;
     let results: Vec<Value> = v.get("results").and_then(Value::as_array).cloned().unwrap_or_default()

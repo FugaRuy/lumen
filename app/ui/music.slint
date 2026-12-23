@@ -82,6 +82,10 @@ export global NowState {
     in-out property <int> lyric-line: -1;
     in-out property <string> lyrics-note;
     in-out property <int> sleep-min;     // 0 off
+    in-out property <bool> talk;         // a podcast or audiobook: skips and speed instead of shuffle and lyrics
+    in-out property <float> speed: 1;
+    callback skip(float);
+    callback set-speed(float);
     callback toggle();
     callback next();
     callback previous();
@@ -557,11 +561,14 @@ export component FullPlayer inherits Rectangle {
     in property <length> bottom-inset;
     background: Theme.surface-container-low;
     property <bool> sleeping;
+    property <bool> speeding;
     pure function clock(s: float) -> string {
         if s <= 0 { return "0:00"; }
         let t = floor(s);
-        let m = floor(t / 60);
         let sec = mod(t, 60);
+        let h = floor(t / 3600);
+        let m = floor(mod(t, 3600) / 60);
+        if h > 0 { return h + ":" + (m < 10 ? "0" : "") + m + ":" + (sec < 10 ? "0" : "") + sec; }
         return m + ":" + (sec < 10 ? "0" : "") + sec;
     }
     TouchArea { }
@@ -581,7 +588,8 @@ export component FullPlayer inherits Rectangle {
                 Label { text: NowState.view == "queue" ? "Up next" : NowState.view == "lyrics" ? "Lyrics" : "Now playing"; horizontal-alignment: center; font-size: Type.label-large; color: Theme.on-surface-variant; }
                 if NowState.album != "" && NowState.view == "": Label { text: NowState.album; horizontal-alignment: center; font-size: Type.body-small; overflow: elide; }
             }
-            IconButton { icon: Icons.more-vert; ink: Theme.on-surface; y: 4px; clicked => { NowState.more(); } }
+            if !NowState.talk: IconButton { icon: Icons.more-vert; ink: Theme.on-surface; y: 4px; clicked => { NowState.more(); } }
+            if NowState.talk: Rectangle { width: 48px; }
         }
 
         // Middle: cover / queue / lyrics
@@ -660,7 +668,8 @@ export component FullPlayer inherits Rectangle {
             padding-right: 16px;
             padding-top: 8px;
             alignment: space-between;
-            IconButton { icon: Icons.shuffle; ink: NowState.shuffle ? Theme.primary : Theme.on-surface-variant; y: 16px; clicked => { NowState.toggle-shuffle(); } }
+            if NowState.talk: IconButton { icon: Icons.replay-10; ink: Theme.on-surface; y: 16px; clicked => { NowState.skip(-10); } }
+            if !NowState.talk: IconButton { icon: Icons.shuffle; ink: NowState.shuffle ? Theme.primary : Theme.on-surface-variant; y: 16px; clicked => { NowState.toggle-shuffle(); } }
             IconButton { icon: Icons.skip-previous-fill; ink: Theme.on-surface; size: 56px; icon-size: 36px; y: 8px; clicked => { NowState.previous(); } }
             Rectangle {
                 width: 80px; height: 80px;
@@ -672,7 +681,8 @@ export component FullPlayer inherits Rectangle {
                 if NowState.loading: Rectangle { width: 40px; height: 4px; LinearProgress { width: parent.width; ink: Theme.on-primary-container; } }
             }
             IconButton { icon: Icons.skip-next-fill; ink: Theme.on-surface; size: 56px; icon-size: 36px; y: 8px; clicked => { NowState.next(); } }
-            IconButton { icon: NowState.repeat == 2 ? Icons.repeat-one : Icons.repeat; ink: NowState.repeat > 0 ? Theme.primary : Theme.on-surface-variant; y: 16px; clicked => { NowState.cycle-repeat(); } }
+            if NowState.talk: IconButton { icon: Icons.forward-30; ink: Theme.on-surface; y: 16px; clicked => { NowState.skip(30); } }
+            if !NowState.talk: IconButton { icon: NowState.repeat == 2 ? Icons.repeat-one : Icons.repeat; ink: NowState.repeat > 0 ? Theme.primary : Theme.on-surface-variant; y: 16px; clicked => { NowState.cycle-repeat(); } }
         }
         // Bottom row: queue · lyrics · sleep timer
         HorizontalLayout {
@@ -680,14 +690,28 @@ export component FullPlayer inherits Rectangle {
             padding-top: 16px;
             alignment: space-around;
             IconButton { icon: Icons.queue-music; ink: NowState.view == "queue" ? Theme.primary : Theme.on-surface-variant; clicked => { NowState.show(NowState.view == "queue" ? "" : "queue"); } }
-            IconButton { icon: Icons.lyrics; ink: NowState.view == "lyrics" ? Theme.primary : Theme.on-surface-variant; clicked => { NowState.show(NowState.view == "lyrics" ? "" : "lyrics"); } }
+            if NowState.talk: TextButton { text: round(NowState.speed * 100) / 100 + "×"; ink: NowState.speed != 1 ? Theme.primary : Theme.on-surface-variant; y: 4px; clicked => { root.speeding = true; } }
+            if !NowState.talk: IconButton { icon: Icons.lyrics; ink: NowState.view == "lyrics" ? Theme.primary : Theme.on-surface-variant; clicked => { NowState.show(NowState.view == "lyrics" ? "" : "lyrics"); } }
             IconButton { icon: Icons.bedtime; ink: NowState.sleep-min > 0 ? Theme.primary : Theme.on-surface-variant; clicked => { root.sleeping = true; } }
         }
     }
 
+    if root.speeding: Dialog {
+        title: "Speed";
+        body: "For podcasts and audiobooks. Voices keep their normal pitch.";
+        confirm: "Close";
+        dismiss: "";
+        confirmed => { root.speeding = false; }
+        dismissed => { root.speeding = false; }
+        for line in [[0.8, 1, 1.2, 1.4], [1.6, 1.8, 2, 2.5]]: HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            for v in line: Chip { text: v + "×"; selected: abs(NowState.speed - v) < 0.01; clicked => { NowState.set-speed(v); root.speeding = false; } }
+        }
+    }
     if root.sleeping: Dialog {
         title: "Sleep timer";
-        body: NowState.sleep-min > 0 ? "Music stops in " + NowState.sleep-min + " min" : "Stop the music after…";
+        body: NowState.sleep-min > 0 ? (NowState.talk ? "Stops in " : "Music stops in ") + NowState.sleep-min + " min" : (NowState.talk ? "Stop after…" : "Stop the music after…");
         confirm: "Close";
         dismiss: NowState.sleep-min > 0 ? "Turn off" : "";
         confirmed => { root.sleeping = false; }
@@ -697,7 +721,7 @@ export component FullPlayer inherits Rectangle {
             Chip { text: "15 min"; clicked => { NowState.sleep(15); root.sleeping = false; } }
             Chip { text: "30 min"; clicked => { NowState.sleep(30); root.sleeping = false; } }
             Chip { text: "1 hour"; clicked => { NowState.sleep(60); root.sleeping = false; } }
-            Chip { text: "End of song"; clicked => { NowState.sleep(-1); root.sleeping = false; } }
+            Chip { text: NowState.talk ? "End of episode" : "End of song"; clicked => { NowState.sleep(-1); root.sleeping = false; } }
         }
     }
 }

@@ -103,7 +103,7 @@ fn wire(ui: &AppWindow) {
     ui.on_open_card(move |c| {
         if c.is_source {
             if let Some(ui) = weak.upgrade() { detail::open(&ui, c.id as i64); }
-        } else { player::open(weak.clone(), c.id as i64); }
+        } else if let Some(ui) = weak.upgrade() { open_item(&ui, c.id as i64); }
     });
     let weak = ui.as_weak();
     ui.on_back(move || {
@@ -175,6 +175,7 @@ fn wire(ui: &AppWindow) {
 pub fn open_item(ui: &AppWindow, id: i64) {
     let Some(engine) = ENGINE.get() else { return };
     let Some(it) = engine.app.db.item(id) else { return };
+    if music::is_talk(&it) { music::play_talk(ui, id); return; }
     match it.section.as_str() {
         "" => player::open(ui.as_weak(), id),
         "music" => music::play_ids(ui, vec![id], 0, false),

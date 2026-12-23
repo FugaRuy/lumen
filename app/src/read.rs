@@ -382,7 +382,7 @@ fn open_item(ui: &AppWindow, id: i64) {
     let Some(it) = engine.app.db.item(id) else { return };
     let manga = it.section == "manga";
     if it.status == "done" || manga {
-        if it.section == "audiobook" { crate::music::play_ids(ui, vec![id], 0, false); return; }
+        if it.section == "audiobook" { crate::music::play_talk(ui, id); return; }
         crate::reader::open(ui, id);
         return;
     }

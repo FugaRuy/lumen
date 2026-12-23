@@ -65,7 +65,7 @@ export component SearchScreen inherits Rectangle {
                         if SearchState.query == "": Label {
                             x: 0;
                             height: parent.height;
-                            text: "Movies, shows, anime…";
+                            text: "Movies, shows, anime, podcasts…";
                             color: Theme.on-surface-variant;
                             font-size: Type.body-large;
                             vertical-alignment: center;
@@ -87,7 +87,7 @@ export component SearchScreen inherits Rectangle {
             vertical-stretch: 1;
             icon: Icons.search;
             title: SearchState.note != "" ? SearchState.note : "Find something to watch";
-            body: SearchState.note != "" ? "" : "Search Cinemeta and your add-ons. Tap a title for its episodes, or play the best stream straight away.";
+            body: SearchState.note != "" ? "" : "Movies and shows from Cinemeta and your add-ons, and podcasts by name. Tap one for its episodes.";
         }
         if SearchState.rows.length > 0: Flickable {
             vertical-stretch: 1;

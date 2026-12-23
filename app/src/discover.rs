@@ -27,7 +27,7 @@ pub struct Title {
 }
 
 #[derive(Clone)]
-struct Meta { typ: String, id: String, name: String, poster: String }
+struct Meta { typ: String, id: String, name: String, poster: String, sub: String }
 
 thread_local! {
     /// The cards on the search screen, by card id.
@@ -61,7 +61,7 @@ pub fn wire(ui: &AppWindow) {
     ss.on_open_card(move |c| {
         let Some(ui) = w.upgrade() else { return };
         let m = CARDS.with(|cs| cs.borrow().get(c.id as usize).cloned());
-        if let Some(m) = m { open_title(&ui, m); }
+        if let Some(m) = m { if m.typ == "podcast" { open_podcast(&ui, m); } else { open_title(&ui, m); } }
     });
 }
 
@@ -88,7 +88,8 @@ fn search(ui: &AppWindow, q: String) {
     crate::rt().spawn(async move {
         let q = q.trim().to_string();
         let path = if q.is_empty() { "/api/discover".to_string() } else { format!("/api/discover/search?q={}", enc(&q)) };
-        let res = engine.call("GET", &path, None).await;
+        let pods = async { if q.is_empty() { Ok(Value::Null) } else { engine.call("GET", &format!("/api/podcasts?q={}", enc(&q)), None).await } };
+        let (res, pods) = tokio::join!(engine.call("GET", &path, None), pods);
         // group rows by type: "Movies", "Series" (search) or catalog name (home)
         let mut groups: Vec<(String, Vec<Meta>)> = Vec::new();
         let mut note = String::new();
@@ -108,6 +109,7 @@ fn search(ui: &AppWindow, q: String) {
                         id: m["id"].as_str()?.to_string(),
                         name: m["name"].as_str().unwrap_or("").to_string(),
                         poster: m["poster"].as_str().unwrap_or("").to_string(),
+                        sub: String::new(),
                     })).collect();
                     if metas.is_empty() { continue; }
                     match groups.iter_mut().find(|g| g.0 == label) {
@@ -115,9 +117,10 @@ fn search(ui: &AppWindow, q: String) {
                         None => groups.push((label, metas)),
                     }
                 }
-                if groups.is_empty() { note = if q.is_empty() { "Nothing to show yet — add a source in Settings → Sources (add-ons)".into() } else { format!("Nothing found for “{q}”") }; }
+                podcasts(&mut groups, &pods);
+                if groups.is_empty() { note = if q.is_empty() { "Nothing to show yet — add a source in Settings → Sources (add-ons)".into() } else { format!("Nothing found for “{q}”{}", if pods.is_err() { ". Podcasts couldn't be searched just now." } else { "" }) }; }
             }
-            Err(e) => note = format!("Couldn't search: {e}"),
+            Err(e) => { podcasts(&mut groups, &pods); if groups.is_empty() { note = format!("Couldn't search: {e}"); } }
         }
         let groups2 = groups.clone();
         let w2 = w.clone();
@@ -130,9 +133,9 @@ fn search(ui: &AppWindow, q: String) {
                 let cards: Vec<Card> = metas.iter().map(|m| {
                     let id = all.len() as i32;
                     all.push(m.clone());
-                    Card { id, is_source: false, title: m.name.as_str().into(), sub: "".into(), badge: "".into(), duration: "".into(), progress: 0.0, offline: false, image: Default::default(), has_image: false }
+                    Card { id, is_source: false, title: m.name.as_str().into(), sub: m.sub.as_str().into(), badge: "".into(), duration: "".into(), progress: 0.0, offline: false, image: Default::default(), has_image: false }
                 }).collect();
-                Shelf { title: label.as_str().into(), kind: "poster".into(), key: "".into(), cards: ModelRc::from(Rc::new(VecModel::from(cards))) }
+                Shelf { title: label.as_str().into(), kind: if label == PODCASTS { "square" } else { "poster" }.into(), key: "".into(), cards: ModelRc::from(Rc::new(VecModel::from(cards))) }
             }).collect();
             CARDS.with(|c| *c.borrow_mut() = all);
             ss.set_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
@@ -140,11 +143,11 @@ fn search(ui: &AppWindow, q: String) {
             ss.set_note(note.into());
         });
         // posters
-        let (pw, ph) = ((120.0 * scale) as u32, (180.0 * scale) as u32);
-        for (si, (_, metas)) in groups.iter().enumerate() {
+        for (si, (label, metas)) in groups.iter().enumerate() {
+            let (pw, ph, slot) = crate::watch::slot_px(if label == PODCASTS { "square" } else { "poster" }, scale);
             for (ci, m) in metas.iter().enumerate() {
                 if m.poster.is_empty() { continue; }
-                let Some(px) = images::load(&engine, &m.poster, pw, ph, Slot::Shaped).await else { continue };
+                let Some(px) = images::load(&engine, &m.poster, pw, ph, slot).await else { continue };
                 let w = w.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = w.upgrade() else { return };
@@ -155,6 +158,51 @@ fn search(ui: &AppWindow, q: String) {
                 });
             }
         }
+    });
+}
+
+const PODCASTS: &str = "Podcasts";
+
+/// Adds the podcasts found by name (free feeds) as the last row.
+fn podcasts(groups: &mut Vec<(String, Vec<Meta>)>, r: &anyhow::Result<Value>) {
+    let Ok(v) = r else { return };
+    let metas: Vec<Meta> = v["results"].as_array().into_iter().flatten().filter_map(|p| Some(Meta {
+        typ: "podcast".into(),
+        id: p["feed"].as_str()?.to_string(),
+        name: p["name"].as_str().unwrap_or("").to_string(),
+        poster: p["art"].as_str().unwrap_or("").to_string(),
+        sub: p["author"].as_str().unwrap_or("").to_string(),
+    })).collect();
+    if !metas.is_empty() { groups.push((PODCASTS.into(), metas)); }
+}
+
+/// A podcast's page: its feed is read and shown like any library source. It only stays in the
+/// library when you follow it, play something or download something (see `detail::close`).
+fn open_podcast(ui: &AppWindow, m: Meta) {
+    let Some(engine) = engine() else { return };
+    ui.invoke_focus_keys();
+    ui.global::<SearchState>().set_busy(true);
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        let known = engine.app.db.sources().unwrap_or_default().into_iter().find(|s| s.url == m.id).map(|s| s.id);
+        let r = match known {
+            Some(id) => Ok((id, false)),
+            None => async {
+                let v = engine.call("POST", "/api/probe", Some(json!({ "url": m.id, "limit": 1000 }))).await?;
+                let title = v["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(&m.name).to_string();
+                let thumb = v["thumb"].as_str().filter(|t| !t.is_empty()).unwrap_or(&m.poster).to_string();
+                let r = engine.call("POST", "/api/add", Some(json!({ "source_url": m.id, "title": title, "kind": "feed", "thumb": thumb, "entries": v["entries"], "download": false }))).await?;
+                r["source"].as_i64().map(|s| (s, true)).ok_or_else(|| anyhow::anyhow!("no episodes in it"))
+            }.await,
+        };
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = w.upgrade() else { return };
+            ui.global::<SearchState>().set_busy(false);
+            match r {
+                Ok((id, new)) => { crate::detail::open(&ui, id); if new { crate::detail::only_looking(); } }
+                Err(e) => crate::toast(ui.as_weak(), format!("Couldn't open this podcast: {e}")),
+            }
+        });
     });
 }
 

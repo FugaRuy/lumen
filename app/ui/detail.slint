@@ -1,7 +1,7 @@
 // A show, movie, channel or podcast: cover, Play/Continue, Download all, follow, seasons, episodes.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, Label, StateLayer, FilledButton, Chip, OutlinedButton, LinearProgress } from "components.slint";
+import { IconButton, Label, StateLayer, FilledButton, Chip, OutlinedButton, LinearProgress, Dialog } from "components.slint";
 
 export struct Episode {
     id: int,
@@ -44,6 +44,9 @@ export global DetailState {
     in-out property <bool> follow;
     in-out property <bool> all-offline;
     in-out property <bool> any-offline;         // something here can be exported
+    in-out property <bool> can-remove;          // a library entry that can be taken out
+    in-out property <bool> removing;            // the question is open
+    callback remove();
     callback export(int);                       // an episode, or -1 for all that's downloaded here
     callback back();
     callback play-resume();
@@ -224,6 +227,7 @@ export component DetailScreen inherits Rectangle {
     in property <length> bottom-inset;
     background: Theme.surface;
     property <length> header: 220px + root.top-inset;
+    TouchArea { } // nothing under this page reacts
 
     Flickable {
         content-height: col.preferred-height;
@@ -358,6 +362,22 @@ export component DetailScreen inherits Rectangle {
         height: 48px;
         Rectangle { width: 40px; height: 40px; border-radius: 20px; background: #00000066; }
         IconButton { icon: Icons.folder-open; ink: #ffffff; clicked => { DetailState.export(-1); } }
+    }
+
+    if DetailState.can-remove: Rectangle {
+        x: parent.width - (DetailState.any-offline ? 100px : 52px);
+        y: root.top-inset + 4px;
+        width: 48px;
+        height: 48px;
+        Rectangle { width: 40px; height: 40px; border-radius: 20px; background: #00000066; }
+        IconButton { icon: Icons.delete; ink: #ffffff; clicked => { DetailState.removing = true; } }
+    }
+    if DetailState.removing: Dialog {
+        title: "Remove from your library?";
+        body: DetailState.any-offline ? "“" + DetailState.title + "” and its downloads go. Files you exported stay." : "“" + DetailState.title + "” goes from your library.";
+        confirm: "Remove";
+        confirmed => { DetailState.removing = false; DetailState.remove(); }
+        dismissed => { DetailState.removing = false; }
     }
 
     // Sources for one episode: a sheet over the page
