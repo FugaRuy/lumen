@@ -142,8 +142,8 @@ billing message.
 - Preferred quality: the PC saves "1080p", the phone "1080"; both are understood now.
 - New Java for this is in `Sys.java` (`pickFile`, `pickedFile`, `saveToDownloads`, `restart`, `metered`).
   Reuse the first three for import and export.
-- **The signing secrets were not on GitHub yet on 23 Dec** (the build log warns about a temporary key).
-  Until Ruy adds them, every APK has another key and won't install over the last one.
+- **Signing key: Ruy chose to skip it (23 Dec).** Don't ask him again. Every APK has a temporary key, so he
+  uninstalls before each update. Backup → Restore brings his library and sources back; say so when it helps.
 - Preview needs `libmpv-dev xvfb xdotool imagemagick`. `LUMEN_PICK` = the file the picker returns,
   `LUMEN_DOWNLOADS` = the Downloads folder, `LUMEN_METERED` = a file that, when it exists, means mobile data.
 
