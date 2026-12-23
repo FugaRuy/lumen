@@ -1294,6 +1294,18 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ss.on_back(move || { if let Some(ui) = w.upgrade() { ui.global::<MusicSearchState>().set_open(false); ui.invoke_focus_keys(); } });
     let w = ui.as_weak();
+    // While typing: looks by itself once you stop for a moment (not for links, those are added with Enter).
+    ss.on_typed(move |q| {
+        let q = q.trim().to_string();
+        let n = SEARCH_N.with(|s| { let mut s = s.borrow_mut(); *s += 1; *s });
+        if q.chars().count() < 3 || q.contains("://") { return; }
+        let w = w.clone();
+        slint::Timer::single_shot(Duration::from_millis(500), move || {
+            if SEARCH_N.with(|s| *s.borrow()) != n { return; }
+            if let Some(ui) = w.upgrade() { let k = ui.global::<MusicSearchState>().get_kind(); search(&ui, q, k); }
+        });
+    });
+    let w = ui.as_weak();
     ss.on_search(move |q, k| { if let Some(ui) = w.upgrade() { search(&ui, q.to_string(), k); } });
     let w = ui.as_weak();
     ss.on_play(move |i| {

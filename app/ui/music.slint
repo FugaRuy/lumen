@@ -137,6 +137,7 @@ export global MusicSearchState {
     in-out property <bool> busy;
     in-out property <string> note;
     in-out property <[Song]> results;
+    callback typed(string);
     callback search(string, int);
     callback play(int);
     callback add(int);          // add album / save song
@@ -621,6 +622,7 @@ export component MusicSearchScreen inherits Rectangle {
                             color: Theme.on-surface;
                             vertical-alignment: center;
                             single-line: true;
+                            edited => { MusicSearchState.typed(self.text); }
                             accepted => { MusicSearchState.search(self.text, MusicSearchState.kind); }
                         }
                         if MusicSearchState.query == "": Label { x: 0; height: parent.height; text: "Songs, albums, or paste a link"; color: Theme.on-surface-variant; font-size: Type.body-large; vertical-alignment: center; }
@@ -661,7 +663,7 @@ export component MusicSearchScreen inherits Rectangle {
                         VerticalLayout {
                             alignment: center;
                             horizontal-stretch: 1;
-                            Label { text: r.title; font-size: Type.body-large; overflow: elide; }
+                            Label { text: r.title; font-size: Type.body-large; overflow: elide; color: r.current ? Theme.primary : Theme.on-surface; }
                             Label { text: r.duration == "" ? r.sub : r.duration + " · " + r.sub; font-size: Type.body-medium; color: Theme.on-surface-variant; overflow: elide; }
                         }
                         if MusicSearchState.kind == 1: IconButton { icon: Icons.library-add; y: (parent.height - self.height) / 2; clicked => { MusicSearchState.add(i); } }

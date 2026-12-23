@@ -341,11 +341,9 @@ export component EmptyState inherits VerticalLayout {
     alignment: center;
     spacing: 12px;
     padding: 32px;
-    Image {
-        source: root.icon;
-        width: 48px;
-        height: 48px;
-        colorize: Theme.on-surface-variant;
+    HorizontalLayout {
+        alignment: center;
+        Image { source: root.icon; width: 48px; height: 48px; colorize: Theme.on-surface-variant; }
     }
     Label {
         text: root.title;
