@@ -126,6 +126,7 @@ pub fn router(app: App) -> Router {
         .route("/api/music/add", post(music_add))
         .route("/api/music/download", post(music_download))
         .route("/api/music/import", post(music_import))
+        .route("/api/music/forget/{id}", post(music_forget))
         .route("/api/music/lyrics/{id}", get(music_lyrics))
         .route("/api/music/cover/{id}", get(music_cover))
         .route("/api/cover/i/{id}", get(cover_item))
@@ -1222,6 +1223,11 @@ async fn music_download(State(app): State<App>, Json(b): Json<MusicDlB>) -> R {
     }
     let queued = ids.iter().filter(|id| jobs::enqueue_download(&app, **id, &preset).is_some()).count();
     Ok(Json(json!({ "queued": queued, "total": ids.len() })))
+}
+
+async fn music_forget(State(app): State<App>, Path(id): Path<i64>) -> R {
+    crate::yt::forget_song(&app, id)?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn music_import(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(b): Json<Value>) -> R {

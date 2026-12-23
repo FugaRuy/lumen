@@ -226,12 +226,13 @@ pub fn refresh(ui: &AppWindow) {
     ms.set_loading(ms.get_albums().row_count() == 0 && ms.get_songs().row_count() == 0);
     let w = ui.as_weak();
     let scale = ui.window().scale_factor();
+    let only_offline = ms.get_songs_offline();
     crate::rt().spawn(async move {
         let home = engine.call("GET", "/api/music", None).await.unwrap_or(Value::Null);
         let albums: Vec<Value> = home["albums"].as_array().cloned().unwrap_or_default();
         let playlists: Vec<Value> = home["playlists"].as_array().cloned().unwrap_or_default();
         let songs: Vec<Item> = serde_json::from_value(home["songs"].clone()).unwrap_or_default();
-        let qs: Vec<Q> = songs.iter().map(q_of).collect();
+        let qs: Vec<Q> = songs.iter().map(q_of).filter(|q| q.offline || !only_offline).collect();
         let current = with(|p| p.loaded);
         let (a2, p2, q2) = (albums.clone(), playlists.clone(), qs.clone());
         let w2 = w.clone();
@@ -885,6 +886,8 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ms.on_open_playlist(move |id| { if let Some(ui) = w.upgrade() { open_list(&ui, true, id as i64); } });
     let w = ui.as_weak();
+    ms.on_pick_offline(move |on| { if let Some(ui) = w.upgrade() { ui.global::<MusicState>().set_songs_offline(on); refresh(&ui); } });
+    let w = ui.as_weak();
     ms.on_play_song(move |row| {
         let Some(ui) = w.upgrade() else { return };
         let ids = SONG_IDS.with(|s| s.borrow().clone());
@@ -917,7 +920,11 @@ pub fn wire(ui: &AppWindow) {
         let Some(engine) = engine() else { return };
         let sm = ui.global::<SongMenu>();
         sm.set_id(id);
-        sm.set_title(engine.app.db.item(id as i64).map(|i| i.title).unwrap_or_default().into());
+        let it = engine.app.db.item(id as i64);
+        sm.set_offline(it.as_ref().is_some_and(|i| i.status == "done" && !i.file.is_empty()));
+        sm.set_has_album(it.as_ref().is_some_and(|i| i.section != "yt" && i.source_id.and_then(|s| engine.app.db.source(s)).is_some_and(|s| s.url != "lumen:songs")));
+        sm.set_can_forget(it.as_ref().is_some_and(|i| lumen::yt::can_forget(&engine.app, i)));
+        sm.set_title(it.map(|i| i.title).unwrap_or_default().into());
         sm.set_context(ctx);
         sm.set_picking(false);
         sm.set_open(true);
@@ -1132,6 +1139,7 @@ pub fn wire(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return };
         ui.global::<MusicState>().set_filter(f);
         if f == 0 && ui.global::<MusicState>().get_home().row_count() == 0 { load_home(&ui); }
+        if f == 3 { refresh(&ui); } // songs played since
     });
     let w = ui.as_weak();
     ms.on_open_home(move |si, ci| {
@@ -1200,6 +1208,15 @@ pub fn wire(ui: &AppWindow) {
                         let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { open_list(&ui, true, pid); refresh(&ui); } });
                     });
                 }
+            }
+            "forget" => {
+                sm.set_open(false);
+                let w = w.clone();
+                crate::rt().spawn(async move {
+                    if let Err(e) = engine.call("POST", &format!("/api/music/forget/{id}"), None).await { crate::toast(w, format!("Couldn't remove it: {e}")); return; }
+                    crate::toast(w.clone(), "Removed from Songs".into());
+                    let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { ui.global::<MusicState>().set_home(ModelRc::default()); refresh(&ui); } });
+                });
             }
             "remove-file" => {
                 sm.set_open(false);

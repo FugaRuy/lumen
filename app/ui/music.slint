@@ -32,6 +32,8 @@ export global MusicState {
     callback open-album(int);
     callback open-playlist(int);
     callback new-playlist(string);
+    in-out property <bool> songs-offline;   // the Songs list shows only what's on the phone
+    callback pick-offline(bool);
     callback play-song(int);       // row in `songs`
     callback shuffle-all();
     callback more(int, string);    // item id, context ("" | "playlist:<id>")
@@ -121,6 +123,9 @@ export global SongMenu {
     in-out property <string> title;
     in-out property <string> context;    // "" | "playlist:<id>" | "queue:<row>"
     in-out property <bool> picking;      // choosing a playlist
+    in-out property <bool> offline;      // it has a file: Delete instead of Download
+    in-out property <bool> has-album;
+    in-out property <bool> can-forget;   // Remove from Songs
     in-out property <[Card]> playlists;
     callback act(string);                // play-next | queue | playlist | download | album | remove | remove-file
     callback add-to(int);                // playlist id (-1 = new, with name)
@@ -306,19 +311,28 @@ export component MusicTab inherits Rectangle {
         }
 
         // Songs
-        if MusicState.filter == 3 && MusicState.songs.length == 0 && !MusicState.loading: EmptyState {
+        if MusicState.filter == 3 && MusicState.songs.length == 0 && !MusicState.loading && !MusicState.songs-offline: EmptyState {
             vertical-stretch: 1;
             icon: Icons.music-note;
             title: "No songs yet";
             body: "Search for a song and tap it to play — it's saved here.";
         }
-        if MusicState.filter == 3 && MusicState.songs.length > 0: VerticalLayout {
+        if MusicState.filter == 3 && (MusicState.songs.length > 0 || MusicState.songs-offline): VerticalLayout {
             vertical-stretch: 1;
             HorizontalLayout {
                 padding-left: 16px;
+                padding-right: 16px;
                 padding-bottom: 4px;
-                alignment: start;
-                OutlinedButton { text: "Shuffle all"; icon: Icons.shuffle; has-icon: true; clicked => { MusicState.shuffle-all(); } }
+                spacing: 12px;
+                OutlinedButton { text: "Shuffle"; icon: Icons.shuffle; has-icon: true; clicked => { MusicState.shuffle-all(); } }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout { alignment: center; Chip { text: "On this phone"; selected: MusicState.songs-offline; clicked => { MusicState.pick-offline(!MusicState.songs-offline); } } }
+            }
+            if MusicState.songs.length == 0: EmptyState {
+                vertical-stretch: 1;
+                icon: Icons.download;
+                title: "Nothing downloaded";
+                body: "Tap ⋮ next to a song to download it.";
             }
             Flickable {
                 vertical-stretch: 1;
@@ -753,7 +767,9 @@ export component SongSheet inherits Rectangle {
                     { key: "export", label: "Export to Downloads", icon: Icons.folder-open },
                     { key: "album", label: "Go to album", icon: Icons.album },
                 ]: Rectangle {
-                    height: 56px;
+                    property <bool> on: !(o.key == "download" && SongMenu.offline) && !(o.key == "album" && !SongMenu.has-album);
+                    height: on ? 56px : 0px;
+                    visible: on;
                     StateLayer { pressed: ota.pressed; }
                     ota := TouchArea { clicked => { SongMenu.act(o.key); } }
                     HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: o.icon; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: o.label; font-size: Type.body-large; vertical-alignment: center; } }
@@ -764,7 +780,13 @@ export component SongSheet inherits Rectangle {
                     rta := TouchArea { clicked => { SongMenu.act("remove"); } }
                     HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: Icons.remove; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: "Remove from playlist"; font-size: Type.body-large; vertical-alignment: center; } }
                 }
-                Rectangle {
+                if SongMenu.can-forget && SongMenu.context == "": Rectangle {
+                    height: 56px;
+                    StateLayer { pressed: fta.pressed; }
+                    fta := TouchArea { clicked => { SongMenu.act("forget"); } }
+                    HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: Icons.remove; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: "Remove from Songs"; font-size: Type.body-large; vertical-alignment: center; } }
+                }
+                if SongMenu.offline: Rectangle {
                     height: 56px;
                     StateLayer { pressed: dta.pressed; }
                     dta := TouchArea { clicked => { SongMenu.act("remove-file"); } }

@@ -806,13 +806,19 @@ impl Db {
         let _ = self.c().execute("UPDATE items SET status='done', file=?2 WHERE id=?1", params![id, file]);
     }
 
+    /// The Songs list: your library's songs, and those you played (or downloaded) from YouTube Music.
     pub fn music_items(&self, q: &str, limit: i64) -> Vec<Item> {
         let c = self.c();
         let like = format!("%{}%", q.trim());
         let Ok(mut st) = c.prepare(&format!(
-            "SELECT {ITEM_COLS} WHERE i.section='music' AND (?1='%%' OR i.title LIKE ?1 OR i.artist LIKE ?1 OR i.album LIKE ?1)
+            "SELECT {ITEM_COLS} WHERE (i.section='music' OR (i.url LIKE 'https://music.youtube.com/watch?v=%' AND (i.last_played>0 OR i.status='done'))) AND (?1='%%' OR i.title LIKE ?1 OR i.artist LIKE ?1 OR i.album LIKE ?1)
              ORDER BY i.added_at DESC, i.album, COALESCE(i.track, i.idx) LIMIT ?2")) else { return vec![] };
-        st.query_map(params![like, limit], row_item).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+        let mut all: Vec<Item> = st.query_map(params![like, limit], row_item).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default();
+        // A song you saved and also played from YouTube Music shows once: the library's, unless only the other has a file.
+        let done = |i: &Item| i.status == "done";
+        let lib: std::collections::HashMap<String, bool> = all.iter().filter(|i| i.section == "music").filter_map(|i| Some((crate::yt::video_id(&i.url)?, done(i)))).collect();
+        all.retain(|i| i.section == "music" || match crate::yt::video_id(&i.url).and_then(|k| lib.get(&k)) { None => true, Some(lib_done) => done(i) && !lib_done });
+        all
     }
 
     /// Albums & playlists in the music section, with counts.

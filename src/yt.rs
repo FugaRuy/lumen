@@ -615,6 +615,24 @@ pub fn history_ids(app: &App, n: usize) -> Vec<String> {
 }
 pub fn history(app: &App, n: usize) -> Vec<Value> { history_of(app, n, "https://www.youtube.com/watch?v=%") }
 
+/// Can this song be taken out of the Songs list? Only one you streamed or saved on its own: not one with a file, or from an album.
+pub fn can_forget(app: &App, it: &crate::db::Item) -> bool {
+    it.status != "done" && it.url.starts_with("http")
+        && (it.section == "yt" || it.section == "music" && it.source_id.and_then(|s| app.db.source(s)).is_some_and(|s| s.url == "lumen:songs"))
+}
+
+/// Takes it out of the Songs list and "Recently played". It stays in your playlists; no file is touched.
+pub fn forget_song(app: &App, id: i64) -> Result<()> {
+    let it = app.db.item(id).filter(|i| can_forget(app, i)).ok_or_else(|| anyhow!("Only songs you streamed can be taken out here"))?;
+    let sid = history_source(app)?;
+    app.db.conn().execute("UPDATE items SET last_played=0, section='yt', source_id=?2 WHERE id=?1", rusqlite::params![it.id, sid])?;
+    // the same song played from YouTube Music would show up in its place
+    if let Some(v) = video_id(&it.url) {
+        app.db.conn().execute("UPDATE items SET last_played=0 WHERE section='yt' AND status!='done' AND url=?1", rusqlite::params![format!("https://music.youtube.com/watch?v={v}")])?;
+    }
+    Ok(())
+}
+
 /// Songs you played from YouTube Music, newest first.
 pub fn music_recent(app: &App, n: usize) -> Vec<Value> {
     history_of(app, n, "https://music.youtube.com/watch?v=%").into_iter().map(|mut v| { v["kind"] = json!("song"); v["artist"] = v["channel"].clone(); v }).collect()
@@ -778,6 +796,29 @@ fn _keep(_: Map<String, Value>) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn songs_list_has_what_you_played() {
+        let dir = std::env::temp_dir().join(format!("lumen-songs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let app = crate::boot(dir.clone(), 0).await.unwrap().0;
+        let song = |id: &str| json!({ "id": id, "title": id, "artist": "A", "audio": true });
+        let (played, looked) = (item_for(&app, &song("aaaaaaaaaa1")).unwrap(), item_for(&app, &song("aaaaaaaaaa2")).unwrap());
+        let video = item_for(&app, &json!({ "id": "bbbbbbbbbb1", "title": "video" })).unwrap();
+        app.db.touch_played(played);
+        app.db.touch_played(video);
+        let ids = |app: &App| app.db.music_items("", 50).iter().map(|i| i.id).collect::<Vec<_>>();
+        assert_eq!(ids(&app), vec![played], "not the video, nor a song that was only looked at ({looked})");
+        // Saved in the library as well: shown once, and removing it removes both.
+        let src = app.db.upsert_source("lumen:songs", "Songs", "playlist", "").unwrap();
+        let (saved, _) = app.db.insert_item(src, &crate::db::Entry { url: "https://www.youtube.com/watch?v=aaaaaaaaaa1".into(), title: "x".into(), audio: true, ..Default::default() }).unwrap();
+        app.db.conn().execute("UPDATE items SET section='music' WHERE id=?1", rusqlite::params![saved]).unwrap();
+        assert_eq!(ids(&app), vec![saved]);
+        forget_song(&app, saved).unwrap();
+        assert!(ids(&app).is_empty());
+        assert!(app.db.item(saved).is_some(), "it stays in playlists");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn ids_from_links() {

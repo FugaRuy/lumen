@@ -167,7 +167,8 @@ billing message.
      to that network with `android_setsocknetwork` (`patches/librqbit-dualstack-sockets`). No VPN = no torrents,
      never an unprotected fallback. Preview: `LUMEN_VPN` = a file holding "adapter handle", e.g. "lo 1".
      Tested here with a pretend VPN and a real local torrent; NOT yet on a phone with a real VPN
-   - [ ] Songs list includes songs played from YouTube Music
+   - [x] Songs list includes songs played from YouTube Music (`db::music_items`), with "On this phone" and
+     "Remove from Songs" (`yt::forget_song`: never deletes a file, stays in playlists)
 2. Better offline:
    - [x] Backup and restore
    - [x] Wi-Fi only downloads
@@ -184,8 +185,7 @@ billing message.
   sources** (fixed, unconfirmed). Ask him to try exactly these first.
 - "App can't handle gestures" was vague. If it's still bad, get a screen recording, or ask
   which gesture (player swipes, Back, scrolling lists).
-- The music library's "Songs" list doesn't include songs played from YouTube Music. They show
-  under Home → Recently played.
+- The VPN protection has not met a real VPN yet: ask Ruy to turn on "Only with a VPN" and tap Check.
 - Without YouTube sign-in, the Home feeds are built from history, subscriptions and public
   pages. Signing in on the PC gives his personal feed.
 - YouTube may ask "not a robot" on VPNs and data-centre IPs. The app says to turn off the VPN.
