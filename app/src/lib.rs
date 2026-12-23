@@ -15,6 +15,7 @@ pub mod images;
 pub mod jvm;
 pub mod manga;
 pub mod music;
+pub mod news;
 pub mod mpv;
 pub mod own;
 pub mod player;
@@ -90,7 +91,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
         match engine(data).await {
             Ok(_) => {
                 let w = weak.clone();
-                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { settings::apply_look(&ui); backup::auto(); own::refresh(ui.as_weak()); } });
+                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { settings::apply_look(&ui); backup::auto(); own::refresh(ui.as_weak()); news::start(&ui); } });
                 watch::refresh(weak.clone())
             }
             Err(e) => toast(weak, format!("Lumen couldn't start: {e:#}")),
@@ -155,6 +156,8 @@ fn wire(ui: &AppWindow) {
     ui.on_search(move || { if let Some(ui) = weak.upgrade() { discover::open(&ui); } });
     let weak = ui.as_weak();
     ui.on_settings(move || { if let Some(ui) = weak.upgrade() { settings::open(&ui); } });
+    let weak = ui.as_weak();
+    ui.on_news_list(move || { if let Some(ui) = weak.upgrade() { settings::open_page(&ui, "news"); } });
     // A link shared to Lumen from another app (or a magnet link tapped in the browser).
     let weak = ui.as_weak();
     let t = slint::Timer::default();
@@ -169,14 +172,18 @@ fn wire(ui: &AppWindow) {
         }
         own::poll(&ui);
         settings::refresh_vpn(&ui);
+        news::poll(&ui);
+        news::bell(&ui);
     });
     std::mem::forget(t);
     // Which network is in use: asked on its own thread, so it goes on while the app is in the background.
-    let _ = std::thread::Builder::new().name("network".into()).spawn(|| loop {
+    // (Once: Android can close the window and open it again while the app keeps running.)
+    static NETWORK: std::sync::Once = std::sync::Once::new();
+    NETWORK.call_once(|| { let _ = std::thread::Builder::new().name("network".into()).spawn(|| loop {
         lumen::jobs::METERED.store(jvm::metered(), std::sync::atomic::Ordering::Relaxed);
         lumen::protect::set_phone_vpn(jvm::vpn());
         std::thread::sleep(std::time::Duration::from_secs(2));
-    });
+    }); });
 }
 
 /// Opens a library item the right way for what it is.

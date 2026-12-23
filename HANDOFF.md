@@ -172,7 +172,12 @@ billing message.
 2. Better offline:
    - [x] Backup and restore
    - [x] Wi-Fi only downloads
-   - [ ] Notifications for new episodes, chapters and uploads
+   - [x] Notifications for new episodes, podcasts, videos and chapters (`src/news.rs`, `app/src/news.rs`, Settings →
+     Notifications, the bell on Watch). Every check adds to the `news` table; `news::flush` shows what's new.
+     While Lumen is closed Android runs `Checker.java` (JobScheduler) → `news::check_closed`, which opens the library
+     without starting the engine; downloads are only queued. Podcast feeds are read in Rust now, so background
+     checks need no yt-dlp (other followed sites still do, only while Lumen is open). Test: `lumen-preview --check`,
+     `LUMEN_NEWS`, `LUMEN_TAP`, `LUMEN_YT_FEED`
    - [ ] "Get me ready for offline": next episodes, chapters and songs, up to a chosen size
 3. Comfort: [ ] one search for everything, [ ] PDF reader, [ ] equalizer and smoother song changes,
    [ ] release calendar, [ ] statistics

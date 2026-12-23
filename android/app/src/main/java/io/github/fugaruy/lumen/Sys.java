@@ -1,6 +1,10 @@
 package io.github.fugaruy.lumen;
 
 import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.PictureInPictureParams;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -31,6 +35,9 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.MimeTypeMap;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -363,5 +370,85 @@ public final class Sys {
             LinkProperties p = cm.getLinkProperties(n);
             return p == null || p.getInterfaceName() == null ? "" : p.getInterfaceName() + " " + n.getNetworkHandle();
         } catch (Exception e) { return ""; }
+    }
+
+    // ---------------- what's new (src/news.rs) ----------------
+
+    /**
+     * Notifications for new episodes, videos and chapters: one per show or series, bundled per kind. `news` is what
+     * the engine's news::take returns. Only the first bundle makes a sound.
+     */
+    public static void showNews(Context c, String news) {
+        try {
+            NotificationManager nm = c.getSystemService(NotificationManager.class);
+            JSONArray kinds = new JSONArray(news);
+            for (int k = 0; k < kinds.length(); k++) {
+                JSONObject g = kinds.getJSONObject(k);
+                String kind = g.getString("kind");
+                String channel = "news-" + kind;
+                NotificationChannel ch = new NotificationChannel(channel, g.getString("name"), NotificationManager.IMPORTANCE_DEFAULT);
+                nm.createNotificationChannel(ch);
+                JSONArray items = g.getJSONArray("items");
+                // Android shows at most 50 of an app's notifications; the bundle's own line still counts them all.
+                int shown = Math.min(items.length(), 10);
+                for (int i = 0; i < shown; i++) {
+                    JSONObject it = items.getJSONObject(i);
+                    nm.notify(it.getInt("id"), one(c, channel, kind, it, Notification.GROUP_ALERT_SUMMARY).build());
+                }
+                // GROUP_ALERT_CHILDREN keeps the bundle itself silent.
+                nm.notify(g.getInt("id"), one(c, channel, kind, g, k == 0 ? Notification.GROUP_ALERT_SUMMARY : Notification.GROUP_ALERT_CHILDREN).setGroupSummary(true).build());
+            }
+        } catch (Exception e) { android.util.Log.w("Lumen", "news: " + e); }
+    }
+
+    private static Notification.Builder one(Context c, String channel, String group, JSONObject o, int alert) throws org.json.JSONException {
+        Intent tap = new Intent(c, LumenActivity.class).setAction("news").putExtra("news", o.getString("open")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        int id = o.getInt("id");
+        String title = o.getString("title");
+        JSONArray lines = o.getJSONArray("lines");
+        Notification.InboxStyle style = new Notification.InboxStyle().setBigContentTitle(title);
+        for (int i = 0; i < Math.min(lines.length(), 6); i++) style.addLine(lines.getString(i));
+        if (lines.length() > 6) style.setSummaryText("+" + (lines.length() - 6) + " more");
+        Notification.Builder b = new Notification.Builder(c, channel)
+                .setSmallIcon(R.drawable.ic_notif)
+                .setContentTitle(title)
+                .setContentText(o.optString("text", lines.length() > 0 ? lines.getString(0) : ""))
+                .setContentIntent(PendingIntent.getActivity(c, id, tap, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                .setAutoCancel(true)
+                .setGroup(group)
+                .setGroupAlertBehavior(alert);
+        if (lines.length() > 1) b.setStyle(style);
+        return b;
+    }
+
+    /** For the running app (called from Rust). */
+    public static void news(Activity a, String news) { showNews(a.getApplicationContext(), news); }
+
+    /** Where the tapped notification goes (read once), or "". */
+    public static String newsTap(Activity a) {
+        Intent i = a.getIntent();
+        String s = i == null ? null : i.getStringExtra("news");
+        if (s == null) return "";
+        i.removeExtra("news");
+        // Opened again from the list of recent apps: Android repeats the old tap.
+        return (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0 ? "" : s;
+    }
+
+    /** Looks for new things every this many hours, also while Lumen is closed ("0" = off). */
+    public static void scheduleCheck(Activity a, String hours) {
+        try { Checker.schedule(a.getApplicationContext(), Integer.parseInt(hours)); } catch (Exception e) { android.util.Log.w("Lumen", "schedule: " + e); }
+    }
+
+    /** 1 = this phone lets Lumen show notifications. */
+    public static float notifyAllowed(Activity a) {
+        NotificationManager nm = a.getSystemService(NotificationManager.class);
+        return nm != null && nm.areNotificationsEnabled() ? 1f : 0f;
+    }
+
+    /** Android's own page with Lumen's notification settings (sound, which kinds). */
+    public static void notifySettings(Activity a) {
+        a.runOnUiThread(() -> {
+            try { a.startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, a.getPackageName())); } catch (Exception ignored) { }
+        });
     }
 }

@@ -192,6 +192,41 @@ if curl -sf -m 120 -X POST $B/api/probe -H 'content-type: application/json' -d '
 else
   echo "::warning::YouTube lookup from the emulator failed (often blocked on GitHub's servers)"
 fi
+
+# The window is closed (Back on Watch) while the app keeps running for downloads, then opened again: same process.
+warn() { echo "::warning::$*"; timeout 60 adb logcat -d -s Lumen:* AndroidRuntime:E DEBUG:* libc:* | tail -40; }
+timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 2
+tap $((W / 10)) $NAVY ; sleep 2
+P1=$(timeout 30 adb shell pidof $PKG | tr -d '\r')
+timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 8
+P2=$(timeout 30 adb shell pidof $PKG | tr -d '\r')
+timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 6
+P3=$(timeout 30 adb shell pidof $PKG | tr -d '\r')
+shot 15-opened-again
+if [ -n "$P1" ] && [ "$P1" = "$P2" ] && [ "$P1" = "$P3" ]; then ok "closing the window keeps Lumen running, and it opens again"; else warn "closing the window ended the app (process $P1, then ${P2:-none}, then ${P3:-none})"; fi
+
+# New things while Lumen is closed: a followed podcast gets an episode, the app is ended, and Android's own check
+# (Checker.java) must show a notification.
+feed() { { echo '<?xml version="1.0"?><rss version="2.0"><channel><title>Test Cast</title>'
+  for i in $(seq $1 -1 1); do echo "<item><title>Part $i</title><guid>t-$i</guid><pubDate>$(date -u -R)</pubDate><enclosure url=\"http://10.0.2.2:9960/part$i.mp3\" type=\"audio/mpeg\" length=\"1\"/></item>"; done
+  echo '</channel></rss>'; } > /tmp/www/pod.xml; }
+feed 1
+curl -s -m 60 -X POST $B/api/add -H 'content-type: application/json' -d '{"source_url":"http://10.0.2.2:9960/pod.xml","title":"Test Cast","kind":"feed","thumb":"","entries":[{"url":"http://10.0.2.2:9960/part1.mp3","title":"Part 1","audio":true}],"selected":[],"download":false,"preset":"","follow":true,"auto_max":0}'; echo
+feed 2
+timeout 30 adb root >/dev/null 2>&1; sleep 3; timeout 60 adb wait-for-device
+timeout 30 adb shell "kill -9 \$(pidof $PKG)" ; sleep 3
+[ -z "$(timeout 30 adb shell pidof $PKG)" ] || echo "  (the app is still running)"
+timeout 30 adb logcat -c
+timeout 30 adb shell cmd jobscheduler run -f $PKG 7
+for i in $(seq 1 30); do timeout 20 adb logcat -d -s Lumen:* | grep -q "check while closed" && break; sleep 2; done
+timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E DEBUG:* | tail -8
+timeout 30 adb shell cmd statusbar expand-notifications ; sleep 3
+shot 16-notification
+if timeout 30 adb shell dumpsys notification --noredact | grep -q "Part 2"; then ok "told about a new episode while Lumen was closed"; else warn "no notification for the new episode (see screenshot 16)"; fi
+timeout 30 adb shell cmd statusbar collapse ; sleep 1
+timeout 60 adb shell "am start -W -n $PKG/.LumenActivity -a news --es news '{\"to\":\"news\"}'" >/dev/null ; sleep 12
+shot 17-whats-new
+timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|JNI ERROR" | head -10
 echo "ALL GOOD"
 # The emulator can hang while shutting down (seen on GitHub's servers) — stop it hard ourselves.
 kill $WWW 2>/dev/null || true

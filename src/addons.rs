@@ -198,11 +198,13 @@ pub fn normalize_videos(m: &mut Value) {
     }
 }
 
-pub async fn meta(app: &App, typ: &str, id: &str) -> Result<Value> {
+pub async fn meta(app: &App, typ: &str, id: &str) -> Result<Value> { meta_newer(app, typ, id, 3600).await }
+/// `secs`: how old remembered details may be.
+async fn meta_newer(app: &App, typ: &str, id: &str, secs: u64) -> Result<Value> {
     for a in app.db.addons() {
         if !supports(&a.manifest, "meta", typ, Some(id)) { continue; }
         let url = format!("{}/meta/{}/{}.json", a.base, enc(typ), enc(id));
-        if let Ok(v) = get_json(app, &url, Duration::from_secs(3600)).await {
+        if let Ok(v) = get_json(app, &url, Duration::from_secs(secs)).await {
             if v["meta"].is_object() {
                 let mut m = v["meta"].clone();
                 normalize_videos(&mut m);
@@ -567,12 +569,14 @@ pub async fn get_next_ahead(app: &App, typ: &str, vid: &str) -> Result<Option<St
     Ok(Some(title))
 }
 
-/// Followed shows: download newly aired episodes automatically.
-pub async fn check_follows(app: &App, hours: i64) {
-    for (typ, id, name, _, added_at, last_check) in app.db.follows() {
+/// Followed shows: tells about newly aired episodes, and downloads them (Settings → Notifications).
+pub async fn check_follows(app: &App, hours: i64, how: crate::news::How) {
+    for (typ, id, name, poster, added_at, last_check) in app.db.follows() {
         if now() - last_check < hours * 3600 { continue; }
-        app.db.follow_checked(&id);
-        let Ok(m) = meta(app, &typ, &id).await else { continue };
+        let download = app.settings().follow_download;
+        // While Lumen is closed nothing can download, so it looks again at the next start.
+        if !(how.light && download) { app.db.follow_checked(&id); }
+        let Ok(m) = meta_newer(app, &typ, &id, 60).await else { continue };
         // Only episodes that air on or after the day you followed the show.
         let since = ymd(added_at);
         let mut eps: Vec<Value> = m["videos"].as_array().cloned().unwrap_or_default().into_iter()
@@ -582,6 +586,12 @@ pub async fn check_follows(app: &App, hours: i64) {
             let vid = s(&v, "id");
             if vid.is_empty() || app.db.have_meta(&vid) { continue; }
             let title = ep_title(&name, &v);
+            if aired(&v, Some(&ymd(now() - 7 * 86_400))) {
+                let text = title.strip_prefix(&name).unwrap_or(&title).trim();
+                let open = json!({ "to": "show", "type": typ, "id": id, "name": name, "poster": poster });
+                crate::news::add(app, crate::news::News { kind: "shows", key: &format!("ep:{vid}"), title: &name, text, open }, how);
+            }
+            if how.light || !download { continue; }
             match grab(app, &typ, &vid, &title, &Filters::default()).await {
                 Ok(_) => protect::log(app, "info", &format!("New episode downloading: {title}")),
                 Err(e) => protect::log(app, "info", &format!("{title}: {e}")),

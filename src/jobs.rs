@@ -608,48 +608,66 @@ async fn run_gallery(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Res
 pub async fn follow_loop(app: App) {
     tokio::time::sleep(Duration::from_secs(20)).await;
     loop {
-        let hours = app.settings().check_hours.max(1) as i64;
-        for src in app.db.sources().unwrap_or_default() {
-            if src.follow && now() - src.last_checked >= hours * 3600 {
-                if let Err(e) = check_source(&app, src.id).await {
-                    eprintln!("check {}: {e}", src.title);
-                }
-            }
-        }
-        crate::addons::check_follows(&app, hours).await;
-        crate::books::check_follows(&app, hours).await;
+        crate::news::check(&app, Default::default(), false).await;
+        crate::news::flush(&app);
         tokio::time::sleep(Duration::from_secs(300)).await;
     }
 }
 
-pub async fn check_source(app: &App, source_id: i64) -> Result<usize> {
+pub async fn check_source(app: &App, source_id: i64, how: crate::news::How) -> Result<usize> {
     let src = app.db.source(source_id).ok_or_else(|| anyhow!("unknown source"))?;
     if src.url.starts_with("lumen:") {
         return Ok(0);
     }
     // YouTube channels and playlists: their public feed (one small request, no yt-dlp).
     // yt-dlp only starts if something new is to be downloaded.
-    let entries = if src.url.contains("youtube.com/") || src.url.contains("youtu.be/") {
+    // Podcast feeds are read here too. Only other sites need yt-dlp, and those wait until Lumen is open.
+    let entries: Vec<(crate::db::Entry, i64)> = if src.url.contains("youtube.com/") || src.url.contains("youtu.be/") {
         let r = youtube_entries(app, source_id, &src.url).await;
         app.db.touch_source(source_id);
-        r?
+        r?.into_iter().map(|e| { let ts = e.idx; (e, ts) }).collect()
+    } else if let Some(mut feed) = { app.db.touch_source(source_id); podcast_entries(app, &src.url).await? } {
+        // The newest goes before the ones that are already there (a feed's first episode is number 1).
+        let old = app.db.items(&crate::db::ItemQuery { source: Some(source_id), section: Some("*".into()), limit: Some(100_000), ..Default::default() }).unwrap_or_default();
+        let have: std::collections::HashSet<&str> = old.iter().map(|i| crate::news::bare(&i.url)).collect();
+        feed.retain(|(e, _)| !have.contains(crate::news::bare(&e.url)));
+        let first = old.iter().map(|i| i.idx).min().unwrap_or(1);
+        let n = feed.len() as i64;
+        for (i, (e, _)) in feed.iter_mut().enumerate() { e.idx = first - n + i as i64; }
+        feed
+    } else if how.light {
+        return Ok(0);
     } else {
-        let probe = ytdlp::probe(app, &src.url, Some(30)).await;
-        app.db.touch_source(source_id);
-        probe?.entries
+        ytdlp::probe(app, &src.url, Some(30)).await?.entries.into_iter().map(|e| (e, 0)).collect()
     };
     let mut new_ids = vec![];
-    for e in entries.iter().filter(|e| !app.db.has_url(&e.url)) {
+    for (e, ts) in entries.iter().filter(|(e, _)| !app.db.has_url(&e.url)) {
         if let Ok((id, true)) = app.db.insert_item(source_id, e) {
             new_ids.push((id, e.audio));
+            if src.last_checked > 0 || src.total > 0 { crate::news::from_source(app, &src, id, e, *ts, how); }
         }
     }
     let n = new_ids.len();
-    for (id, audio) in new_ids.into_iter().take(src.auto_max.max(0) as usize) {
+    let most = if app.settings().follow_download { src.auto_max.max(0) as usize } else { 0 };
+    for (id, audio) in new_ids.into_iter().take(most) {
         let preset = if !src.preset.is_empty() { src.preset.clone() } else if audio { "audio".into() } else { String::new() };
         enqueue_download(app, id, &preset);
     }
     Ok(n)
+}
+
+/// The episodes of a podcast feed, newest first. None = the address isn't a feed.
+async fn podcast_entries(app: &App, url: &str) -> Result<Option<Vec<(crate::db::Entry, i64)>>> {
+    let r = app.http.get(url).header("accept", "application/rss+xml, application/xml, text/xml, */*;q=0.5").send().await?;
+    if !r.status().is_success() { return Ok(None); }
+    if r.content_length().is_some_and(|n| n > 40 << 20) { return Ok(None); }
+    let kind = r.headers().get("content-type").and_then(|t| t.to_str().ok()).unwrap_or("").to_lowercase();
+    if kind.contains("html") || kind.starts_with("audio") || kind.starts_with("video") { return Ok(None); }
+    let text = r.text().await?;
+    let Some(mut v) = crate::news::rss(&text).filter(|v| !v.is_empty()) else { return Ok(None) };
+    // Some feeds list the oldest first.
+    if v.first().map(|x| x.1).unwrap_or(0) < v.last().map(|x| x.1).unwrap_or(0) { v.reverse(); }
+    Ok(Some(v))
 }
 
 /// New uploads of a followed YouTube channel or playlist, from its feed.

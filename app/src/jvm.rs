@@ -9,24 +9,32 @@ use std::path::{Path, PathBuf};
 
 /// The app's Activity (a global reference Android keeps alive). The context `ndk_context` hands
 /// out is the Application, not the Activity, so Activity calls (intents, window, PiP) need this.
-static ACTIVITY: std::sync::atomic::AtomicPtr<std::ffi::c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+/// This is Lumen's own reference: the one from `AndroidApp` ends when the window is closed, while downloads go on in
+/// the background and still ask Android things (Wi-Fi, VPN, notifications).
+static ACTIVITY: std::sync::Mutex<Option<jni::objects::GlobalRef>> = std::sync::Mutex::new(None);
 
-/// Called once at start-up with `AndroidApp::activity_as_ptr()`.
-pub fn set_activity(ptr: *mut std::ffi::c_void) { ACTIVITY.store(ptr, std::sync::atomic::Ordering::SeqCst); }
+/// Called each time the app's window starts, with `AndroidApp::activity_as_ptr()`.
+pub fn set_activity(ptr: *mut std::ffi::c_void) {
+    let own = || -> anyhow::Result<jni::objects::GlobalRef> {
+        let vm = unsafe { JavaVM::from_raw(ndk_context::android_context().vm().cast()) }?;
+        let env = vm.attach_current_thread()?;
+        let act = unsafe { JObject::from_raw(ptr.cast()) }; // (only borrowed: a JObject doesn't free anything)
+        Ok(env.new_global_ref(&act)?)
+    };
+    match own() { Ok(r) => *ACTIVITY.lock().unwrap() = Some(r), Err(e) => eprintln!("activity: {e:#}") }
+}
 
 /// Runs `f` with the Java environment and this app's activity. Each call gets its own local
 /// reference frame, so calls made over and over from the same long-lived thread don't pile up
 /// references.
 pub fn with_activity<T>(f: impl FnOnce(&mut jni::JNIEnv, &JObject) -> jni::errors::Result<T>) -> anyhow::Result<T> {
     if !cfg!(target_os = "android") { anyhow::bail!("not on Android"); }
-    let ptr = ACTIVITY.load(std::sync::atomic::Ordering::SeqCst);
-    if ptr.is_null() { anyhow::bail!("the activity isn't ready yet"); }
+    let Some(activity) = ACTIVITY.lock().unwrap().clone() else { anyhow::bail!("the activity isn't ready yet") };
     let ctx = ndk_context::android_context();
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }?;
     let mut env = vm.attach_current_thread()?;
-    let activity = unsafe { JObject::from_raw(ptr.cast()) };
     let out = env.with_local_frame(32, |env| {
-        let r = f(env, &activity);
+        let r = f(env, activity.as_obj());
         if env.exception_check().unwrap_or(false) { let _ = env.exception_describe(); let _ = env.exception_clear(); }
         r
     });
@@ -278,6 +286,38 @@ pub fn metered() -> bool {
     if !cfg!(target_os = "android") { return std::env::var("LUMEN_METERED").is_ok_and(|p| Path::new(&p).exists()); }
     sys("metered", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).is_some_and(|f| f > 0.5)
 }
+/// Shows notifications for new things (JSON from the engine's news::take). Desktop preview: added to the file LUMEN_NEWS.
+pub fn show_news(news: &str) {
+    if !cfg!(target_os = "android") {
+        if let Ok(p) = std::env::var("LUMEN_NEWS") { let _ = std::fs::OpenOptions::new().create(true).append(true).open(p).and_then(|mut f| std::io::Write::write_all(&mut f, format!("{news}\n").as_bytes())); }
+        return;
+    }
+    sys_text("news", news);
+}
+/// Where the tapped notification goes (read once). Desktop preview: the text in the file LUMEN_TAP.
+pub fn news_tap() -> Option<String> {
+    if !cfg!(target_os = "android") { let p = std::env::var("LUMEN_TAP").ok()?; let s = std::fs::read_to_string(&p).ok()?; let _ = std::fs::remove_file(p); return Some(s); }
+    sys_string("newsTap")
+}
+/// The phone looks for new things every this many hours, also while Lumen is closed (0 = off).
+pub fn schedule_check(hours: u32) { sys_text("scheduleCheck", &hours.to_string()); }
+/// Does the phone let Lumen show notifications?
+pub fn notify_allowed() -> bool { sys("notifyAllowed", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).is_none_or(|f| f > 0.5) }
+/// Android's page with Lumen's notification settings.
+pub fn notify_settings() { sys("notifySettings", "(Landroid/app/Activity;)V", &[]); }
+
+/// Calls a `Sys` method that takes a String.
+fn sys_text(name: &str, text: &str) {
+    if !cfg!(target_os = "android") { return; }
+    let r = with_activity(|env, act| {
+        let cls = sys_class(env, act)?;
+        let t = env.new_string(text)?;
+        env.call_static_method(&cls, name, "(Landroid/app/Activity;Ljava/lang/String;)V", &[JValue::Object(act), JValue::Object(&t)])?;
+        Ok(())
+    });
+    if let Err(e) = r { eprintln!("Sys.{name}: {e:#}"); }
+}
+
 /// The VPN Lumen's traffic goes through, if one is connected: its adapter and Android's handle for its network.
 /// (Desktop preview: LUMEN_VPN names a file holding "adapter" or "adapter handle".)
 pub fn vpn() -> Option<(String, u64)> {

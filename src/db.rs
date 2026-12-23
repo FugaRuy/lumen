@@ -66,6 +66,15 @@ pub struct Settings {
     /// Downloads (torrents too) wait while the device is on mobile data. Playing isn't affected.
     pub wifi_only: bool,
     pub check_hours: u32,
+    // --- what's new (news.rs): what to tell about ---
+    pub notify_shows: bool,
+    pub notify_podcasts: bool,
+    pub notify_videos: bool,
+    pub notify_chapters: bool,
+    /// The phone also looks while Lumen is closed.
+    pub notify_closed: bool,
+    /// New episodes and uploads of what you follow download by themselves (otherwise you're only told).
+    pub follow_download: bool,
     pub autoplay_next: bool,
     pub presets: Vec<Preset>,
     // --- torrents & protection ---
@@ -150,6 +159,12 @@ impl Default for Settings {
             cache_on_play: true,
             wifi_only: false,
             check_hours: 6,
+            notify_shows: true,
+            notify_podcasts: true,
+            notify_videos: true,
+            notify_chapters: true,
+            notify_closed: true,
+            follow_download: true,
             autoplay_next: true,
             presets: vec![
                 p("best", "Best (up to 1080p)", "-f bv*+ba/b -S res:1080,vcodec:h264,acodec:m4a --merge-output-format mp4", false),

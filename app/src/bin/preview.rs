@@ -27,6 +27,8 @@ impl Platform for ShotPlatform {
 
 fn main() -> anyhow::Result<()> {
     let data = PathBuf::from(arg("--data").unwrap_or_else(|| "/tmp/lumen-preview".into()));
+    // --check: what Android runs while Lumen is closed; prints the notifications it would show
+    if flag("--check") { println!("{}", lumen_app::news::check_closed(data)); return Ok(()); }
     let Some(out) = arg("--shot") else {
         // --play ID: open that item in the player a moment after start (for testing the player)
         if let Some(id) = arg("--play").and_then(|s| s.parse::<i64>().ok()) {

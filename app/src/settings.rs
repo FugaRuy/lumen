@@ -91,6 +91,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(page("subtitles", ic.get_subtitles(), "Subtitles", &format!("{} · find online {}", if st("sub_langs").is_empty() { "en".to_string() } else { st("sub_langs") }, onoff(b("auto_subs")))));
             v.push(page("downloads", ic.get_download(), "Downloads", &format!("{} at once{}", n("concurrency") as i64, if b("wifi_only") { " · only on Wi-Fi" } else { "" })));
             v.push(page("own", ic.get_folder(), "Your own files", "Videos, music and books already on this phone"));
+            v.push(page("notify", ic.get_notifications(), "Notifications", "New episodes, videos and chapters"));
             v.push(page("youtube", ic.get_smart_display(), "YouTube", &format!("Skip sponsors {}", onoff(b("sponsorblock")))));
             v.push(page("music", ic.get_music_note(), "Music", label(MUSIC, &st("music_format"))));
             v.push(page("reading", ic.get_menu_book(), "Reading", "Manga updates and downloads"));
@@ -145,7 +146,6 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(choice("default_preset", "Video quality", "For YouTube and other sites", cur, &names.iter().map(String::as_str).collect::<Vec<_>>()));
             v.push(switch("wifi_only", "Only on Wi-Fi", "Downloads wait while you're on mobile data. Watching and listening still work.", b("wifi_only")));
             v.push(number("concurrency", "Downloads at once", "", n("concurrency"), 1, 8));
-            v.push(number("check_hours", "Check followed shows and channels", "Every this many hours", n("check_hours"), 1, 168));
             v.push(page("storage", ic.get_storage(), "Storage", "What's taking space, export to a folder"));
             "Downloads"
         }
@@ -195,6 +195,8 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             "Accounts & sync"
         }
         "own" => { crate::own::rows(&mut v); "Your own files" }
+        "notify" => { crate::news::rows(s, number("check_hours", "How often", "Every this many hours. Manga has its own under Reading.", n("check_hours"), 1, 168), ic, &mut v); "Notifications" }
+        "news" => { crate::news::list(ic, &mut v); "What's new" }
         "backup" => {
             v.push(action("backup-now", "Back up now", &format!("Saved in Downloads → Lumen on this phone{}", l["last_backup"].as_i64().map(|t| format!(". Last one: {}", crate::backup::date(t))).unwrap_or_default()), "Back up", false));
             v.push(switch("auto_backup", "Every week by itself", "Replaces the last automatic one", l["auto_backup"] != false));
@@ -353,6 +355,7 @@ pub fn wire(ui: &AppWindow) {
         if k.starts_with("page:") {
             let p = k.trim_start_matches("page:").to_string();
             if p == "storage" { crate::storage::open(&ui); return; }
+            if p.starts_with("news-open:") { crate::news::act(&ui, &p); return; }
             STACK.with(|s| s.borrow_mut().push(p));
             load(&ui);
             return;
@@ -405,6 +408,7 @@ pub fn wire(ui: &AppWindow) {
             }
             "own-allow" => crate::jvm::app_settings(),
             _ if k.starts_with("manga-") => crate::manga::act(&ui, &k),
+            _ if k.starts_with("news-") || k.starts_with("notify-") => crate::news::act(&ui, &k),
             _ if k.starts_with("own-") => crate::own::act(&ui, &k),
             "backup-now" => crate::backup::now(&ui),
             "backup-restore" => crate::backup::choose(),
@@ -494,6 +498,7 @@ fn change(ui: &AppWindow, f: impl FnOnce(&mut Value) -> Result<(), String> + Sen
     let w = ui.as_weak();
     crate::rt().spawn(async move {
         if let Err(e) = engine.call("POST", "/api/settings", Some(s)).await { crate::toast(w.clone(), format!("Couldn't save: {e}")); }
+        crate::news::schedule();
         reload(w);
     });
 }
@@ -523,6 +528,7 @@ fn load(ui: &AppWindow) {
         let track = engine.call("GET", "/api/track", None).await.map(|t| t["services"].clone()).unwrap_or(Value::Null);
         let info_v = engine.call("GET", "/api/info", None).await.unwrap_or(Value::Null);
         let extra = if here.starts_with("manga-") { crate::manga::fetch(&here).await } else if here == "torrents" { engine.call("GET", "/api/torrents/status", None).await.unwrap_or(Value::Null) } else { Value::Null };
+        let engine2 = engine.clone();
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = w.upgrade() else { return };
             let ss = ui.global::<SettingsState>();
@@ -532,6 +538,8 @@ fn load(ui: &AppWindow) {
             CUR.with(|c| *c.borrow_mut() = s);
             ss.set_title(title.into());
             ss.set_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
+            // Seen now; the marks stay until the list is opened again.
+            if here == "news" { lumen::news::mark_seen(&engine2.app); crate::news::bell(&ui); }
         });
     });
 }

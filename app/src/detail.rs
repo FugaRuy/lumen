@@ -363,7 +363,7 @@ pub fn wire(ui: &AppWindow) {
         let w2 = w.clone();
         crate::rt().spawn(async move {
             let _ = engine.call("POST", &format!("/api/sources/{source}"), Some(serde_json::json!({ "follow": follow }))).await;
-            crate::toast(w2, if follow { "Following — new episodes download by themselves".into() } else { "Not following any more".into() });
+            crate::toast(w2, if follow { crate::discover::following().into() } else { "Not following any more".into() });
         });
     });
 }

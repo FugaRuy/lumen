@@ -11,6 +11,7 @@ pub mod export;
 pub mod jobs;
 pub mod media;
 pub mod music;
+pub mod news;
 pub mod own;
 pub mod msrc;
 pub mod manga;
@@ -166,6 +167,41 @@ async fn server_inner(notify: &Notify) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn make(db: db::Db, tools: tools::Tools, data: PathBuf, port: u16, settings: db::Settings) -> anyhow::Result<App> {
+    Ok(Arc::new(Inner {
+        db,
+        jobs: jobs::Jobs::default(),
+        tools,
+        data,
+        port,
+        settings: RwLock::new(settings),
+        streams: Mutex::new(HashMap::new()),
+        versions: Mutex::new(serde_json::json!({})),
+        torrents: torrent::Torrents::default(),
+        auth: auth::Auth::default(),
+        addons: addons::Addons::default(),
+        media: media::Media::default(),
+        http: reqwest::Client::builder().user_agent("Lumen/0.1").timeout(std::time::Duration::from_secs(20)).build()?,
+    }))
+}
+
+/// Opens an existing library without starting anything: no downloads, torrents, server or tools. For the short
+/// checks while Lumen is closed (news.rs). None = there is no library yet, or a restored backup waits for the next start.
+pub async fn open_light(data: PathBuf) -> Option<App> {
+    let file = data.join("library.db");
+    if !file.exists() || backup::pending(&data) { return None; }
+    let d = data.clone();
+    let tools = tokio::task::spawn_blocking(move || tools::prepare(&d)).await.ok()?;
+    let db = db::Db::open(&file).ok()?;
+    db.init_reading();
+    let settings = db.settings();
+    let app = make(db, tools, data, 0, settings).ok()?;
+    msrc::load_passed(app.data.join("site-checks.json"));
+    manga::init(&app);
+    news::init(&app);
+    Some(app)
+}
+
 /// Opens the library, starts every background task (downloads, torrents, updates, tracking) and
 /// returns the engine plus its API. Used by the desktop server and, in-process, by the Android app.
 pub async fn boot(data: PathBuf, port: u16) -> anyhow::Result<(App, axum::Router)> {
@@ -185,21 +221,7 @@ pub async fn boot(data: PathBuf, port: u16) -> anyhow::Result<(App, axum::Router
     }
     std::fs::create_dir_all(&settings.media_dir).ok();
 
-    let app: App = Arc::new(Inner {
-        db,
-        jobs: jobs::Jobs::default(),
-        tools,
-        data,
-        port,
-        settings: RwLock::new(settings),
-        streams: Mutex::new(HashMap::new()),
-        versions: Mutex::new(serde_json::json!({})),
-        torrents: torrent::Torrents::default(),
-        auth: auth::Auth::default(),
-        addons: addons::Addons::default(),
-        media: media::Media::default(),
-        http: reqwest::Client::builder().user_agent("Lumen/0.1").timeout(std::time::Duration::from_secs(20)).build()?,
-    });
+    let app = make(db, tools, data, port, settings)?;
 
     tokio::spawn(api::refresh_versions(app.clone()));
     {
@@ -209,6 +231,7 @@ pub async fn boot(data: PathBuf, port: u16) -> anyhow::Result<(App, axum::Router
         tokio::spawn(async move { addons::ensure_catalog(&app).await; addons::regroup_old(&app).await; });
     }
 
+    news::init(&app);
     app.auth.load(app.db.device_hashes());
     tokio::spawn(torrent::start(app.clone()));
     tokio::spawn(torrent::sync_loop(app.clone()));

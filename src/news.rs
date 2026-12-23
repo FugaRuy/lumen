@@ -1,0 +1,285 @@
+//! What's new: episodes, podcasts, uploads and chapters found by the background checks. Each one is told
+//! once (a notification on the phone) and stays in the "What's new" list.
+//! The phone also runs these checks while Lumen is closed (`check_closed`), without starting the whole engine.
+
+use crate::{db::now, jobs, App};
+use rusqlite::params;
+use serde_json::{json, Value};
+use std::{path::PathBuf, sync::OnceLock, time::Duration};
+
+/// (kind, name of a group of them, one, several)
+pub const KINDS: [(&str, &str, &str, &str); 4] = [
+    ("shows", "New episodes", "new episode", "new episodes"),
+    ("podcasts", "New podcast episodes", "new podcast episode", "new podcast episodes"),
+    ("videos", "New videos", "new video", "new videos"),
+    ("chapters", "New chapters", "new chapter", "new chapters"),
+];
+/// Older things aren't news any more (e.g. after not opening Lumen for a month).
+const FRESH: i64 = 7 * 86_400;
+
+/// How a check runs.
+#[derive(Clone, Copy, Default)]
+pub struct How {
+    /// Lumen is closed: only look things up over the internet. Downloads are queued for the next start.
+    pub light: bool,
+    /// You're looking at it right now: goes in the list, but no notification.
+    pub quiet: bool,
+}
+
+pub struct News<'a> {
+    pub kind: &'a str,
+    /// What makes it the same thing next time (never told twice).
+    pub key: &'a str,
+    /// The show, channel or series.
+    pub title: &'a str,
+    /// The episode, video or chapter.
+    pub text: &'a str,
+    /// Where a tap goes: {"to": "source" | "manga" | "page" | "show" | "video", …}
+    pub open: Value,
+}
+
+/// Set by the phone app: shows notifications (what `take` returns).
+pub static SHOW: OnceLock<Box<dyn Fn(String) + Send + Sync>> = OnceLock::new();
+
+pub fn init(app: &App) {
+    let _ = app.db.conn().execute_batch(
+        "CREATE TABLE IF NOT EXISTS news(key TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, open TEXT NOT NULL,
+           at INTEGER NOT NULL, sent INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0);");
+    let _ = app.db.conn().execute("DELETE FROM news WHERE at<?1", params![now() - 60 * 86_400]);
+}
+
+pub fn wanted(app: &App, kind: &str) -> bool {
+    let s = app.settings();
+    match kind { "shows" => s.notify_shows, "podcasts" => s.notify_podcasts, "videos" => s.notify_videos, _ => s.notify_chapters }
+}
+
+/// Is something from this moment (0 = unknown) still news?
+pub fn fresh(ts: i64) -> bool { ts <= 0 || now() - ts < FRESH }
+
+pub fn add(app: &App, n: News, how: How) -> bool {
+    app.db.conn().execute("INSERT OR IGNORE INTO news(key,kind,title,text,open,at,sent,seen) VALUES(?1,?2,?3,?4,?5,?6,?7,?7)",
+        params![n.key, n.kind, n.title, n.text, n.open.to_string(), now(), how.quiet as i64]).unwrap_or(0) > 0
+}
+
+/// "What's new", newest first.
+pub fn list(app: &App, limit: i64) -> Vec<Value> {
+    rows(app, "SELECT key,kind,title,text,open,at,seen FROM news WHERE seen<2 ORDER BY at DESC, rowid DESC LIMIT ?1", limit)
+}
+fn rows(app: &App, sql: &str, arg: i64) -> Vec<Value> {
+    let c = app.db.conn();
+    let Ok(mut st) = c.prepare(sql) else { return vec![] };
+    st.query_map(params![arg], |r| Ok(json!({
+        "key": r.get::<_, String>(0)?, "kind": r.get::<_, String>(1)?, "title": r.get::<_, String>(2)?, "text": r.get::<_, String>(3)?,
+        "open": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or(Value::Null), "at": r.get::<_, i64>(5)?, "seen": r.get::<_, i64>(6)? == 1,
+    }))).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+}
+pub fn unseen(app: &App) -> i64 { app.db.conn().query_row("SELECT COUNT(*) FROM news WHERE seen=0", [], |r| r.get(0)).unwrap_or(0) }
+pub fn mark_seen(app: &App) { let _ = app.db.conn().execute("UPDATE news SET seen=1 WHERE seen=0", []); }
+/// Empties the list (what was in it still counts as told).
+pub fn clear(app: &App) { let _ = app.db.conn().execute("UPDATE news SET seen=2, sent=1", []); }
+
+/// What hasn't been told yet, ready for notifications: one per show or series, grouped by kind. Counts as told from now on.
+pub fn take(app: &App) -> Option<String> {
+    let new = rows(app, "SELECT key,kind,title,text,open,at,seen FROM news WHERE sent=?1 ORDER BY at, rowid", 0);
+    if new.is_empty() { return None; }
+    let _ = app.db.conn().execute("UPDATE news SET sent=1 WHERE sent=0", []);
+    let groups: Vec<Value> = KINDS.iter().filter(|k| wanted(app, k.0)).filter_map(|(kind, name, one, many)| {
+        let of: Vec<&Value> = new.iter().filter(|n| n["kind"] == *kind).collect();
+        if of.is_empty() { return None; }
+        let count = |n: usize| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
+        let mut titles: Vec<&str> = vec![];
+        for n in &of { let t = n["title"].as_str().unwrap_or(""); if !titles.contains(&t) { titles.push(t); } }
+        let items: Vec<Value> = titles.iter().map(|t| {
+            let its: Vec<&Value> = of.iter().filter(|n| n["title"] == *t).copied().collect();
+            let texts: Vec<&str> = its.iter().filter_map(|n| n["text"].as_str()).collect();
+            // Several videos of a channel: the tap can't choose one, so it goes to the list.
+            let open = if its.len() > 1 && its[0]["open"]["to"] == "video" { json!({ "to": "news" }) } else { its[0]["open"].clone() };
+            json!({ "id": id_of(&format!("{kind}/{t}")), "title": t, "text": if texts.len() == 1 { texts[0].to_string() } else { count(texts.len()) }, "lines": texts, "open": open.to_string() })
+        }).collect();
+        let lines: Vec<String> = items.iter().map(|i| format!("{}: {}", i["title"].as_str().unwrap_or(""), i["text"].as_str().unwrap_or(""))).collect();
+        Some(json!({ "kind": kind, "name": name, "id": id_of(kind), "title": count(of.len()), "lines": lines, "items": items, "open": json!({ "to": "news" }).to_string() }))
+    }).collect();
+    (!groups.is_empty()).then(|| json!(groups).to_string())
+}
+/// A steady number for a notification, so a newer one about the same show replaces it.
+fn id_of(s: &str) -> i32 { 1000 + (s.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32) % 1_000_000_000) as i32 }
+
+/// Tells what hasn't been told yet.
+pub fn flush(app: &App) {
+    let Some(show) = SHOW.get() else { return };
+    if let Some(n) = take(app) { show(n); }
+}
+
+/// Looks for everything that's due (everything at all with `force`).
+pub async fn check(app: &App, how: How, force: bool) {
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE.lock().await;
+    let hours = if force { 0 } else { app.settings().check_hours.max(1) as i64 };
+    for src in app.db.sources().unwrap_or_default() {
+        if src.follow && now() - src.last_checked >= hours * 3600 {
+            if let Err(e) = jobs::check_source(app, src.id, how).await { eprintln!("check {}: {e}", src.title); }
+        }
+    }
+    crate::addons::check_follows(app, hours, how).await;
+    crate::books::check_follows(app, hours, how).await;
+    youtube(app, hours, how).await;
+}
+
+/// New uploads of the YouTube channels you're subscribed to (their public feeds; no yt-dlp).
+async fn youtube(app: &App, hours: i64, how: How) {
+    use futures::StreamExt;
+    if !wanted(app, "videos") { return; }
+    let last: i64 = app.db.kv("news_yt_at").and_then(|s| s.parse().ok()).unwrap_or(0);
+    if now() - last < hours * 3600 { return; }
+    // When each channel was first looked at: only later uploads are news. "" = the account's own feed.
+    let mut since: serde_json::Map<String, Value> = app.db.kv("news_yt_since").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let mut found: Vec<(Value, i64)> = vec![];
+    if let Some(items) = crate::yt::account_subscriptions(app).await {
+        let from = since.entry("").or_insert(json!(now())).as_i64().unwrap_or(0);
+        for v in items { let ts = now() - ago_secs(v["published"].as_str().unwrap_or("")); if ts > from { found.push((v, ts)); } }
+    }
+    let channels: Vec<String> = crate::yt::subs(app).as_array().into_iter().flatten().filter_map(|s| s["id"].as_str().map(String::from)).collect();
+    since.retain(|k, _| k.is_empty() || channels.contains(k));
+    let mut feeds = futures::stream::iter(channels.clone().into_iter().map(|c| async move { let r = crate::yt::channel_feed(app, &c).await; (c, r) })).buffer_unordered(6);
+    let mut reached = channels.is_empty();
+    while let Some((c, r)) = feeds.next().await {
+        let Ok(list) = r else { continue };
+        reached = true;
+        let from = since.entry(c).or_insert(json!(now())).as_i64().unwrap_or(0);
+        for v in list { let ts = v["ts"].as_i64().unwrap_or(0); if ts > from { found.push((v, ts)); } }
+    }
+    if !reached { return; } // no internet: try again next time
+    app.db.set_kv("news_yt_since", &Value::Object(since).to_string());
+    app.db.set_kv("news_yt_at", &now().to_string());
+    let watched = crate::yt::history_ids(app, 300);
+    found.sort_by_key(|f| f.1);
+    for (v, ts) in found {
+        let id = v["id"].as_str().unwrap_or("");
+        if id.is_empty() || v["kind"] == "short" || !fresh(ts) || watched.iter().any(|w| w == id) { continue; }
+        video(app, &v, how);
+    }
+}
+
+/// A new YouTube video, whether its channel is a subscription or in the library.
+fn video(app: &App, v: &Value, how: How) {
+    let id = v["id"].as_str().unwrap_or("");
+    let open = json!({ "to": "video", "video": { "kind": "video", "id": id, "title": v["title"], "channel": v["channel"], "channel_id": v["channel_id"], "thumb": v["thumb"], "duration": v["duration"], "published": v["published"] } });
+    add(app, News { kind: "videos", key: &format!("yt:{id}"), title: v["channel"].as_str().unwrap_or("YouTube"), text: v["title"].as_str().unwrap_or(""), open }, how);
+}
+
+/// "3 hours ago" in seconds (a very long time when it isn't clear).
+fn ago_secs(s: &str) -> i64 {
+    let mut w = s.split_whitespace().skip_while(|x| x.parse::<i64>().is_err());
+    let (Some(n), Some(unit)) = (w.next().and_then(|x| x.parse::<i64>().ok()), w.next()) else { return i64::MAX / 4 };
+    n * match unit.trim_end_matches('s') { "second" => 1, "minute" => 60, "hour" => 3600, "day" => 86_400, "week" => 604_800, _ => return i64::MAX / 4 }
+}
+
+/// A followed library source got something new.
+pub fn from_source(app: &App, src: &crate::db::Source, item: i64, e: &crate::db::Entry, ts: i64, how: How) {
+    if !fresh(ts) { return; }
+    if let Some(id) = crate::yt::video_id(&e.url) {
+        // The same key as for a subscription, so a channel that's both is told once.
+        video(app, &json!({ "id": id, "title": e.title, "channel": if e.uploader.is_empty() { &src.title } else { &e.uploader }, "thumb": e.thumb }), how);
+        return;
+    }
+    add(app, News { kind: if e.audio { "podcasts" } else { "videos" }, key: &format!("item:{item}"), title: &src.title, text: &e.title, open: json!({ "to": "source", "id": src.id }) }, how);
+}
+
+// ---------------------------------------------------------------- podcast feeds
+
+/// Reads a podcast feed (RSS): the newest episodes with the time they came out. The addresses are written the way
+/// yt-dlp writes them, because that's how the feed was added.
+pub fn rss(xml: &str) -> Option<Vec<(crate::db::Entry, i64)>> {
+    let opt = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    let doc = roxmltree::Document::parse_with_options(xml.trim_start_matches('\u{feff}').trim_start(), opt).ok()?;
+    let channel = doc.root_element().children().find(|n| n.tag_name().name() == "channel")?;
+    let author = channel.children().find(|n| n.tag_name().name() == "author").and_then(|n| n.text()).unwrap_or("").trim().to_string();
+    let mut out = vec![];
+    for it in channel.children().filter(|n| n.tag_name().name() == "item") {
+        let plain = |name: &str| it.children().find(|c| c.tag_name().name() == name && c.tag_name().namespace().is_none()).and_then(|c| c.text()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        let itunes = |name: &str| it.children().find(|c| c.tag_name().name() == name && c.tag_name().namespace().is_some_and(|n| n.contains("itunes"))).and_then(|c| c.text()).map(|t| t.trim().to_string());
+        let enc = it.children().find(|c| c.tag_name().name() == "enclosure");
+        let Some(mut url) = enc.and_then(|e| e.attribute("url")).map(String::from).or_else(|| plain("link")).filter(|u| u.starts_with("http")) else { continue };
+        let ext = url.split(['?', '#']).next().unwrap_or("").rsplit('.').next().unwrap_or("").to_lowercase();
+        let audio = enc.and_then(|e| e.attribute("type")).is_some_and(|t| t.starts_with("audio")) || ["mp3", "m4a", "ogg", "opus", "aac", "flac", "wav"].contains(&ext.as_str());
+        if let Some(g) = it.children().find(|c| c.tag_name().name() == "guid").and_then(|c| c.text()).filter(|g| !g.is_empty()) {
+            url = format!("{url}#__youtubedl_smuggle={}", jobs::urlenc(&format!("{{\"force_videoid\": {}}}", ascii_json(g))));
+        }
+        let ts = plain("pubDate").and_then(|d| chrono::DateTime::parse_from_rfc2822(&d).ok()).map(|d| d.timestamp()).unwrap_or(0);
+        let duration = itunes("duration").and_then(|d| d.split(':').map(|x| x.trim().parse::<f64>().ok()).try_fold(0.0, |a, x| Some(a * 60.0 + x?))).filter(|d| *d > 0.0);
+        out.push((crate::db::Entry {
+            url, title: plain("title").or_else(|| itunes("title")).unwrap_or_else(|| "New episode".into()), uploader: author.clone(), duration,
+            episode: itunes("episode").and_then(|e| e.parse().ok()), season: itunes("season").and_then(|e| e.parse().ok()), audio, ..Default::default()
+        }, ts));
+    }
+    Some(out)
+}
+/// The address without yt-dlp's note at the end.
+pub fn bare(url: &str) -> &str { url.split("#__youtubedl_smuggle=").next().unwrap_or(url) }
+/// Like Python's json.dumps: anything that isn't ASCII is written as \uXXXX.
+fn ascii_json(s: &str) -> String {
+    let q = serde_json::to_string(s).unwrap_or_default();
+    q.chars().map(|c| if c.is_ascii() { c.to_string() } else { let mut b = [0u16; 2]; c.encode_utf16(&mut b).iter().map(|u| format!("\\u{u:04x}")).collect() }).collect()
+}
+
+/// The phone woke Lumen up while it's closed: looks for new things and returns the notifications to show.
+pub async fn check_closed(data: PathBuf) -> Option<String> {
+    let app = crate::open_light(data).await?;
+    if !app.settings().notify_closed { return None; }
+    let how = How { light: true, quiet: false };
+    // Android stops a check after 10 minutes. What was found until then is told; the rest comes next time.
+    let _ = tokio::time::timeout(Duration::from_secs(8 * 60), async { check(&app, how, false).await; crate::manga::update_due(&app, how).await; }).await;
+    take(&app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FEED: &str = r#"<?xml version="1.0"?><rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" version="2.0"><channel><title>T</title><itunes:author>Me</itunes:author>
+        <item><title>Two</title><itunes:title>x</itunes:title><guid>1-3 é"</guid><pubDate>Thu, 03 Dec 2026 08:00:00 GMT</pubDate><itunes:duration>1:06:40</itunes:duration><enclosure url="http://h/e.mp3?f=1&amp;e=3" type="audio/mpeg"/></item>
+        <item><title>No file</title></item></channel></rss>"#;
+
+    #[test]
+    fn reads_podcast_feeds_like_yt_dlp() {
+        let v = rss(FEED).unwrap();
+        assert_eq!(v.len(), 1);
+        let (e, ts) = &v[0];
+        // (what Python's yt-dlp makes of the same guid)
+        assert_eq!(e.url, "http://h/e.mp3?f=1&e=3#__youtubedl_smuggle=%7B%22force_videoid%22%3A+%221-3+%5Cu00e9%5C%22%22%7D");
+        assert_eq!((bare(&e.url), e.title.as_str(), e.duration, e.audio, *ts), ("http://h/e.mp3?f=1&e=3", "Two", Some(4000.0), true, 1796284800));
+        assert!(rss("<html><body>no</body></html>").is_none());
+    }
+
+    #[test]
+    fn reads_ages() {
+        assert_eq!(ago_secs("Streamed 3 hours ago"), 10_800);
+        assert_eq!(ago_secs("1 day ago"), 86_400);
+        assert!(ago_secs("2 months ago") > 1 << 40 && ago_secs("") > 1 << 40);
+    }
+
+    #[tokio::test]
+    async fn tells_once_and_only_what_you_want() {
+        let dir = std::env::temp_dir().join(format!("lumen-news-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let app = crate::boot(dir.clone(), 0).await.unwrap().0;
+        let n = |key: &'static str, kind: &'static str, title: &'static str| News { kind, key, title, text: key, open: json!({ "to": "manga", "id": 1 }) };
+        assert!(add(&app, n("c1", "chapters", "Berserk"), How::default()));
+        assert!(!add(&app, n("c1", "chapters", "Berserk"), How::default()), "the same thing again");
+        add(&app, n("c2", "chapters", "Berserk"), How::default());
+        add(&app, n("c3", "chapters", "Naruto"), How::default());
+        add(&app, n("e1", "shows", "Dark"), How::default());
+        add(&app, n("q1", "shows", "Dark"), How { quiet: true, light: false });
+        let mut s = app.settings();
+        s.notify_shows = false;
+        *app.settings.write().unwrap() = s;
+        let g: Value = serde_json::from_str(&take(&app).unwrap()).unwrap();
+        assert_eq!(g.as_array().unwrap().len(), 1, "episodes are switched off");
+        assert_eq!(g[0]["title"], "3 new chapters");
+        assert_eq!(g[0]["items"][0]["text"], "2 new chapters");
+        assert_eq!(g[0]["items"][1]["text"], "c3");
+        assert!(take(&app).is_none(), "told once");
+        assert_eq!((list(&app, 50).len(), unseen(&app)), (5, 4));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

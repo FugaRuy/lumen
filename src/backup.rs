@@ -249,6 +249,7 @@ pub fn stage_undo(app: &App) -> Result<()> {
 
 /// At start, before the library opens: swaps in a prepared backup. The old library is kept for undo.
 /// Safe to run again if the app was closed half-way.
+pub fn pending(data: &Path) -> bool { data.join("restore").join("ready").exists() }
 pub fn apply_pending(data: &Path) {
     let dir = data.join("restore");
     if !dir.join("ready").exists() { let _ = std::fs::remove_dir_all(&dir); return; }

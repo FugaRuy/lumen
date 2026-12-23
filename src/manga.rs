@@ -632,9 +632,34 @@ struct UpdState {
 fn upd() -> &'static UpdState { static U: OnceLock<UpdState> = OnceLock::new(); U.get_or_init(Default::default) }
 
 /// Check library manga for new chapters (all, one category, or some). Returns false if one is running.
-pub fn start_update(app: &App, cat: Option<i64>, only: Option<Vec<i64>>) -> bool {
+/// `quiet`: you asked for it on the Read tab, so new chapters aren't also a notification.
+pub fn start_update(app: &App, cat: Option<i64>, only: Option<Vec<i64>>, quiet: bool) -> bool {
+    let Some(ids) = begin_update(app, cat, only) else { return false };
+    let app = app.clone();
+    tokio::spawn(async move { run_update(&app, ids, crate::news::How { quiet, light: false }).await; crate::news::flush(&app); });
+    true
+}
+pub fn updating() -> bool { upd().running.load(Ordering::SeqCst) }
+
+/// The timed update, if it's due, while Lumen is closed (news.rs).
+pub async fn update_due(app: &App, how: crate::news::How) {
+    if !due(app) { return; }
+    let Some(mut ids) = begin_update(app, None, None) else { return };
+    // Pasted links need gallery-dl, which only runs while Lumen is open.
+    ids.retain(|id| manga(app, *id).is_some_and(|m| m.msrc != LINK && !m.msrc.is_empty()));
+    // The ones that weren't looked at for longest first, in case there isn't time for all.
+    ids.sort_by_key(|id| manga(app, *id).map(|m| m.fetched_at).unwrap_or(0));
+    run_update(app, ids, how).await;
+}
+fn due(app: &App) -> bool {
+    let hours = app.settings().manga_update_hours as i64;
+    let last: i64 = app.db.kv("manga_last_update").and_then(|s| s.parse().ok()).unwrap_or(0);
+    hours > 0 && now() - last >= hours * 3600 && !updating()
+}
+
+fn begin_update(app: &App, cat: Option<i64>, only: Option<Vec<i64>>) -> Option<Vec<i64>> {
     let u = upd();
-    if u.running.swap(true, Ordering::SeqCst) { return false; }
+    if u.running.swap(true, Ordering::SeqCst) { return None; }
     let skip_done = app.settings().manga_skip_completed;
     let mut ids: Vec<i64> = match (&only, cat) {
         (Some(v), _) => v.clone(),
@@ -646,50 +671,58 @@ pub fn start_update(app: &App, cat: Option<i64>, only: Option<Vec<i64>>) -> bool
     u.found.store(0, Ordering::SeqCst);
     u.total.store(ids.len(), Ordering::SeqCst);
     u.errors.lock().unwrap().clear();
-    let app = app.clone();
-    tokio::spawn(async move {
-        use futures::StreamExt;
-        let auto = app.settings().manga_auto_dl;
-        let mut s = futures::stream::iter(ids.into_iter().map(|id| {
-            let app = app.clone();
-            async move {
-                let title = manga(&app, id).map(|m| m.title).unwrap_or_default();
-                *upd().current.lock().unwrap() = title.clone();
-                let r = tokio::time::timeout(Duration::from_secs(120), refresh(&app, id, false, true)).await;
-                (id, title, r)
-            }
-        })).buffer_unordered(3);
-        while let Some((id, title, r)) = s.next().await {
-            let u = upd();
-            u.done.fetch_add(1, Ordering::SeqCst);
-            match r {
-                Ok(Ok(res)) => {
-                    u.found.fetch_add(res.new.len(), Ordering::SeqCst);
-                    let follow = manga(&app, id).map_or(false, |m| m.follow);
-                    if (auto || follow) && !res.new.is_empty() { queue(&app, &res.new); }
-                }
-                Ok(Err(e)) => u.errors.lock().unwrap().push(json!({ "id": id, "title": title, "error": e.to_string() })),
-                Err(_) => u.errors.lock().unwrap().push(json!({ "id": id, "title": title, "error": "took too long" })),
-            }
+    Some(ids)
+}
+
+async fn run_update(app: &App, ids: Vec<i64>, how: crate::news::How) {
+    use futures::StreamExt;
+    // Also when it's stopped halfway (Android ends a check while Lumen is closed).
+    struct Done;
+    impl Drop for Done { fn drop(&mut self) { let u = upd(); u.current.lock().unwrap().clear(); u.running.store(false, Ordering::SeqCst); } }
+    let _done = Done;
+    let auto = app.settings().manga_auto_dl;
+    let mut s = futures::stream::iter(ids.into_iter().map(|id| {
+        let app = app.clone();
+        async move {
+            let title = manga(&app, id).map(|m| m.title).unwrap_or_default();
+            *upd().current.lock().unwrap() = title.clone();
+            let r = tokio::time::timeout(Duration::from_secs(120), refresh(&app, id, false, true)).await;
+            (id, title, r)
         }
+    })).buffer_unordered(3);
+    while let Some((id, title, r)) = s.next().await {
         let u = upd();
-        u.last.store(now(), Ordering::SeqCst);
-        app.db.set_kv("manga_last_update", &now().to_string());
-        u.current.lock().unwrap().clear();
-        u.running.store(false, Ordering::SeqCst);
-    });
-    true
+        u.done.fetch_add(1, Ordering::SeqCst);
+        match r {
+            Ok(Ok(res)) => {
+                u.found.fetch_add(res.new.len(), Ordering::SeqCst);
+                let follow = manga(app, id).map_or(false, |m| m.follow);
+                if (auto || follow) && !res.new.is_empty() { queue(app, &res.new); }
+                // (a chapter list comes newest first)
+                for i in res.new.iter().rev() {
+                    let Some(it) = app.db.item(*i) else { continue };
+                    let open = json!({ "to": "manga", "id": id });
+                    crate::news::add(app, crate::news::News { kind: "chapters", key: &format!("item:{i}"), title: &title, text: &it.title, open }, how);
+                }
+            }
+            Ok(Err(e)) => u.errors.lock().unwrap().push(json!({ "id": id, "title": title, "error": e.to_string() })),
+            Err(_) => u.errors.lock().unwrap().push(json!({ "id": id, "title": title, "error": "took too long" })),
+        }
+    }
+    let u = upd();
+    // Nothing could be reached while Lumen is closed: try again next time.
+    if how.light && u.errors.lock().unwrap().len() >= u.total.load(Ordering::SeqCst).max(1) { return; }
+    u.last.store(now(), Ordering::SeqCst);
+    app.db.set_kv("manga_last_update", &now().to_string());
 }
 
 /// Library updates on a timer (Settings → Manga → "Check for new chapters").
 pub async fn update_loop(app: App) {
     tokio::time::sleep(Duration::from_secs(45)).await;
     loop {
-        let hours = app.settings().manga_update_hours as i64;
-        let last: i64 = app.db.kv("manga_last_update").and_then(|s| s.parse().ok()).unwrap_or(0);
-        if hours > 0 && now() - last >= hours * 3600 && !upd().running.load(Ordering::SeqCst) {
+        if due(&app) {
             let has = one::<i64>(&app, "SELECT COUNT(*) FROM sources WHERE in_library=1 AND section='manga'", &[]).unwrap_or(0) > 0;
-            if has { start_update(&app, None, None); } else { app.db.set_kv("manga_last_update", &now().to_string()); }
+            if has { start_update(&app, None, None, false); } else { app.db.set_kv("manga_last_update", &now().to_string()); }
         }
         tokio::time::sleep(Duration::from_secs(300)).await;
     }
@@ -1205,7 +1238,7 @@ async fn updates(State(app): State<App>) -> R {
 
 async fn updates_run(State(app): State<App>, Json(b): Json<Value>) -> R {
     let only = b["ids"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect::<Vec<_>>());
-    let started = start_update(&app, b["cat"].as_i64(), only);
+    let started = start_update(&app, b["cat"].as_i64(), only, true);
     Ok(Json(json!({ "started": started, "state": upd_json() })))
 }
 

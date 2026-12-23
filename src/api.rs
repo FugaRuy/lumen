@@ -109,6 +109,8 @@ pub fn router(app: App) -> Router {
         .route("/api/yt/subs/list", get(yt_subs_list))
         .route("/api/yt/subscribe", post(yt_subscribe))
         .route("/api/yt/history", get(yt_history))
+        .route("/api/news", get(news_list))
+        .route("/api/news/check", post(news_check))
         .route("/api/yt/search", get(yt_search))
         .route("/api/yt/suggest", get(yt_suggest))
         .route("/api/yt/video/{id}", get(yt_video))
@@ -201,7 +203,8 @@ async fn save_settings(State(app): State<App>, Extension(Local(local)): Extensio
         s = Settings {
             default_preset: s.default_preset, subtitles: s.subtitles, sub_langs: s.sub_langs,
             sponsorblock: s.sponsorblock, sb_categories: s.sb_categories, embed_meta: s.embed_meta,
-            concurrency: s.concurrency, cache_on_play: s.cache_on_play, wifi_only: s.wifi_only, check_hours: s.check_hours,
+            concurrency: s.concurrency, cache_on_play: s.cache_on_play, wifi_only: s.wifi_only, check_hours: s.check_hours, follow_download: s.follow_download,
+            notify_shows: s.notify_shows, notify_podcasts: s.notify_podcasts, notify_videos: s.notify_videos, notify_chapters: s.notify_chapters, notify_closed: s.notify_closed,
             autoplay_next: s.autoplay_next, seed_mode: s.seed_mode, seed_ratio: s.seed_ratio,
             prefer_dub: s.prefer_dub, auto_subs: s.auto_subs, stream_profile: s.stream_profile, pref_quality: s.pref_quality, prefer_dual: s.prefer_dual, max_size_gb: s.max_size_gb,
             music_format: s.music_format,
@@ -355,6 +358,15 @@ async fn yt_subscribe(State(app): State<App>, Json(b): Json<Value>) -> R {
     if !id.starts_with("UC") { return Err(anyhow::anyhow!("That isn't a channel").into()); }
     crate::yt::subscribe(&app, id, b["title"].as_str().unwrap_or(""), b["avatar"].as_str().unwrap_or(""), b["on"] != false);
     Ok(Json(json!({ "ok": true })))
+}
+async fn news_list(State(app): State<App>) -> R { Ok(Json(json!({ "items": crate::news::list(&app, 200), "unseen": crate::news::unseen(&app) }))) }
+/// Looks for new episodes, uploads and chapters now. Answers when the shows and channels are done (manga goes on by itself).
+async fn news_check(State(app): State<App>) -> R {
+    let before = crate::news::unseen(&app);
+    crate::manga::start_update(&app, None, None, false);
+    crate::news::check(&app, Default::default(), true).await;
+    crate::news::flush(&app);
+    Ok(Json(json!({ "new": crate::news::unseen(&app) - before, "manga": crate::manga::updating() })))
 }
 async fn yt_history(State(app): State<App>) -> R { Ok(Json(json!({ "items": crate::yt::history(&app, 300), "next": null }))) }
 async fn yt_search(State(app): State<App>, q: Q) -> R {
@@ -599,7 +611,7 @@ async fn delete_source(State(app): State<App>, Path(id): Path<i64>, Query(q): Qu
 }
 
 async fn check_source(State(app): State<App>, Path(id): Path<i64>) -> R {
-    let n = jobs::check_source(&app, id).await?;
+    let n = jobs::check_source(&app, id, crate::news::How { quiet: true, light: false }).await?;
     Ok(Json(json!({ "new": n })))
 }
 

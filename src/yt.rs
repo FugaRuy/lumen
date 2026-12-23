@@ -347,6 +347,12 @@ pub async fn subscriptions(app: &App) -> Result<Value> {
     Ok(json!({ "items": all.into_iter().take(150).collect::<Vec<_>>(), "next": null }))
 }
 
+/// The newest videos of the signed-in account's own subscriptions (None = not signed in).
+pub async fn account_subscriptions(app: &App) -> Option<Vec<Value>> {
+    cookies(app)?;
+    page(&call(app, false, "browse", json!({ "browseId": "FEsubscriptions" })).await.ok()?)["items"].as_array().cloned()
+}
+
 /// A channel's latest uploads from its public feed (one small request; no yt-dlp).
 pub async fn channel_feed(app: &App, channel_id: &str) -> Result<Vec<Value>> {
     feed(app, &format!("channel_id={channel_id}")).await
@@ -355,7 +361,7 @@ pub async fn playlist_feed(app: &App, playlist_id: &str) -> Result<Vec<Value>> {
     feed(app, &format!("playlist_id={playlist_id}")).await
 }
 async fn feed(app: &App, q: &str) -> Result<Vec<Value>> {
-    let xml = app.http.get(format!("https://www.youtube.com/feeds/videos.xml?{q}")).header("User-Agent", UA).timeout(Duration::from_secs(10)).send().await?.error_for_status()?.text().await?;
+    let xml = app.http.get(format!("{}?{q}", std::env::var("LUMEN_YT_FEED").unwrap_or_else(|_| "https://www.youtube.com/feeds/videos.xml".into()))).header("User-Agent", UA).timeout(Duration::from_secs(10)).send().await?.error_for_status()?.text().await?;
     let doc = roxmltree::Document::parse(&xml)?;
     let mut out = vec![];
     let author = doc.descendants().find(|n| n.tag_name().name() == "author").and_then(|a| a.children().find(|c| c.tag_name().name() == "name")).and_then(|n| n.text()).unwrap_or("").to_string();

@@ -441,12 +441,14 @@ fn file_title(url: &str) -> String {
 }
 
 /// Look for new chapters of followed manga / web novels and download them.
-pub async fn check_follows(app: &App, hours: i64) {
+pub async fn check_follows(app: &App, hours: i64, how: crate::news::How) {
     for src in app.db.reading_follows() {
         if now() - src.last_checked < hours * 3600 || src.url.starts_with("lumen:") { continue; }
         let section = app.db.source_section(src.id);
         // Manga in the library are kept up to date by library updates (manga.rs).
         if section == "manga" { continue; }
+        // Comic and gallery sites need gallery-dl, which only runs while Lumen is open.
+        if how.light && section != "novel" { continue; }
         app.db.touch_source(src.id);
         let found: Result<Vec<(String, String)>> = match (section.as_str(), src.kind.as_str()) {
             ("novel", "toc") => webnovel_probe(app, &src.url).await.map(|p| p.chapters),
@@ -457,11 +459,16 @@ pub async fn check_follows(app: &App, hours: i64) {
         let Ok(chs) = found else { continue };
         let base = app.db.items(&crate::db::ItemQuery { source: Some(src.id), limit: Some(100_000), ..Default::default() }).map(|v| v.len()).unwrap_or(0) as i64;
         let preset = if section == "novel" { "webnovel" } else { "gallery" };
+        let download = app.settings().follow_download;
         let mut n = 0;
         for (cu, ct) in chs.iter().filter(|c| !app.db.has_url(&c.0)) {
             let e = Entry { url: cu.clone(), title: ct.clone(), idx: base + n, ..Default::default() };
             if let Ok((id, true)) = app.db.insert_reading(src.id, &section, &e, preset) {
-                jobs::enqueue_download(app, id, preset);
+                if download { jobs::enqueue_download(app, id, preset); }
+                if base > 0 {
+                    let open = json!({ "to": "page", "id": src.id });
+                    crate::news::add(app, crate::news::News { kind: "chapters", key: &format!("item:{id}"), title: &src.title, text: ct, open }, how);
+                }
                 n += 1;
             }
         }

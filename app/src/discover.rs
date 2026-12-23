@@ -208,6 +208,9 @@ fn open_podcast(ui: &AppWindow, m: Meta) {
 
 fn season_label(s: i64) -> String { if s == 0 { "Specials".into() } else { format!("Season {s}") } }
 
+/// A show's page, from a notification.
+pub fn open_show(ui: &AppWindow, typ: String, id: String, name: String, poster: String) { open_title(ui, Meta { typ, id, name, poster, sub: String::new() }); }
+
 fn open_title(ui: &AppWindow, m: Meta) {
     let Some(engine) = engine() else { return };
     ui.invoke_focus_keys(); // closes the keyboard; Back goes to the page
@@ -482,6 +485,11 @@ pub fn downloaded(n: Option<usize>) -> Vec<i64> {
     }).unwrap_or_default()
 }
 
+/// What following something does, depending on Settings → Notifications.
+pub fn following() -> &'static str {
+    if crate::settings::engine_flag("follow_download") { "Following — new episodes download by themselves" } else { "Following — you'll be told about new episodes" }
+}
+
 pub fn toggle_follow(ui: &AppWindow) {
     let Some(engine) = engine() else { return };
     let ds = ui.global::<DetailState>();
@@ -491,7 +499,7 @@ pub fn toggle_follow(ui: &AppWindow) {
     let w = ui.as_weak();
     crate::rt().spawn(async move {
         let _ = engine.call("POST", "/api/discover/follow", Some(body)).await;
-        crate::toast(w, if on { "Following — new episodes download by themselves".into() } else { "Not following any more".into() });
+        crate::toast(w, if on { following().into() } else { "Not following any more".into() });
     });
 }
 
