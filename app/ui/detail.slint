@@ -1,7 +1,7 @@
 // A show, movie, channel or podcast: cover, Play/Continue, Download all, follow, seasons, episodes.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, Label, StateLayer, FilledButton, Chip, OutlinedButton, LinearProgress, Dialog } from "components.slint";
+import { IconButton, GetButton, Label, StateLayer, FilledButton, Chip, OutlinedButton, LinearProgress, Dialog } from "components.slint";
 
 export struct Episode {
     id: int,
@@ -23,6 +23,9 @@ export struct SrcItem {
     tags: string,         // "HDR · HEVC · Dual audio"
     best: bool,           // what Play would pick
     warn: bool,           // a cam copy or no seeders
+    key: string,          // which release, whatever row it's on
+    status: string,       // the download button: "" | queued | downloading | paused | done | error
+    pct: float,
 }
 
 /// Everything the page shows; Rust fills it and handles the actions.
@@ -104,7 +107,7 @@ component SourceRow inherits Rectangle {
             Label { text: root.s.info; font-size: Type.body-small; color: Theme.on-surface-variant; wrap: word-wrap; }
             if root.s.tags != "": Label { text: root.s.tags; font-size: Type.body-small; color: root.s.warn ? Theme.error : Theme.tertiary; wrap: word-wrap; }
         }
-        IconButton { icon: Icons.download; y: (parent.height - self.height) / 2; clicked => { root.download(); } }
+        GetButton { status: root.s.status == "" ? "remote" : root.s.status; pct: root.s.pct; clicked => { root.download(); } }
     }
 }
 
@@ -203,22 +206,8 @@ component EpisodeRow inherits Rectangle {
             }
             Label { text: root.ep.sub; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
         }
-        // download state
-        Rectangle {
-            width: 48px;
-            if root.ep.status == "downloading" || root.ep.status == "queued": VerticalLayout {
-                alignment: center;
-                spacing: 4px;
-                Label { text: root.ep.status == "queued" ? "…" : Math.round(root.ep.pct * 100) + "%"; font-size: Type.label-medium; color: Theme.primary; horizontal-alignment: center; }
-                Rectangle {
-                    height: 3px; width: 32px; x: 8px; border-radius: 2px; background: Theme.surface-container-highest;
-                    Rectangle { x: 0; width: parent.width * root.ep.pct; border-radius: 2px; background: Theme.primary; }
-                }
-            }
-            if root.ep.status == "done": IconButton { icon: Icons.download-done; ink: Theme.primary; clicked => { root.export(); } }
-            if root.ep.status == "error": IconButton { icon: Icons.error; ink: Theme.error; clicked => { root.download(); } }
-            if root.ep.status == "remote": IconButton { icon: Icons.download; clicked => { root.download(); } }
-        }
+        // download state (done: tap to export it)
+        GetButton { status: root.ep.status; pct: root.ep.pct; clicked => { if root.ep.status == "done" { root.export(); } else if root.ep.status == "remote" || root.ep.status == "error" { root.download(); } } }
     }
 }
 
@@ -276,8 +265,9 @@ export component DetailScreen inherits Rectangle {
                 padding-right: Theme.margin;
                 padding-top: 12px;
                 spacing: 8px;
-                FilledButton { text: DetailState.resume-label; icon: Icons.play-arrow-fill; horizontal-stretch: 1; clicked => { DetailState.play-resume(); } }
+                FilledButton { big: true; text: DetailState.resume-label; icon: Icons.play-arrow-fill; horizontal-stretch: 1; clicked => { DetailState.play-resume(); } }
                 FilledButton {
+                    big: true;
                     text: DetailState.all-offline ? "Offline" : "Download";
                     icon: DetailState.all-offline ? Icons.download-done : Icons.download;
                     tonal: true;
@@ -285,6 +275,7 @@ export component DetailScreen inherits Rectangle {
                 }
                 if DetailState.can-follow: Rectangle {
                     width: 48px;
+                    height: 56px;
                     IconButton {
                         icon: DetailState.follow ? Icons.bookmark-fill : Icons.bookmark;
                         ink: DetailState.follow ? Theme.primary : Theme.on-surface-variant;

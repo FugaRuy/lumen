@@ -19,6 +19,7 @@ pub mod mihon;
 pub mod reader;
 pub mod books;
 pub mod protect;
+pub mod taste;
 pub mod torrent;
 pub mod track;
 pub mod tools;

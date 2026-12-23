@@ -2,7 +2,7 @@
 // the mini player above the navigation bar and the full player (queue, lyrics).
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, IconButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader } from "components.slint";
+import { Card, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader } from "components.slint";
 
 export struct Song {
     id: int,             // item id (library) or result index (search)
@@ -11,6 +11,8 @@ export struct Song {
     duration: string,
     offline: bool,
     current: bool,       // the song playing now
+    status: string,      // the download button: remote | queued | downloading | paused | error (done = offline)
+    pct: float,
     image: image,
     has-image: bool,
 }
@@ -22,9 +24,31 @@ export struct MShelf {
 
 export global MusicState {
     in-out property <int> filter;   // 0 home (YouTube Music) · 1 albums · 2 playlists · 3 songs
+    // Home: songs that fit you, what you played, artists you like
+    in-out property <[Song]> picks;
+    in-out property <bool> all-picks;            // more than the first few
+    in-out property <[Card]> recent;
+    in-out property <[string]> likes;
+    in-out property <bool> asking;               // choosing artists (also when there's nothing to go by yet)
+    in-out property <string> ask-text;
+    in-out property <[Card]> found-artists;
+    in-out property <bool> ask-busy;
+    callback play-mix();
+    callback new-picks();
+    callback play-pick(int);
+    callback get-pick(int);
+    callback more-pick(int);
+    callback open-recent(int);
+    callback find-artist(string);
+    callback like(string, bool);
+    callback open-artist(string);
+    // Explore: YouTube Music's own shelves (charts, new releases)
+    in-out property <bool> exploring;
+    callback explore(bool);
     in-out property <[MShelf]> home;
     in-out property <bool> home-loading;
     in-out property <string> home-note;
+    callback get-song(int);                      // item id
     in-out property <bool> loading;
     in-out property <[Card]> albums;
     in-out property <[Card]> playlists;
@@ -57,6 +81,7 @@ export global ListState {
     callback export();
     callback back();
     callback play(int);
+    callback get(int);          // row
     callback shuffle();
     callback download();
     callback rename(string);
@@ -86,6 +111,9 @@ export global NowState {
     in-out property <int> sleep-min;     // 0 off
     in-out property <bool> talk;         // a podcast or audiobook: skips and speed instead of shuffle and lyrics
     in-out property <float> speed: 1;
+    in-out property <string> get-status: "remote";
+    in-out property <float> get-pct;
+    callback get();
     callback skip(float);
     callback set-speed(float);
     callback toggle();
@@ -126,6 +154,8 @@ export global SongMenu {
     in-out property <bool> offline;      // it has a file: Delete instead of Download
     in-out property <bool> has-album;
     in-out property <bool> can-forget;   // Remove from Songs
+    in-out property <bool> can-refuse;   // a suggestion: Not this song / Not this artist
+    in-out property <string> artist;
     in-out property <[Card]> playlists;
     callback act(string);                // play-next | queue | playlist | download | album | remove | remove-file
     callback add-to(int);                // playlist id (-1 = new, with name)
@@ -147,16 +177,18 @@ export component SongRow inherits Rectangle {
     in property <bool> numbered: false;
     in property <int> number;
     in property <bool> show-more: true;
+    in property <bool> show-get: true;
     in property <image> more-icon: Icons.more-vert;
     callback clicked();
     callback more();
+    callback get();
     height: 64px;
     StateLayer { pressed: ta.pressed; }
     ta := TouchArea { clicked => { root.clicked(); } }
     HorizontalLayout {
         padding-left: 16px;
-        padding-right: 4px;
-        spacing: 16px;
+        padding-right: 0px;
+        spacing: root.show-get ? 12px : 16px;
         if root.numbered: Label {
             width: 24px;
             text: root.number;
@@ -176,10 +208,10 @@ export component SongRow inherits Rectangle {
             HorizontalLayout {
                 spacing: 4px;
                 if root.song.offline: Image { source: Icons.download-done; width: 14px; height: 14px; y: 2px; colorize: Theme.on-surface-variant; }
-                Label { text: root.song.sub; font-size: Type.body-medium; color: Theme.on-surface-variant; overflow: elide; horizontal-stretch: 1; }
+                Label { text: root.song.duration == "" ? root.song.sub : root.song.sub == "" ? root.song.duration : root.song.duration + " · " + root.song.sub; font-size: Type.body-medium; color: Theme.on-surface-variant; overflow: elide; horizontal-stretch: 1; }
             }
         }
-        Label { text: root.song.duration; font-size: Type.body-small; color: Theme.on-surface-variant; vertical-alignment: center; }
+        if root.show-get && !root.song.offline: GetButton { width: 56px; status: root.song.status; pct: root.song.pct; clicked => { root.get(); } }
         if root.show-more: IconButton { icon: root.more-icon; y: (parent.height - self.height) / 2; clicked => { root.more(); } }
     }
 }
@@ -221,20 +253,134 @@ export component MusicTab inherits Rectangle {
             spacing: 8px;
             alignment: start;
             Chip { text: "Home"; selected: MusicState.filter == 0; clicked => { MusicState.pick-filter(0); } }
-            Chip { text: "Albums"; selected: MusicState.filter == 1; clicked => { MusicState.pick-filter(1); } }
-            Chip { text: "Playlists"; selected: MusicState.filter == 2; clicked => { MusicState.pick-filter(2); } }
             Chip { text: "Songs"; selected: MusicState.filter == 3; clicked => { MusicState.pick-filter(3); } }
+            Chip { text: "Playlists"; selected: MusicState.filter == 2; clicked => { MusicState.pick-filter(2); } }
+            Chip { text: "Albums"; selected: MusicState.filter == 1; clicked => { MusicState.pick-filter(1); } }
         }
         if MusicState.loading || (MusicState.filter == 0 && MusicState.home-loading): LinearProgress { }
 
-        // Home: YouTube Music shelves
-        if MusicState.filter == 0 && MusicState.home.length == 0 && !MusicState.home-loading: EmptyState {
+        // Home: which artists do you like?
+        if MusicState.filter == 0 && MusicState.asking && !MusicState.exploring: Rectangle {
+            vertical-stretch: 1;
+            Flickable {
+                y: 0;
+                height: parent.height - 76px;
+                content-height: ask.preferred-height;
+                ask := VerticalLayout {
+                    width: root.width;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 8px;
+                    spacing: 12px;
+                    Label { text: "Who do you like to listen to?"; font-size: Type.headline-small; wrap: word-wrap; }
+                    Label { text: "Add a few artists. Lumen then picks songs like theirs, not the charts."; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; }
+                    TextField { label: "Artist"; text <=> MusicState.ask-text; edited(t) => { MusicState.find-artist(t); } accepted(t) => { if t != "" { MusicState.like(t, true); } } }
+                    if MusicState.likes.length > 0: Flickable {
+                        height: 40px;
+                        content-width: lk.preferred-width;
+                        lk := HorizontalLayout {
+                            spacing: 8px;
+                            for a in MusicState.likes: Chip { y: 4px; text: a + "  ×"; selected: true; clicked => { MusicState.like(a, false); } }
+                        }
+                    }
+                    if MusicState.ask-busy: LinearProgress { }
+                    VerticalLayout {
+                        for a in MusicState.found-artists: Rectangle {
+                            height: 64px;
+                            StateLayer { pressed: ata.pressed; }
+                            ata := TouchArea { clicked => { MusicState.like(a.title, true); } }
+                            HorizontalLayout {
+                                spacing: 16px;
+                                SquareArt { width: 48px; height: 48px; y: 8px; border-radius: 24px; image: a.image; has-image: a.has-image; placeholder: Icons.person; }
+                                VerticalLayout { alignment: center; horizontal-stretch: 1; Label { text: a.title; font-size: Type.body-large; overflow: elide; } Label { text: a.sub; font-size: Type.body-medium; color: Theme.on-surface-variant; overflow: elide; } }
+                                Image { source: Icons.add; width: 28px; height: 28px; y: 18px; colorize: Theme.primary; }
+                            }
+                        }
+                    }
+                }
+            }
+            FilledButton { x: 16px; y: parent.height - 68px; width: parent.width - 32px; big: true; text: MusicState.likes.length == 0 ? "Not now" : "Done"; icon: MusicState.likes.length == 0 ? Icons.close : Icons.check; tonal: MusicState.likes.length == 0; clicked => { MusicState.asking = false; MusicState.new-picks(); } }
+        }
+
+        // Home: your music
+        if MusicState.filter == 0 && !MusicState.asking && !MusicState.exploring: Flickable {
+            vertical-stretch: 1;
+            content-height: ycol.preferred-height;
+            ycol := VerticalLayout {
+                width: root.width;
+                padding-bottom: 24px;
+                if MusicState.picks.length > 0: HorizontalLayout {
+                    padding-left: 16px; padding-right: 16px; padding-top: 4px; padding-bottom: 8px;
+                    FilledButton { big: true; horizontal-stretch: 1; text: "Play my mix"; icon: Icons.play-arrow-fill; clicked => { MusicState.play-mix(); } }
+                }
+                if MusicState.picks.length > 0: HorizontalLayout {
+                    padding-left: 16px; padding-right: 8px; height: 48px;
+                    Label { text: "For you"; font-size: Type.title-medium; font-weight: Type.medium; vertical-alignment: center; horizontal-stretch: 1; }
+                    VerticalLayout { alignment: center; TextButton { text: "New songs"; clicked => { MusicState.new-picks(); } } }
+                }
+                for s[i] in MusicState.picks: Rectangle {
+                    height: i < 6 || MusicState.all-picks ? 64px : 0px;
+                    visible: self.height > 0;
+                    if parent.height > 0: SongRow { song: s; clicked => { MusicState.play-pick(i); } get => { MusicState.get-pick(i); } more => { MusicState.more-pick(i); } }
+                }
+                if MusicState.picks.length > 6: HorizontalLayout {
+                    alignment: center;
+                    TextButton { text: MusicState.all-picks ? "Show less" : "Show more"; clicked => { MusicState.all-picks = !MusicState.all-picks; } }
+                }
+                if MusicState.picks.length == 0 && !MusicState.home-loading: VerticalLayout {
+                    padding: 16px; spacing: 12px;
+                    Label { text: MusicState.home-note != "" ? MusicState.home-note : "Songs that fit you show up here once you've played some, or told Lumen which artists you like."; color: Theme.on-surface-variant; wrap: word-wrap; }
+                    FilledButton { big: true; text: "Choose artists"; icon: Icons.person-search; clicked => { MusicState.asking = true; } }
+                }
+                if MusicState.recent.length > 0: HorizontalLayout { padding-left: 16px; padding-top: 12px; height: 48px; Label { text: "Listen again"; font-size: Type.title-medium; font-weight: Type.medium; vertical-alignment: center; } }
+                if MusicState.recent.length > 0: Flickable {
+                    width: root.width;
+                    height: 176px;
+                    content-width: rr.preferred-width + 32px;
+                    rr := HorizontalLayout {
+                        x: 16px;
+                        spacing: 12px;
+                        for c[ci] in MusicState.recent: AlbumTile { width: 120px; card: c; clicked => { MusicState.open-recent(ci); } }
+                    }
+                }
+                if MusicState.picks.length > 0 || MusicState.likes.length > 0: HorizontalLayout {
+                    padding-left: 16px; padding-right: 8px; padding-top: 8px; height: 56px;
+                    Label { text: "Artists you like"; font-size: Type.title-medium; font-weight: Type.medium; vertical-alignment: center; horizontal-stretch: 1; }
+                    VerticalLayout { alignment: center; TextButton { text: MusicState.likes.length == 0 ? "Add" : "Change"; clicked => { MusicState.asking = true; } } }
+                }
+                if MusicState.likes.length > 0: Flickable {
+                    width: root.width;
+                    height: 40px;
+                    content-width: al.preferred-width + 32px;
+                    al := HorizontalLayout { x: 16px; spacing: 8px; for a in MusicState.likes: Chip { y: 4px; text: a; clicked => { MusicState.open-artist(a); } } }
+                }
+                Rectangle {
+                    height: 72px;
+                    StateLayer { pressed: xta.pressed; }
+                    xta := TouchArea { clicked => { MusicState.explore(true); } }
+                    HorizontalLayout {
+                        padding-left: 16px; padding-right: 16px; spacing: 16px;
+                        Image { source: Icons.explore; width: 24px; height: 24px; y: 24px; colorize: Theme.on-surface-variant; }
+                        VerticalLayout { alignment: center; horizontal-stretch: 1; Label { text: "Explore"; font-size: Type.body-large; } Label { text: "Charts, new albums and genres"; font-size: Type.body-medium; color: Theme.on-surface-variant; } }
+                        Image { source: Icons.chevron-right; width: 24px; height: 24px; y: 24px; colorize: Theme.on-surface-variant; }
+                    }
+                }
+            }
+        }
+
+        // Explore: YouTube Music's shelves
+        if MusicState.filter == 0 && MusicState.exploring: HorizontalLayout {
+            height: 48px; padding-left: 4px;
+            IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { MusicState.explore(false); } }
+            Label { text: "Explore"; font-size: Type.title-large; vertical-alignment: center; horizontal-stretch: 1; }
+        }
+        if MusicState.filter == 0 && MusicState.exploring && MusicState.home.length == 0 && !MusicState.home-loading: EmptyState {
             vertical-stretch: 1;
             icon: Icons.music-note;
             title: MusicState.home-note != "" ? MusicState.home-note : "Nothing here yet";
             body: "Search for music with the search button.";
         }
-        if MusicState.filter == 0 && MusicState.home.length > 0: hf := Flickable {
+        if MusicState.filter == 0 && MusicState.exploring && MusicState.home.length > 0: hf := Flickable {
             vertical-stretch: 1;
             content-height: hcol.preferred-height;
             hcol := VerticalLayout {
@@ -342,6 +488,7 @@ export component MusicTab inherits Rectangle {
                     for s[i] in MusicState.songs: SongRow {
                         song: s;
                         clicked => { MusicState.play-song(i); }
+                        get => { MusicState.get-song(s.id); }
                         more => { MusicState.more(s.id, ""); }
                     }
                 }
@@ -395,13 +542,9 @@ export component ListScreen inherits Rectangle {
                 padding-left: 16px;
                 padding-right: 16px;
                 spacing: 8px;
-                FilledButton { text: "Play"; icon: Icons.play-arrow-fill; horizontal-stretch: 1; clicked => { ListState.play(0); } }
-                FilledButton { text: "Shuffle"; icon: Icons.shuffle; tonal: true; horizontal-stretch: 1; clicked => { ListState.shuffle(); } }
-                IconButton {
-                    icon: ListState.all-offline ? Icons.download-done : Icons.download;
-                    ink: ListState.all-offline ? Theme.primary : Theme.on-surface-variant;
-                    clicked => { ListState.download(); }
-                }
+                FilledButton { big: true; text: "Play"; icon: Icons.play-arrow-fill; horizontal-stretch: 1; clicked => { ListState.play(0); } }
+                FilledButton { big: true; text: "Shuffle"; icon: Icons.shuffle; tonal: true; horizontal-stretch: 1; clicked => { ListState.shuffle(); } }
+                GetButton { width: 60px; size: 48px; status: ListState.all-offline ? "done" : "remote"; clicked => { ListState.download(); } }
             }
             Rectangle { height: 8px; }
             for s[i] in ListState.songs: SongRow {
@@ -409,6 +552,7 @@ export component ListScreen inherits Rectangle {
                 numbered: !ListState.is-playlist;
                 number: i + 1;
                 clicked => { ListState.play(i); }
+                get => { ListState.get(i); }
                 show-more: !ListState.remote;
                 more => { MusicState.more(s.id, ListState.is-playlist ? "playlist:" + ListState.id : ""); }
             }
@@ -518,10 +662,10 @@ export component MusicSearchScreen inherits Rectangle {
                             alignment: center;
                             horizontal-stretch: 1;
                             Label { text: r.title; font-size: Type.body-large; overflow: elide; }
-                            Label { text: r.sub; font-size: Type.body-medium; color: Theme.on-surface-variant; overflow: elide; }
+                            Label { text: r.duration == "" ? r.sub : r.duration + " · " + r.sub; font-size: Type.body-medium; color: Theme.on-surface-variant; overflow: elide; }
                         }
-                        Label { text: r.duration; font-size: Type.body-small; color: Theme.on-surface-variant; vertical-alignment: center; }
-                        IconButton { icon: MusicSearchState.kind == 1 ? Icons.library-add : Icons.download; y: (parent.height - self.height) / 2; clicked => { if MusicSearchState.kind == 1 { MusicSearchState.add(i); } else { MusicSearchState.download(i); } } }
+                        if MusicSearchState.kind == 1: IconButton { icon: Icons.library-add; y: (parent.height - self.height) / 2; clicked => { MusicSearchState.add(i); } }
+                        if MusicSearchState.kind != 1: GetButton { width: 60px; status: r.offline ? "done" : r.status; pct: r.pct; clicked => { MusicSearchState.download(i); } }
                     }
                 }
             }
@@ -624,6 +768,7 @@ export component FullPlayer inherits Rectangle {
                 ql := VerticalLayout {
                     for q[i] in NowState.queue: SongRow {
                         song: q;
+                        show-get: false;
                         show-more: true;
                         more-icon: Icons.close;
                         clicked => { NowState.play-at(i); }
@@ -654,14 +799,19 @@ export component FullPlayer inherits Rectangle {
         }
 
         // Title / artist
-        VerticalLayout {
+        HorizontalLayout {
             vertical-stretch: 0;
             padding-left: 24px;
-            padding-right: 24px;
+            padding-right: 12px;
             padding-top: 16px;
-            spacing: 2px;
-            Label { text: NowState.title; font-size: Type.title-large; overflow: elide; }
-            Label { text: NowState.artist; font-size: Type.body-large; color: Theme.on-surface-variant; overflow: elide; }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Label { text: NowState.title; font-size: Type.title-large; overflow: elide; }
+                Label { text: NowState.artist; font-size: Type.body-large; color: Theme.on-surface-variant; overflow: elide; }
+            }
+            if !NowState.talk: GetButton { size: 52px; status: NowState.get-status; pct: NowState.get-pct; clicked => { NowState.get(); } }
         }
         // Seek
         VerticalLayout {
@@ -780,7 +930,19 @@ export component SongSheet inherits Rectangle {
                     rta := TouchArea { clicked => { SongMenu.act("remove"); } }
                     HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: Icons.remove; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: "Remove from playlist"; font-size: Type.body-large; vertical-alignment: center; } }
                 }
-                if SongMenu.can-forget && SongMenu.context == "": Rectangle {
+                if SongMenu.can-refuse: Rectangle {
+                    height: 56px;
+                    StateLayer { pressed: nso.pressed; }
+                    nso := TouchArea { clicked => { SongMenu.act("no-song"); } }
+                    HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: Icons.close; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: "I don't like this song"; font-size: Type.body-large; vertical-alignment: center; } }
+                }
+                if SongMenu.can-refuse && SongMenu.artist != "": Rectangle {
+                    height: 56px;
+                    StateLayer { pressed: nat.pressed; }
+                    nat := TouchArea { clicked => { SongMenu.act("no-artist"); } }
+                    HorizontalLayout { padding-left: 24px; padding-right: 24px; spacing: 16px; Image { source: Icons.person; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: "Never suggest " + SongMenu.artist; font-size: Type.body-large; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; } }
+                }
+                if SongMenu.can-forget && !SongMenu.can-refuse && SongMenu.context == "": Rectangle {
                     height: 56px;
                     StateLayer { pressed: fta.pressed; }
                     fta := TouchArea { clicked => { SongMenu.act("forget"); } }

@@ -2,7 +2,7 @@
 // the watch page (small player on top, details and related videos below). No ads, ever.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress } from "components.slint";
+import { IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress } from "components.slint";
 import { ListView } from "std-widgets.slint";
 
 export struct Vid {
@@ -15,6 +15,8 @@ export struct Vid {
     progress: float,
     image: image,
     has-image: bool,
+    status: string,      // the download button: remote | queued | downloading | paused | done | error ("" = no button)
+    pct: float,
 }
 
 export global YtState {
@@ -24,6 +26,7 @@ export global YtState {
     in-out property <string> note;
     in-out property <bool> signed-in;
     callback open(int);
+    callback get(int);                   // download it
     callback more();
     callback refresh();
     callback pick-view(int);
@@ -50,6 +53,7 @@ export global YtPage {
     in-out property <bool> typing;
     callback back();
     callback open-item(int);
+    callback get(int);
     callback more();
     callback pick-tab(int);
     callback subscribe();
@@ -71,11 +75,14 @@ export global YtWatch {
     in-out property <string> description;
     in-out property <bool> desc-open;
     in-out property <string> likes;
-    in-out property <bool> downloaded;
+    in-out property <string> id;
+    in-out property <string> get-status: "remote";
+    in-out property <float> get-pct;
     in-out property <bool> loading;
     in-out property <[Vid]> related;
     in-out property <int> skipped;       // SponsorBlock: parts skipped in this video
     callback open(int);
+    callback get(int);
     callback open-channel();
     callback subscribe();
     callback download();
@@ -106,6 +113,7 @@ component Thumb inherits Rectangle {
 export component VideoCard inherits Rectangle {
     in property <Vid> v;
     callback clicked();
+    callback get();
     height: root.width * 9 / 16 + 88px;
     StateLayer { pressed: ta.pressed; }
     ta := TouchArea { clicked => { root.clicked(); } }
@@ -118,15 +126,21 @@ export component VideoCard inherits Rectangle {
             }
         }
         if root.v.kind != "channel": Thumb { height: root.width * 9 / 16; v: root.v; }
-        VerticalLayout {
-            padding: 12px;
-            padding-bottom: 16px;
-            spacing: 2px;
-            Label { text: root.v.title; font-size: Type.body-large; font-weight: Type.medium; wrap: word-wrap; max-height: 44px; overflow: elide; }
-            Label {
-                text: root.v.channel != "" && root.v.meta != "" ? root.v.channel + " · " + root.v.meta : root.v.channel + root.v.meta;
-                font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide;
+        HorizontalLayout {
+            height: 88px;
+            VerticalLayout {
+                padding: 12px;
+                padding-right: 4px;
+                padding-bottom: 16px;
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Label { text: root.v.title; font-size: Type.body-large; font-weight: Type.medium; wrap: word-wrap; max-height: 44px; overflow: elide; }
+                Label {
+                    text: root.v.channel != "" && root.v.meta != "" ? root.v.channel + " · " + root.v.meta : root.v.channel + root.v.meta;
+                    font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide;
+                }
             }
+            if root.v.status != "": GetButton { width: 72px; size: 48px; status: root.v.status; pct: root.v.pct; clicked => { root.get(); } }
         }
     }
 }
@@ -135,21 +149,23 @@ export component VideoCard inherits Rectangle {
 export component VideoRow inherits Rectangle {
     in property <Vid> v;
     callback clicked();
+    callback get();
     height: 106px;
     StateLayer { pressed: ta.pressed; }
     ta := TouchArea { clicked => { root.clicked(); } }
     HorizontalLayout {
         padding: 8px;
         padding-left: 12px;
+        padding-right: 4px;
         spacing: 12px;
         if root.v.kind == "channel": Rectangle {
-            width: 160px;
+            width: 144px;
             Rectangle {
                 width: 80px; height: 80px; border-radius: 40px; clip: true; background: Theme.surface-container-highest;
                 if root.v.has-image: Image { source: root.v.image; width: parent.width; height: parent.height; image-fit: cover; }
             }
         }
-        if root.v.kind != "channel": Thumb { width: 160px; height: 90px; border-radius: Theme.corner-s; v: root.v; }
+        if root.v.kind != "channel": Thumb { width: 144px; height: 81px; y: 12px; border-radius: Theme.corner-s; v: root.v; }
         VerticalLayout {
             alignment: start;
             spacing: 4px;
@@ -157,6 +173,7 @@ export component VideoRow inherits Rectangle {
             Label { text: root.v.channel; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
             Label { text: root.v.meta; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
         }
+        if root.v.status != "": GetButton { width: 56px; status: root.v.status; pct: root.v.pct; clicked => { root.get(); } }
     }
 }
 
@@ -193,7 +210,7 @@ export component YouTubeTab inherits Rectangle {
                 YtState.scrolled(Math.floor(-self.content-y / card));
                 if -self.content-y + self.visible-height > YtState.feed.length * card - 3 * card { YtState.more(); }
             }
-            for v[i] in YtState.feed: VideoCard { v: v; clicked => { YtState.open(i); } }
+            for v[i] in YtState.feed: VideoCard { v: v; clicked => { YtState.open(i); } get => { YtState.get(i); } }
         }
     }
 }
@@ -312,7 +329,7 @@ export component YtPageScreen inherits Rectangle {
                 YtPage.scrolled(Math.floor(-self.content-y / 106px));
                 if -self.content-y + self.visible-height > YtPage.items.length * 106px - 600px { YtPage.more(); }
             }
-            for v[i] in YtPage.items: VideoRow { v: v; clicked => { YtPage.open-item(i); } }
+            for v[i] in YtPage.items: VideoRow { v: v; clicked => { YtPage.open-item(i); } get => { YtPage.get(i); } }
         }
         if YtPage.typing && YtPage.suggestions.length == 0: Rectangle { vertical-stretch: 1; }
     }
@@ -332,9 +349,13 @@ export component YtWatchPanel inherits Rectangle {
         VerticalLayout {
             padding: 12px;
             spacing: 8px;
+            HorizontalLayout {
+            spacing: 4px;
             Rectangle {
-                height: tl.preferred-height;
+                horizontal-stretch: 1;
+                height: max(tl.preferred-height, 56px);
                 tl := VerticalLayout {
+                    alignment: start;
                     spacing: 4px;
                     Label { text: YtWatch.title; font-size: Type.title-medium; font-weight: Type.medium; wrap: word-wrap; }
                     HorizontalLayout {
@@ -345,6 +366,8 @@ export component YtWatchPanel inherits Rectangle {
                     if YtWatch.skipped > 0: Label { text: "SponsorBlock skipped " + YtWatch.skipped + (YtWatch.skipped == 1 ? " part" : " parts"); font-size: Type.body-small; color: #00b400; }
                 }
                 TouchArea { clicked => { YtWatch.desc-open = !YtWatch.desc-open; } }
+            }
+            GetButton { size: 52px; status: YtWatch.get-status; pct: YtWatch.get-pct; clicked => { YtWatch.download(); } }
             }
             if YtWatch.desc-open: Rectangle {
                 border-radius: Theme.corner-m;
@@ -382,7 +405,6 @@ export component YtWatchPanel inherits Rectangle {
                     spacing: 8px;
                     for a in [
                         { key: "listen", label: "Listen", icon: Icons.headphones },
-                        { key: "download", label: "Download", icon: Icons.download },
                         { key: "link", label: "Copy link", icon: Icons.link },
                     ]: Rectangle {
                         height: 36px;
@@ -391,12 +413,12 @@ export component YtWatchPanel inherits Rectangle {
                         border-radius: 18px;
                         background: Theme.surface-container-highest;
                         StateLayer { border-radius: 18px; pressed: ata.pressed; }
-                        ata := TouchArea { clicked => { if a.key == "listen" { YtWatch.listen(); } else if a.key == "download" { YtWatch.download(); } else { YtWatch.copy-link(); } } }
+                        ata := TouchArea { clicked => { if a.key == "listen" { YtWatch.listen(); } else { YtWatch.copy-link(); } } }
                         ar := HorizontalLayout {
                             x: 14px;
                             spacing: 6px;
-                            Image { source: a.key == "download" && YtWatch.downloaded ? Icons.download-done : a.icon; width: 18px; height: 18px; y: 9px; colorize: Theme.on-surface; }
-                            Label { text: a.key == "download" && YtWatch.downloaded ? "Downloaded" : a.label; font-size: Type.label-large; vertical-alignment: center; }
+                            Image { source: a.icon; width: 18px; height: 18px; y: 9px; colorize: Theme.on-surface; }
+                            Label { text: a.label; font-size: Type.label-large; vertical-alignment: center; }
                         }
                     }
                     if YtWatch.likes != "": Rectangle {
@@ -410,7 +432,7 @@ export component YtWatchPanel inherits Rectangle {
             }
             if YtWatch.loading: LinearProgress { }
         }
-        for v[i] in YtWatch.related: VideoRow { v: v; clicked => { YtWatch.open(i); } }
+        for v[i] in YtWatch.related: VideoRow { v: v; clicked => { YtWatch.open(i); } get => { YtWatch.get(i); } }
         Rectangle { height: 24px; }
         }
     }

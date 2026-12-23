@@ -362,20 +362,55 @@ export component EmptyState inherits VerticalLayout {
     }
 }
 
+/// One tap downloads it: a big round button (the whole 64 dp square reacts, so a thumb can't miss) that then shows
+/// how far the download is, and a check when it's on the phone.
+export component GetButton inherits Rectangle {
+    in property <string> status: "remote";   // remote | queued | downloading | done | error
+    in property <float> pct;
+    in property <length> size: 44px;
+    callback clicked();
+    property <bool> busy: root.status == "queued" || root.status == "downloading" || root.status == "running" || root.status == "paused";
+    property <angle> a: clamp(root.pct, 0.02, 0.999) * 360deg;
+    width: 64px;
+    min-height: 56px;
+    Rectangle {
+        width: root.size;
+        height: root.size;
+        border-radius: self.width / 2;
+        background: root.status == "done" ? Theme.primary.with-alpha(0.18) : root.status == "error" ? Theme.error.with-alpha(0.18) : root.busy ? Theme.surface-container-highest : Theme.secondary-container;
+        StateLayer { border-radius: parent.border-radius; pressed: ta.pressed; tint: Theme.on-secondary-container; }
+        if root.busy: Path {
+            width: parent.width; height: parent.height;
+            viewbox-width: 100; viewbox-height: 100;
+            stroke: Theme.primary; stroke-width: 3px;
+            MoveTo { x: 50; y: 5; }
+            ArcTo { x: 50 + 45 * sin(root.a); y: 50 - 45 * cos(root.a); radius-x: 45; radius-y: 45; sweep: true; large-arc: root.a > 180deg; }
+        }
+        if root.busy: Label { text: root.status == "queued" ? "…" : root.status == "paused" ? "II" : Math.round(root.pct * 100) + "%"; font-size: 12px; font-weight: Type.medium; color: Theme.primary; horizontal-alignment: center; vertical-alignment: center; }
+        if !root.busy: Image {
+            source: root.status == "done" ? Icons.download-done : root.status == "error" ? Icons.refresh : Icons.download;
+            width: root.size * 0.6; height: self.width;
+            colorize: root.status == "done" ? Theme.primary : root.status == "error" ? Theme.error : Theme.on-secondary-container;
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
 export component FilledButton inherits Rectangle {
     in property <string> text;
     in property <image> icon;
     in property <bool> tonal: false;
+    in property <bool> big: false;      // the main thing on a page: easy to hit with a thumb
     callback clicked;
-    height: 40px;
+    height: root.big ? 56px : 40px;
     min-width: row.preferred-width + 48px;
-    border-radius: 20px;
+    border-radius: self.height / 2;
     background: tonal ? Theme.secondary-container : Theme.primary;
-    StateLayer { border-radius: 20px; pressed: ta.pressed; hover: ta.has-hover; tint: root.tonal ? Theme.on-secondary-container : Theme.on-primary; }
+    StateLayer { border-radius: parent.border-radius; pressed: ta.pressed; hover: ta.has-hover; tint: root.tonal ? Theme.on-secondary-container : Theme.on-primary; }
     row := HorizontalLayout {
         alignment: center;
         spacing: 8px;
-        Image { source: root.icon; width: 18px; height: 18px; y: (parent.height - 18px) / 2; colorize: root.tonal ? Theme.on-secondary-container : Theme.on-primary; }
+        Image { source: root.icon; width: root.big ? 24px : 18px; height: self.width; y: (parent.height - self.height) / 2; colorize: root.tonal ? Theme.on-secondary-container : Theme.on-primary; }
         Label {
             text: root.text;
             font-size: Type.label-large;

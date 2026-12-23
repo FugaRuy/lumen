@@ -477,6 +477,8 @@ pub async fn remove(app: &App, hash: &str, delete_files: bool) -> Result<()> {
             let _ = std::fs::remove_dir_all(&t.folder);
         }
     }
+    // A movie or episode picked in Watch stays under its title, but it's not on the device anymore.
+    if delete_files { for i in app.db.items_with_url_prefix(&format!("torrent:{hash}/")) { app.db.clear_file(i.id); } }
     app.db.delete_torrent(hash);
     Ok(())
 }
@@ -555,7 +557,8 @@ pub async fn sync_loop(app: App) {
             let stats = h.stats();
             let lens: Vec<u64> = h.with_metadata(|m| m.file_infos.iter().map(|f| f.len).collect()).unwrap_or_default();
             let paths: Vec<PathBuf> = h.with_metadata(|m| m.file_infos.iter().map(|f| f.relative_filename.clone()).collect()).unwrap_or_default();
-            for item in app.db.items(&crate::db::ItemQuery { source: t.source_id, limit: Some(100_000), ..Default::default() }).unwrap_or_default() {
+            // By link, not by list: a movie or episode picked in Watch lives under its own title, not under the torrent.
+            for item in app.db.items_with_url_prefix(&format!("torrent:{}/", t.hash)) {
                 if item.status == "done" || item.status == "error" || scanning.contains(&item.id) { continue; }
                 let Some(idx) = item.url.rsplit('/').next().and_then(|x| x.parse::<usize>().ok()) else { continue };
                 let (Some(len), Some(done)) = (lens.get(idx), stats.file_progress.get(idx)) else { continue };

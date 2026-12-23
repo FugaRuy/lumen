@@ -3,7 +3,7 @@
 // source browsing and book search.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, MediaCard, IconButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader } from "components.slint";
+import { Card, MediaCard, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader } from "components.slint";
 
 export struct Row {
     id: int,            // item / manga / source id, or result index
@@ -203,18 +203,12 @@ export component ThumbRow inherits Rectangle {
                 Label { text: root.r.title; font-size: Type.body-large; overflow: elide; horizontal-stretch: 1; color: root.r.read ? Theme.on-surface-variant.with-alpha(0.6) : Theme.on-surface; }
             }
             Label { text: root.r.sub; font-size: Type.body-small; color: Theme.on-surface-variant.with-alpha(root.r.read ? 0.6 : 1); overflow: elide; }
-            if root.r.status == "downloading" || root.r.status == "queued": LinearProgress { value: root.r.status == "queued" ? -1 : root.r.pct; }
         }
         if root.r.badge != "": Rectangle {
             y: (parent.height - 20px) / 2; height: 20px; width: bb.preferred-width + 12px; border-radius: 10px; background: Theme.primary;
             bb := Label { text: root.r.badge; font-size: 11px; color: Theme.on-primary; font-weight: Type.medium; }
         }
-        if root.r.status != "": IconButton {
-            y: (parent.height - self.height) / 2;
-            icon: root.r.status == "done" ? Icons.download-done : root.r.status == "error" ? Icons.error : root.r.status == "remote" ? Icons.download : Icons.close;
-            ink: root.r.status == "done" ? Theme.primary : root.r.status == "error" ? Theme.error : Theme.on-surface-variant;
-            clicked => { root.act(); }
-        }
+        if root.r.status != "": GetButton { width: 60px; status: root.r.status; pct: root.r.pct; clicked => { root.act(); } }
     }
 }
 

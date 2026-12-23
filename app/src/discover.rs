@@ -559,6 +559,14 @@ fn provider(st: &Value) -> String {
     t.split('⚙').nth(1).map(|r| r.trim_start_matches('\u{fe0f}').trim().lines().next().unwrap_or("").trim().to_string()).unwrap_or_default()
 }
 
+/// Which release this is: the torrent and the file in it, or the link.
+fn src_key(st: &Value) -> String {
+    match st["infoHash"].as_str() {
+        Some(h) => format!("{}/{}", h.to_lowercase(), st["fileIdx"].as_u64().map(|i| i.to_string()).unwrap_or_default()),
+        None => st["ytId"].as_str().map(|y| format!("https://www.youtube.com/watch?v={y}")).unwrap_or_else(|| st["url"].as_str().unwrap_or("").to_string()),
+    }
+}
+
 fn src_item(st: &Value, best: bool) -> crate::SrcItem {
     let a = &st["attrs"];
     let mut info = vec![];
@@ -587,6 +595,8 @@ fn src_item(st: &Value, best: bool) -> crate::SrcItem {
         tags: tags.join(" · ").into(),
         best,
         warn: cam || dead,
+        key: src_key(st).into(),
+        ..Default::default()
     }
 }
 
@@ -602,14 +612,18 @@ fn matches(st: &Value, f: &str) -> bool {
 /// Shows the list for the picked filter.
 fn show_sources(ui: &AppWindow) {
     let ds = ui.global::<DetailState>();
-    let (items, filters, total) = SRC.with(|s| {
+    let (mut items, filters, total, vid) = SRC.with(|s| {
         let mut s = s.borrow_mut();
         let f = s.filters.get(ds.get_src_filter() as usize).cloned().unwrap_or_else(|| "All".into());
         let shown: Vec<usize> = (0..s.all.len()).filter(|n| matches(&s.all[*n], &f)).take(80).collect();
         let items: Vec<crate::SrcItem> = shown.iter().map(|n| src_item(&s.all[*n], Some(*n) == s.best)).collect();
         s.shown = shown;
-        (items, s.filters.clone(), s.all.len())
+        (items, s.filters.clone(), s.all.len(), s.vid.clone())
     });
+    // What you already have of this movie or episode.
+    for (key, status, pct) in crate::get::of_title(&vid) {
+        for i in items.iter_mut().filter(|i| crate::get::same_source(&i.key, &key)) { i.status = status.into(); i.pct = pct; }
+    }
     ds.set_src_filters(ModelRc::from(Rc::new(VecModel::from(filters.into_iter().map(SharedString::from).collect::<Vec<_>>()))));
     ds.set_sources(ModelRc::from(Rc::new(VecModel::from(items))));
     ds.set_src_total(total as i32);
@@ -678,6 +692,11 @@ fn src_take(ui: &AppWindow, row: usize, download: bool) {
         let n = *s.shown.get(row)?;
         Some((s.all.get(n)?.clone(), s.typ.clone(), s.vid.clone(), s.name.clone(), s.label.clone()))
     }) else { return };
+    let key = src_key(&st);
+    if download {
+        if !crate::get::go_ahead(ui, &ui.global::<DetailState>().get_sources().row_data(row).map(|s| s.status).unwrap_or_default()) { return; }
+        crate::get::show_source(ui, &key, "queued", 0.0);
+    }
     let w = ui.as_weak();
     let turn = if download { 0 } else { crate::player::show_loading(ui, &label, "Starting this source…") };
     crate::rt().spawn(async move {
@@ -688,9 +707,15 @@ fn src_take(ui: &AppWindow, row: usize, download: bool) {
                 Some(item) => crate::player::open_turn(w, item, turn),
                 None => crate::player::fail_turn(w, "That source couldn't be added.".into(), turn),
             },
-            (Ok(_), true) => crate::toast(w, format!("Downloading {label} — see Downloads")),
+            (Ok(res), true) => {
+                let item = res["item"].as_i64();
+                let _ = slint::invoke_from_event_loop(move || { if let (Some(ui), Some(item)) = (w.upgrade(), item) { crate::get::watch(item, None, Some(key)); crate::get::poll(&ui); } });
+            }
             (Err(e), false) => crate::player::fail_turn(w, format!("Couldn't start it: {e}"), turn),
-            (Err(e), true) => crate::toast(w, format!("Couldn't download: {e}")),
+            (Err(e), true) => {
+                crate::toast(w.clone(), format!("Couldn't download: {e}"));
+                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { crate::get::show_source(&ui, &key, "error", 0.0); } });
+            }
         }
     });
 }

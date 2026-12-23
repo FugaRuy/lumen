@@ -4408,6 +4408,7 @@ name = "lumen-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "futures",
  "glow 0.16.0",
  "image",
  "jni 0.21.1",

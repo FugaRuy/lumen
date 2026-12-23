@@ -51,6 +51,9 @@ static SPONSOR: Mutex<Vec<(String, Instant, Value)>> = Mutex::new(Vec::new());
 
 // ------------------------------------------------------------------ requests
 
+/// YouTube itself, or a pretend one for tests (LUMEN_YT_API).
+fn api_base(real: &str) -> String { std::env::var("LUMEN_YT_API").unwrap_or_else(|_| real.into()) }
+
 fn context(client: &str, version: &str, extra: Value) -> Value {
     let mut c = json!({ "clientName": client, "clientVersion": version, "hl": "en", "gl": "US", "utcOffsetMinutes": 0 });
     if let (Some(o), Some(e)) = (c.as_object_mut(), extra.as_object()) { for (k, v) in e { o.insert(k.clone(), v.clone()); } }
@@ -92,7 +95,7 @@ async fn call_q(app: &App, music: bool, endpoint: &str, query: &str, mut body: V
     let (host, client, ver, cid) = if music { ("music.youtube.com", "WEB_REMIX", REMIX_VERSION, "67") } else { ("www.youtube.com", "WEB", WEB_VERSION, "1") };
     body["context"] = context(client, ver, json!({}));
     let origin = format!("https://{host}");
-    let mut r = app.http.post(format!("{origin}/youtubei/v1/{endpoint}?prettyPrint=false{query}"))
+    let mut r = app.http.post(format!("{}/youtubei/v1/{endpoint}?prettyPrint=false{query}", api_base(&origin)))
         .header("User-Agent", UA)
         .header("Origin", &origin)
         .header("X-Youtube-Client-Name", cid)
@@ -560,10 +563,12 @@ async fn ask(app: &App, n: usize, id: &str, audio_only: bool) -> Result<Answer> 
     let body = json!({
         "context": context(c.name, c.version, extra),
         "videoId": id, "contentCheckOk": true, "racyCheckOk": true,
-        "playbackContext": { "contentPlaybackContext": { "html5Preference": "HTML5_PREF_WANTS" } },
+        // Asking for playback without ads: otherwise YouTube can hold the video back for as long as its ad would take
+        // ("fake buffering"). It's what uBlock Origin's filters do too.
+        "playbackContext": { "contentPlaybackContext": { "html5Preference": "HTML5_PREF_WANTS", "isInlinePlaybackNoAd": true } },
     });
     let asked = Instant::now();
-    let r = app.http.post(format!("{}/youtubei/v1/player?prettyPrint=false", std::env::var("LUMEN_YT_API").unwrap_or_else(|_| "https://www.youtube.com".into())))
+    let r = app.http.post(format!("{}/youtubei/v1/player?prettyPrint=false", api_base("https://www.youtube.com")))
         .header("User-Agent", c.ua).header("X-Youtube-Client-Name", c.id).header("X-Youtube-Client-Version", c.version)
         .header("Origin", "https://www.youtube.com").timeout(Duration::from_secs(10)).json(&body).send().await?;
     if !r.status().is_success() { bail!("YouTube answered {}", r.status()); }

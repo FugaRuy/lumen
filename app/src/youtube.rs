@@ -59,7 +59,10 @@ fn vid(v: &Value) -> Vid {
         "playlist" => s("count"),
         _ => [s("views"), s("published")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · "),
     };
+    // Only what can be downloaded gets the button.
+    let (status, pct) = if matches!(kind.as_str(), "video" | "short") { crate::get::of_video(&s("id")) } else { ("", 0.0) };
     Vid {
+        status: status.into(), pct,
         id: s("id").into(), kind: kind.into(), title: s("title").into(), channel: s("channel").into(), meta: meta.into(),
         duration: s("duration").into(), progress: v["progress"].as_f64().unwrap_or(0.0) as f32, image: Default::default(), has_image: false,
     }
@@ -287,6 +290,10 @@ pub fn play(ui: &AppWindow, v: Value) {
     with(|s| s.current = v.clone());
     // the watch page straight away, with what we already know
     let yw = ui.global::<YtWatch>();
+    yw.set_id(id.as_str().into());
+    let (st, pct) = crate::get::of_video(&id);
+    yw.set_get_status(st.into());
+    yw.set_get_pct(pct);
     yw.set_title(v["title"].as_str().unwrap_or("").into());
     yw.set_meta([v["views"].as_str().unwrap_or(""), v["published"].as_str().unwrap_or("")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ").into());
     yw.set_channel(v["channel"].as_str().unwrap_or("").into());
@@ -334,7 +341,6 @@ pub fn play(ui: &AppWindow, v: Value) {
             yw.set_subscribed(d["subscribed"] == true);
             yw.set_description(d["description"].as_str().unwrap_or("").into());
             yw.set_likes(d["likes"].as_str().unwrap_or("").into());
-            yw.set_downloaded(d["downloaded"] == true);
             with(|s| { for k in ["channel", "channel_id", "avatar", "subs"] { s.current[k] = d[k].clone(); } });
             let related: Vec<Value> = d["related"].as_array().cloned().unwrap_or_default().into_iter().filter(|x| x["kind"] != "short").collect();
             fill(&ui, Which::Related, related, d["next"].as_str().map(String::from), false);
@@ -395,6 +401,8 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ys.on_open(move |i| { if let Some(ui) = w.upgrade() { if let Some(v) = list(Which::Feed, |l| l.items.get(i as usize).cloned()) { open_value(&ui, v); } } });
     let w = ui.as_weak();
+    ys.on_get(move |i| { if let Some(ui) = w.upgrade() { if let Some(v) = list(Which::Feed, |l| l.items.get(i as usize).cloned()) { crate::get::video(&ui, &v, false); } } });
+    let w = ui.as_weak();
     ys.on_search(move || { if let Some(ui) = w.upgrade() { open_page(&ui, "search", "", ""); } });
 
     let yp = ui.global::<YtPage>();
@@ -408,6 +416,8 @@ pub fn wire(ui: &AppWindow) {
     });
     let w = ui.as_weak();
     yp.on_open_item(move |i| { if let Some(ui) = w.upgrade() { if let Some(v) = list(Which::Page, |l| l.items.get(i as usize).cloned()) { open_value(&ui, v); } } });
+    let w = ui.as_weak();
+    yp.on_get(move |i| { if let Some(ui) = w.upgrade() { if let Some(v) = list(Which::Page, |l| l.items.get(i as usize).cloned()) { crate::get::video(&ui, &v, false); } } });
     let w = ui.as_weak();
     yp.on_more(move || { if let Some(ui) = w.upgrade() { load_page(&ui, true); } });
     let w = ui.as_weak();
@@ -476,19 +486,9 @@ pub fn wire(ui: &AppWindow) {
         subscribe(&ui, json!({ "id": c["channel_id"], "title": c["channel"], "avatar": c["avatar"], "on": on }));
     });
     let w = ui.as_weak();
-    yw.on_download(move || {
-        let Some(ui) = w.upgrade() else { return };
-        let Some(engine) = engine() else { return };
-        let Some(item) = crate::player::current_item() else { return };
-        ui.global::<YtWatch>().set_downloaded(false);
-        let w = w.clone();
-        crate::rt().spawn(async move {
-            match engine.call("POST", &format!("/api/items/{item}/download"), Some(json!({}))).await {
-                Ok(_) => crate::toast(w, "Downloading — see Downloads".into()),
-                Err(e) => crate::toast(w, format!("Couldn't download: {e}")),
-            }
-        });
-    });
+    yw.on_download(move || { if let Some(ui) = w.upgrade() { let c = with(|s| s.current.clone()); crate::get::video(&ui, &c, false); } });
+    let w = ui.as_weak();
+    yw.on_get(move |i| { if let Some(ui) = w.upgrade() { if let Some(v) = list(Which::Related, |l| l.items.get(i as usize).cloned()) { crate::get::video(&ui, &v, false); } } });
     let w = ui.as_weak();
     yw.on_listen(move || {
         let Some(ui) = w.upgrade() else { return };

@@ -9,6 +9,7 @@ pub mod detail;
 pub mod discover;
 pub mod downloads;
 pub mod export;
+pub mod get;
 pub mod settings;
 pub mod storage;
 pub mod images;
@@ -191,6 +192,10 @@ fn wire(ui: &AppWindow) {
         news::poll(&ui);
         news::bell(&ui);
     });
+    let weak = ui.as_weak();
+    let g = slint::Timer::default();
+    g.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1000), move || { if let Some(ui) = weak.upgrade() { get::poll(&ui); } });
+    std::mem::forget(g);
     std::mem::forget(t);
     // Which network is in use: asked on its own thread, so it goes on while the app is in the background.
     // (Once: Android can close the window and open it again while the app keeps running.)

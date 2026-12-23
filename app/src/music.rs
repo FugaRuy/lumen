@@ -180,6 +180,34 @@ fn add_radio(ui: &AppWindow, video_id: String) {
     });
 }
 
+/// The download button of a song that isn't in the library.
+fn remote_state(v: &Value) -> (&'static str, f32) { if v["kind"] == "song" || v["kind"] == "video" { crate::get::of_video(v["id"].as_str().unwrap_or("")) } else { ("remote", 0.0) } }
+
+/// A song from YouTube Music in a list (found, picked for you, on an album): its row, with a number of its own as id.
+fn remote_song(i: usize, v: &Value, current: &str) -> Song {
+    let (status, pct) = remote_state(v);
+    let mut s = song_of(&q_of_yt(v), None);
+    s.id = -1 - i as i32;
+    s.status = status.into();
+    s.pct = pct;
+    s.offline = status == "done";
+    s.current = !current.is_empty() && v["id"] == current;
+    s
+}
+
+/// Updates the download button of a YouTube Music song wherever it's listed.
+pub fn show_remote(ui: &AppWindow, video: &str, status: &str, pct: f32) {
+    let lists = [(PICKS.with(|p| p.borrow().clone()), ui.global::<MusicState>().get_picks()), (RESULTS.with(|p| p.borrow().clone()), ui.global::<MusicSearchState>().get_results()), (if ui.global::<ListState>().get_remote() { REMOTE.with(|p| p.borrow().clone()) } else { vec![] }, ui.global::<ListState>().get_songs())];
+    for (vals, m) in lists {
+        for (i, _) in vals.iter().enumerate().filter(|(_, v)| v["id"] == video) {
+            if let Some(mut s) = m.row_data(i) { if s.status != status || (s.pct - pct).abs() > 0.005 { s.status = status.into(); s.pct = pct; s.offline = status == "done"; m.set_row_data(i, s); } }
+        }
+    }
+}
+
+/// What's playing (0 = a YouTube Music song that's still being looked up).
+pub fn current_item() -> Option<i64> { with(|p| p.loaded).filter(|i| *i > 0) }
+
 fn song_of(q: &Q, current: Option<i64>) -> Song {
     let mut sub = vec![];
     if !q.artist.is_empty() { sub.push(q.artist.clone()); }
@@ -187,6 +215,7 @@ fn song_of(q: &Q, current: Option<i64>) -> Song {
     Song {
         id: q.id as i32, title: q.title.as_str().into(), sub: sub.join(" · ").into(),
         duration: crate::fmt_duration(q.duration).into(), offline: q.offline, current: current == Some(q.id),
+        status: "remote".into(), pct: 0.0,
         image: Default::default(), has_image: false,
     }
 }
@@ -226,7 +255,7 @@ fn load_song_art(ui: &AppWindow, which: &'static str, qs: Vec<Q>) {
 pub fn refresh(ui: &AppWindow) {
     let Some(engine) = engine() else { return };
     let ms = ui.global::<MusicState>();
-    if ms.get_filter() == 0 && ms.get_home().row_count() == 0 { load_home(ui); }
+    if ms.get_filter() == 0 { load_mine(ui, false); }
     ms.set_loading(ms.get_albums().row_count() == 0 && ms.get_songs().row_count() == 0);
     let w = ui.as_weak();
     let scale = ui.window().scale_factor();
@@ -568,6 +597,14 @@ fn mark_current(ui: &AppWindow) {
             }
         }
     }
+    // Rows that aren't library songs: by the YouTube id.
+    let vid = with(|p| current(p).and_then(|q| q.yt).and_then(|y| y["id"].as_str().map(String::from))).unwrap_or_default();
+    let mark = |vals: Vec<Value>, m: ModelRc<Song>| for (i, v) in vals.iter().enumerate() {
+        if let Some(mut s) = m.row_data(i) { let c = !vid.is_empty() && v["id"] == vid.as_str(); if s.current != c { s.current = c; m.set_row_data(i, s); } }
+    };
+    mark(PICKS.with(|p| p.borrow().clone()), ui.global::<MusicState>().get_picks());
+    mark(RESULTS.with(|p| p.borrow().clone()), ui.global::<MusicSearchState>().get_results());
+    if ui.global::<ListState>().get_remote() { mark(REMOTE.with(|p| p.borrow().clone()), ui.global::<ListState>().get_songs()); }
 }
 
 fn step(ui: &AppWindow, forward: bool, by_user: bool) {
@@ -738,7 +775,7 @@ fn search(ui: &AppWindow, q: String, kind: i32) {
                 let mut sub = vec![];
                 if let Some(a) = v["artist"].as_str().filter(|a| !a.is_empty()) { sub.push(a.to_string()); }
                 if let Some(a) = v["album"].as_str().filter(|a| !a.is_empty() && kind == 0) { sub.push(a.to_string()); }
-                Song { id: i as i32, title: v["title"].as_str().unwrap_or("").into(), sub: sub.join(" · ").into(), duration: v["duration"].as_str().map(String::from).unwrap_or_else(|| crate::fmt_duration(v["duration"].as_f64().unwrap_or(0.0))).into(), offline: false, current: false, image: Default::default(), has_image: false }
+                Song { id: -1 - i as i32, title: v["title"].as_str().unwrap_or("").into(), sub: sub.join(" · ").into(), duration: v["duration"].as_str().map(String::from).unwrap_or_else(|| crate::fmt_duration(v["duration"].as_f64().unwrap_or(0.0))).into(), offline: false, current: false, status: remote_state(v).0.into(), pct: remote_state(v).1, image: Default::default(), has_image: false }
             }).collect()));
         });
         let px = (48.0 * scale) as u32;
@@ -763,6 +800,14 @@ fn enc(s: &str) -> String {
 // ---------------------------------------------------------------- YouTube Music
 
 thread_local! {
+    /// Home: the songs picked for you and what you played last.
+    static PICKS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
+    static RECENT: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
+    /// What Home shows now, to leave it alone when nothing changed.
+    static MINE: RefCell<String> = const { RefCell::new(String::new()) };
+    /// The suggestion the open menu is about.
+    static REFUSE: RefCell<String> = const { RefCell::new(String::new()) };
+    static ASKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static HOME: RefCell<Vec<Vec<Value>>> = const { RefCell::new(Vec::new()) };
     static REMOTE: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
     static REMOTE_ID: RefCell<String> = const { RefCell::new(String::new()) };
@@ -776,22 +821,115 @@ fn open_yt(ui: &AppWindow, v: Value) {
     }
 }
 
-/// Downloads a YouTube Music song (yt-dlp runs only now).
-fn download_yt(ui: &AppWindow, v: Value) {
+/// Downloads a YouTube Music song (yt-dlp runs only now); an album or artist opens instead.
+fn download_yt(ui: &AppWindow, v: Value) { if v["kind"] == "song" { crate::get::video(ui, &v, true); } else { open_yt(ui, v); } }
+
+/// Music → Home: songs that fit you (src/taste.rs), what you played last and the artists you like. `fresh`: other songs.
+fn load_mine(ui: &AppWindow, fresh: bool) {
     let Some(engine) = engine() else { return };
-    if v["kind"] != "song" { open_yt(ui, v); return; }
+    let ms = ui.global::<MusicState>();
+    if ms.get_exploring() && !fresh { return; }
+    if fresh || ms.get_picks().row_count() == 0 { ms.set_home_loading(true); }
     let w = ui.as_weak();
+    let scale = ui.window().scale_factor();
     crate::rt().spawn(async move {
-        let body = json!({ "id": v["id"], "title": v["title"], "artist": v["artist"], "album": v["album"], "thumb": v["thumb"], "audio": true });
-        let Some(item) = engine.call("POST", "/api/yt/open", Some(body)).await.ok().and_then(|o| o["item"].as_i64()) else { crate::toast(w, "Couldn't download it".into()); return };
-        match engine.call("POST", "/api/music/download", Some(json!({ "ids": [item] }))).await {
-            Ok(r) => crate::toast(w, if r["queued"].as_i64().unwrap_or(0) == 0 { "Already downloaded".into() } else { "Downloading — see Downloads".into() }),
-            Err(e) => crate::toast(w, format!("Couldn't download: {e}")),
+        let r = engine.call("GET", if fresh { "/api/ytm/foryou?fresh=1" } else { "/api/ytm/foryou" }, None).await;
+        let e2 = engine.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = w.upgrade() else { return };
+            let ms = ui.global::<MusicState>();
+            ms.set_home_loading(false);
+            let v = match r { Ok(v) => v, Err(e) => { ms.set_home_note(format!("Couldn't reach YouTube Music: {e}").into()); return; } };
+            let arr = |k: &str| v[k].as_array().cloned().unwrap_or_default();
+            let (songs, recent, likes) = (arr("songs"), arr("recent"), arr("likes"));
+            ms.set_home_note(if songs.is_empty() && v["empty"] != true { "Couldn't find songs for you right now. Is there internet?".into() } else { "".into() });
+            // Nothing to go by: ask, once.
+            if v["empty"] == true && !ASKED.replace(true) { ms.set_asking(true); }
+            let sig = json!([songs.iter().map(|s| &s["id"]).collect::<Vec<_>>(), recent.iter().map(|s| &s["id"]).collect::<Vec<_>>(), likes]).to_string();
+            if MINE.with(|m| m.replace(sig.clone()) == sig) { mark_current(&ui); return; }
+            ms.set_likes(model(likes.iter().filter_map(|l| l.as_str().map(SharedString::from)).collect()));
+            ms.set_picks(model(songs.iter().enumerate().map(|(i, s)| remote_song(i, s, "")).collect()));
+            ms.set_recent(model(recent.iter().enumerate().map(|(i, s)| Card {
+                id: i as i32, is_source: false, title: s["title"].as_str().unwrap_or("").into(), sub: s["artist"].as_str().unwrap_or("").into(), badge: "".into(), duration: "".into(), progress: 0.0, offline: false, image: Default::default(), has_image: false,
+            }).collect()));
+            PICKS.with(|p| *p.borrow_mut() = songs.clone());
+            RECENT.with(|p| *p.borrow_mut() = recent.clone());
+            mark_current(&ui);
+            thumbs(ui.as_weak(), e2.clone(), songs, (48.0 * scale) as u32, |ui| ui.global::<MusicState>().get_picks(), |s: &mut Song, img| { s.image = img.to_image(); s.has_image = true; });
+            thumbs(ui.as_weak(), e2, recent, (120.0 * scale) as u32, |ui| ui.global::<MusicState>().get_recent(), |c: &mut Card, img| { c.image = img.to_image(); c.has_image = true; });
+        });
+    });
+}
+
+/// Loads the pictures of a list's rows, a few at a time.
+fn thumbs<T: Clone + 'static>(w: slint::Weak<AppWindow>, engine: Arc<lumen::Embedded>, vals: Vec<Value>, px: u32, get: fn(&AppWindow) -> ModelRc<T>, set: fn(&mut T, images::Pixels)) {
+    crate::rt().spawn(async move {
+        use futures::StreamExt;
+        let mut s = futures::stream::iter(vals.into_iter().enumerate().map(|(i, v)| { let engine = engine.clone(); async move {
+            let t = v["thumb"].as_str().unwrap_or("").to_string();
+            (i, if t.is_empty() { None } else { images::load(&engine, &t, px, px, Slot::Square).await })
+        } })).buffer_unordered(4);
+        while let Some((i, img)) = s.next().await {
+            let (Some(img), w) = (img, w.clone()) else { continue };
+            let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { let m = get(&ui); if let Some(mut r) = m.row_data(i) { set(&mut r, img); m.set_row_data(i, r); } } });
         }
     });
 }
 
-/// Music → Home: your recently played songs, then YouTube Music's shelves.
+fn change_taste(ui: &AppWindow, what: &'static str, value: String, then: impl FnOnce(&AppWindow) + Send + 'static) {
+    let Some(engine) = engine() else { return };
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        let _ = engine.call("POST", "/api/ytm/taste", Some(json!({ "what": what, "value": value }))).await;
+        let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { then(&ui); } });
+    });
+}
+
+fn find_artist(ui: &AppWindow, q: String) {
+    let ms = ui.global::<MusicState>();
+    if q.trim().len() < 2 { ms.set_found_artists(ModelRc::default()); ms.set_ask_busy(false); return; }
+    ms.set_ask_busy(true);
+    let n = SEARCH_N.with(|s| { let mut s = s.borrow_mut(); *s += 1; *s });
+    let w = ui.as_weak();
+    let px = (48.0 * ui.window().scale_factor()) as u32;
+    slint::Timer::single_shot(Duration::from_millis(350), move || {
+        let Some(engine) = engine() else { return };
+        if SEARCH_N.with(|s| *s.borrow()) != n { return; } // still typing
+        crate::rt().spawn(async move {
+            let r = engine.call("GET", &format!("/api/ytm/search?q={}&filter=artists", enc(q.trim())), None).await.unwrap_or(json!([]));
+            let list: Vec<Value> = r.as_array().into_iter().flatten().filter(|v| v["kind"] == "artist").take(12).cloned().collect();
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = w.upgrade() else { return };
+                if SEARCH_N.with(|s| *s.borrow()) != n { return; }
+                let ms = ui.global::<MusicState>();
+                ms.set_ask_busy(false);
+                ms.set_found_artists(model(list.iter().enumerate().map(|(i, v)| {
+                    let sub = v["artist"].as_str().unwrap_or("").split(" · ").filter(|p| *p != "Artist").collect::<Vec<_>>().join(" · ");
+                    Card { id: i as i32, is_source: false, title: v["title"].as_str().unwrap_or("").into(), sub: sub.into(), badge: "".into(), duration: "".into(), progress: 0.0, offline: false, image: Default::default(), has_image: false }
+                }).collect()));
+                thumbs(ui.as_weak(), engine.clone(), list, px, |ui| ui.global::<MusicState>().get_found_artists(), |c: &mut Card, img| { c.image = img.to_image(); c.has_image = true; });
+            });
+        });
+    });
+}
+
+/// An artist's page, by name.
+fn open_artist(ui: &AppWindow, name: String) {
+    let Some(engine) = engine() else { return };
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        let r = engine.call("GET", &format!("/api/ytm/search?q={}&filter=artists", enc(&name)), None).await;
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = w.upgrade() else { return };
+            match r.ok().and_then(|v| v.as_array().into_iter().flatten().find(|x| x["kind"] == "artist").cloned()) {
+                Some(v) => open_yt(&ui, v),
+                None => crate::toast(ui.as_weak(), format!("Couldn't open {name}")),
+            }
+        });
+    });
+}
+
+/// Music → Home → Explore: YouTube Music's shelves.
 fn load_home(ui: &AppWindow) {
     let Some(engine) = engine() else { return };
     let ms = ui.global::<MusicState>();
@@ -800,9 +938,8 @@ fn load_home(ui: &AppWindow) {
     let w = ui.as_weak();
     let px = ((140.0 * ui.window().scale_factor()) as u32).min(360);
     crate::rt().spawn(async move {
-        let (recent, home) = tokio::join!(engine.call("GET", "/api/ytm/recent", None), engine.call("GET", "/api/ytm/home", None));
+        let home = engine.call("GET", "/api/ytm/home", None).await;
         let mut shelves: Vec<(String, Vec<Value>)> = vec![];
-        if let Ok(r) = &recent { let l: Vec<Value> = r.as_array().cloned().unwrap_or_default(); if !l.is_empty() { shelves.push(("Recently played".into(), l)); } }
         let err = home.as_ref().err().map(|e| e.to_string());
         if let Ok(h) = &home {
             for s in h["shelves"].as_array().into_iter().flatten() {
@@ -878,7 +1015,7 @@ fn open_remote(ui: &AppWindow, id: String, title: String, thumb: String) {
                     if let Some(s) = v["subtitle"].as_str().filter(|s| !s.is_empty()) { sub.push(s.to_string()); }
                     sub.push(songs_n(songs.len() as i64));
                     ls.set_sub(sub.join(" · ").into());
-                    ls.set_songs(model(songs.iter().enumerate().map(|(i, v)| { let mut s = song_of(&q_of_yt(v), None); s.id = i as i32; s }).collect()));
+                    ls.set_songs(model(songs.iter().enumerate().map(|(i, v)| remote_song(i, v, "")).collect()));
                     REMOTE.with(|r| *r.borrow_mut() = songs);
                 }
                 Err(e) => ls.set_sub(format!("Couldn't load it: {e}").into()),
@@ -953,6 +1090,7 @@ pub fn wire(ui: &AppWindow) {
         sm.set_can_forget(it.as_ref().is_some_and(|i| lumen::yt::can_forget(&engine.app, i)));
         sm.set_title(it.map(|i| i.title).unwrap_or_default().into());
         sm.set_context(ctx);
+        sm.set_can_refuse(false);
         sm.set_picking(false);
         sm.set_open(true);
     });
@@ -967,6 +1105,12 @@ pub fn wire(ui: &AppWindow) {
         if ui.global::<ListState>().get_remote() { let songs = REMOTE.with(|r| r.borrow().clone()); play_yt(&ui, songs, i as usize, 0.0, false); return; }
         let ids = LIST_IDS.with(|l| l.borrow().clone());
         play_ids(&ui, ids, i as usize, false);
+    });
+    let w = ui.as_weak();
+    ls.on_get(move |i| {
+        let Some(ui) = w.upgrade() else { return };
+        if ui.global::<ListState>().get_remote() { if let Some(v) = REMOTE.with(|r| r.borrow().get(i as usize).cloned()) { crate::get::video(&ui, &v, true); } return; }
+        if let Some(id) = LIST_IDS.with(|l| l.borrow().get(i as usize).copied()) { crate::get::song(&ui, id); }
     });
     let w = ui.as_weak();
     ls.on_export(move || {
@@ -1120,6 +1264,8 @@ pub fn wire(ui: &AppWindow) {
         if reload { load_current(&ui); } else { show_queue(&ui); }
     });
     let w = ui.as_weak();
+    ns.on_get(move || { if let (Some(ui), Some(id)) = (w.upgrade(), current_item()) { crate::get::song(&ui, id); crate::get::poll(&ui); } });
+    let w = ui.as_weak();
     ns.on_more(move || {
         let Some(ui) = w.upgrade() else { return };
         if let Some(id) = with(|p| p.loaded) { ui.global::<MusicState>().invoke_more(id as i32, "".into()); }
@@ -1165,8 +1311,50 @@ pub fn wire(ui: &AppWindow) {
     ms.on_pick_filter(move |f| {
         let Some(ui) = w.upgrade() else { return };
         ui.global::<MusicState>().set_filter(f);
-        if f == 0 && ui.global::<MusicState>().get_home().row_count() == 0 { load_home(&ui); }
+        if f == 0 { ui.global::<MusicState>().set_exploring(false); load_mine(&ui, false); }
         if f == 3 { refresh(&ui); } // songs played since
+    });
+    let w = ui.as_weak();
+    ms.on_explore(move |on| { if let Some(ui) = w.upgrade() { let ms = ui.global::<MusicState>(); ms.set_exploring(on); if on && ms.get_home().row_count() == 0 { load_home(&ui); } } });
+    let w = ui.as_weak();
+    ms.on_play_mix(move || { if let Some(ui) = w.upgrade() { let l = PICKS.with(|p| p.borrow().clone()); play_yt(&ui, l, 0, 0.0, true); } });
+    let w = ui.as_weak();
+    ms.on_play_pick(move |i| { if let Some(ui) = w.upgrade() { let l = PICKS.with(|p| p.borrow().clone()); play_yt(&ui, l, i.max(0) as usize, 0.0, true); } });
+    let w = ui.as_weak();
+    ms.on_new_picks(move || { if let Some(ui) = w.upgrade() { load_mine(&ui, true); } });
+    let w = ui.as_weak();
+    ms.on_get_pick(move |i| { if let Some(ui) = w.upgrade() { if let Some(v) = PICKS.with(|p| p.borrow().get(i as usize).cloned()) { crate::get::video(&ui, &v, true); } } });
+    let w = ui.as_weak();
+    ms.on_get_song(move |id| { if let Some(ui) = w.upgrade() { crate::get::song(&ui, id as i64); } });
+    let w = ui.as_weak();
+    ms.on_open_recent(move |i| { if let Some(ui) = w.upgrade() { if let Some(v) = RECENT.with(|p| p.borrow().get(i as usize).cloned()) { play_yt(&ui, vec![v], 0, 0.0, true); } } });
+    let w = ui.as_weak();
+    ms.on_more_pick(move |i| {
+        let (Some(ui), Some(engine)) = (w.upgrade(), engine()) else { return };
+        let Some(v) = PICKS.with(|p| p.borrow().get(i as usize).cloned()) else { return };
+        // It gets a place in the library's history (not in Songs), so the menu can work with it.
+        let body = json!({ "id": v["id"], "title": v["title"], "artist": v["artist"], "album": v["album"], "channel": v["artist"], "thumb": v["thumb"], "duration": q_of_yt(&v).duration, "audio": true });
+        let Ok(item) = lumen::yt::item_for(&engine.app, &body) else { return };
+        ui.global::<MusicState>().invoke_more(item as i32, "".into());
+        let sm = ui.global::<SongMenu>();
+        sm.set_can_refuse(true);
+        sm.set_artist(v["artist"].as_str().unwrap_or("").split(['&', ',']).next().unwrap_or("").trim().into());
+        REFUSE.with(|r| *r.borrow_mut() = v["id"].as_str().unwrap_or("").to_string());
+    });
+    let w = ui.as_weak();
+    ms.on_find_artist(move |q| { if let Some(ui) = w.upgrade() { find_artist(&ui, q.to_string()); } });
+    let w = ui.as_weak();
+    ms.on_open_artist(move |a| { if let Some(ui) = w.upgrade() { open_artist(&ui, a.to_string()); } });
+    let w = ui.as_weak();
+    ms.on_like(move |a, on| {
+        let Some(ui) = w.upgrade() else { return };
+        let a = a.trim().to_string();
+        if a.is_empty() { return; }
+        let ms = ui.global::<MusicState>();
+        let mut l: Vec<SharedString> = ms.get_likes().iter().filter(|x| x.to_lowercase() != a.to_lowercase()).collect();
+        if on { l.push(a.as_str().into()); ms.set_ask_text("".into()); ms.set_found_artists(ModelRc::default()); }
+        ms.set_likes(model(l));
+        change_taste(&ui, if on { "like" } else { "unlike" }, a, |_| {});
     });
     let w = ui.as_weak();
     ms.on_open_home(move |si, ci| {
@@ -1236,13 +1424,22 @@ pub fn wire(ui: &AppWindow) {
                     });
                 }
             }
+            "no-song" => {
+                sm.set_open(false);
+                change_taste(&ui, "no_song", REFUSE.with(|r| r.borrow().clone()), |ui| { load_mine(ui, false); crate::toast(ui.as_weak(), "You won't get that one again".into()); });
+            }
+            "no-artist" => {
+                sm.set_open(false);
+                let a = sm.get_artist().to_string();
+                change_taste(&ui, "no_artist", a.clone(), move |ui| { load_mine(ui, false); crate::toast(ui.as_weak(), format!("No more {a}")); });
+            }
             "forget" => {
                 sm.set_open(false);
                 let w = w.clone();
                 crate::rt().spawn(async move {
                     if let Err(e) = engine.call("POST", &format!("/api/music/forget/{id}"), None).await { crate::toast(w, format!("Couldn't remove it: {e}")); return; }
                     crate::toast(w.clone(), "Removed from Songs".into());
-                    let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { ui.global::<MusicState>().set_home(ModelRc::default()); refresh(&ui); } });
+                    let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { refresh(&ui); load_mine(&ui, false); } });
                 });
             }
             "remove-file" => {
@@ -1300,11 +1497,16 @@ pub fn wire(ui: &AppWindow) {
 
 /// Back gesture inside Music; true if it did something.
 pub fn back(ui: &AppWindow) -> bool {
+    let ms = ui.global::<MusicState>();
     let sm = ui.global::<SongMenu>();
     if sm.get_open() { if sm.get_picking() { sm.set_picking(false); } else { sm.set_open(false); } return true; }
     let ns = ui.global::<NowState>();
     if ns.get_full() { if !ns.get_view().is_empty() { ns.set_view("".into()); } else { ns.set_full(false); } return true; }
     if ui.global::<ListState>().get_open() { ui.global::<ListState>().set_open(false); return true; }
     if ui.global::<MusicSearchState>().get_open() { ui.global::<MusicSearchState>().invoke_back(); return true; }
+    if ui.get_tab() == crate::TAB_MUSIC && ms.get_filter() == 0 {
+        if ms.get_exploring() { ms.set_exploring(false); load_mine(ui, false); return true; }
+        if ms.get_asking() { ms.set_asking(false); load_mine(ui, false); return true; }
+    }
     false
 }

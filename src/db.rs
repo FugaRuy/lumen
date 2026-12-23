@@ -504,7 +504,7 @@ impl Db {
 
     pub fn items_with_url_prefix(&self, prefix: &str) -> Vec<Item> {
         let c = self.c();
-        let Ok(mut st) = c.prepare(&format!("SELECT {ITEM_COLS} WHERE substr(i.url, 1, length(?1)) = ?1 LIMIT 50")) else { return vec![] };
+        let Ok(mut st) = c.prepare(&format!("SELECT {ITEM_COLS} WHERE i.url >= ?1 AND i.url < ?1 || char(1114111)")) else { return vec![] };
         st.query_map(params![prefix], row_item).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
     }
 
