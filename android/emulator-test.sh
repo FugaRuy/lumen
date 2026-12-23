@@ -193,6 +193,25 @@ else
   echo "::warning::YouTube lookup from the emulator failed (often blocked on GitHub's servers)"
 fi
 
+# A movie from a torrent source, with a secure (https) tracker among its trackers: that closed the whole app once.
+if command -v aria2c >/dev/null; then
+  mkdir -p /tmp/seed; ffmpeg -loglevel error -y -f lavfi -i testsrc=size=1280x720:rate=24 -f lavfi -i sine -t 60 -c:v libx264 -preset ultrafast -b:v 4M -c:a aac "/tmp/seed/Test movie.mp4"
+  python3 tests/torrent_mock.py "/tmp/seed/Test movie.mp4" /tmp/movie.torrent 10.0.2.2 6881 </dev/null >/tmp/hash 2>/dev/null & TOR1=$!
+  sleep 3
+  aria2c -d /tmp/seed --listen-port=6881 --enable-dht=false --seed-ratio=0 --check-integrity=true --disable-ipv6=true /tmp/movie.torrent </dev/null >/dev/null 2>&1 & TOR2=$!
+  trap 'kill $WWW $TOR1 $TOR2 2>/dev/null || true' EXIT
+  sleep 2; P1=$(timeout 30 adb shell pidof $PKG | tr -d '\r')
+  curl -s -m 90 -X POST $B/api/discover/take -H 'content-type: application/json' -d "{\"title\":\"Test movie\",\"download\":false,\"stream\":{\"kind\":\"torrent\",\"infoHash\":\"$(head -1 /tmp/hash)\",\"fileIdx\":0,\"sources\":[\"tracker:http://10.0.2.2:6969/announce\",\"tracker:https://github.com/announce\"]}}" -o /tmp/take.json; head -c 300 /tmp/take.json; echo
+  sleep 6
+  P2=$(timeout 30 adb shell pidof $PKG | tr -d '\r')
+  { [ -n "$P2" ] && [ "$P1" = "$P2" ]; } || fail "the app closed when a movie was started from a torrent source"
+  I=$(python3 -c "import json; print(json.load(open('/tmp/take.json'))['item'])" 2>/dev/null)
+  curl -s -m 30 -X POST $B/api/items/$I/source -H 'content-type: application/json' -d '{}' -o /tmp/src.json
+  U=$(python3 -c "import json; print(json.load(open('/tmp/src.json'))['url'])" 2>/dev/null)
+  timeout 60 curl -s -r 0-3000000 -o /tmp/part.mp4 "$U"
+  if [ "$(stat -c %s /tmp/part.mp4 2>/dev/null || echo 0)" -gt 2000000 ]; then ok "a movie from a torrent source streams"; else echo "::warning::the torrent movie didn't stream ($U)"; timeout 30 adb logcat -d -s Lumen:* | tail -30; fi
+fi
+
 # The window is closed (Back on Watch) while the app keeps running for downloads, then opened again: same process.
 warn() { echo "::warning::$*"; timeout 60 adb logcat -d -s Lumen:* AndroidRuntime:E DEBUG:* libc:* | tail -40; }
 timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 2
@@ -229,7 +248,7 @@ shot 17-whats-new
 timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|JNI ERROR" | head -10
 echo "ALL GOOD"
 # The emulator can hang while shutting down (seen on GitHub's servers) — stop it hard ourselves.
-kill $WWW 2>/dev/null || true
+kill $WWW ${TOR1:-} ${TOR2:-} 2>/dev/null || true
 adb emu kill >/dev/null 2>&1 || true
 sleep 5
 pkill -9 -f qemu-system >/dev/null 2>&1 || true

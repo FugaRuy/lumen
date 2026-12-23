@@ -38,6 +38,10 @@ struct Player {
     shuffle: bool,
     repeat: i32,
     loaded: Option<i64>,
+    /// Counts what was asked to play: a song that got ready after you tapped another one is dropped.
+    turn: u64,
+    /// Came here by itself (the song before it ended): one that can't play is passed over.
+    by_itself: bool,
     lyrics: Vec<(f64, String)>,
     synced: bool,
     sleep_until: Option<Instant>,
@@ -394,7 +398,11 @@ fn load_current(ui: &AppWindow) {
     let Some(engine) = engine() else { return };
     let Some(m) = audio() else { crate::toast(ui.as_weak(), "Music can't play on this phone (no audio player)".into()); return };
     let Some(q) = with(|p| current(p)) else { return };
-    with(|p| { p.loaded = Some(q.id); p.lyrics.clear(); p.synced = false; });
+    let turn = with(|p| { p.turn += 1; p.loaded = Some(q.id); p.lyrics.clear(); p.synced = false; p.turn });
+    let is_turn = move || with(|p| p.turn) == turn;
+    let by_itself = with(|p| std::mem::take(&mut p.by_itself));
+    // The song before it stops now, not when the new one is ready.
+    let _ = m.command(&["stop"]);
     let mut start_at = with(|p| std::mem::take(&mut p.start_at));
     if q.talk && start_at == 0.0 {
         if let Some(i) = engine.app.db.item(q.id).filter(|i| !i.watched && i.position > 10.0) { start_at = i.position; }
@@ -429,20 +437,27 @@ fn load_current(ui: &AppWindow) {
             match engine.call("POST", "/api/yt/open", Some(body)).await.ok().and_then(|o| o["item"].as_i64()) {
                 Some(item) => {
                     let old = q.title.clone();
+                    let vid = v["id"].clone();
                     with(|p| {
-                        if p.loaded == Some(0) { p.loaded = Some(item); }
-                        if let Some(x) = p.queue.iter_mut().find(|x| x.id == 0 && x.title == old) { x.id = item; }
+                        if p.turn == turn { p.loaded = Some(item); }
+                        for x in p.queue.iter_mut().filter(|x| x.id == 0 && x.title == old && x.yt.as_ref().is_some_and(|y| y["id"] == vid)) { x.id = item; }
                     });
+                    if !is_turn() { return; }
                     q.id = item;
                     let w = w.clone();
                     let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { show_queue(&ui); mark_current(&ui); } });
                 }
-                None => { crate::toast(w.clone(), format!("Couldn't play “{}”", q.title)); return; }
+                None => { if is_turn() { crate::toast(w.clone(), format!("Couldn't play “{}”", q.title)); } return; }
             }
         }
-        match engine.call("POST", &format!("/api/items/{}/source", q.id), None).await {
+        let mut src = engine.call("POST", &format!("/api/items/{}/source", q.id), None).await;
+        if src.is_err() && is_turn() { // once more: the internet or YouTube may just have hiccuped
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            if is_turn() { src = engine.call("POST", &format!("/api/items/{}/source", q.id), None).await; }
+        }
+        match src {
             Ok(src) => {
-                if with(|p| p.loaded) != Some(q.id) { return; }
+                if !is_turn() { return; }
                 let url = src["url"].as_str().unwrap_or("").to_string();
                 let _ = m.set("start", &if start_at > 1.0 { format!("{start_at}") } else { "none".to_string() });
                 let _ = m.set("user-agent", src["user_agent"].as_str().filter(|u| !u.is_empty()).unwrap_or("Mozilla/5.0 (Linux; Android 14) Lumen"));
@@ -454,12 +469,24 @@ fn load_current(ui: &AppWindow) {
                     let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { ui.global::<NowState>().set_duration(d); } });
                 }
             }
+            Err(_) if !is_turn() => return,
             Err(e) => {
-                crate::toast(w.clone(), format!("Couldn't play “{}”: {e}", q.title));
+                let why = e.to_string();
+                let why = why.split_once(' ').filter(|(n, _)| n.parse::<u16>().is_ok()).map(|x| x.1.to_string()).unwrap_or(why);
+                crate::toast(w.clone(), format!("Couldn't play “{}”: {why}", q.title));
+                if by_itself {
+                    let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { if is_turn() { step(&ui, true, false); } } });
+                    return;
+                }
                 let w = w.clone();
                 let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { ui.global::<NowState>().set_loading(false); ui.global::<NowState>().set_playing(false); } });
                 return;
             }
+        }
+        // The next song's link ahead, so it follows without a pause.
+        if let Some(n) = with(|p| p.order.get(p.at + 1).and_then(|i| p.queue.get(*i)).cloned()).filter(|n| !n.offline && !n.talk) {
+            let vid = n.yt.as_ref().and_then(|y| y["id"].as_str().map(String::from)).or_else(|| engine.app.db.item(n.id).and_then(|i| lumen::yt::video_id(&i.url)));
+            if let Some(vid) = vid { let e = engine.clone(); crate::rt().spawn(async move { tokio::time::sleep(Duration::from_secs(8)).await; if is_turn() { let _ = lumen::yt::stream(&e.app, &vid, true).await; } }); }
         }
         // cover (big) + a file for the lock screen
         let px = (420.0 * scale) as u32;
@@ -553,7 +580,7 @@ fn step(ui: &AppWindow, forward: bool, by_user: bool) {
             else { false }
         } else if p.at > 0 { p.at -= 1; true } else { true }
     });
-    if go { load_current(ui); } else {
+    if go { with(|p| p.by_itself = !by_user); load_current(ui); } else {
         // end of the queue
         if let Some(m) = AUDIO.get() { let _ = m.set("pause", "yes"); }
         ui.global::<NowState>().set_playing(false);
@@ -569,7 +596,7 @@ pub fn stop_if(ui: &AppWindow, ids: &[i64]) { if with(|p| p.loaded).is_some_and(
 
 fn stop(ui: &AppWindow) {
     if let Some(m) = AUDIO.get() { let _ = m.command(&["stop"]); }
-    with(|p| { *p = Player::default(); });
+    with(|p| { *p = Player { turn: p.turn + 1, ..Default::default() }; });
     let ns = ui.global::<NowState>();
     ns.set_has(false);
     ns.set_full(false);

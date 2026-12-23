@@ -24,6 +24,11 @@ const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (
 struct PlayerClient { name: &'static str, id: &'static str, version: &'static str, ua: &'static str, extra: fn() -> Value }
 const PLAYER_CLIENTS: &[PlayerClient] = &[
     PlayerClient {
+        name: "VISIONOS", id: "101", version: "1.02",
+        ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+        extra: || json!({ "deviceMake": "Apple", "deviceModel": "RealityDevice17,1", "osName": "visionOS", "osVersion": "26.5.23O471" }),
+    },
+    PlayerClient {
         name: "ANDROID_VR", id: "28", version: "1.62.27",
         ua: "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
         extra: || json!({ "deviceMake": "Oculus", "deviceModel": "Quest 3", "androidSdkVersion": 32, "osName": "Android", "osVersion": "12L" }),
@@ -468,73 +473,169 @@ pub async fn resolve_url(app: &App, url: &str) -> Result<Value> {
 
 // ------------------------------------------------------------------ streams
 
-/// Direct links for the player: video (≤ your preferred quality) + audio, or audio only.
-/// One request to YouTube, cached for a few hours.
+/// The kind of client that gave a working link last: asked first next time.
+static GOOD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+type Gate = std::sync::Arc<tokio::sync::Mutex<()>>;
+/// One lookup per video at a time: opening one asks for it twice (once ahead, once by the player).
+static LOOKING: std::sync::LazyLock<Mutex<std::collections::HashMap<(String, bool), Gate>>> = std::sync::LazyLock::new(Default::default);
+
+fn known_stream(id: &str, audio_only: bool) -> Option<Value> {
+    let mut c = STREAMS.lock().unwrap();
+    c.retain(|x| x.2.elapsed() < Duration::from_secs(4 * 3600));
+    c.iter().find(|x| x.0 == id && x.1 == audio_only).map(|x| x.3.clone())
+}
+
+/// Direct links for the player: video (≤ your preferred quality) + audio, or audio only. Kept for a few hours.
+/// Asks YouTube as one kind of client; if that takes long or doesn't work, the next kind is asked too and the first
+/// working link wins, so one that's refused doesn't hold things up.
 pub async fn stream(app: &App, id: &str, audio_only: bool) -> Result<Value> {
-    {
-        let mut c = STREAMS.lock().unwrap();
-        c.retain(|x| x.2.elapsed() < Duration::from_secs(4 * 3600));
-        if let Some(x) = c.iter().find(|x| x.0 == id && x.1 == audio_only) { return Ok(x.3.clone()); }
-    }
-    let max_h: u64 = match app.settings().pref_quality.trim_end_matches('p') { "2160" => 2160, "1440" => 1440, "720" => 720, "480" => 480, "any" => 4320, _ => 1080 };
-    let mut last_err = String::from("YouTube didn't give a stream");
-    for c in PLAYER_CLIENTS {
-        let body = json!({
-            "context": context(c.name, c.version, (c.extra)()),
-            "videoId": id, "contentCheckOk": true, "racyCheckOk": true,
-            "playbackContext": { "contentPlaybackContext": { "html5Preference": "HTML5_PREF_WANTS" } },
-        });
-        let r = app.http.post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-            .header("User-Agent", c.ua).header("X-Youtube-Client-Name", c.id).header("X-Youtube-Client-Version", c.version)
-            .header("Origin", "https://www.youtube.com").timeout(Duration::from_secs(10)).json(&body).send().await;
-        let v: Value = match r { Ok(r) if r.status().is_success() => r.json().await.unwrap_or(Value::Null), Ok(r) => { last_err = format!("YouTube answered {}", r.status()); continue; } Err(e) => { last_err = e.to_string(); continue; } };
-        let status = v["playabilityStatus"]["status"].as_str().unwrap_or("");
-        if status != "OK" {
-            let reason = { let r = txt(&v["playabilityStatus"]["reason"]); if r.is_empty() { status.to_string() } else { r } };
-            last_err = reason;
-            if status == "LOGIN_REQUIRED" && last_err.to_lowercase().contains("age") { continue; }
-            continue;
+    if let Some(v) = known_stream(id, audio_only) { return Ok(v); }
+    let gate = LOOKING.lock().unwrap().entry((id.to_string(), audio_only)).or_default().clone();
+    let _one = gate.lock().await;
+    if let Some(v) = known_stream(id, audio_only) { return Ok(v); }
+    // It just failed for whoever was before us in the queue: no need to ask YouTube the same again.
+    static FAILED: Mutex<Vec<(String, Instant, String)>> = Mutex::new(Vec::new());
+    { let mut f = FAILED.lock().unwrap(); f.retain(|x| x.1.elapsed() < Duration::from_secs(1)); if let Some(x) = f.iter().find(|x| x.0 == id) { bail!("{}", x.2); } }
+    let r = find_stream(app, id, audio_only).await;
+    LOOKING.lock().unwrap().remove(&(id.to_string(), audio_only));
+    if let Ok(v) = &r { STREAMS.lock().unwrap().push((id.to_string(), audio_only, Instant::now(), v.clone())); }
+    if let Err(e) = &r { FAILED.lock().unwrap().push((id.to_string(), Instant::now(), e.to_string())); }
+    r
+}
+
+async fn find_stream(app: &App, id: &str, audio_only: bool) -> Result<Value> {
+    use std::sync::atomic::Ordering;
+    const NEXT_AFTER: Duration = Duration::from_millis(1500);
+    let good = GOOD.load(Ordering::Relaxed).min(PLAYER_CLIENTS.len() - 1);
+    let mut order: std::collections::VecDeque<usize> = std::iter::once(good).chain((0..PLAYER_CLIENTS.len()).filter(|n| *n != good)).collect();
+    let mut running = tokio::task::JoinSet::new();
+    let mut errors: Vec<(usize, String)> = vec![];
+    // Links that only open after a while (YouTube makes them wait as long as its ad would take).
+    let mut later: Vec<(Instant, usize, Value)> = vec![];
+    loop {
+        if let Some(n) = order.pop_front() {
+            let (app, id) = (app.clone(), id.to_string());
+            running.spawn(async move { (n, ask(&app, n, &id, audio_only).await) });
+        } else if running.is_empty() { break; }
+        // Wait for an answer, but not long before asking the next kind as well.
+        let wait = if order.is_empty() { Duration::from_secs(30) } else { NEXT_AFTER };
+        let Ok(Some(Ok((n, r)))) = tokio::time::timeout(wait, running.join_next()).await else { continue };
+        match r {
+            Ok(Answer::Works(v)) => { GOOD.store(n, Ordering::Relaxed); return Ok(v); }
+            Ok(Answer::Later(at, v)) => { errors.push((n, "the link isn't open yet".into())); later.push((at, n, v)); }
+            Err(e) => errors.push((n, e.to_string())),
         }
-        let sd = &v["streamingData"];
-        let details = &v["videoDetails"];
-        let live = details["isLive"] == true || details["isLiveContent"] == true && sd["hlsManifestUrl"].is_string() && sd["adaptiveFormats"].as_array().is_none_or(|a| a.is_empty());
-        let fmts: Vec<&Value> = sd["adaptiveFormats"].as_array().into_iter().flatten().filter(|f| f["url"].is_string()).collect();
-        let audio = fmts.iter().filter(|f| f["mimeType"].as_str().unwrap_or("").starts_with("audio/"))
-            // the original language track, not a dub
-            .filter(|f| f["audioTrack"].is_null() || f["audioTrack"]["audioIsDefault"] == true)
-            .max_by_key(|f| (f["mimeType"].as_str().unwrap_or("").contains("mp4") as u8 * 0 + 1, f["bitrate"].as_u64().unwrap_or(0)))
-            .map(|f| f["url"].as_str().unwrap_or("").to_string());
-        let video = if audio_only { None } else {
-            fmts.iter().filter(|f| f["mimeType"].as_str().unwrap_or("").starts_with("video/") && f["height"].as_u64().unwrap_or(0) <= max_h)
-                .filter(|f| !f["mimeType"].as_str().unwrap_or("").contains("av01"))
-                // biggest that fits; at the same size prefer H.264 (every phone decodes it in hardware), then the higher bitrate
-                .max_by_key(|f| (f["height"].as_u64().unwrap_or(0), f["fps"].as_u64().unwrap_or(30).min(60), f["mimeType"].as_str().unwrap_or("").contains("avc1") as u8, f["bitrate"].as_u64().unwrap_or(0)))
-                .map(|f| (f["url"].as_str().unwrap_or("").to_string(), f["height"].as_u64().unwrap_or(0)))
-        };
-        let hls = sd["hlsManifestUrl"].as_str().map(String::from);
-        if !live && audio.is_none() { last_err = "No audio stream".into(); continue; }
-        // A quick check that the link really opens (some clients' links are refused).
-        let probe = if live { hls.clone() } else { audio.clone() };
-        if let Some(u) = &probe {
-            let ok = app.http.get(u).header("User-Agent", c.ua).header("Range", "bytes=0-1").timeout(Duration::from_secs(6)).send().await.map(|r| r.status().is_success()).unwrap_or(false);
-            if !ok { last_err = format!("{} link refused", c.name); continue; }
-        }
-        let out = json!({
-            "id": id, "client": c.name, "ua": c.ua, "live": live,
-            "video": if live { hls.clone() } else { video.as_ref().map(|x| x.0.clone()) },
-            "audio": if live { None } else { audio },
-            "height": video.as_ref().map(|x| x.1),
-            "title": details["title"], "channel": details["author"], "channel_id": details["channelId"],
-            "duration": details["lengthSeconds"].as_str().and_then(|s| s.parse::<f64>().ok()),
-            "thumb": format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),
-        });
-        STREAMS.lock().unwrap().push((id.to_string(), audio_only, Instant::now(), out.clone()));
-        return Ok(out);
     }
-    if last_err.to_lowercase().contains("not a bot") || last_err.to_lowercase().contains("sign in to confirm") {
+    later.sort_by_key(|l| l.0);
+    for (at, n, v) in later {
+        tokio::time::sleep_until(at.into()).await;
+        for _ in 0..3 {
+            if opens(app, &v, PLAYER_CLIENTS[n].ua).await { GOOD.store(n, Ordering::Relaxed); return Ok(v); }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+    let robot = |e: &str| { let l = e.to_lowercase(); l.contains("not a bot") || l.contains("sign in to confirm") && !l.contains("age") };
+    if errors.iter().any(|e| robot(&e.1)) {
         bail!("YouTube wants to check this network isn't a robot (it does this for VPNs and data centres). Turn off the VPN or try again in a minute.");
     }
-    bail!("{last_err}")
+    // The first kind's reason is the plainest (e.g. "Video unavailable").
+    errors.sort_by_key(|e| e.0);
+    bail!("{}", errors.into_iter().map(|e| e.1).find(|e| !e.starts_with("link refused")).unwrap_or_else(|| "YouTube refused to hand over this video. Try again in a minute.".into()))
+}
+
+enum Answer { Works(Value), Later(Instant, Value) }
+
+/// Does the link really open? (Some clients' links are refused.)
+async fn opens(app: &App, v: &Value, ua: &str) -> bool {
+    let Some(u) = (if v["live"] == true { v["video"].as_str() } else { v["audio"].as_str() }) else { return false };
+    app.http.get(u).header("User-Agent", ua).header("Range", "bytes=0-1").timeout(Duration::from_secs(5)).send().await.map(|r| r.status().is_success()).unwrap_or(false)
+}
+
+/// Asks YouTube for a video as one kind of client.
+async fn ask(app: &App, n: usize, id: &str, audio_only: bool) -> Result<Answer> {
+    let c = &PLAYER_CLIENTS[n];
+    let max_h: u64 = match app.settings().pref_quality.trim_end_matches('p') { "2160" => 2160, "1440" => 1440, "720" => 720, "480" => 480, "any" => 4320, _ => 1080 };
+    let mut extra = (c.extra)();
+    extra["userAgent"] = json!(c.ua);
+    let body = json!({
+        "context": context(c.name, c.version, extra),
+        "videoId": id, "contentCheckOk": true, "racyCheckOk": true,
+        "playbackContext": { "contentPlaybackContext": { "html5Preference": "HTML5_PREF_WANTS" } },
+    });
+    let asked = Instant::now();
+    let r = app.http.post(format!("{}/youtubei/v1/player?prettyPrint=false", std::env::var("LUMEN_YT_API").unwrap_or_else(|_| "https://www.youtube.com".into())))
+        .header("User-Agent", c.ua).header("X-Youtube-Client-Name", c.id).header("X-Youtube-Client-Version", c.version)
+        .header("Origin", "https://www.youtube.com").timeout(Duration::from_secs(10)).json(&body).send().await?;
+    if !r.status().is_success() { bail!("YouTube answered {}", r.status()); }
+    let v: Value = r.json().await?;
+    let status = v["playabilityStatus"]["status"].as_str().unwrap_or("");
+    if status != "OK" {
+        let reason = txt(&v["playabilityStatus"]["reason"]);
+        bail!("{}", if reason.is_empty() { format!("YouTube says {status}") } else { reason });
+    }
+    let sd = &v["streamingData"];
+    let details = &v["videoDetails"];
+    let live = details["isLive"] == true || details["isLiveContent"] == true && sd["hlsManifestUrl"].is_string() && sd["adaptiveFormats"].as_array().is_none_or(|a| a.is_empty());
+    let fmts: Vec<&Value> = sd["adaptiveFormats"].as_array().into_iter().flatten().filter(|f| f["url"].is_string()).collect();
+    let mime = |f: &Value, m: &str| f["mimeType"].as_str().unwrap_or("").contains(m);
+    let audio = fmts.iter().filter(|f| mime(f, "audio/"))
+        // the original language track, not a dub
+        .filter(|f| f["audioTrack"].is_null() || f["audioTrack"]["audioIsDefault"] == true)
+        .max_by_key(|f| f["bitrate"].as_u64().unwrap_or(0))
+        .map(|f| f["url"].as_str().unwrap_or("").to_string());
+    let video = if audio_only { None } else {
+        fmts.iter().filter(|f| mime(f, "video/") && f["height"].as_u64().unwrap_or(0) <= max_h && !mime(f, "av01"))
+            // biggest that fits; at the same size prefer H.264 (every phone decodes it in hardware), then the higher bitrate
+            .max_by_key(|f| (f["height"].as_u64().unwrap_or(0), f["fps"].as_u64().unwrap_or(30).min(60), mime(f, "avc1") as u8, f["bitrate"].as_u64().unwrap_or(0)))
+            .map(|f| (f["url"].as_str().unwrap_or("").to_string(), f["height"].as_u64().unwrap_or(0)))
+    };
+    let hls = sd["hlsManifestUrl"].as_str().map(String::from);
+    if !live && (audio.is_none() || !audio_only && video.is_none()) { bail!("link refused: no direct links as {}", c.name); }
+    if live && hls.is_none() { bail!("This live video can't be played yet"); }
+    let out = json!({
+        "id": id, "client": c.name, "ua": c.ua, "live": live,
+        "video": if live { hls } else { video.as_ref().map(|x| x.0.clone()) },
+        "audio": if live { None } else { audio },
+        "height": video.as_ref().map(|x| x.1),
+        "title": details["title"], "channel": details["author"], "channel_id": details["channelId"],
+        "duration": details["lengthSeconds"].as_str().and_then(|s| s.parse::<f64>().ok()),
+        "thumb": format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),
+    });
+    if opens(app, &out, c.ua).await { return Ok(Answer::Works(out)); }
+    let ad = ad_seconds(&v);
+    if ad > 0.0 && ad < 40.0 { return Ok(Answer::Later(asked + Duration::from_secs_f64(ad), out)); }
+    bail!("link refused as {}", c.name)
+}
+
+/// How long YouTube's ad before this video would take (until it can be skipped). Its links don't open before that.
+fn ad_seconds(v: &Value) -> f64 {
+    let mut ads = vec![];
+    for p in v["adPlacements"].as_array().into_iter().flatten().filter(|p| p["adPlacementRenderer"]["config"]["adPlacementConfig"]["kind"] == "AD_PLACEMENT_KIND_START") { find_all(p, "instreamVideoAdRenderer", &mut ads); }
+    for s in v["adSlots"].as_array().into_iter().flatten().filter(|s| s["adSlotRenderer"]["adSlotMetadata"]["triggerEvent"] == "SLOT_TRIGGER_EVENT_BEFORE_CONTENT") { find_all(s, "instreamVideoAdRenderer", &mut ads); }
+    ads.iter().map(|a| {
+        let num = |x: &Value| x.as_f64().or_else(|| x.as_str().and_then(|s| s.parse().ok()));
+        num(&a["skipOffsetMilliseconds"]).map(|ms| ms / 1000.0)
+            .or_else(|| a["playerVars"].as_str()?.split('&').find_map(|kv| kv.strip_prefix("length_seconds=")).and_then(|s| s.parse().ok()))
+            .unwrap_or(0.0)
+    }).sum()
+}
+
+/// Settings → YouTube → "Test playing": what each kind of client gets for a video, and how long it takes.
+pub async fn test_play(app: &App, id: &str) -> Vec<Value> {
+    let mut out = vec![];
+    for (n, c) in PLAYER_CLIENTS.iter().enumerate() {
+        let t = Instant::now();
+        let r = match ask(app, n, id, false).await {
+            Ok(Answer::Works(v)) => format!("works, {}p", v["height"]),
+            Ok(Answer::Later(at, _)) => format!("must wait {} s", at.saturating_duration_since(Instant::now()).as_secs()),
+            Err(e) => e.to_string(),
+        };
+        out.push(json!({ "name": c.name, "result": r, "secs": t.elapsed().as_secs_f64() }));
+    }
+    let t = Instant::now();
+    let r = match app.http.get("https://sponsor.ajay.app/api/skipSegments/a1b2").timeout(Duration::from_secs(8)).send().await { Ok(r) => format!("answers ({})", r.status().as_u16()), Err(_) => "no answer".into() };
+    out.push(json!({ "name": "SponsorBlock", "result": r, "secs": t.elapsed().as_secs_f64() }));
+    out
 }
 
 // ------------------------------------------------------------------ SponsorBlock
@@ -862,6 +963,16 @@ mod tests {
     }
 
     #[test]
+    fn waits_as_long_as_the_ad() {
+        let ad = |x: Value| json!({ "instreamVideoAdRenderer": x });
+        let v = json!({ "adPlacements": [
+            { "adPlacementRenderer": { "config": { "adPlacementConfig": { "kind": "AD_PLACEMENT_KIND_START" } }, "renderer": { "linearAdSequenceRenderer": { "linearAds": [ad(json!({ "skipOffsetMilliseconds": 5000 })), ad(json!({ "playerVars": "a=1&length_seconds=6&b=2" }))] } } } },
+            { "adPlacementRenderer": { "config": { "adPlacementConfig": { "kind": "AD_PLACEMENT_KIND_MILLISECONDS" } }, "renderer": ad(json!({ "skipOffsetMilliseconds": 9000 })) } }] });
+        assert_eq!(ad_seconds(&v), 11.0);
+        assert_eq!(ad_seconds(&json!({})), 0.0);
+    }
+
+    #[test]
     fn feed_dates() {
         assert_eq!(chrono_ts("1970-01-02T00:00:00+00:00"), 86400);
         assert_eq!(chrono_ts("2024-01-01T00:00:00+00:00"), 1704067200);
@@ -895,7 +1006,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lumen-relay-{}", std::process::id()));
         let (app, _) = crate::boot(dir, 0).await.expect("engine");
         let tok = "t".repeat(32);
-        PROXY.lock().unwrap().insert(tok.clone(), Proxied { url: format!("http://127.0.0.1:{port}/v?clen={}&mime=video%2Fmp4", data.len()), ua: "x".into(), made: std::time::Instant::now() });
+        PROXY.lock().unwrap().insert(tok.clone(), Proxied { url: format!("http://127.0.0.1:{port}/v?clen={}&mime=video%2Fmp4", data.len()), ua: "x".into(), made: std::time::Instant::now(), of: None });
         async fn body(r: axum::response::Response) -> Vec<u8> { axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap().to_vec() }
         let whole = proxy_serve(&app, &tok, None).await;
         assert_eq!(whole.status(), StatusCode::OK);
@@ -939,6 +1050,7 @@ mod tests {
         let t0 = Instant::now();
         let st = stream(&app, "dQw4w9WgXcQ", true).await;
         report("stream audio", &st, &|v| format!("client {} audio {} in {:?}", v["client"], v["audio"].is_string(), t0.elapsed()));
+        for c in test_play(&app, "jNQXAC9IVRw").await { println!("YT-LIVE client {}: {} in {:.1} s", c["name"], c["result"], c["secs"].as_f64().unwrap_or(0.0)); }
         // a video that has skips: any id under a common hash prefix
         let raw: Value = match app.http.get("https://sponsor.ajay.app/api/skipSegments/a1b2?categories=%5B%22sponsor%22%2C%22selfpromo%22%2C%22interaction%22%5D").timeout(Duration::from_secs(8)).send().await {
             Ok(r) => r.json().await.unwrap_or(Value::Null), Err(e) => { println!("YT-LIVE sponsorblock: FAIL {e}"); Value::Null }
@@ -950,7 +1062,7 @@ mod tests {
         let h = home(&app, None).await;
         report("home (signed out)", &h, &|v| format!("{} items", n(v)));
         if let Ok(st) = stream(&app, "dQw4w9WgXcQ", true).await {
-            let link = proxied(&app, st["audio"].as_str().unwrap_or(""), st["ua"].as_str().unwrap_or(""));
+            let link = proxied(&app, st["audio"].as_str().unwrap_or(""), st["ua"].as_str().unwrap_or(""), None);
             let tok = link.rsplit('/').next().unwrap_or("").to_string();
             let t0 = std::time::Instant::now();
             let r = proxy_serve(&app, &tok, Some("bytes=0-")).await;
@@ -983,19 +1095,34 @@ mod tests {
 // the link, so it fetches the file in pieces and hands it to the player over the phone's own
 // loopback address. Only links the engine made are served: each gets a random token.
 
-struct Proxied { url: String, ua: String, made: std::time::Instant }
+struct Proxied {
+    url: String, ua: String, made: std::time::Instant,
+    /// The video, and whether it was looked up for sound only and is its sound: to get a new link when this one is
+    /// refused (links only work on the network that asked for them, e.g. not after going from Wi-Fi to mobile data).
+    of: Option<(String, bool, bool)>,
+}
+
+/// A new link to exactly the same file, if YouTube has one.
+async fn renew(app: &App, old: &str, of: &Option<(String, bool, bool)>) -> Option<(String, String)> {
+    let (id, audio_only, sound) = of.as_ref()?;
+    STREAMS.lock().unwrap().retain(|x| x.0 != *id);
+    let v = stream(app, id, *audio_only).await.ok()?;
+    let url = v[if *sound { "audio" } else { "video" }].as_str()?.to_string();
+    let same = |k: &str| param(&url, k) == param(old, k);
+    (same("itag") && same("clen")).then(|| (url, v["ua"].as_str().unwrap_or("").to_string()))
+}
 
 static PROXY: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Proxied>>> = std::sync::LazyLock::new(Default::default);
 
 /// A loopback address for a YouTube stream link, for the player.
-pub fn proxied(app: &App, url: &str, ua: &str) -> String {
+pub fn proxied(app: &App, url: &str, ua: &str, of: Option<(String, bool, bool)>) -> String {
     if url.is_empty() || !url.starts_with("https://") || url.contains(".m3u8") || url.contains("/manifest/") { return url.to_string(); }
     let mut seed = [0u8; 16];
     getrandom_fill(&mut seed);
     let token: String = seed.iter().map(|b| format!("{b:02x}")).collect();
     let mut m = PROXY.lock().unwrap();
     m.retain(|_, p| p.made.elapsed() < Duration::from_secs(6 * 3600));
-    m.insert(token.clone(), Proxied { url: url.to_string(), ua: ua.to_string(), made: std::time::Instant::now() });
+    m.insert(token.clone(), Proxied { url: url.to_string(), ua: ua.to_string(), made: std::time::Instant::now(), of });
     format!("http://127.0.0.1:{}/stream/yt/{token}", app.port)
 }
 
@@ -1022,7 +1149,7 @@ fn param<'a>(url: &'a str, key: &str) -> Option<&'a str> {
 pub async fn proxy_serve(app: &App, token: &str, range: Option<&str>) -> axum::response::Response {
     use axum::http::{header, HeaderValue, StatusCode};
     use axum::response::IntoResponse;
-    let Some((url, ua)) = PROXY.lock().unwrap().get(token).map(|p| (p.url.clone(), p.ua.clone())) else { return StatusCode::NOT_FOUND.into_response() };
+    let Some((url, ua, of)) = PROXY.lock().unwrap().get(token).map(|p| (p.url.clone(), p.ua.clone(), p.of.clone())) else { return StatusCode::NOT_FOUND.into_response() };
     // total size: from the link (clen) or by asking for one byte
     let mut total: Option<u64> = param(&url, "clen").and_then(|c| c.parse().ok());
     if total.is_none() {
@@ -1050,16 +1177,26 @@ pub async fn proxy_serve(app: &App, token: &str, range: Option<&str>) -> axum::r
     }
     let mime = param(&url, "mime").map(|m| m.replace("%2F", "/")).unwrap_or_else(|| "application/octet-stream".into());
     let (mut tx, rx) = tokio::io::duplex(1 << 20);
-    let http = app.http.clone();
+    let (http, app, token) = (app.http.clone(), app.clone(), token.to_string());
     tokio::spawn(async move {
         use tokio::io::AsyncWriteExt;
         const PIECE: u64 = 4 << 20;
         let mut pos = start;
+        let (mut url, mut ua, mut renewed) = (url, ua, false);
         'pieces: while pos <= end {
             let last = (pos + PIECE - 1).min(end);
             let mut tries = 0;
             loop {
                 let resp = http.get(&url).header("User-Agent", &ua).header("Range", format!("bytes={pos}-{last}")).timeout(Duration::from_secs(60)).send().await;
+                let refused = resp.as_ref().is_ok_and(|r| r.status().is_client_error());
+                if refused && !renewed {
+                    renewed = true;
+                    if let Some((u, a)) = renew(&app, &url, &of).await {
+                        (url, ua) = (u, a);
+                        if let Some(p) = PROXY.lock().unwrap().get_mut(&token) { p.url = url.clone(); p.ua = ua.clone(); }
+                        continue;
+                    }
+                }
                 let mut resp = match resp { Ok(r) if r.status().is_success() => r, _ => { tries += 1; if tries > 2 { break 'pieces; } tokio::time::sleep(Duration::from_millis(400)).await; continue; } };
                 let mut got = 0u64;
                 let mut broke = false;

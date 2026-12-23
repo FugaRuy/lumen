@@ -152,6 +152,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
         "youtube" => {
             v.push(switch("sponsorblock", "Skip sponsors (SponsorBlock)", "Jumps over sponsors, self-promotion and subscribe reminders, and cuts them from downloads", b("sponsorblock")));
             v.push(switch("autoplay_next", "Autoplay", "Plays the next video when one ends", b("autoplay_next")));
+            v.push(action("yt-test", "Videos or songs start slowly?", "Tries every way to play one and shows how long each takes", "Test", false));
             "YouTube"
         }
         "music" => {
@@ -258,6 +259,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
         "about" => {
             let build = crate::jvm::app_version();
             v.push(info(&format!("Lumen {}", info_v["version"].as_str().unwrap_or("")), &if build.is_empty() { String::new() } else { format!("Build {build}") }));
+            if let Some(p) = problem() { v.push(action("problem-copy", "Last problem", p.lines().last().unwrap_or(""), "Copy", false)); }
             v.push(action("github", "Lumen on GitHub", "Updates and source code", "", false));
             "About"
         }
@@ -406,6 +408,22 @@ pub fn wire(ui: &AppWindow) {
                     });
                 });
             }
+            "problem-copy" => { if let Some(p) = problem() { crate::jvm::set_clipboard(&p); crate::toast(w, "Copied. Paste it in the chat with Claude.".into()); } }
+            "yt-test" => {
+                ui.global::<SettingsState>().set_busy(true);
+                crate::rt().spawn(async move {
+                    let r = engine.call("GET", "/api/yt/test", None).await;
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let Some(ui) = w.upgrade() else { return };
+                        ui.global::<SettingsState>().set_busy(false);
+                        let text = match r {
+                            Ok(v) => v.as_array().into_iter().flatten().map(|x| format!("{}: {} ({:.1} s)", x["name"].as_str().unwrap_or(""), x["result"].as_str().unwrap_or(""), x["secs"].as_f64().unwrap_or(0.0))).collect::<Vec<_>>().join("\n"),
+                            Err(e) => format!("Couldn't test: {e}"),
+                        };
+                        crate::backup::ask(&ui, "vpn-ok", "How YouTube answers", &format!("{text}\n\nA screenshot of this helps to find out what's slow."), "OK");
+                    });
+                });
+            }
             "own-allow" => crate::jvm::app_settings(),
             _ if k.starts_with("manga-") => crate::manga::act(&ui, &k),
             _ if k.starts_with("news-") || k.starts_with("notify-") => crate::news::act(&ui, &k),
@@ -487,6 +505,9 @@ pub fn refresh_vpn(ui: &AppWindow) {
     let now = format!("{} {} {}", e.app.torrents.blocked.load(std::sync::atomic::Ordering::Relaxed), lumen::torrent::current(&e.app).is_some(), lumen::protect::adapter_name(&chosen));
     if LAST.with(|l| l.replace(now.clone()) != now) { load(ui); }
 }
+
+/// What went wrong last (lib.rs writes it down).
+fn problem() -> Option<String> { engine().and_then(|e| std::fs::read_to_string(e.app.data.join("last-problem.txt")).ok()).filter(|p| !p.trim().is_empty()) }
 
 /// Changes the engine's settings and saves them.
 fn change(ui: &AppWindow, f: impl FnOnce(&mut Value) -> Result<(), String> + Send + 'static) {

@@ -301,7 +301,7 @@ pub fn play(ui: &AppWindow, v: Value) {
     let ps = ui.global::<PlayerState>();
     ps.set_page(true);
     ps.set_can_shrink(false);
-    crate::player::show_loading(ui, v["title"].as_str().unwrap_or(""), "Loading…");
+    let turn = crate::player::show_loading(ui, v["title"].as_str().unwrap_or(""), "Loading…");
     crate::jvm::immersive(false);
     crate::player::layout(ui);
     let w = ui.as_weak();
@@ -309,11 +309,14 @@ pub fn play(ui: &AppWindow, v: Value) {
     crate::rt().spawn(async move {
         let body = json!({ "id": id, "title": v["title"], "channel": v["channel"], "thumb": v["thumb"], "duration": v["duration"] });
         let vpath = format!("/api/yt/video/{}", enc(&id));
-        let (opened, details) = tokio::join!(engine.call("POST", "/api/yt/open", Some(body)), engine.call("GET", &vpath, None));
-        match opened.ok().and_then(|o| o["item"].as_i64()) {
-            Some(item) => crate::player::open(w.clone(), item),
-            None => crate::player::fail(w.clone(), "Couldn't open this video".into()),
-        }
+        // The video starts right away; the page around it (description, related videos) follows when it's there.
+        let start = async {
+            match engine.call("POST", "/api/yt/open", Some(body)).await.ok().and_then(|o| o["item"].as_i64()) {
+                Some(item) => crate::player::open_turn(w.clone(), item, turn),
+                None => crate::player::fail_turn(w.clone(), "Couldn't open this video".into(), turn),
+            }
+        };
+        let ((), details) = tokio::join!(start, engine.call("GET", &vpath, None));
         let avatar = details.as_ref().ok().and_then(|d| d["avatar"].as_str()).map(String::from);
         let w2 = w.clone();
         let id2 = id.clone();

@@ -227,6 +227,9 @@ version = "0.10"
 [dependencies.regex]
 version = "1"
 
+[dependencies.webpki-root-certs]
+version = "1"
+
 [dependencies.reqwest]
 version = "0.13"
 features = [

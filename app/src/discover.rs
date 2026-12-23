@@ -431,7 +431,7 @@ pub fn play_resume(ui: &AppWindow) {
 /// Finds the best stream (your preferred quality and size), adds it and plays it.
 fn play_best(ui: &AppWindow, typ: String, vid: String, title: String) {
     let Some(engine) = engine() else { return };
-    crate::player::show_loading(ui, &title, "Finding the best stream…");
+    let turn = crate::player::show_loading(ui, &title, "Finding the best stream…");
     let w = ui.as_weak();
     crate::rt().spawn(async move {
         let r = engine.call("GET", &format!("/api/discover/streams/{}/{}", enc(&typ), enc(&vid)), None).await;
@@ -439,16 +439,16 @@ fn play_best(ui: &AppWindow, typ: String, vid: String, title: String) {
         let best = streams.into_iter().find(|s| s["kind"] != "external" && s["attrs"]["cam"] != true && s["attrs"]["seeders"] != 0);
         let Some(best) = best else {
             let msg = match r { Err(e) => format!("Couldn't look for streams: {e}"), Ok(_) => "No playable stream found for this.".into() };
-            crate::player::fail(w, msg);
+            crate::player::fail_turn(w, msg, turn);
             return;
         };
         let name = title.split(" · ").next().unwrap_or(&title).to_string();
         match engine.call("POST", "/api/discover/take", Some(json!({ "stream": best, "title": name, "meta_type": typ, "meta_id": vid }))).await {
             Ok(res) => match res["item"].as_i64() {
-                Some(item) => crate::player::open(w, item),
-                None => crate::player::fail(w, "That stream couldn't be added.".into()),
+                Some(item) => crate::player::open_turn(w, item, turn),
+                None => crate::player::fail_turn(w, "That stream couldn't be added.".into(), turn),
             },
-            Err(e) => crate::player::fail(w, format!("Couldn't start it: {e}")),
+            Err(e) => crate::player::fail_turn(w, format!("Couldn't start it: {e}"), turn),
         }
     });
 }
@@ -679,17 +679,17 @@ fn src_take(ui: &AppWindow, row: usize, download: bool) {
         Some((s.all.get(n)?.clone(), s.typ.clone(), s.vid.clone(), s.name.clone(), s.label.clone()))
     }) else { return };
     let w = ui.as_weak();
-    if !download { crate::player::show_loading(ui, &label, "Starting this source…"); }
+    let turn = if download { 0 } else { crate::player::show_loading(ui, &label, "Starting this source…") };
     crate::rt().spawn(async move {
         let body = json!({ "stream": st, "title": name, "download": download, "meta_type": typ, "meta_id": vid });
         let r = engine.call("POST", "/api/discover/take", Some(body)).await;
         match (r, download) {
             (Ok(res), false) => match res["item"].as_i64() {
-                Some(item) => crate::player::open(w, item),
-                None => crate::player::fail(w, "That source couldn't be added.".into()),
+                Some(item) => crate::player::open_turn(w, item, turn),
+                None => crate::player::fail_turn(w, "That source couldn't be added.".into(), turn),
             },
             (Ok(_), true) => crate::toast(w, format!("Downloading {label} — see Downloads")),
-            (Err(e), false) => crate::player::fail(w, format!("Couldn't start it: {e}")),
+            (Err(e), false) => crate::player::fail_turn(w, format!("Couldn't start it: {e}"), turn),
             (Err(e), true) => crate::toast(w, format!("Couldn't download: {e}")),
         }
     });

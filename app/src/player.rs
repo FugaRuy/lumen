@@ -100,8 +100,25 @@ pub fn setup(ui: &AppWindow) {
     wire(ui);
 }
 
-/// Opens the player straight away with a message (e.g. while a stream is being picked).
-pub fn show_loading(ui: &AppWindow, title: &str, text: &str) {
+/// Counts what was asked to play. Anything that got ready for an older one (you tapped something else meanwhile, or
+/// closed the player) is dropped, so it's always the last tap that plays.
+static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn next_turn() -> u64 { TURN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 }
+fn is_turn(t: u64) -> bool { TURN.load(std::sync::atomic::Ordering::SeqCst) == t }
+/// `open`, if nothing else was asked for since `show_loading` gave this number.
+pub fn open_turn(ui: slint::Weak<AppWindow>, id: i64, turn: u64) { if is_turn(turn) { open(ui, id); } }
+pub fn fail_turn(ui: slint::Weak<AppWindow>, msg: String, turn: u64) { if is_turn(turn) { fail(ui, msg); } }
+
+/// Opens the player straight away with a message (e.g. while a stream is being picked). Stops what was playing.
+pub fn show_loading(ui: &AppWindow, title: &str, text: &str) -> u64 {
+    let turn = next_turn();
+    if NOW.lock().unwrap().is_some() {
+        if let Some(m) = mpv() {
+            if NOW.lock().unwrap().as_ref().is_some_and(|n| n.loaded) { save_progress(m.get_f64("time-pos").unwrap_or(0.0), m.get_f64("duration").unwrap_or(0.0)); }
+            let _ = m.command(&["stop"]);
+        }
+        *NOW.lock().unwrap() = None;
+    }
     let ps = ui.global::<PlayerState>();
     ps.set_open(true);
     ps.set_loading(true);
@@ -118,6 +135,7 @@ pub fn show_loading(ui: &AppWindow, title: &str, text: &str) {
     activity(ui);
     crate::jvm::immersive(true);
     crate::jvm::keep_screen_on(true);
+    turn
 }
 
 /// Shows an error in the open player.
@@ -136,6 +154,7 @@ pub fn pause_if_open(ui: &AppWindow) {
 pub fn open(ui: slint::Weak<AppWindow>, id: i64) {
     crate::music::pause();
     let Some(engine) = crate::ENGINE.get().cloned() else { return };
+    let turn = next_turn();
     let draws_before = crate::video::DRAWS.load(std::sync::atomic::Ordering::Relaxed);
     {
         let ui2 = ui.clone();
@@ -161,6 +180,7 @@ pub fn open(ui: slint::Weak<AppWindow>, id: i64) {
     crate::rt().spawn(async move {
         let src = match engine.call("POST", &format!("/api/items/{id}/source"), Some(serde_json::json!({}))).await {
             Ok(v) => v,
+            Err(_) if !is_turn(turn) => return,
             Err(e) => {
                 let msg = e.to_string();
                 let msg = msg.splitn(2, ' ').nth(1).unwrap_or(&msg).to_string();
@@ -170,6 +190,7 @@ pub fn open(ui: slint::Weak<AppWindow>, id: i64) {
                 return;
             }
         };
+        if !is_turn(turn) { return; }
         let s = |k: &str| src[k].as_str().unwrap_or("").to_string();
         let title = s("title");
         let sub = match (src["season"].as_i64(), src["episode"].as_i64()) {
@@ -198,6 +219,7 @@ pub fn open(ui: slint::Weak<AppWindow>, id: i64) {
             if crate::video::DRAWS.load(std::sync::atomic::Ordering::Relaxed) > draws_before { break; }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        if !is_turn(turn) { return; }
         if let Some(m) = mpv() {
             let _ = m.set("start", &if now.start > 0.0 { format!("{}", now.start) } else { "none".into() });
             let _ = m.set("pause", "no");
@@ -209,6 +231,18 @@ pub fn open(ui: slint::Weak<AppWindow>, id: i64) {
             if let Some(a) = src["audio_url"].as_str().filter(|a| !a.is_empty()) { let _ = m.command(&["change-list", "audio-files", "append", a]); }
             let _ = m.set("user-agent", src["user_agent"].as_str().filter(|u| !u.is_empty()).unwrap_or("Mozilla/5.0 (Linux; Android 14) Lumen"));
             m.command_async(&["loadfile", &url, "replace"]);
+        }
+        // The parts to skip come on their own: the video doesn't wait for them.
+        if let Some(vid) = src["youtube"].as_str().map(String::from) {
+            let (engine, ui, dur) = (engine.clone(), ui.clone(), src["duration"].as_f64().unwrap_or(0.0));
+            crate::rt().spawn(async move {
+                let Ok(v) = engine.call("GET", &format!("/api/yt/sponsor/{vid}"), None).await else { return };
+                let skip: Vec<(f64, f64, String)> = v.as_array().into_iter().flatten().filter_map(|x| Some((x["start"].as_f64()?, x["end"].as_f64()?, x["category"].as_str().unwrap_or("").to_string()))).collect();
+                if skip.is_empty() || !is_turn(turn) { return; }
+                if let Some(n) = NOW.lock().unwrap().as_mut().filter(|n| n.id == id) { n.skip = skip.clone(); }
+                let marks: Vec<f32> = if dur > 0.0 { skip.iter().flat_map(|s| [(s.0 / dur) as f32, (s.1 / dur) as f32]).collect() } else { vec![] };
+                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { ui.global::<PlayerState>().set_marks(slint::ModelRc::from(std::rc::Rc::new(slint::VecModel::from(marks)))); } });
+            });
         }
         let marks: Vec<f32> = {
             let d = src["duration"].as_f64().unwrap_or(0.0);
@@ -429,6 +463,7 @@ pub fn position() -> f64 { mpv().and_then(|m| m.get_f64("time-pos")).unwrap_or(0
 pub fn close(ui: &AppWindow) {
     let ps = ui.global::<PlayerState>();
     if !ps.get_open() { return; }
+    next_turn();
     if let Some(m) = mpv() {
         let (pos, dur) = (m.get_f64("time-pos").unwrap_or(0.0), m.get_f64("duration").unwrap_or(0.0));
         if NOW.lock().unwrap().as_ref().is_some_and(|n| n.loaded) { save_progress(pos, dur); }

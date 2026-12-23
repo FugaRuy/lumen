@@ -67,7 +67,8 @@ zstd = "0.13"
 opt-level = 3
 lto = "thin"
 strip = true
-panic = "abort"
+# Not "abort": a mistake in one background task (a tracker, a download) must never close the whole app.
+panic = "unwind"
 
 [features]
 # The desktop app (own window + tray icon). Build with --no-default-features for a headless server.

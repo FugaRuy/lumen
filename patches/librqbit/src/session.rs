@@ -734,6 +734,10 @@ impl Session {
                     b
                 };
 
+                // Lumen patch: on Android, checking a certificate the default way needs Java code that isn't in the app,
+                // and it panics at the first https:// tracker. Use the usual (Mozilla) certificates instead.
+                let builder = if cfg!(target_os = "android") { builder.tls_certs_only(bundled_roots()) } else { builder };
+
                 builder
                     .user_agent(&client_name_and_version)
                     .build()
@@ -1873,4 +1877,12 @@ mod tests {
         assert_eq!(parsed.info, generated_parsed.info);
         assert_eq!(parsed_trackers, get_trackers(&generated_parsed));
     }
+}
+
+/// Lumen patch: Mozilla's certificates, built into the program.
+pub(crate) fn bundled_roots() -> Vec<reqwest::Certificate> {
+    webpki_root_certs::TLS_SERVER_ROOT_CERTS
+        .iter()
+        .filter_map(|c| reqwest::Certificate::from_der(c.as_ref()).ok())
+        .collect()
 }
