@@ -435,7 +435,7 @@ jobs:
           # The package server sometimes hangs (20+ minutes on 23 Dec): give up and try again.
           for n in 1 2 3; do
             command -v ffmpeg >/dev/null && break
-            sudo timeout -k 10 180 apt-get install -y -qq ffmpeg >/dev/null || { sudo dpkg --configure -a; sudo timeout -k 10 90 apt-get update -qq; }
+            sudo timeout -k 10 180 apt-get install -y -qq ffmpeg >/dev/null || { sudo dpkg --configure -a || true; sudo timeout -k 10 90 apt-get update -qq || true; }
           done
           command -v ffmpeg
 
