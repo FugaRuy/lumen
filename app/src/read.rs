@@ -247,7 +247,7 @@ fn show_library(ui: &AppWindow) {
 
 // ---------------------------------------------------------------- series page
 
-fn open_page(ui: &AppWindow, manga: bool, id: i64) {
+pub fn open_page(ui: &AppWindow, manga: bool, id: i64) {
     let ps = ui.global::<PageState>();
     ps.set_open(true);
     ps.set_manga(manga);
@@ -300,7 +300,8 @@ fn load_page(ui: &AppWindow, full: bool) {
                 if let Some(g) = v["genres"].as_str().filter(|g| !g.is_empty()) { summary = if summary.is_empty() { g.to_string() } else { format!("{summary}\n\n{g}") }; }
                 ps.set_summary(summary.into());
                 ps.set_in_library(v["in_library"] == true);
-                if let Some(wn) = v["warning"].as_str() { ps.set_warning(wn.into()); }
+                if let Some(site) = v["mihon_site"].as_str() { ps.set_warning(format!("From your Mihon backup. Lumen doesn't have its site, “{site}”, yet. Tap ⋮ → Move to another source: what you've read comes along.").into()); }
+                else if let Some(wn) = v["warning"].as_str() { ps.set_warning(wn.into()); }
                 rows = v["chapters"].as_array().cloned().unwrap_or_default();
             } else {
                 ps.set_title(v["source"]["title"].as_str().unwrap_or("").into());
@@ -460,6 +461,12 @@ fn browse(ui: &AppWindow, fresh: bool) {
     });
 }
 
+/// Opens a manga found by the search over all sources.
+pub fn open_found(ui: &AppWindow, src: String, it: Value) {
+    with(|s| { s.browse_src = src; s.browse_items = vec![it]; });
+    open_result(ui, 0);
+}
+
 fn open_result(ui: &AppWindow, i: usize) {
     let Some(engine) = engine() else { return };
     let (src, it) = with(|s| (s.browse_src.clone(), s.browse_items.get(i).cloned()));
@@ -561,16 +568,15 @@ pub fn wire(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return };
         let rs = ui.global::<ReadState>();
         if rs.get_section() == 0 {
-            // manga: search in Browse
-            rs.set_manga_view(3);
-            refresh(&ui);
-            crate::toast(ui.as_weak(), "Pick a source to search it".into());
+            crate::manga::find(&ui, false);
         } else {
             let bs = ui.global::<BookSearchState>();
             bs.set_hint(match rs.get_section() { 3 => "LibriVox (free audiobooks) and your catalogs", _ => "Project Gutenberg, Open Library and your catalogs — all free" }.into());
             bs.set_open(true);
         }
     });
+    let w = ui.as_weak();
+    rs.on_manage_sources(move || { if let Some(ui) = w.upgrade() { crate::settings::open_page(&ui, "manga-sources"); } });
     let w = ui.as_weak();
     rs.on_check_updates(move || {
         let Some(ui) = w.upgrade() else { return };
@@ -742,7 +748,10 @@ fn close_page(ui: &AppWindow) {
 /// Back inside Read; true if handled.
 pub fn back(ui: &AppWindow) -> bool {
     if crate::reader::back(ui) { return true; }
+    if ui.global::<crate::FindState>().get_moving() && crate::manga::back(ui) { return true; }
+    if ui.global::<PageState>().get_picking_cats() && crate::manga::back(ui) { return true; }
     if ui.global::<PageState>().get_open() { close_page(ui); return true; }
+    if crate::manga::back(ui) { return true; }
     if ui.global::<BookSearchState>().get_open() { ui.global::<BookSearchState>().invoke_back(); return true; }
     if ui.global::<BrowseState>().get_open() { ui.global::<BrowseState>().invoke_back(); return true; }
     false

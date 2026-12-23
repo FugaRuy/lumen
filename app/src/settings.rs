@@ -10,6 +10,7 @@ use std::rc::Rc;
 thread_local! {
     static CUR: RefCell<Value> = const { RefCell::new(Value::Null) };
     /// Open pages, innermost last ("" = the list of categories).
+    static DIRECT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static STACK: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -40,7 +41,7 @@ fn r(key: &str, kind: &str, title: &str, sub: &str) -> SetRow {
     SetRow { key: key.into(), kind: kind.into(), title: title.into(), sub: sub.into(), on: false, value: "".into(), options: ModelRc::default(), min: 0, max: 0, action: "".into(), danger: false, icon: Default::default() }
 }
 pub fn header(t: &str) -> SetRow { r("", "header", t, "") }
-fn switch(key: &str, title: &str, sub: &str, on: bool) -> SetRow { SetRow { on, ..r(key, "switch", title, sub) } }
+pub fn switch(key: &str, title: &str, sub: &str, on: bool) -> SetRow { SetRow { on, ..r(key, "switch", title, sub) } }
 fn choice(key: &str, title: &str, sub: &str, value: &str, options: &[&str]) -> SetRow {
     SetRow { value: value.into(), options: ModelRc::from(Rc::new(VecModel::from(options.iter().map(|o| SharedString::from(*o)).collect::<Vec<_>>()))), ..r(key, "choice", title, sub) }
 }
@@ -48,7 +49,7 @@ fn number(key: &str, title: &str, sub: &str, value: f64, min: i32, max: i32) -> 
     let v = if value.fract() == 0.0 { format!("{}", value as i64) } else { format!("{value}") };
     SetRow { value: v.into(), min, max, ..r(key, "number", title, sub) }
 }
-fn text(key: &str, title: &str, sub: &str, value: &str) -> SetRow { SetRow { value: value.into(), ..r(key, "text", title, sub) } }
+pub fn text(key: &str, title: &str, sub: &str, value: &str) -> SetRow { SetRow { value: value.into(), ..r(key, "text", title, sub) } }
 pub fn action(key: &str, title: &str, sub: &str, button: &str, danger: bool) -> SetRow { SetRow { action: button.into(), danger, ..r(key, "action", title, sub) } }
 pub fn info(title: &str, sub: &str) -> SetRow { r("", "info", title, sub) }
 
@@ -61,11 +62,16 @@ fn label<'a>(table: &'a [(&str, &'a str)], v: &str) -> &'a str { table.iter().fi
 fn labels(table: &[(&str, &str)]) -> Vec<String> { table.iter().map(|x| x.1.to_string()).collect() }
 fn value_of(table: &[(&str, &str)], l: &str) -> Option<String> { table.iter().find(|x| x.1 == l).map(|x| x.0.to_string()) }
 
-fn page(key: &str, icon: slint::Image, title: &str, sub: &str) -> SetRow { SetRow { icon, ..r(key, "page", title, sub) } }
+pub fn page(key: &str, icon: slint::Image, title: &str, sub: &str) -> SetRow { SetRow { icon, ..r(key, "page", title, sub) } }
+
+pub use page as page_row;
+
+/// Leaves the page on screen (its subject is about to go).
+pub fn leave_page() { STACK.with(|s| { s.borrow_mut().pop(); }); }
 
 /// The settings pages: a short list of categories, each opening its own page (Advanced has its
 /// own categories inside). Returns the page title and its rows.
-fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ic: &crate::Icons) -> (String, Vec<SetRow>) {
+fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, manga: &Value, ic: &crate::Icons) -> (String, Vec<SetRow>) {
     let b = |k: &str| s[k] == true;
     let st = |k: &str| s[k].as_str().unwrap_or("").to_string();
     let n = |k: &str| s[k].as_f64().unwrap_or(0.0);
@@ -76,6 +82,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ic:
     let mut v = vec![];
     let addon_list: Vec<Value> = addons.as_array().cloned().unwrap_or_default();
     let streams_from: Vec<String> = addon_list.iter().filter(|a| a["resources"].as_array().is_some_and(|r| r.iter().any(|y| y == "stream"))).filter_map(|a| a["name"].as_str().map(String::from)).collect();
+    if at.starts_with("manga-") { let t = crate::manga::rows(at, manga, ic, &mut v); return (t, v); }
     let title = match at {
         "" => {
             v.push(page("playback", ic.get_play_arrow(), "Playback", &format!("Next episode {} · keep what you stream {}", onoff(b("autoplay_next")), onoff(b("cache_on_play")))));
@@ -153,6 +160,10 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ic:
             "Music"
         }
         "reading" => {
+            v.push(page("manga-sources", ic.get_public(), "Manga sources", "Add, switch off or remove sites"));
+            v.push(page("manga-cats", ic.get_label(), "Manga categories", "Order your library"));
+            v.push(action("manga-mihon", "Mihon backup", "Brings your library, categories and what you've read (.tachibk)", "Choose", false));
+            v.push(header("New chapters"));
             v.push(number("manga_update_hours", "Check manga for new chapters", "Every this many hours (0 = only when you ask)", n("manga_update_hours"), 0, 168));
             v.push(switch("manga_auto_dl", "Download new chapters", "Of manga in your library", b("manga_auto_dl")));
             v.push(number("manga_ahead", "Download ahead while reading", "Chapters (0 = off)", n("manga_ahead"), 0, 20));
@@ -246,7 +257,9 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ss.on_back(move || {
         let Some(ui) = w.upgrade() else { return };
-        if STACK.with(|s| s.borrow_mut().pop().is_some()) { load(&ui); return; }
+        let page = STACK.with(|s| s.borrow_mut().pop().is_some());
+        // Opened from another screen: Back goes there, not to the list of settings.
+        if page && !(DIRECT.get() && at().is_empty()) { load(&ui); return; }
         ui.global::<SettingsState>().set_open(false);
         ui.invoke_focus_keys();
     });
@@ -259,6 +272,7 @@ pub fn wire(ui: &AppWindow) {
             load(&ui);
             return;
         }
+        if k.starts_with("manga-") { crate::manga::set_switch(&ui, &k, on); return; }
         if k == "auto_backup" {
             let mut l = local(); l["auto_backup"] = json!(on); save_local(&l);
             if on { crate::backup::auto(); }
@@ -283,6 +297,7 @@ pub fn wire(ui: &AppWindow) {
             });
             return;
         }
+        if k.starts_with("manga-") && !matches!(k.as_str(), "manga-done") { crate::manga::set_text(&ui, &k, val); return; }
         if k == "addon-url" {
             let Some(engine) = engine() else { return };
             ui.global::<SettingsState>().set_busy(true);
@@ -352,6 +367,7 @@ pub fn wire(ui: &AppWindow) {
                 });
             }
             "own-allow" => crate::jvm::app_settings(),
+            _ if k.starts_with("manga-") => crate::manga::act(&ui, &k),
             _ if k.starts_with("own-") => crate::own::act(&ui, &k),
             "backup-now" => crate::backup::now(&ui),
             "backup-restore" => crate::backup::choose(),
@@ -437,13 +453,15 @@ fn change(ui: &AppWindow, f: impl FnOnce(&mut Value) -> Result<(), String> + Sen
 
 pub fn open(ui: &AppWindow) {
     STACK.with(|s| s.borrow_mut().clear());
+    DIRECT.set(false);
     ui.global::<SettingsState>().set_open(true);
     load(ui);
 }
 
-/// Opens one page straight away (from another screen); Back goes to the list of settings.
+/// Opens one page straight away (from another screen); Back returns there.
 pub fn open_page(ui: &AppWindow, p: &str) {
     STACK.with(|s| *s.borrow_mut() = vec![p.to_string()]);
+    DIRECT.set(true);
     ui.global::<SettingsState>().set_open(true);
     load(ui);
 }
@@ -451,17 +469,19 @@ pub fn open_page(ui: &AppWindow, p: &str) {
 fn load(ui: &AppWindow) {
     let Some(engine) = engine() else { return };
     let w = ui.as_weak();
+    let here = at();
     crate::rt().spawn(async move {
         let s = engine.call("GET", "/api/settings", None).await.unwrap_or(Value::Null);
         let addons = engine.call("GET", "/api/addons", None).await.unwrap_or(Value::Null);
         let track = engine.call("GET", "/api/track", None).await.map(|t| t["services"].clone()).unwrap_or(Value::Null);
         let info_v = engine.call("GET", "/api/info", None).await.unwrap_or(Value::Null);
+        let manga = if here.starts_with("manga-") { crate::manga::fetch(&here).await } else { Value::Null };
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = w.upgrade() else { return };
             let ss = ui.global::<SettingsState>();
             ss.set_busy(false);
-            if s.is_null() { return; }
-            let (title, rows) = build(&at(), &s, &addons, &track, &info_v, &ui.global::<crate::Icons>());
+            if s.is_null() || at() != here { return; } // another page was opened meanwhile
+            let (title, rows) = build(&here, &s, &addons, &track, &info_v, &manga, &ui.global::<crate::Icons>());
             CUR.with(|c| *c.borrow_mut() = s);
             ss.set_title(title.into());
             ss.set_rows(ModelRc::from(Rc::new(VecModel::from(rows))));

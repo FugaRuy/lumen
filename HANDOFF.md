@@ -159,7 +159,9 @@ billing message.
      out again if nothing was followed, played or downloaded. Pages of library entries also got Remove.
      Podcasts and audiobooks play in the music player with their place, speed and skips (`music::is_talk`).
      `LUMEN_PODCAST_API` points the search at a pretend service
-   - [ ] Manga: Mihon backup import, categories, add sources, move a series to another source
+   - [x] Manga: Mihon backup import, categories, add sources, move a series to another source, search all
+     sources (`app/src/manga.rs`; settings pages whose keys start with `manga-`). Test with
+     `tests/manga_mock.py` (sites on 127.0.0.1:9941 and 127.0.0.2:9942)
    - [ ] VPN protection for torrents (check `protect::adapter_up` on Android first)
    - [ ] Songs list includes songs played from YouTube Music
 2. Better offline:

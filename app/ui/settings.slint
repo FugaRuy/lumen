@@ -190,6 +190,7 @@ export component SettingsScreen inherits Rectangle {
         title: SettingsState.confirm-title;
         body: SettingsState.confirm-body;
         confirm: SettingsState.confirm-yes;
+        dismiss: SettingsState.confirm-yes == "OK" ? "" : "Cancel";
         confirmed => { SettingsState.action(SettingsState.confirm-key); SettingsState.confirm-key = ""; }
         dismissed => { SettingsState.confirm-key = ""; }
     }

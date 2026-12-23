@@ -40,6 +40,7 @@ export global ReadState {
     callback check-updates();
     callback search();
     callback add-link();
+    callback manage-sources();
     callback pick-cat(int);
 }
 
@@ -58,6 +59,12 @@ export global PageState {
     in-out property <string> resume-label: "Start reading";
     in-out property <[Row]> rows;
     in-out property <bool> newest-first;
+    in-out property <[Row]> cats;               // categories to choose from ("read" = chosen)
+    in-out property <bool> picking-cats;
+    callback choose-cats();
+    callback toggle-cat(int);
+    callback save-cats(string);                 // with a new category's name, or ""
+    callback move-source();
     callback export(int);                       // a row, or -1 for everything downloaded
     callback back();
     callback resume();
@@ -68,6 +75,21 @@ export global PageState {
     callback mark(int, string);   // row, read | unread | read_before | bookmark
     callback refresh();
     callback flip-order();
+}
+
+/// Search in every manga source at once; also used to move a manga to another source.
+export global FindState {
+    in-out property <bool> open;
+    in-out property <bool> moving;
+    in-out property <string> query;
+    in-out property <bool> busy;
+    in-out property <string> note;
+    in-out property <string> confirm;    // the question before moving
+    in-out property <[Row]> results;
+    callback back();
+    callback search();
+    callback pick(int);
+    callback move-now();
 }
 
 export global BrowseState {
@@ -237,6 +259,7 @@ export component ReadTab inherits Rectangle {
         // ---- Manga library
         if ReadState.section == 0 && ReadState.manga-view == 0 && ReadState.cats.length > 1: Flickable {
             height: 48px;
+            width: root.width;
             content-width: cr.preferred-width + 32px;
             cr := HorizontalLayout {
                 x: 16px;
@@ -291,7 +314,13 @@ export component ReadTab inherits Rectangle {
             content-height: sl.preferred-height;
             sl := VerticalLayout {
                 padding-bottom: 24px;
-                if ReadState.sources.length == 0: HorizontalLayout { padding-left: 16px; padding-right: 16px; Label { text: "No sources yet. Add sites on the PC app (Read → Browse → Sources), then they show here."; color: Theme.on-surface-variant; wrap: word-wrap; } }
+                HorizontalLayout {
+                    padding: 16px;
+                    padding-bottom: 8px;
+                    spacing: 8px;
+                    FilledButton { text: "Search all"; icon: Icons.search; horizontal-stretch: 1; clicked => { ReadState.search(); } }
+                    FilledButton { text: "Add sources"; icon: Icons.add; tonal: true; horizontal-stretch: 1; clicked => { ReadState.manage-sources(); } }
+                }
                 for s[i] in ReadState.sources: ThumbRow { r: s; show-thumb: false; clicked => { ReadState.open-source(i); } }
             }
         }
@@ -351,6 +380,8 @@ export component ReadPageScreen inherits Rectangle {
     background: Theme.surface;
     property <int> menu-row: -1;
     property <bool> dl-menu;
+    property <bool> more-menu;
+    property <string> new-cat;
     TouchArea { }
     Flickable {
         content-height: col.preferred-height;
@@ -397,7 +428,7 @@ export component ReadPageScreen inherits Rectangle {
             }
             if PageState.loading: LinearProgress { }
             ListHeader {
-                text: PageState.rows.length + (PageState.manga ? " chapters" : " items");
+                text: PageState.rows.length + (PageState.manga ? " chapter" : " item") + (PageState.rows.length == 1 ? "" : "s");
                 TextButton { y: 4px; text: PageState.newest-first ? "Newest first" : "Oldest first"; clicked => { PageState.flip-order(); } }
             }
             for r[i] in PageState.rows: ThumbRow {
@@ -414,6 +445,7 @@ export component ReadPageScreen inherits Rectangle {
         background: Theme.surface.with-alpha(0.94);
         IconButton { x: 4px; y: root.top-inset + 4px; icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { PageState.back(); } }
         IconButton { x: parent.width - 52px; y: root.top-inset + 4px; icon: Icons.folder-open; clicked => { PageState.export(-1); } }
+        if PageState.manga: IconButton { x: parent.width - 100px; y: root.top-inset + 4px; icon: Icons.more-vert; clicked => { root.more-menu = true; } }
     }
 
     // chapter menu
@@ -446,6 +478,60 @@ export component ReadPageScreen inherits Rectangle {
                 }
             }
         }
+    }
+    // the manga's own menu
+    if root.more-menu: Rectangle {
+        background: #00000088;
+        TouchArea { clicked => { root.more-menu = false; } }
+        Rectangle {
+            y: parent.height - self.height;
+            height: ocol.preferred-height + root.bottom-inset;
+            border-radius: Theme.corner-xl;
+            background: Theme.surface-container-low;
+            TouchArea { }
+            ocol := VerticalLayout {
+                y: 0;
+                padding-top: 16px;
+                padding-bottom: 8px;
+                for o in [{ key: "cats", label: "Categories", icon: Icons.label }, { key: "move", label: "Move to another source", icon: Icons.swap-horiz }]: Rectangle {
+                    height: 56px;
+                    StateLayer { pressed: mta.pressed; }
+                    mta := TouchArea { clicked => { root.more-menu = false; if o.key == "cats" { root.new-cat = ""; PageState.choose-cats(); } else { PageState.move-source(); } } }
+                    HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: o.icon; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: o.label; font-size: Type.body-large; vertical-alignment: center; } }
+                }
+            }
+        }
+    }
+    if PageState.picking-cats: Dialog {
+        title: "Categories";
+        body: PageState.in-library ? "" : "This also adds it to your library.";
+        confirm: "Save";
+        confirmed => { PageState.save-cats(root.new-cat); }
+        dismissed => { PageState.picking-cats = false; }
+        Flickable {
+            height: min(root.height * 0.4, list.preferred-height);
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                for c[i] in PageState.cats: Rectangle {
+                    height: 48px;
+                    StateLayer { pressed: cta.pressed; border-radius: 24px; }
+                    cta := TouchArea { clicked => { PageState.toggle-cat(i); } }
+                    HorizontalLayout {
+                        spacing: 16px;
+                        Rectangle {
+                            width: 18px; height: 18px; y: 15px;
+                            border-radius: 2px;
+                            border-width: c.read ? 0 : 2px;
+                            border-color: Theme.on-surface-variant;
+                            background: c.read ? Theme.primary : transparent;
+                            if c.read: Image { source: Icons.check; width: 16px; height: 16px; colorize: Theme.on-primary; }
+                        }
+                        Label { text: c.title; font-size: Type.body-large; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                    }
+                }
+            }
+        }
+        TextField { label: "New category (optional)"; text <=> root.new-cat; }
     }
     if root.dl-menu: Dialog {
         title: "Download";
@@ -581,5 +667,56 @@ export component BookSearchScreen inherits Rectangle {
             }
         }
     }
+    }
+}
+
+export component FindScreen inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    background: Theme.surface;
+    TouchArea { }
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Back || e.text == Key.Escape { FindState.back(); return EventResult.accept; }
+            EventResult.reject
+        }
+    VerticalLayout {
+        TopBar { title: FindState.moving ? "Move to another source" : "Search all sources"; top-inset: root.top-inset; back: true; back-clicked => { FindState.back(); } }
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 8px;
+            TextField {
+                horizontal-stretch: 1;
+                placeholder: "Manga title";
+                text <=> FindState.query;
+                accepted(t) => { FindState.search(); }
+                init => { if !FindState.moving { self.focus-input(); } }
+            }
+        }
+        if FindState.busy: LinearProgress { }
+        if FindState.results.length == 0 && !FindState.busy: EmptyState {
+            vertical-stretch: 1;
+            icon: Icons.search;
+            title: FindState.note != "" ? FindState.note : "Find a manga";
+            body: FindState.note != "" ? "" : "Every source you use is searched at once.";
+        }
+        if FindState.results.length > 0: Flickable {
+            vertical-stretch: 1;
+            content-height: fl.preferred-height;
+            fl := VerticalLayout {
+                padding-bottom: root.bottom-inset + 24px;
+                for r[i] in FindState.results: ThumbRow { r: r; clicked => { FindState.pick(i); } }
+                if FindState.note != "" && !FindState.busy: HorizontalLayout { padding: 16px; Label { text: FindState.note; font-size: Type.body-small; color: Theme.on-surface-variant; wrap: word-wrap; } }
+            }
+        }
+    }
+    }
+    if FindState.confirm != "": Dialog {
+        title: "Move it here?";
+        body: FindState.confirm;
+        confirm: "Move";
+        confirmed => { FindState.move-now(); }
+        dismissed => { FindState.confirm = ""; }
     }
 }

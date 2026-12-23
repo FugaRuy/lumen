@@ -13,6 +13,7 @@ pub mod settings;
 pub mod storage;
 pub mod images;
 pub mod jvm;
+pub mod manga;
 pub mod music;
 pub mod mpv;
 pub mod own;
@@ -81,6 +82,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     settings::wire(&ui);
     music::wire(&ui);
     read::wire(&ui);
+    manga::wire(&ui);
     reader::wire(&ui);
     youtube::wire(&ui);
     let weak = ui.as_weak();
@@ -162,7 +164,7 @@ fn wire(ui: &AppWindow) {
         match jvm::picked_files() {
             Some(jvm::Picked::Copying) => toast(ui.as_weak(), "Getting the files…".into()),
             Some(jvm::Picked::Failed(e)) => toast(ui.as_weak(), e),
-            Some(jvm::Picked::Files(what, files)) => if what == "backup" { if let Some(f) = files.into_iter().next() { backup::chosen(&ui, f); } } else { own::chosen(&ui, what, files); },
+            Some(jvm::Picked::Files(what, files)) => if what == "mihon" { if let Some(f) = files.into_iter().next() { manga::mihon(&ui, f); } } else if what == "backup" { if let Some(f) = files.into_iter().next() { backup::chosen(&ui, f); } } else { own::chosen(&ui, what, files); },
             None => {}
         }
         own::poll(&ui);

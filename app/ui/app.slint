@@ -12,12 +12,12 @@ import { StorageScreen, StorageState, StoreRow } from "storage.slint";
 import { ExportSheet, ExportState, ExportKind } from "export.slint";
 import { AddScreen, AddState, Pick } from "addlink.slint";
 import { SettingsScreen, SettingsState, SetRow } from "settings.slint";
-import { ReadTab, ReadState, PageState, BrowseState, BookSearchState, Row, ReadPageScreen, BrowseScreen, BookSearchScreen } from "read.slint";
+import { ReadTab, ReadState, PageState, BrowseState, BookSearchState, FindState, FindScreen, Row, ReadPageScreen, BrowseScreen, BookSearchScreen } from "read.slint";
 import { ReaderScreen, ReaderState, PageImg, Block } from "reader.slint";
 import { YouTubeTab, YtState, YtPage, YtWatch, Vid, YtPageScreen, YtWatchPanel } from "youtube.slint";
 import { MusicTab, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ListScreen, MusicSearchScreen, MiniPlayer, FullPlayer, SongSheet } from "music.slint";
 
-export { ExportState, ExportKind, Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, Row, ReaderState, PageImg, Block , YtState, YtPage, YtWatch, Vid , AppKeys, Icons }
+export { ExportState, ExportKind, Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block , YtState, YtPage, YtWatch, Vid , AppKeys, Icons }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;
@@ -189,6 +189,11 @@ export component AppWindow inherits Window {
         width: parent.width; height: parent.height;
         top-inset: root.top; bottom-inset: root.bottom;
         visible: !PlayerState.open && !ReaderState.open && !NowState.full;
+    }
+    if FindState.open: FindScreen {
+        width: parent.width; height: parent.height;
+        top-inset: root.top; bottom-inset: root.bottom;
+        visible: !PlayerState.open && (FindState.moving || !PageState.open) && !ReaderState.open && !NowState.full;
     }
     if MusicSearchState.open: MusicSearchScreen {
         width: parent.width; height: parent.height;
