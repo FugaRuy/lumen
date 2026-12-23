@@ -15,6 +15,7 @@ pub mod images;
 pub mod jvm;
 pub mod music;
 pub mod mpv;
+pub mod own;
 pub mod player;
 pub mod read;
 pub mod reader;
@@ -87,7 +88,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
         match engine(data).await {
             Ok(_) => {
                 let w = weak.clone();
-                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { settings::apply_look(&ui); backup::auto(); } });
+                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { settings::apply_look(&ui); backup::auto(); own::refresh(ui.as_weak()); } });
                 watch::refresh(weak.clone())
             }
             Err(e) => toast(weak, format!("Lumen couldn't start: {e:#}")),
@@ -158,7 +159,13 @@ fn wire(ui: &AppWindow) {
     t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1500), move || {
         let Some(ui) = weak.upgrade() else { return };
         if let Some(link) = jvm::shared_link() { addlink::open(&ui, link); }
-        backup::poll(&ui);
+        match jvm::picked_files() {
+            Some(jvm::Picked::Copying) => toast(ui.as_weak(), "Getting the files…".into()),
+            Some(jvm::Picked::Failed(e)) => toast(ui.as_weak(), e),
+            Some(jvm::Picked::Files(what, files)) => if what == "backup" { if let Some(f) = files.into_iter().next() { backup::chosen(&ui, f); } } else { own::chosen(&ui, what, files); },
+            None => {}
+        }
+        own::poll(&ui);
         lumen::jobs::METERED.store(jvm::metered(), std::sync::atomic::Ordering::Relaxed);
     });
     std::mem::forget(t);

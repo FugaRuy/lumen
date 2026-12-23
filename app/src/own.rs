@@ -1,0 +1,184 @@
+//! Settings → Your own files: folders of videos and music on the phone (they stay where they are),
+//! and books, novels, comics and audiobooks chosen from anywhere (copied in).
+
+use crate::settings::{action, header, info, local, save_local_pub};
+use crate::{AppWindow, SetRow, SettingsState};
+use serde_json::json;
+use slint::{ComponentHandle, Weak};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+type Folders = BTreeMap<PathBuf, Vec<PathBuf>>;
+/// What was found on the phone, per kind; None until you ask to see it.
+static FOUND: Mutex<[Option<Folders>; 2]> = Mutex::new([None, None]);
+/// Waiting for the phone's "Allow Lumen to…?" for this kind.
+static ASKING: Mutex<Option<String>> = Mutex::new(None);
+
+fn n_of(kind: &str) -> usize { if kind == "music" { 1 } else { 0 } }
+fn added() -> Vec<(String, PathBuf)> {
+    local()["own_folders"].as_array().into_iter().flatten().filter_map(|x| x.as_str()?.split_once(':').map(|(k, p)| (k.to_string(), PathBuf::from(p)))).collect()
+}
+fn save_added(v: &[(String, PathBuf)]) {
+    let mut l = local();
+    l["own_folders"] = json!(v.iter().map(|(k, p)| format!("{k}:{}", p.display())).collect::<Vec<_>>());
+    save_local_pub(&l);
+}
+
+/// The phone's files per folder, without Lumen's own.
+fn scan(kind: &str) -> Folders {
+    let mine = crate::ENGINE.get().map(|e| PathBuf::from(e.app.settings().media_dir));
+    let mut f = Folders::new();
+    for p in crate::jvm::media_list(kind) {
+        if mine.as_ref().is_some_and(|m| p.starts_with(m)) || p.to_string_lossy().contains("/Download/Lumen/") { continue; }
+        if let Some(d) = p.parent() { f.entry(d.to_path_buf()).or_default().push(p.clone()); }
+    }
+    f
+}
+
+/// "/storage/emulated/0/Movies/Dune" → "Movies/Dune".
+fn short(p: &Path) -> String { p.strip_prefix("/storage/emulated/0").unwrap_or(p).display().to_string() }
+fn count(n: usize, kind: &str) -> String {
+    let w = if kind == "music" { "song" } else { "video" };
+    format!("{n} {w}{}", if n == 1 { "" } else { "s" })
+}
+
+pub fn rows(v: &mut Vec<SetRow>) {
+    let have = added();
+    let found = FOUND.lock().unwrap();
+    for (kind, title, what) in [("video", "Videos on this phone", "videos"), ("music", "Music on this phone", "music")] {
+        v.push(header(title));
+        let Some(f) = &found[n_of(kind)] else {
+            let n = have.iter().filter(|x| x.0 == kind).count();
+            v.push(action(&format!("own-scan:{kind}"), "Choose folders", &if n == 0 { if kind == "music" { "Your music stays where it is".into() } else { "Your videos stay where they are".into() } } else { format!("{n} added. New files show up by themselves.") }, "Show", false));
+            continue;
+        };
+        let is_in = |d: &PathBuf| have.iter().any(|x| x.0 == kind && x.1 == *d);
+        let mut list: Vec<(&PathBuf, usize)> = f.iter().map(|(d, x)| (d, x.len())).collect();
+        // A folder you added stays listed when it's empty or gone, so it can be removed.
+        list.extend(have.iter().filter(|x| x.0 == kind && !f.contains_key(&x.1)).map(|x| (&x.1, 0)));
+        if list.is_empty() { v.push(info(&format!("No {what} found"), "Files Lumen downloaded are already in your library")); }
+        if list.len() > 1 && list.iter().any(|x| !is_in(x.0)) { v.push(action(&format!("own-all:{kind}"), "Everything", &count(list.iter().map(|x| x.1).sum(), kind), "Add all", false)); }
+        // Added ones first; camera and chat folders last.
+        let last = |d: &Path| { let s = short(d).to_lowercase(); s.starts_with("dcim") || s.contains("whatsapp") || s.contains("telegram") || s.contains("screen") };
+        list.sort_by_key(|(d, n)| (!is_in(d), last(d), std::cmp::Reverse(*n)));
+        for (d, n) in list {
+            let name = d.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+            let on = is_in(d);
+            v.push(action(&format!("{}:{kind}:{}", if on { "own-del" } else { "own-add" }, d.display()), &name, &format!("{} · {}", count(n, kind), short(d)), if on { "Remove" } else { "Add" }, on));
+        }
+    }
+    v.push(header("Books and comics"));
+    for (k, t, s) in [("book", "Books", "EPUB, TXT, HTML"), ("novel", "Light novels", "EPUB, TXT, HTML"), ("manga", "Manga and comics", "CBZ, CBR, CB7, ZIP. Chapters of one series are put together."), ("audiobook", "Audiobooks", "MP3, M4B, M4A and more")] {
+        v.push(action(&format!("own-pick:{k}"), t, s, "Choose", false));
+    }
+    v.push(info("Copied into Lumen", "So they still open when the original moves. You can choose several at once."));
+}
+
+/// A button on the page.
+pub fn act(ui: &AppWindow, key: &str) {
+    if let Some(k) = key.strip_prefix("own-pick:") { crate::jvm::pick_files(k, true); return; }
+    if let Some(k) = key.strip_prefix("own-scan:") { crate::jvm::ask_media(k); *ASKING.lock().unwrap() = Some(k.to_string()); return; }
+    if let Some(k) = key.strip_prefix("own-all:") {
+        let dirs = FOUND.lock().unwrap()[n_of(k)].as_ref().map(|f| f.keys().cloned().collect()).unwrap_or_default();
+        add(ui, k, dirs);
+        return;
+    }
+    let Some((what, rest)) = key.split_once(':') else { return };
+    let Some((kind, dir)) = rest.split_once(':') else { return };
+    let dir = PathBuf::from(dir);
+    if what == "own-add" { add(ui, kind, vec![dir]); return; }
+    let mut a = added();
+    a.retain(|x| !(x.0 == kind && x.1 == dir));
+    save_added(&a);
+    if let Some(e) = crate::ENGINE.get() {
+        match lumen::own::remove_folder(&e.app, &dir) {
+            Ok(_) => crate::toast(ui.as_weak(), "Out of your library. The files are still on your phone.".into()),
+            Err(e) => crate::toast(ui.as_weak(), format!("Couldn't remove it: {e}")),
+        }
+    }
+    shown(ui);
+}
+
+fn shown(ui: &AppWindow) { crate::settings::reload(ui.as_weak()); crate::watch::refresh(ui.as_weak()); crate::music::refresh(ui); }
+
+fn add(ui: &AppWindow, kind: &str, dirs: Vec<PathBuf>) {
+    let Some(engine) = crate::ENGINE.get().cloned() else { return };
+    let found = FOUND.lock().unwrap()[n_of(kind)].clone().unwrap_or_default();
+    let mut a = added();
+    for d in &dirs { if !a.iter().any(|x| x.0 == kind && x.1 == *d) { a.push((kind.to_string(), d.clone())); } }
+    save_added(&a);
+    let total: usize = dirs.iter().filter_map(|d| found.get(d)).map(|f| f.len()).sum();
+    ui.global::<SettingsState>().set_busy(true);
+    crate::toast(ui.as_weak(), format!("Adding {}…{}", count(total, kind), if total > 100 { " This takes a few minutes; you can go on." } else { "" }));
+    let (w, kind) = (ui.as_weak(), kind.to_string());
+    crate::rt().spawn(async move {
+        let (mut n, mut bad) = (0, String::new());
+        for d in dirs {
+            let Some(f) = found.get(&d) else { continue };
+            match lumen::own::add_folder(&engine.app, &kind, &d, f).await { Ok(x) => n += x, Err(e) => bad = e.to_string() }
+        }
+        crate::toast(w.clone(), if bad.is_empty() { format!("Added {} to your library", count(n, &kind)) } else { format!("Couldn't add everything: {bad}") });
+        let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { shown(&ui); } });
+    });
+}
+
+/// Called regularly: did the phone's "Allow…?" get an answer?
+pub fn poll(ui: &AppWindow) {
+    let mut asking = ASKING.lock().unwrap();
+    let Some(kind) = asking.clone() else { return };
+    let Some(yes) = crate::jvm::media_answer() else { return };
+    *asking = None;
+    drop(asking);
+    if !yes {
+        let what = if kind == "music" { "music" } else { "videos" };
+        crate::backup::ask(ui, "own-allow", &format!("Lumen can't see your {what}"), &format!("To add {what} from this phone, allow it in the phone's settings: Permissions → {}.", if kind == "music" { "Music and audio" } else { "Photos and videos" }), "Open settings");
+        return;
+    }
+    let w = ui.as_weak();
+    ui.global::<SettingsState>().set_busy(true);
+    crate::rt().spawn_blocking(move || {
+        let f = scan(&kind);
+        FOUND.lock().unwrap()[n_of(&kind)] = Some(f);
+        crate::settings::reload(w);
+    });
+}
+
+/// Files came back from the picker for a section.
+pub fn chosen(ui: &AppWindow, section: String, files: Vec<PathBuf>) {
+    let Some(engine) = crate::ENGINE.get().cloned() else { return };
+    let w = ui.as_weak();
+    ui.global::<SettingsState>().set_busy(true);
+    crate::rt().spawn(async move {
+        // The preview's files are the originals: work on copies, as the phone does.
+        let files = if cfg!(target_os = "android") { files } else {
+            let d = std::env::temp_dir().join("lumen-picked"); let _ = std::fs::create_dir_all(&d);
+            files.iter().map(|f| { let t = d.join(f.file_name().unwrap_or_default()); let _ = std::fs::copy(f, &t); t }).collect()
+        };
+        let msg = match lumen::own::add_books(&engine.app, &section, &files).await {
+            Ok((n, bad)) if bad.is_empty() => match n { 0 => "Already in your library".to_string(), 1 => "Added 1 file: see Read".into(), n => format!("Added {n} files: see Read") },
+            Ok((0, bad)) => format!("Lumen can't open that here: {}", bad.join(", ")),
+            Ok((n, bad)) => format!("Added {n}. Lumen can't open: {}", bad.join(", ")),
+            Err(e) => format!("Couldn't add it: {e}"),
+        };
+        crate::toast(w.clone(), msg);
+        crate::settings::reload(w);
+    });
+}
+
+/// At start: new files in the folders you added show up by themselves.
+pub fn refresh(w: Weak<AppWindow>) {
+    if added().is_empty() { return; }
+    let Some(engine) = crate::ENGINE.get().cloned() else { return };
+    crate::rt().spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+        let mut n = 0;
+        for kind in ["video", "music"] {
+            let dirs: Vec<PathBuf> = added().into_iter().filter(|x| x.0 == kind).map(|x| x.1).collect();
+            if dirs.is_empty() { continue; }
+            let Ok(found) = tokio::task::spawn_blocking(move || scan(kind)).await else { continue };
+            for d in dirs { if let Some(f) = found.get(&d) { n += lumen::own::add_folder(&engine.app, kind, &d, f).await.unwrap_or(0); } }
+        }
+        if n > 0 { crate::watch::refresh(w); }
+    });
+}

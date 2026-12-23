@@ -142,6 +142,17 @@ shot 9-downloads
 # Settings (gear, top right)
 tap $((W - $(DP 28))) $(DP 52) ; sleep 3
 shot 10-settings
+# Your own files (6th row): a video in Movies/Mine is found and added from where it is.
+timeout 30 adb shell mkdir -p /sdcard/Movies/Mine; timeout 60 adb push /tmp/www/clip.mp4 /sdcard/Movies/Mine/holiday.mp4 >/dev/null
+timeout 30 adb shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null 2>&1 ; sleep 2
+tap $(DP 100) $(DP 483) ; sleep 2
+shot 10d-own-files
+tap $((W - $(DP 55))) $(DP 172) ; sleep 5
+shot 10e-own-folders
+tap $((W - $(DP 55))) $(DP 172) ; sleep 5
+shot 10f-own-added
+if curl -s -m 20 "$B/api/items?limit=50" | grep -q "Movies/Mine/holiday.mp4"; then ok "a video already on the phone was added"; else echo "::warning::the phone's own video wasn't added (see screenshots 10d to 10f)"; timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E | tail -20; fi
+timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 # Settings → Backup (4th row from the end) → "Back up": the file must land in the phone's Downloads.
 timeout 30 adb shell input swipe $((W / 2)) $((H * 8 / 10)) $((W / 2)) $((H / 10)) 200 ; sleep 1
 timeout 30 adb shell input swipe $((W / 2)) $((H * 8 / 10)) $((W / 2)) $((H / 10)) 200 ; sleep 2

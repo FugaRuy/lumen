@@ -21,7 +21,14 @@ public class LumenActivity extends NativeActivity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == Sys.PICK && result == RESULT_OK && data != null) Sys.onPicked(this, data.getData());
+        if (request == Sys.PICK && result == RESULT_OK && data != null) Sys.onPicked(this, data);
+    }
+
+    /** The answer to "Allow Lumen to see videos / music?" (Sys.askMedia). */
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == Sys.MEDIA) Sys.mediaAnswer = results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED ? 1 : 2;
     }
 
     @Override

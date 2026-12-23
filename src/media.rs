@@ -286,9 +286,14 @@ pub async fn import_folder(app: &App, folder: &str) -> Result<Value> {
     let mut files = vec![];
     walk_videos(&root, 0, &mut files);
     if files.is_empty() { bail!("No video files found in that folder"); }
+    import_files(app, &root, &files).await
+}
+
+/// The same for a list of files (the phone finds them itself). Ones already in the library are quick.
+pub async fn import_files(app: &App, root: &Path, files: &[PathBuf]) -> Result<Value> {
     let (mut added, mut groups) = (0usize, std::collections::HashSet::new());
     for (n, f) in files.iter().enumerate() {
-        let parent = f.parent().unwrap_or(&root);
+        let parent = f.parent().unwrap_or(root);
         // "Show/Season 1/ep.mkv" groups under "Show".
         let mut group_dir = parent.to_path_buf();
         let pname = parent.file_name().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -296,6 +301,7 @@ pub async fn import_folder(app: &App, folder: &str) -> Result<Value> {
         let title = group_dir.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "My videos".into());
         let sid = app.db.upsert_source(&format!("local:{}", group_dir.display()), &title, "local", "")?;
         groups.insert(sid);
+        if app.db.has_url(&format!("file:{}", f.display())) { continue; }
         let stem = f.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
         let (mut season, episode) = episode_of(&stem);
         if season.is_none() && episode.is_some() {

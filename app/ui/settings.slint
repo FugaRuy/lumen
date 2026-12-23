@@ -38,7 +38,12 @@ export global SettingsState {
 component Row inherits Rectangle {
     in property <SetRow> r;
     callback pick();
-    min-height: r.kind == "header" ? (r.title == "" ? 16px : 48px) : r.sub == "" ? 56px : 72px;
+    // The room the text gets (next to a switch, a value or a button), to measure how high it is.
+    property <length> text-width: root.width - (r.kind == "page" ? 116px : r.kind == "info" ? 32px : r.kind == "switch" ? 100px : 32px + 16px + tail.preferred-width + 24px);
+    tail := Label { visible: false; text: r.kind == "action" ? r.action : r.value; font-size: Type.label-large; }
+    m1 := Label { visible: false; width: root.text-width; text: r.title; font-size: Type.body-large; wrap: word-wrap; }
+    m2 := Label { visible: false; width: root.text-width; text: r.sub; font-size: Type.body-medium; wrap: word-wrap; }
+    min-height: r.kind == "header" ? (r.title == "" ? 16px : 48px) : r.sub == "" ? max(56px, m1.preferred-height + 24px) : max(72px, m1.preferred-height + m2.preferred-height + 24px);
     if root.r.kind == "page": Rectangle {
         StateLayer { pressed: pta.pressed; hover: pta.has-hover; }
         pta := TouchArea { clicked => { SettingsState.action("page:" + root.r.key); } }

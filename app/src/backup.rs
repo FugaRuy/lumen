@@ -74,14 +74,12 @@ pub fn auto() {
     });
 }
 
-/// "Restore": choose a file; `poll` picks it up.
-pub fn choose() { crate::jvm::pick_file(); }
+/// "Restore": choose a file; `chosen` gets it.
+pub fn choose() { crate::jvm::pick_files("backup", false); }
 
-/// Called regularly: was a file chosen? Then ask before replacing anything.
-pub fn poll(ui: &AppWindow) {
-    let Some(r) = crate::jvm::picked_file() else { return };
+/// A file was chosen: ask before replacing anything.
+pub fn chosen(ui: &AppWindow, path: PathBuf) {
     let w = ui.as_weak();
-    let path = match r { Ok(p) => p, Err(e) => { crate::toast(w, e); return; } };
     match lumen::backup::about(&path) {
         Ok(a) => {
             *CHOSEN.lock().unwrap() = Some(path);

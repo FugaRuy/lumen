@@ -43,6 +43,8 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     a.on_back(move || { if let Some(ui) = w.upgrade() { ui.global::<AddState>().set_open(false); ui.invoke_focus_keys(); } });
     let w = ui.as_weak();
+    a.on_own_files(move || { if let Some(ui) = w.upgrade() { ui.global::<AddState>().set_open(false); ui.invoke_focus_keys(); crate::settings::open_page(&ui, "own"); } });
+    let w = ui.as_weak();
     a.on_look_up(move |u| { if let Some(ui) = w.upgrade() { look_up(&ui, pick_link(&u)); } });
     let w = ui.as_weak();
     a.on_paste(move || {

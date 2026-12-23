@@ -39,7 +39,7 @@ pub fn apply_look(ui: &AppWindow) {
 fn r(key: &str, kind: &str, title: &str, sub: &str) -> SetRow {
     SetRow { key: key.into(), kind: kind.into(), title: title.into(), sub: sub.into(), on: false, value: "".into(), options: ModelRc::default(), min: 0, max: 0, action: "".into(), danger: false, icon: Default::default() }
 }
-fn header(t: &str) -> SetRow { r("", "header", t, "") }
+pub fn header(t: &str) -> SetRow { r("", "header", t, "") }
 fn switch(key: &str, title: &str, sub: &str, on: bool) -> SetRow { SetRow { on, ..r(key, "switch", title, sub) } }
 fn choice(key: &str, title: &str, sub: &str, value: &str, options: &[&str]) -> SetRow {
     SetRow { value: value.into(), options: ModelRc::from(Rc::new(VecModel::from(options.iter().map(|o| SharedString::from(*o)).collect::<Vec<_>>()))), ..r(key, "choice", title, sub) }
@@ -49,8 +49,8 @@ fn number(key: &str, title: &str, sub: &str, value: f64, min: i32, max: i32) -> 
     SetRow { value: v.into(), min, max, ..r(key, "number", title, sub) }
 }
 fn text(key: &str, title: &str, sub: &str, value: &str) -> SetRow { SetRow { value: value.into(), ..r(key, "text", title, sub) } }
-fn action(key: &str, title: &str, sub: &str, button: &str, danger: bool) -> SetRow { SetRow { action: button.into(), danger, ..r(key, "action", title, sub) } }
-fn info(title: &str, sub: &str) -> SetRow { r("", "info", title, sub) }
+pub fn action(key: &str, title: &str, sub: &str, button: &str, danger: bool) -> SetRow { SetRow { action: button.into(), danger, ..r(key, "action", title, sub) } }
+pub fn info(title: &str, sub: &str) -> SetRow { r("", "info", title, sub) }
 
 // Labels for the engine's values.
 const QUALITY: &[(&str, &str)] = &[("2160", "4K"), ("1080", "1080p"), ("720", "720p"), ("480", "480p"), ("any", "Any")];
@@ -83,6 +83,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ic:
             v.push(page("sources", ic.get_hd(), "Stream quality", &format!("{} · dual audio {}", label(QUALITY, &quality), onoff(b("prefer_dual")))));
             v.push(page("subtitles", ic.get_subtitles(), "Subtitles", &format!("{} · find online {}", if st("sub_langs").is_empty() { "en".to_string() } else { st("sub_langs") }, onoff(b("auto_subs")))));
             v.push(page("downloads", ic.get_download(), "Downloads", &format!("{} at once{}", n("concurrency") as i64, if b("wifi_only") { " · only on Wi-Fi" } else { "" })));
+            v.push(page("own", ic.get_folder(), "Your own files", "Videos, music and books already on this phone"));
             v.push(page("youtube", ic.get_smart_display(), "YouTube", &format!("Skip sponsors {}", onoff(b("sponsorblock")))));
             v.push(page("music", ic.get_music_note(), "Music", label(MUSIC, &st("music_format"))));
             v.push(page("reading", ic.get_menu_book(), "Reading", "Manga updates and downloads"));
@@ -182,6 +183,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ic:
             }
             "Accounts & sync"
         }
+        "own" => { crate::own::rows(&mut v); "Your own files" }
         "backup" => {
             v.push(action("backup-now", "Back up now", &format!("Saved in Downloads → Lumen on this phone{}", l["last_backup"].as_i64().map(|t| format!(". Last one: {}", crate::backup::date(t))).unwrap_or_default()), "Back up", false));
             v.push(switch("auto_backup", "Every week by itself", "Replaces the last automatic one", l["auto_backup"] != false));
@@ -349,6 +351,8 @@ pub fn wire(ui: &AppWindow) {
                     reload(w);
                 });
             }
+            "own-allow" => crate::jvm::app_settings(),
+            _ if k.starts_with("own-") => crate::own::act(&ui, &k),
             "backup-now" => crate::backup::now(&ui),
             "backup-restore" => crate::backup::choose(),
             "restore-yes" => crate::backup::restore(&ui),
@@ -433,6 +437,13 @@ fn change(ui: &AppWindow, f: impl FnOnce(&mut Value) -> Result<(), String> + Sen
 
 pub fn open(ui: &AppWindow) {
     STACK.with(|s| s.borrow_mut().clear());
+    ui.global::<SettingsState>().set_open(true);
+    load(ui);
+}
+
+/// Opens one page straight away (from another screen); Back goes to the list of settings.
+pub fn open_page(ui: &AppWindow, p: &str) {
+    STACK.with(|s| *s.borrow_mut() = vec![p.to_string()]);
     ui.global::<SettingsState>().set_open(true);
     load(ui);
 }

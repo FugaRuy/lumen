@@ -1,0 +1,128 @@
+//! Your own files on this device: folders of videos and music stay where they are and show up in
+//! the library; books and comics you choose are copied in. Taking a folder out of the library
+//! never touches the files.
+use crate::App;
+use anyhow::{bail, Result};
+use rusqlite::params;
+use std::path::{Path, PathBuf};
+
+/// Adds a folder's files ("video" or "music"). Files already there are left as they are; ones that
+/// are gone from the folder leave the library. Returns how many are new.
+pub async fn add_folder(app: &App, kind: &str, dir: &Path, files: &[PathBuf]) -> Result<usize> {
+    if files.is_empty() { return Ok(0); } // an empty answer may just mean Lumen can't look
+    let r = if kind == "music" { crate::music::import_files(app, dir, files).await? } else { crate::media::import_files(app, dir, files).await? };
+    let gone: Vec<i64> = in_folder(app, dir)?.into_iter().filter(|(_, p)| !files.contains(p) && !p.exists()).map(|x| x.0).collect();
+    drop_items(app, &gone)?;
+    Ok(r["added"].as_u64().unwrap_or(0) as usize)
+}
+
+/// Takes a folder out of the library. The files stay.
+pub fn remove_folder(app: &App, dir: &Path) -> Result<usize> {
+    let ids: Vec<i64> = in_folder(app, dir)?.into_iter().map(|x| x.0).collect();
+    drop_items(app, &ids)?;
+    Ok(ids.len())
+}
+
+/// Your own files that are directly in a folder: (item, file).
+fn in_folder(app: &App, dir: &Path) -> Result<Vec<(i64, PathBuf)>> {
+    let c = app.db.conn();
+    let mut q = c.prepare("SELECT id, substr(url, 6) FROM items WHERE url LIKE 'file:%'")?;
+    let v = q.query_map([], |r| Ok((r.get::<_, i64>(0)?, PathBuf::from(r.get::<_, String>(1)?))))?.filter_map(|x| x.ok()).filter(|x| x.1.parent() == Some(dir)).collect();
+    Ok(v)
+}
+
+fn drop_items(app: &App, ids: &[i64]) -> Result<()> {
+    let mut c = app.db.conn();
+    let tx = c.transaction()?;
+    for id in ids {
+        tx.execute("DELETE FROM playlist_items WHERE item_id=?1", params![id])?;
+        tx.execute("DELETE FROM items WHERE id=?1", params![id])?;
+    }
+    tx.execute("DELETE FROM sources WHERE url LIKE 'local:%' AND NOT EXISTS (SELECT 1 FROM items WHERE source_id=sources.id)", [])?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// "One Piece - Chapter 12" → "One Piece": what files of one series have in common.
+pub fn series_of(stem: &str) -> String {
+    let t = stem.replace('_', " ");
+    // A word for chapter or volume decides; else the first number after the name.
+    let word = regex::Regex::new(r"(?i)^(.*?)[\s\-–,.(\[]*\b(?:chapter|chap|ch|volume|vol|v|c|part|book|issue|no)[\s.#]*\d.*$").unwrap();
+    let number = regex::Regex::new(r"^(.*?)[\s\-–,.(\[#]*\b\d+(?:[.\-]\d+)?(?:\D.*)?$").unwrap();
+    let s = word.captures(&t).or_else(|| number.captures(&t)).map(|c| c[1].to_string()).unwrap_or(t);
+    s.trim().trim_end_matches(['-', ' ', '.', ',', '#']).to_string()
+}
+
+/// Copies chosen books or comics into Lumen's folder and adds them. `section`: book, novel, manga or audiobook.
+/// Returns how many are new and the names that can't be opened.
+pub async fn add_books(app: &App, section: &str, files: &[PathBuf]) -> Result<(usize, Vec<String>)> {
+    let name = match section { "book" => "Books", "novel" => "Novels", "manga" => "Comics", "audiobook" => "Audiobooks", _ => bail!("Unknown section") };
+    let root = PathBuf::from(app.settings().media_dir).join("My files").join(name);
+    std::fs::create_dir_all(&root)?;
+    let mut bad = vec![];
+    for f in files {
+        let file = f.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let kind = crate::reader::kind_of(f);
+        let ok = match section { "audiobook" => kind == "audio", "manga" => kind == "images" || kind == "pdf", _ => ["epub", "pdf", "text", "html", "images"].contains(&kind) };
+        if !ok { bad.push(file); let _ = std::fs::remove_file(f); continue; }
+        // Chapters of one series go in a folder together, which becomes one title.
+        let mut dir = root.clone();
+        if section == "manga" || section == "audiobook" {
+            let s = series_of(f.file_stem().unwrap_or_default().to_string_lossy().as_ref());
+            dir = dir.join(crate::tools::safe_name(if s.is_empty() { "Other" } else { &s }));
+        }
+        std::fs::create_dir_all(&dir)?;
+        let to = dir.join(&file);
+        if std::fs::rename(f, &to).is_err() { std::fs::copy(f, &to)?; let _ = std::fs::remove_file(f); }
+    }
+    if bad.len() == files.len() { return Ok((0, bad)); }
+    let r = crate::books::import_folder(app, section, &root.to_string_lossy()).await?;
+    Ok((r["added"].as_u64().unwrap_or(0) as usize, bad))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn series_names() {
+        for (a, b) in [("One Piece - Chapter 12", "One Piece"), ("One_Piece_ch.012.5", "One Piece"), ("Naruto v03", "Naruto"), ("Berserk Vol. 1 (2003) [scan]", "Berserk"),
+            ("Dune - 01 - Beginning", "Dune"), ("Akira", "Akira"), ("Batman #12", "Batman"), ("012", ""), ("Vinland Saga 7", "Vinland Saga"), ("Mob Psycho 100 - Chapter 3", "Mob Psycho 100")] {
+            assert_eq!(series_of(a), b, "{a}");
+        }
+    }
+
+    #[tokio::test]
+    async fn folders_come_and_go() {
+        let dir = std::env::temp_dir().join(format!("lumen-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let app = crate::boot(dir.join("data"), 0).await.unwrap().0;
+        let show = dir.join("Show");
+        std::fs::create_dir_all(&show).unwrap();
+        let f: Vec<PathBuf> = ["Show S01E01.mkv", "Show S01E02.mkv"].iter().map(|n| show.join(n)).collect();
+        for p in &f { std::fs::write(p, b"x").unwrap(); }
+        assert_eq!(add_folder(&app, "video", &show, &f).await.unwrap(), 2);
+        assert_eq!(add_folder(&app, "video", &show, &f).await.unwrap(), 0, "the second time nothing is new");
+        let one = app.db.item_by_url(&format!("file:{}", f[0].display())).unwrap();
+        app.db.set_progress(one, 5.0, None);
+        // One file is deleted by another app: only that one goes.
+        std::fs::remove_file(&f[1]).unwrap();
+        add_folder(&app, "video", &show, &f[..1]).await.unwrap();
+        assert!(app.db.item_by_url(&format!("file:{}", f[1].display())).is_none());
+        assert_eq!(app.db.item(one).unwrap().position, 5.0);
+        // No answer (no permission) changes nothing.
+        add_folder(&app, "video", &show, &[]).await.unwrap();
+        assert!(app.db.item(one).is_some());
+        assert_eq!(remove_folder(&app, &show).unwrap(), 1);
+        assert!(f[0].exists(), "your file is never deleted");
+        assert!(app.db.sources().unwrap().iter().all(|s| !s.url.starts_with("local:")));
+        // Books: chosen files move in, others are reported.
+        let c = dir.join("My Manga - Chapter 1.cbz");
+        { let mut z = zip::ZipWriter::new(std::fs::File::create(&c).unwrap()); z.start_file("1.png", zip::write::SimpleFileOptions::default()).unwrap(); z.finish().unwrap(); }
+        let bad = dir.join("setup.exe"); std::fs::write(&bad, b"x").unwrap();
+        let (n, no) = add_books(&app, "manga", &[c, bad]).await.unwrap();
+        assert_eq!((n, no), (1, vec!["setup.exe".to_string()]));
+        assert!(app.db.shelves("manga").iter().any(|s| s["title"] == "My Manga"), "{:?}", app.db.shelves("manga"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

@@ -152,7 +152,9 @@ billing message.
 1. Finish what's half done (the engine has most of it, the phone has no buttons):
    - [x] Export videos, music and books as normal files. `app/src/export.rs` shows the sheet; the engine
      converts, then `export::SAVE` moves the result to Downloads/Lumen (`Sys.saveToDownloads`)
-   - [ ] Import own music, videos and books
+   - [x] Import own files (Settings → Your own files; `src/own.rs`, `app/src/own.rs`). Video and music folders
+     come from MediaStore with READ_MEDIA_VIDEO / AUDIO and stay in place; books and comics are picked and
+     copied to `My files` in Lumen's folder. Subtitle files next to own videos aren't readable that way
    - [ ] Podcast search by name (`/api/podcasts`)
    - [ ] Manga: Mihon backup import, categories, add sources, move a series to another source
    - [ ] VPN protection for torrents (check `protect::adapter_up` on Android first)

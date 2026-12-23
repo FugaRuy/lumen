@@ -35,6 +35,7 @@ export global AddState {
     callback download();
     callback add-only();
     callback gallery();
+    callback own-files();
     callback paste();
     callback back();
 }
@@ -138,6 +139,7 @@ export component AddScreen inherits Rectangle {
             spacing: 8px;
             Label { text: "What works"; font-size: Type.title-small; color: Theme.primary; }
             Label { text: "• YouTube videos, playlists and channels — follow a channel to get new uploads by themselves\n• Podcast feeds and most video sites\n• Magnet links and .torrent links — pick which files to download\n• Image galleries and comic pages (gallery-dl)"; color: Theme.on-surface-variant; wrap: word-wrap; }
+            HorizontalLayout { alignment: start; padding-top: 8px; OutlinedButton { text: "Add files from this phone"; clicked => { AddState.own-files(); } } }
         }
         if AddState.mode != "" && !AddState.busy: VerticalLayout {
             vertical-stretch: 1;

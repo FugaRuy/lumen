@@ -386,10 +386,16 @@ pub async fn import_folder(app: &App, folder: &str) -> Result<Value> {
     let mut files = vec![];
     walk(&root, 0, &mut files);
     if files.is_empty() { bail!("No music files found in that folder"); }
+    import_files(app, &root, &files).await
+}
+
+/// The same for a list of files (the phone finds them itself). Ones already in the library are quick.
+pub async fn import_files(app: &App, root: &Path, files: &[PathBuf]) -> Result<Value> {
     let (mut added, mut albums) = (0usize, std::collections::HashSet::new());
-    for f in &files {
+    for f in files {
+        if let Some(it) = app.db.item_by_url(&format!("file:{}", f.display())).and_then(|i| app.db.item(i)) { albums.extend(it.source_id); continue; }
         let (tags, duration) = read_tags(app, f).await;
-        let parent = f.parent().unwrap_or(&root);
+        let parent = f.parent().unwrap_or(root);
         let folder_name = parent.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "Music".into());
         let album = { let a = tagv(&tags, "album"); if a.is_empty() { folder_name.clone() } else { a } };
         let artist = { let a = tagv(&tags, "album_artist"); if a.is_empty() { tagv(&tags, "artist") } else { a } };

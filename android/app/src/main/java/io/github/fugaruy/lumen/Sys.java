@@ -12,12 +12,14 @@ import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.util.Rational;
 import android.view.View;
@@ -176,34 +178,59 @@ public final class Sys {
     static final int PICK = 41;
     private static volatile String picked = "";
 
-    /** Opens Android's file picker. The chosen file is copied in and handed over by pickedFile(). */
-    public static void pickFile(Activity a) {
+    /** Opens Android's file picker. Copies of the chosen files are handed over by pickedFile(). */
+    public static void pickFile(Activity a, boolean many) {
         picked = "";
         a.runOnUiThread(() -> {
             try {
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many);
                 a.startActivityForResult(i, PICK);
             } catch (Exception e) { picked = "!This phone has no file picker"; }
         });
     }
 
-    /** From LumenActivity: copies the chosen file into Lumen's cache (it may live in a cloud app). */
-    static void onPicked(Activity a, Uri u) {
-        if (u == null) return;
+    /** From LumenActivity: copies the chosen files into Lumen's cache (they may live in a cloud app). */
+    static void onPicked(Activity a, Intent data) {
+        java.util.ArrayList<Uri> uris = new java.util.ArrayList<>();
+        ClipData cd = data.getClipData();
+        if (cd != null) { for (int i = 0; i < cd.getItemCount(); i++) if (cd.getItemAt(i).getUri() != null) uris.add(cd.getItemAt(i).getUri()); }
+        else if (data.getData() != null) uris.add(data.getData());
+        if (uris.isEmpty()) return;
+        picked = "~";
         new Thread(() -> {
-            File out = new File(a.getCacheDir(), "picked.tmp");
-            try (InputStream in = a.getContentResolver().openInputStream(u); OutputStream o = new FileOutputStream(out)) {
-                if (in == null) throw new java.io.IOException("empty");
-                copy(in, o);
-                picked = out.getAbsolutePath();
-            } catch (Exception e) {
-                out.delete();
-                picked = "!Couldn't read that file";
+            File dir = new File(a.getCacheDir(), "picked");
+            File[] old = dir.listFiles();
+            if (old != null) for (File f : old) f.delete();
+            dir.mkdirs();
+            StringBuilder out = new StringBuilder();
+            for (Uri u : uris) {
+                File f = new File(dir, nameOf(a, u));
+                try (InputStream in = a.getContentResolver().openInputStream(u); OutputStream o = new FileOutputStream(f)) {
+                    if (in == null) throw new java.io.IOException("empty");
+                    copy(in, o);
+                    out.append(out.length() == 0 ? "" : "\n").append(f.getAbsolutePath());
+                } catch (Exception e) { f.delete(); }
             }
+            picked = out.length() == 0 ? "!Couldn't read that (is the phone full?)" : out.toString();
         }, "picked").start();
     }
 
-    /** The chosen file's copy, once ("" = nothing yet, "!…" = what went wrong). */
+    /** A chosen file's own name, made safe to use as a file name. */
+    private static String nameOf(Activity a, Uri u) {
+        String n = null;
+        try (Cursor c = a.getContentResolver().query(u, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) n = c.getString(0);
+        } catch (Exception ignored) { }
+        n = n == null ? "" : n.replaceAll("[\\p{Cntrl}/\\\\:*?\"<>|]", "_").trim();
+        while (n.startsWith(".")) n = n.substring(1);
+        if (n.isEmpty()) n = "file";
+        // Android allows 255 bytes; keep the ending, which says what kind of file it is.
+        if (n.length() > 80) { int dot = n.lastIndexOf('.'); String e = dot > 0 && n.length() - dot < 8 ? n.substring(dot) : ""; n = n.substring(0, 80 - e.length()) + e; }
+        return n;
+    }
+
+    /** The chosen files' copies, one per line, once ("" = nothing yet, "~" = copying, "!…" = what went wrong). */
     public static String pickedFile(Activity a) {
         String p = picked;
         if (!p.isEmpty()) picked = "";
@@ -274,5 +301,52 @@ public final class Sys {
             ConnectivityManager cm = (ConnectivityManager) a.getSystemService(Context.CONNECTIVITY_SERVICE);
             return cm != null && cm.isActiveNetworkMetered() ? 1f : 0f;
         } catch (Exception e) { return 0f; }
+    }
+
+    // ---------------- videos and music already on the phone ----------------
+
+    static final int MEDIA = 42;
+    /** The answer to askMedia: 0 none yet, 1 allowed, 2 not allowed. */
+    static volatile int mediaAnswer = 0;
+
+    private static String mediaPermission(String kind) {
+        if (Build.VERSION.SDK_INT < 33) return "android.permission.READ_EXTERNAL_STORAGE";
+        return kind.equals("music") ? "android.permission.READ_MEDIA_AUDIO" : "android.permission.READ_MEDIA_VIDEO";
+    }
+
+    /** Asks to see the phone's videos ("video") or music ("music"); mediaAnswer() tells what was said. */
+    public static void askMedia(Activity a, String kind) {
+        String p = mediaPermission(kind);
+        if (a.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED) { mediaAnswer = 1; return; }
+        mediaAnswer = 0;
+        a.runOnUiThread(() -> a.requestPermissions(new String[]{p}, MEDIA));
+    }
+
+    public static float mediaAnswer(Activity a) {
+        int x = mediaAnswer;
+        mediaAnswer = 0;
+        return x;
+    }
+
+    /** Files of that kind on the phone, one path per line ("" when there are none or Lumen may not look). */
+    public static String mediaList(Activity a, String kind) {
+        boolean music = kind.equals("music");
+        if (a.checkSelfPermission(mediaPermission(kind)) != PackageManager.PERMISSION_GRANTED) return "";
+        Uri u = music ? MediaStore.Audio.Media.EXTERNAL_CONTENT_URI : MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+        StringBuilder out = new StringBuilder();
+        try (Cursor c = a.getContentResolver().query(u, new String[]{MediaStore.MediaColumns.DATA}, music ? MediaStore.Audio.Media.IS_MUSIC + "!=0" : null, null, MediaStore.MediaColumns.DATA)) {
+            while (c != null && c.moveToNext()) {
+                String p = c.getString(0);
+                if (p != null && p.indexOf('\n') < 0) out.append(p).append('\n');
+            }
+        } catch (Exception ignored) { }
+        return out.toString();
+    }
+
+    /** Lumen's page in the phone's settings (to allow something that was refused before). */
+    public static void appSettings(Activity a) {
+        a.runOnUiThread(() -> {
+            try { a.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", a.getPackageName(), null))); } catch (Exception ignored) { }
+        });
     }
 }

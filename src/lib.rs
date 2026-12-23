@@ -11,6 +11,7 @@ pub mod export;
 pub mod jobs;
 pub mod media;
 pub mod music;
+pub mod own;
 pub mod msrc;
 pub mod manga;
 pub mod mihon;

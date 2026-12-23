@@ -171,17 +171,58 @@ pub fn set_clipboard(text: &str) {
     });
 }
 
-/// Opens the phone's file picker; `picked_file` hands over a copy of what was chosen.
-/// (Desktop preview: the file named in LUMEN_PICK.)
-pub fn pick_file() { sys("pickFile", "(Landroid/app/Activity;)V", &[]); PICKING.store(true, std::sync::atomic::Ordering::SeqCst); }
-static PICKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub fn picked_file() -> Option<Result<PathBuf, String>> {
-    use std::sync::atomic::Ordering::SeqCst;
-    if !PICKING.load(SeqCst) { return None; }
-    let p = if cfg!(target_os = "android") { sys_string("pickedFile")? } else { std::env::var("LUMEN_PICK").ok()? };
-    PICKING.store(false, SeqCst);
-    Some(match p.strip_prefix('!') { Some(e) => Err(e.to_string()), None => Ok(PathBuf::from(p)) })
+/// Opens the phone's file picker for `purpose` ("backup", or a section for own files). `picked_files`
+/// hands over copies of what was chosen. (Desktop preview: the files named in LUMEN_PICK, one per line.)
+pub fn pick_files(purpose: &str, many: bool) {
+    sys("pickFile", "(Landroid/app/Activity;Z)V", &[JValue::Bool(many as u8)]);
+    *PICKING.lock().unwrap() = Some(purpose.to_string());
 }
+static PICKING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+pub enum Picked { Copying, Files(String, Vec<PathBuf>), Failed(String) }
+pub fn picked_files() -> Option<Picked> {
+    let mut picking = PICKING.lock().unwrap();
+    let purpose = picking.clone()?;
+    let p = if cfg!(target_os = "android") { sys_string("pickedFile")? } else { std::env::var("LUMEN_PICK").ok()? };
+    if p == "~" { return Some(Picked::Copying); }
+    *picking = None;
+    Some(match p.strip_prefix('!') { Some(e) => Picked::Failed(e.to_string()), None => Picked::Files(purpose, p.lines().map(PathBuf::from).collect()) })
+}
+
+/// Asks to see the phone's videos ("video") or music ("music"); `media_answer` tells what was said.
+pub fn ask_media(kind: &str) {
+    let _ = with_activity(|env, act| {
+        let cls = sys_class(env, act)?;
+        let k = env.new_string(kind)?;
+        env.call_static_method(&cls, "askMedia", "(Landroid/app/Activity;Ljava/lang/String;)V", &[JValue::Object(act), JValue::Object(&k)])?;
+        Ok(())
+    });
+}
+pub fn media_answer() -> Option<bool> {
+    if !cfg!(target_os = "android") { return Some(true); }
+    match sys("mediaAnswer", "(Landroid/app/Activity;)F", &[])?.f().ok()? as i32 { 1 => Some(true), 2 => Some(false), _ => None }
+}
+/// Videos or music on the phone (Desktop preview: under the folder in LUMEN_MEDIA_LIST). Empty when Lumen may not look.
+pub fn media_list(kind: &str) -> Vec<PathBuf> {
+    if !cfg!(target_os = "android") {
+        let Ok(d) = std::env::var("LUMEN_MEDIA_LIST") else { return vec![] };
+        let (mut dirs, mut out) = (vec![PathBuf::from(d)], vec![]);
+        while let Some(d) = dirs.pop() {
+            for p in std::fs::read_dir(&d).into_iter().flatten().flatten().map(|e| e.path()) {
+                let e = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+                if p.is_dir() { dirs.push(p); } else if (if kind == "music" { ["mp3", "flac", "m4a"] } else { ["mp4", "mkv", "webm"] }).contains(&e.as_str()) { out.push(p); }
+            }
+        }
+        out.sort();
+        return out;
+    }
+    with_activity(|env, act| {
+        let cls = sys_class(env, act)?;
+        let k = env.new_string(kind)?;
+        let v = env.call_static_method(&cls, "mediaList", "(Landroid/app/Activity;Ljava/lang/String;)Ljava/lang/String;", &[JValue::Object(act), JValue::Object(&k)])?.l()?;
+        jstring(env, v)
+    }).map(|s| s.lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect()).unwrap_or_default()
+}
+pub fn app_settings() { sys("appSettings", "(Landroid/app/Activity;)V", &[]); }
 
 /// Saves a copy in Downloads/Lumen (kept when Lumen is uninstalled), in a sub-folder if given; Lumen's
 /// earlier file of that name is replaced. Desktop preview: LUMEN_DOWNLOADS.
