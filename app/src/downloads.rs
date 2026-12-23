@@ -178,6 +178,7 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
 
     let w = ui.as_weak();
     let held = lumen::jobs::held(&engine.app);
+    let no_vpn = engine.app.torrents.blocked.load(std::sync::atomic::Ordering::Relaxed);
     crate::rt().spawn(async move {
         let torrents = engine.call("GET", "/api/torrents", None).await.unwrap_or(Value::Null);
         let storage = if with_storage { engine.call("GET", "/api/storage", None).await.ok() } else { None };
@@ -192,9 +193,10 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                 let finished = t["finished"] == true;
                 let paused = state == "paused";
                 let err = t["error"].as_str().unwrap_or("");
-                let status = if !err.is_empty() || state == "error" || state == "missing" { "error" } else if paused { "paused" } else if finished { "done" } else { "running" };
+                let status = if no_vpn && !finished { "paused" } else if !err.is_empty() || state == "error" || state == "missing" { "error" } else if paused { "paused" } else if finished { "done" } else { "running" };
                 let line = match status {
                     "error" => if err.is_empty() { "Not running".to_string() } else { err.to_string() },
+                    "paused" if no_vpn => if total > 0 { format!("Waiting for your VPN · {} of {}", size(done), size(total)) } else { "Waiting for your VPN".to_string() },
                     "paused" if held && t["auto_paused"] == true => format!("Waiting for Wi-Fi · {} of {}", size(done), size(total)),
                     "paused" => format!("Paused · {} of {}", size(done), size(total)),
                     "done" => format!("{} · seeding {:.1} MB/s up", size(total), t["up_mbps"].as_f64().unwrap_or(0.0)),

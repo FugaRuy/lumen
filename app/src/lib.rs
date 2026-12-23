@@ -168,9 +168,15 @@ fn wire(ui: &AppWindow) {
             None => {}
         }
         own::poll(&ui);
-        lumen::jobs::METERED.store(jvm::metered(), std::sync::atomic::Ordering::Relaxed);
+        settings::refresh_vpn(&ui);
     });
     std::mem::forget(t);
+    // Which network is in use: asked on its own thread, so it goes on while the app is in the background.
+    let _ = std::thread::Builder::new().name("network".into()).spawn(|| loop {
+        lumen::jobs::METERED.store(jvm::metered(), std::sync::atomic::Ordering::Relaxed);
+        lumen::protect::set_phone_vpn(jvm::vpn());
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    });
 }
 
 /// Opens a library item the right way for what it is.

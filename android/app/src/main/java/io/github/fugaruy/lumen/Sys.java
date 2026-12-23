@@ -10,6 +10,9 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
@@ -348,5 +351,17 @@ public final class Sys {
         a.runOnUiThread(() -> {
             try { a.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", a.getPackageName(), null))); } catch (Exception ignored) { }
         });
+    }
+
+    /** The VPN that Lumen's own traffic goes through, as "adapter handle" (e.g. "tun0 432902426637"), or "". */
+    public static String vpn(Activity a) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) a.getSystemService(Context.CONNECTIVITY_SERVICE);
+            Network n = cm == null ? null : cm.getActiveNetwork();
+            NetworkCapabilities c = n == null ? null : cm.getNetworkCapabilities(n);
+            if (c == null || !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return "";
+            LinkProperties p = cm.getLinkProperties(n);
+            return p == null || p.getInterfaceName() == null ? "" : p.getInterfaceName() + " " + n.getNetworkHandle();
+        } catch (Exception e) { return ""; }
     }
 }

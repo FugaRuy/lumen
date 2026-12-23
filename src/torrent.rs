@@ -5,7 +5,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
 use librqbit::{
     api::TorrentIdOrHash, dht::Id20, limits::LimitsConfig, AddTorrent, AddTorrentOptions, AddTorrentResponse,
-    ConnectionOptions, ListenerOptions, Session, SessionOptions, SessionPersistenceConfig,
+    ConnectionOptions, ListenerOptions, Session, SessionOptions, SessionPersistenceConfig, TorrentStatsState,
 };
 use serde_json::{json, Value};
 use std::{
@@ -30,6 +30,8 @@ pub struct Torrents {
     /// Torrents being played: how many readers, and when the last one was there.
     watched: Mutex<HashMap<String, (usize, std::time::Instant)>>,
     bound_to: Mutex<Option<String>>,
+    /// The VPN connection the engine was started on (protect::adapter_key).
+    bound_name: Mutex<String>,
 }
 
 fn session(app: &App) -> Result<Arc<Session>> {
@@ -48,6 +50,8 @@ fn kill_switch_blocks(app: &App) -> Option<String> {
     if s.killswitch && protect::adapter_up(&s.vpn_adapter).is_none() {
         Some(if s.vpn_adapter.is_empty() {
             "Kill switch is on but no VPN adapter is chosen (Torrents → Protection).".into()
+        } else if s.vpn_adapter == protect::AUTO {
+            "Torrents only run with a VPN, and none is connected. Connect it and try again.".into()
         } else {
             format!("Blocked by kill switch: your VPN ({}) is not connected.", s.vpn_adapter)
         })
@@ -101,12 +105,14 @@ pub async fn start(app: App) {
     if s.killswitch && protect::adapter_up(&s.vpn_adapter).is_none() {
         *app.torrents.start_error.lock().unwrap() = Some(format!(
             "Waiting for your VPN{} to connect — torrents stay off until then.",
-            if s.vpn_adapter.is_empty() { String::new() } else { format!(" ({})", s.vpn_adapter) }
+            if s.vpn_adapter.is_empty() || s.vpn_adapter == protect::AUTO { String::new() } else { format!(" ({})", s.vpn_adapter) }
         ));
         app.torrents.blocked.store(true, Ordering::Relaxed);
         return; // sync_loop starts us once the VPN is up
     }
     let vpn_ip = if s.killswitch { protect::adapter_up(&s.vpn_adapter) } else { None };
+    let (vpn_name, key) = (protect::adapter_name(&s.vpn_adapter), protect::adapter_key(&s.vpn_adapter));
+    *app.torrents.bound_name.lock().unwrap() = if s.killswitch { key } else { String::new() };
 
     let build = |v4: bool| {
         let fast = s.stream_profile != "balanced";
@@ -140,7 +146,7 @@ pub async fn start(app: App) {
                 }),
                 ..Default::default()
             }),
-            bind_device_name: s.killswitch.then(|| s.vpn_adapter.clone()),
+            bind_device_name: s.killswitch.then(|| vpn_name.clone()),
             ratelimits: LimitsConfig {
                 upload_bps: NonZeroU32::new(s.ul_limit_kb.saturating_mul(1024)),
                 download_bps: NonZeroU32::new(s.dl_limit_kb.saturating_mul(1024)),
@@ -159,7 +165,7 @@ pub async fn start(app: App) {
     }
     match res {
         Ok(sess) => {
-            *app.torrents.bound_to.lock().unwrap() = vpn_ip.map(|ip| format!("{} ({ip})", s.vpn_adapter));
+            *app.torrents.bound_to.lock().unwrap() = vpn_ip.map(|ip| format!("{} ({ip})", vpn_name));
             *app.torrents.session.write().unwrap() = Some(sess);
             *app.torrents.start_error.lock().unwrap() = None;
             app.torrents.blocked.store(false, Ordering::Relaxed);
@@ -167,7 +173,7 @@ pub async fn start(app: App) {
         }
         Err(e) => {
             let msg = if s.killswitch {
-                format!("Couldn't pin torrents to {} — they stay off to protect you ({e:#})", s.vpn_adapter)
+                format!("Couldn't pin torrents to {} — they stay off to protect you ({e:#})", if s.vpn_adapter == protect::AUTO { "your VPN" } else { &s.vpn_adapter })
             } else {
                 format!("Torrent engine failed to start: {e:#}")
             };
@@ -450,8 +456,10 @@ pub async fn set_paused(app: &App, hash: &str, pause: bool) -> Result<()> {
     }
     let sess = session(app)?;
     let h = handle(app, hash)?;
-    if pause { sess.pause(&h).await?; } else { sess.unpause(&h).await?; }
-    app.db.set_auto_paused(hash, false);
+    // Still checking its files: the loop starts it right after (see sync_loop).
+    let later = !pause && matches!(h.stats().state, TorrentStatsState::Initializing { .. });
+    if pause { sess.pause(&h).await?; } else if !later { sess.unpause(&h).await?; }
+    app.db.set_auto_paused(hash, later);
     Ok(())
 }
 
@@ -486,7 +494,8 @@ pub async fn sync_loop(app: App) {
         let ks = app.settings();
         if ks.killswitch {
             let up = protect::adapter_up(&ks.vpn_adapter).is_some();
-            let reconnected = last_blocked == Some(true);
+            // Back after a break, or on another adapter (a phone's VPN can come back as "tun1").
+            let reconnected = last_blocked == Some(true) || up && current(&app).is_some() && *app.torrents.bound_name.lock().unwrap() != protect::adapter_key(&ks.vpn_adapter);
             if up && (reconnected || (current(&app).is_none() && last_try.elapsed() > Duration::from_secs(15))) {
                 last_try = std::time::Instant::now();
                 start(app.clone()).await;
@@ -530,9 +539,13 @@ pub async fn sync_loop(app: App) {
             if blocked && !h.is_paused() {
                 let _ = sess.pause(&h).await;
                 app.db.set_auto_paused(&t.hash, true);
-            } else if !blocked && t.auto_paused && h.is_paused() {
-                let _ = sess.unpause(&h).await;
-                app.db.set_auto_paused(&t.hash, false);
+            } else if !blocked && t.auto_paused {
+                // Only once its files are checked: started before that, it would come out of the check paused for good.
+                match h.stats().state {
+                    TorrentStatsState::Paused => { let _ = sess.unpause(&h).await; }
+                    TorrentStatsState::Initializing { .. } => {}
+                    _ => app.db.set_auto_paused(&t.hash, false),
+                }
             }
         }
 

@@ -278,6 +278,13 @@ pub fn metered() -> bool {
     if !cfg!(target_os = "android") { return std::env::var("LUMEN_METERED").is_ok_and(|p| Path::new(&p).exists()); }
     sys("metered", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).is_some_and(|f| f > 0.5)
 }
+/// The VPN Lumen's traffic goes through, if one is connected: its adapter and Android's handle for its network.
+/// (Desktop preview: LUMEN_VPN names a file holding "adapter" or "adapter handle".)
+pub fn vpn() -> Option<(String, u64)> {
+    let s = if cfg!(target_os = "android") { sys_string("vpn") } else { std::env::var("LUMEN_VPN").ok().and_then(|p| std::fs::read_to_string(p).ok()) }?;
+    let mut p = s.split_whitespace();
+    Some((p.next()?.to_string(), p.next().and_then(|h| h.parse().ok()).unwrap_or(0)))
+}
 /// false = not on Android (the caller changes mpv's own volume instead).
 pub fn set_volume(v: f64) -> bool { sys("setVolume", "(Landroid/app/Activity;F)V", &[JValue::Float(v as f32)]).is_some() }
 pub fn brightness() -> Option<f64> { sys("brightness", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).map(|f| f as f64) }

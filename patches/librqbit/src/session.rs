@@ -718,12 +718,12 @@ impl Session {
                 } else {
                     #[allow(unused_mut)]
                     let mut b = reqwest::Client::builder();
-                    #[cfg(not(windows))]
+                    #[cfg(not(any(windows, target_os = "android")))]
                     if let Some(bd) = opts.bind_device_name.as_ref() {
                         b = b.interface(bd);
                     }
-                    // Lumen patch: on Windows, pin HTTP(S) tracker traffic to the VPN adapter's address.
-                    #[cfg(windows)]
+                    // Lumen patch: on Windows and Android, pin HTTP(S) tracker traffic to the VPN adapter's address.
+                    #[cfg(any(windows, target_os = "android"))]
                     if let Some(bd) = opts.bind_device_name.as_ref() {
                         let ip = if_addrs::get_if_addrs()
                             .ok()

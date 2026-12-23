@@ -71,7 +71,7 @@ pub fn leave_page() { STACK.with(|s| { s.borrow_mut().pop(); }); }
 
 /// The settings pages: a short list of categories, each opening its own page (Advanced has its
 /// own categories inside). Returns the page title and its rows.
-fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, manga: &Value, ic: &crate::Icons) -> (String, Vec<SetRow>) {
+fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, extra: &Value, ic: &crate::Icons) -> (String, Vec<SetRow>) {
     let b = |k: &str| s[k] == true;
     let st = |k: &str| s[k].as_str().unwrap_or("").to_string();
     let n = |k: &str| s[k].as_f64().unwrap_or(0.0);
@@ -82,7 +82,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, man
     let mut v = vec![];
     let addon_list: Vec<Value> = addons.as_array().cloned().unwrap_or_default();
     let streams_from: Vec<String> = addon_list.iter().filter(|a| a["resources"].as_array().is_some_and(|r| r.iter().any(|y| y == "stream"))).filter_map(|a| a["name"].as_str().map(String::from)).collect();
-    if at.starts_with("manga-") { let t = crate::manga::rows(at, manga, ic, &mut v); return (t, v); }
+    if at.starts_with("manga-") { let t = crate::manga::rows(at, extra, ic, &mut v); return (t, v); }
     let title = match at {
         "" => {
             v.push(page("playback", ic.get_play_arrow(), "Playback", &format!("Next episode {} · keep what you stream {}", onoff(b("autoplay_next")), onoff(b("cache_on_play")))));
@@ -220,6 +220,18 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, man
             "Advanced"
         }
         "torrents" => {
+            let vpn = extra;
+            let on = b("killswitch");
+            v.push(header("VPN protection"));
+            v.push(switch("killswitch", "Only with a VPN", "Torrents stop the moment your VPN drops, so other people in a torrent never see your own address", on));
+            v.push(match (on, vpn["vpn_ip"].as_str(), vpn["engine"] == true) {
+                (false, _, _) => info("Not protected", "People in the same torrent can see your internet address"),
+                (true, Some(_), true) => info("Protected", "Torrents only go through your VPN"),
+                (true, Some(_), false) => info("Torrents are off", vpn["engine_error"].as_str().unwrap_or("Starting on your VPN…")),
+                (true, None, _) => info("Waiting for your VPN", "Connect it in its own app. Torrents go on by themselves."),
+            });
+            v.push(action("vpn-check", "Check it", "Asks a website which address it sees", "Check", false));
+            v.push(header("Downloading"));
             let opts = labels(SEED);
             v.push(choice("seed_mode", "After downloading", "Share back, or stop when it's done", label(SEED, &st("seed_mode")), &opts.iter().map(String::as_str).collect::<Vec<_>>()));
             if st("seed_mode") == "ratio" { v.push(number("seed_ratio", "Seed until ratio", "", n("seed_ratio"), 0, 10)); }
@@ -279,6 +291,8 @@ pub fn wire(ui: &AppWindow) {
             load(&ui);
             return;
         }
+        // The phone finds the VPN's adapter itself.
+        if k == "killswitch" { change(&ui, move |s| { s["killswitch"] = json!(on); if on { s["vpn_adapter"] = json!(lumen::protect::AUTO); } Ok(()) }); return; }
         change(&ui, move |s| { s[k.as_str()] = json!(on); Ok(()) });
     });
     let w = ui.as_weak();
@@ -366,6 +380,29 @@ pub fn wire(ui: &AppWindow) {
                     reload(w);
                 });
             }
+            "vpn-check" => {
+                ui.global::<SettingsState>().set_busy(true);
+                crate::rt().spawn(async move {
+                    let r = engine.call("GET", "/api/net/ip", None).await;
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let Some(ui) = w.upgrade() else { return };
+                        ui.global::<SettingsState>().set_busy(false);
+                        let Ok(r) = r else { crate::toast(ui.as_weak(), "Couldn't check: is there internet?".into()); return };
+                        let ip = r["torrent_ip"].as_str().unwrap_or("");
+                        let land = r["vpn"]["country"].as_str().or(r["default"]["country"].as_str()).map(|c| format!(" ({c})")).unwrap_or_default();
+                        let (t, b) = match r["verdict"].as_str().unwrap_or("") {
+                            "protected" => ("You're protected", format!("Torrents show {ip}{land}, which isn't your own address.")),
+                            "leak" => ("Your own address is showing", format!("Torrents would show {ip}, the same address as without the VPN. Reconnect the VPN, or check that Lumen is allowed to use it.")),
+                            "vpn_down" => ("No VPN connected", "Torrents are waiting until you connect it.".into()),
+                            "unverified" => ("The VPN is in use", format!("Torrents show {ip}{land}. Lumen hasn't seen your own address yet, so it can't compare. Turn the VPN off for a minute, on again, and check once more.")),
+                            "unprotected" if !ip.is_empty() => ("Not protected", format!("Others in a torrent see {ip}{land}. Turn on “Only with a VPN” to hide it.")),
+                            _ => ("Couldn't check", "The website didn't answer. Try again.".into()),
+                        };
+                        crate::backup::ask(&ui, "vpn-ok", t, &b, "OK");
+                        load(&ui);
+                    });
+                });
+            }
             "own-allow" => crate::jvm::app_settings(),
             _ if k.starts_with("manga-") => crate::manga::act(&ui, &k),
             _ if k.starts_with("own-") => crate::own::act(&ui, &k),
@@ -437,6 +474,16 @@ pub fn reload(w: slint::Weak<AppWindow>) {
     let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { load(&ui); } });
 }
 
+/// Called every second or so: keeps the VPN status on the Torrents page true while it's open.
+pub fn refresh_vpn(ui: &AppWindow) {
+    thread_local!(static LAST: RefCell<String> = const { RefCell::new(String::new()) });
+    if !ui.global::<SettingsState>().get_open() || at() != "torrents" { return; }
+    let Some(e) = engine() else { return };
+    let chosen = e.app.settings().vpn_adapter;
+    let now = format!("{} {} {}", e.app.torrents.blocked.load(std::sync::atomic::Ordering::Relaxed), lumen::torrent::current(&e.app).is_some(), lumen::protect::adapter_name(&chosen));
+    if LAST.with(|l| l.replace(now.clone()) != now) { load(ui); }
+}
+
 /// Changes the engine's settings and saves them.
 fn change(ui: &AppWindow, f: impl FnOnce(&mut Value) -> Result<(), String> + Send + 'static) {
     let Some(engine) = engine() else { return };
@@ -475,13 +522,13 @@ fn load(ui: &AppWindow) {
         let addons = engine.call("GET", "/api/addons", None).await.unwrap_or(Value::Null);
         let track = engine.call("GET", "/api/track", None).await.map(|t| t["services"].clone()).unwrap_or(Value::Null);
         let info_v = engine.call("GET", "/api/info", None).await.unwrap_or(Value::Null);
-        let manga = if here.starts_with("manga-") { crate::manga::fetch(&here).await } else { Value::Null };
+        let extra = if here.starts_with("manga-") { crate::manga::fetch(&here).await } else if here == "torrents" { engine.call("GET", "/api/torrents/status", None).await.unwrap_or(Value::Null) } else { Value::Null };
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = w.upgrade() else { return };
             let ss = ui.global::<SettingsState>();
             ss.set_busy(false);
             if s.is_null() || at() != here { return; } // another page was opened meanwhile
-            let (title, rows) = build(&here, &s, &addons, &track, &info_v, &manga, &ui.global::<crate::Icons>());
+            let (title, rows) = build(&here, &s, &addons, &track, &info_v, &extra, &ui.global::<crate::Icons>());
             CUR.with(|c| *c.borrow_mut() = s);
             ss.set_title(title.into());
             ss.set_rows(ModelRc::from(Rc::new(VecModel::from(rows))));

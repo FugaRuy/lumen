@@ -162,7 +162,11 @@ billing message.
    - [x] Manga: Mihon backup import, categories, add sources, move a series to another source, search all
      sources (`app/src/manga.rs`; settings pages whose keys start with `manga-`). Test with
      `tests/manga_mock.py` (sites on 127.0.0.1:9941 and 127.0.0.2:9942)
-   - [ ] VPN protection for torrents (check `protect::adapter_up` on Android first)
+   - [x] VPN protection for torrents (Settings → Advanced → Torrents). `vpn_adapter` = "auto": the phone asks
+     Android every 2 s which VPN Lumen goes through (`Sys.vpn`, `protect::set_phone_vpn`) and sockets are tied
+     to that network with `android_setsocknetwork` (`patches/librqbit-dualstack-sockets`). No VPN = no torrents,
+     never an unprotected fallback. Preview: `LUMEN_VPN` = a file holding "adapter handle", e.g. "lo 1".
+     Tested here with a pretend VPN and a real local torrent; NOT yet on a phone with a real VPN
    - [ ] Songs list includes songs played from YouTube Music
 2. Better offline:
    - [x] Backup and restore

@@ -187,8 +187,35 @@ pub fn adapters() -> Vec<Value> {
     out
 }
 
-pub fn adapter_up(name: &str) -> Option<std::net::IpAddr> {
-    if name.trim().is_empty() { return None; }
+/// Set by the phone app: the adapter of the VPN that Lumen's traffic goes through (None = no VPN).
+/// Its name can change with every connection, so it's asked for again and again.
+static PHONE_VPN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// "auto" as the chosen adapter: whichever VPN is connected.
+pub const AUTO: &str = "auto";
+
+/// The chosen adapter's name right now ("auto" becomes e.g. "tun0"; empty = none).
+pub fn adapter_name(chosen: &str) -> String {
+    if chosen != AUTO { return chosen.trim().to_string(); }
+    let phone = PHONE_VPN.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if phone.is_some() || cfg!(target_os = "android") { return phone.unwrap_or_default(); }
+    adapters().iter().find(|a| a["vpn"] == true).and_then(|a| a["name"].as_str()).unwrap_or("").to_string()
+}
+
+/// The phone app says which VPN is connected: its adapter and Android's handle for its network.
+pub fn set_phone_vpn(vpn: Option<(String, u64)>) {
+    let (name, network) = match vpn { Some((n, h)) => (Some(n), h), None => (None, 0) };
+    librqbit_dualstack_sockets::ANDROID_NETWORK.store(network, std::sync::atomic::Ordering::SeqCst);
+    *PHONE_VPN.lock().unwrap_or_else(|e| e.into_inner()) = name;
+}
+
+/// Tells one connection of the VPN from the next, even when the adapter keeps its name.
+pub fn adapter_key(chosen: &str) -> String {
+    format!("{}#{}", adapter_name(chosen), librqbit_dualstack_sockets::ANDROID_NETWORK.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+pub fn adapter_up(chosen: &str) -> Option<std::net::IpAddr> {
+    let name = adapter_name(chosen);
+    if name.is_empty() { return None; }
     if_addrs::get_if_addrs().ok()?.into_iter()
         .find(|i| i.name == name && i.ip().is_ipv4())
         .map(|i| i.ip())

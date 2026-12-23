@@ -4,8 +4,15 @@ pub(crate) mod tests;
 use crate::Error;
 use std::{ffi::CString, num::NonZeroU32, str::FromStr};
 
+/// Lumen patch: Android's handle (`Network.getNetworkHandle()`) of the VPN to pin sockets to, 0 = none.
+/// An app can't count on SO_BINDTODEVICE there, so sockets are tied to the network itself.
+pub static ANDROID_NETWORK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 #[derive(Debug, Clone)]
 pub struct BindDevice {
+    /// Lumen patch: ANDROID_NETWORK when this was made.
+    #[allow(unused)]
+    network: u64,
     #[allow(unused)]
     index: NonZeroU32,
     #[allow(unused)]
@@ -17,10 +24,15 @@ impl BindDevice {
     pub fn new_from_name(name: &str) -> crate::Result<Self> {
         let name = CString::new(name).map_err(|_| Error::BindDeviceInvalid)?;
 
+        let network = ANDROID_NETWORK.load(std::sync::atomic::Ordering::SeqCst);
+        // Without a network there is nothing to pin to: refuse, never go on unprotected.
+        if cfg!(target_os = "android") && network == 0 { return Err(Error::BindDeviceInvalid); }
         let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
+        // The index is only used for local discovery, which Lumen turns off with a VPN; some phones refuse to tell it.
+        let index = if cfg!(target_os = "android") { index.max(1) } else { index };
         let index = NonZeroU32::new(index)
             .ok_or_else(|| Error::BindDeviceInvalidError(std::io::Error::last_os_error()))?;
-        Ok(Self { index, name })
+        Ok(Self { network, index, name })
     }
 
     // Lumen patch: Windows support. Adapters are looked up by their friendly name
@@ -32,7 +44,7 @@ impl BindDevice {
         let nic = nics.iter().find(|n| n.name == name).ok_or(Error::BindDeviceInvalid)?;
         let index = NonZeroU32::new(nic.index).ok_or(Error::BindDeviceInvalid)?;
         let name = CString::new(name).map_err(|_| Error::BindDeviceInvalid)?;
-        Ok(Self { index, name })
+        Ok(Self { network: 0, index, name })
     }
 
     pub fn index(&self) -> NonZeroU32 {
@@ -55,7 +67,21 @@ impl BindDevice {
         }
     }
 
-    #[cfg(not(any(target_os = "macos", windows)))]
+    // Lumen patch: the socket dies with the VPN's network and can't move to another one.
+    #[cfg(target_os = "android")]
+    pub fn bind_sref(&self, sref: &socket2::Socket, _is_v6: bool) -> crate::Result<()> {
+        use std::os::fd::AsRawFd;
+        #[link(name = "android")]
+        unsafe extern "C" {
+            fn android_setsocknetwork(network: u64, fd: i32) -> i32;
+        }
+        if unsafe { android_setsocknetwork(self.network, sref.as_raw_fd()) } != 0 {
+            return Err(Error::BindDeviceSetDeviceError(std::io::Error::last_os_error()));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
     pub fn bind_sref(&self, sref: &socket2::Socket, _is_v6: bool) -> crate::Result<()> {
         let name = self.name.as_bytes_with_nul();
         sref.bind_device(Some(name))

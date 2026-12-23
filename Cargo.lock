@@ -4378,6 +4378,7 @@ dependencies = [
  "if-addrs",
  "libc",
  "librqbit",
+ "librqbit-dualstack-sockets",
  "open",
  "regex",
  "reqwest 0.12.28",
