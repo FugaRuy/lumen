@@ -216,7 +216,8 @@ pub async fn boot(data: PathBuf, port: u16) -> anyhow::Result<(App, axum::Router
     tokio::spawn(jobs::save_loop(app.clone()));
     tokio::spawn(jobs::dispatcher(app.clone()));
     tokio::spawn(jobs::follow_loop(app.clone()));
-    let _ = reader::CONVERTED.set(app.data.join("converted"));
+    // One value for the whole program: tests start several engines, so there the comics test sets it.
+    if !cfg!(test) { let _ = reader::CONVERTED.set(app.data.join("converted")); }
     msrc::load_passed(app.data.join("site-checks.json"));
     manga::init(&app);
     track::init(&app);
