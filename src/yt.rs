@@ -539,7 +539,7 @@ async fn find_stream(app: &App, id: &str, audio_only: bool) -> Result<Value> {
     }
     let robot = |e: &str| { let l = e.to_lowercase(); l.contains("not a bot") || l.contains("sign in to confirm") && !l.contains("age") };
     if errors.iter().any(|e| robot(&e.1)) {
-        bail!("YouTube wants to check this network isn't a robot (it does this for VPNs and data centres). Turn off the VPN or try again in a minute.");
+        bail!("YouTube thinks this network is a robot. That happens with a VPN: turn it off, or try again in a minute.");
     }
     // The first kind's reason is the plainest (e.g. "Video unavailable").
     errors.sort_by_key(|e| e.0);

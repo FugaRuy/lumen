@@ -30,11 +30,7 @@ manga, books and novels, with everything playable offline.
 
 ## Hard limits (keep these)
 
-- Never commit or upload the Android signing key. It lives at `/root/lumen-signing` in the old
-  session (`lumen-release.jks` plus `pw.txt`, alias `lumen`). Ruy still has to add the GitHub
-  secrets `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEYSTORE_B64` himself (he got a file with
-  both). Until he does, CI signs with a temporary key, so he may have to uninstall before
-  updating. Once he confirms, delete the copy in `/root/lumen-signing`.
+- Never commit or upload an Android signing key. Ruy chose to go without one (23 Dec 2026): don't bring it up again.
 - Never type passwords or keys into anything. He enters them himself.
 - Don't use or commit his YouTube cookies file. The app may send his YouTube cookies (stored by
   the PC sign-in) to YouTube only.
@@ -48,8 +44,11 @@ manga, books and novels, with everything playable offline.
 | Path | What |
 |---|---|
 | `src/` | The engine (crate `lumen`): axum API, DB, jobs, torrents (librqbit, patched in `patches/`), add-ons, YouTube (`yt.rs`), music, manga, tracking |
-| `src/yt.rs` | YouTube and YouTube Music through the InnerTube API, without yt-dlp. Covers search, home, channels, playlists, watch page, streams (ANDROID_VR → IOS → ANDROID clients), SponsorBlock, Music home/browse/radio/search, and the **stream relay** (`proxied` / `proxy_serve`) |
+| `src/yt.rs` | YouTube and YouTube Music through the InnerTube API, without yt-dlp. Covers search, home, channels, playlists, watch page, streams (VISIONOS, ANDROID_VR, IOS, ANDROID clients), which size to play (`choose`, `device`), SponsorBlock, Music home/browse/radio/search, and the **stream relay** (`proxied` / `proxy_serve`) |
 | `app/` | `lumen-app`: the Slint 1.19 native app. `app/ui/*.slint` for screens, `app/src/*.rs` for the logic of each screen |
+| `src/taste.rs` | Music → Home: songs that fit what he plays and the artists he likes |
+| `app/src/get.rs` | The one-tap download buttons, and the one place that tells how a download stands (`States`) |
+| `app/src/keep.rs`, `KeepAlive.java` | The background service with the progress notification: only while something downloads |
 | `app/src/jvm.rs` | Android calls through JNI (Sys.java). Uses the **real Activity** (`set_activity` in `android.rs`), not the ndk-context Application |
 | `android/` | Gradle project. Java helpers: `LumenActivity`, `Sys`, `Playback` (MediaSession), `KeepAlive`. Also `emulator-test.sh` |
 | `.github/workflows/build.yml` | Three jobs: Linux tests (plus a live YouTube check), Windows, and Android (build, emulator test on API 34, publish) |
@@ -64,7 +63,7 @@ second mpv instance with no video.
 
 ## Build and test
 
-- Engine tests: `cargo test --release --no-default-features` (62 pass).
+- Engine tests: `cargo test --release --no-default-features` (72 pass); app tests: `cd app && cargo test --lib`.
 - Desktop preview of the phone UI:
   - Start a virtual screen: `Xvfb :9 -screen 0 1080x1300x24`
   - Run: `SLINT_SCALE_FACTOR=1 target/debug/lumen-preview --data /tmp/sdata`
@@ -147,6 +146,45 @@ billing message.
 - Preview needs `libmpv-dev xvfb xdotool imagemagick`. `LUMEN_PICK` = the file the picker returns,
   `LUMEN_DOWNLOADS` = the Downloads folder, `LUMEN_METERED` = a file that, when it exists, means mobile data.
 
+### Evening of 23 Dec: Ruy's bug reports and what was behind them
+
+- **"A movie from the sources crashes the app"**: librqbit's web client checked certificates with
+  rustls-platform-verifier, which isn't set up in a native app and panics at the first https tracker; with
+  `panic = "abort"` that closed everything. Now the certificates are built in (`patches/librqbit/src/session.rs`) and
+  `panic = "unwind"`. The emulator test starts a movie from a torrent with an https tracker and fails if the app closes.
+- **YouTube slow to start.** Certain: the app waited for SponsorBlock (up to 5 s) and the page details, and asked one
+  client after the other. Likely: YouTube's "fake buffering" (it holds the video back for about as long as its ad).
+  The player request now says `isInlinePlaybackNoAd`, as uBlock Origin's filters do; several clients are asked side by
+  side. NOT confirmed on his phone: Settings → YouTube → Test shows how long each way takes.
+- **Wrong song played**: the slower of two taps won. `player::TURN` and `music::turn` make the last tap win.
+- **Music home** is built around his taste; YouTube Music's own shelves moved to Explore.
+- **Movies and episodes from sources were never marked as downloaded** (looked up under the torrent, not the title).
+- **A tapped notification only opened the app**: `sharedLink` threw the tap away.
+- The background service ran all day; Android 15 allows 6 hours and then kills the app. See `keep.rs`.
+- The picture cache could grow past 1 GB; it's limited by size now (`images.rs`).
+- If a screen fails, Lumen opens again and says so; Settings → About → Last problem has the details. Locks are
+  `parking_lot` ones, which stay usable after a failure.
+
+### Video on slow connections and simple phones
+
+- YouTube, Automatic: the biggest size up to the preferred quality that the screen can show and the measured connection
+  can carry (`yt::choose`, speed from the relay). While playing, `player::keep_up` goes to a smaller size when the video
+  stands still or the phone skips a quarter of the pictures. You can pick a size in the player; the list shows data use.
+- mpv: `profile=fast`, memory for buffering by the phone's RAM, 2.5 s in store after running dry.
+- Settings → Playback → Video decoding → Direct skips copying each picture. Not tried on a phone, so it's a choice.
+- Sources in AV1 or HEVC rank lower when the phone's chip can't decode them (`Sys.codecs`).
+- Try it here: `LUMEN_YT_API` points at a pretend YouTube, `LUMEN_SCREEN=1080` pretends a bigger screen.
+
+### What good media apps do (read up on 23 Dec 2026; keep to it)
+
+- The library on the device is the truth; screens read that, never the network directly. The app opens and works offline.
+- Sources are separate add-ons or rule files, so one that breaks doesn't take the app along.
+- Ads: don't ask for them, and don't load trackers. Lumen opens no web pages, so there's nothing to filter afterwards.
+- Start playing with a few seconds in store, get the next one ready early, prefer formats the phone's chip decodes.
+- Long downloads: a notification with progress, only while needed. Android's "user-initiated data transfer" jobs are the
+  successor of the current service (no 6-hour limit); worth doing if Ruy's phone moves to Android 15.
+- Touch targets of at least 48 dp; the main action within reach of a thumb (Lumen's download button: 56 to 64 dp).
+
 ## Plan (Ruy said yes to all of it, 23 Dec 2026; one at a time, each verified)
 
 1. Finish what's half done (the engine has most of it, the phone has no buttons):
@@ -186,23 +224,15 @@ billing message.
 
 ## Known problems and open work
 
-- **Ruy's last complaints were gestures and phone controls** (fixed, unconfirmed) **and adding
-  sources** (fixed, unconfirmed). Ask him to try exactly these first.
-- "App can't handle gestures" was vague. If it's still bad, get a screen recording, or ask
-  which gesture (player swipes, Back, scrolling lists).
-- The VPN protection has not met a real VPN yet: ask Ruy to turn on "Only with a VPN" and tap Check.
-- Without YouTube sign-in, the Home feeds are built from history, subscriptions and public
-  pages. Signing in on the PC gives his personal feed.
-- YouTube may ask "not a robot" on VPNs and data-centre IPs. The app says to turn off the VPN.
+- Not confirmed on his phone: everything from the evening of 23 Dec, gestures and brightness, adding Torrentio, a real VPN.
+- GitHub's machines get YouTube's robot check in the emulator, so real playback only shows on his phone.
+- `LUMEN_VERSION_CODE` is probably always 1 (the checkout on GitHub has no history).
+- Followed sites without a feed still use yt-dlp for checks, only while the app is open.
+- Without YouTube sign-in, the YouTube home is built from history, subscriptions and public pages.
 - Windows web UI: untouched by this Android work. Leave it unless asked.
 
 ## Next steps
 
-1. Check that the first build after going public finished, then check the emulator screenshots.
-2. Ask Ruy to test in this order:
-   1. Play a YouTube video and a Music song.
-   2. Settings → Sources → Torrentio → Add, then open a movie and look at Sources.
-   3. Play a movie source.
-   4. In the player, pull down the control center and use its brightness and volume.
-3. Fix whatever he reports, one thing at a time. Verify in the desktop preview, push, and wait
-   for the APK.
+1. Ask Ruy to try, in this order: a movie from the sources, a YouTube video, a song he taps, the download buttons.
+2. If YouTube is still slow: a screenshot of Settings → YouTube → Test.
+3. Then the open points of the plan, "Get me ready for offline" first.

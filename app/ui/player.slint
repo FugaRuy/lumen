@@ -273,10 +273,10 @@ component Player inherits Rectangle {
 
     if root.error != "": VerticalLayout {
         alignment: center;
-        padding: 32px;
-        spacing: 16px;
-        Image { source: Icons.error; height: 40px; colorize: Theme.error; }
-        Label { text: root.error; color: #ffffff; wrap: word-wrap; horizontal-alignment: center; font-size: Type.body-large; }
+        padding: root.compact ? 12px : 32px;
+        spacing: root.compact ? 10px : 16px;
+        if !root.compact: Image { source: Icons.error; height: 40px; colorize: Theme.error; }
+        Label { text: root.error; color: #ffffff; wrap: word-wrap; horizontal-alignment: center; font-size: root.compact ? Type.body-medium : Type.body-large; }
         HorizontalLayout {
             alignment: center;
             spacing: 12px;
