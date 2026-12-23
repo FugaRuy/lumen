@@ -21,7 +21,7 @@ pub fn taste(app: &App) -> Value {
 pub fn change(app: &App, what: &str, value: &str) -> Value {
     let mut t = taste(app);
     let value = value.trim();
-    let (key, on) = match what { "like" => ("likes", true), "unlike" => ("likes", false), "no_song" => ("no_songs", true), "no_artist" => ("no_artists", true), "yes_artist" => ("no_artists", false), _ => { t = json!({ "likes": [], "no_songs": [], "no_artists": [] }); ("", false) } };
+    let (key, on) = match what { "like" => ("likes", true), "unlike" => ("likes", false), "no_song" => ("no_songs", true), "no_artist" => ("no_artists", true), "yes_artist" => ("no_artists", false), "reset" => { t = json!({ "likes": [], "no_songs": [], "no_artists": [] }); ("", false) } _ => return t };
     if !key.is_empty() && !value.is_empty() {
         let l = t[key].as_array_mut().expect("made above");
         l.retain(|x| low(x.as_str().unwrap_or("")) != low(value));

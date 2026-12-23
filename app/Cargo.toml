@@ -14,6 +14,8 @@ name = "lumen-preview"
 path = "src/bin/preview.rs"
 
 [dependencies]
+# Locks that stay usable when a part of the app failed while holding one.
+parking_lot = "0.12"
 lumen = { path = "..", default-features = false }
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-femtovg", "renderer-software", "software-renderer-systemfonts", "image-default-formats"] }
 tokio = { version = "1", features = ["full"] }

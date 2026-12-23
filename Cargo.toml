@@ -13,6 +13,8 @@ name = "lumen"
 path = "src/lib.rs"
 
 [dependencies]
+# Locks that stay usable when a part of the app failed while holding one.
+parking_lot = "0.12"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 tower = { version = "0.5", features = ["util"] }

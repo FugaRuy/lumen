@@ -21,9 +21,11 @@ fn job_state(jobs: &[lumen::jobs::Job], item: i64) -> Option<(&'static str, f32)
 
 /// How a library item's download stands.
 fn state(e: &lumen::Embedded, item: i64, jobs: &[lumen::jobs::Job], torrents: &mut Option<Value>) -> (&'static str, f32) {
-    let Some(it) = e.app.db.item(item) else { return ("remote", 0.0) };
+    e.app.db.item(item).map(|it| state_of(e, &it, jobs, torrents)).unwrap_or(("remote", 0.0))
+}
+fn state_of(e: &lumen::Embedded, it: &lumen::db::Item, jobs: &[lumen::jobs::Job], torrents: &mut Option<Value>) -> (&'static str, f32) {
     if it.status == "done" { return ("done", 1.0); }
-    if let Some(s) = job_state(jobs, item) { return s; }
+    if let Some(s) = job_state(jobs, it.id) { return s; }
     if let Some(hash) = it.url.strip_prefix("torrent:").and_then(|r| r.split('/').next()) {
         let list = torrents.get_or_insert_with(|| lumen::torrent::list(&e.app));
         if let Some(t) = list.as_array().into_iter().flatten().find(|t| t["hash"] == hash) {
@@ -34,6 +36,14 @@ fn state(e: &lumen::Embedded, item: i64, jobs: &[lumen::jobs::Job], torrents: &m
         }
     }
     (if it.status == "error" { "error" } else if it.status == "queued" { "queued" } else { "remote" }, 0.0)
+}
+
+/// The same, for lists that look at many items at once.
+pub struct States { e: std::sync::Arc<lumen::Embedded>, jobs: Vec<lumen::jobs::Job>, torrents: Option<Value> }
+impl States {
+    pub fn now() -> Option<Self> { let e = engine()?; let jobs = e.app.jobs.snapshot(); Some(States { e, jobs, torrents: None }) }
+    pub fn of_item(&mut self, it: &lumen::db::Item) -> (&'static str, f32) { state_of(&self.e, it, &self.jobs, &mut self.torrents) }
+    pub fn of(&mut self, item: i64) -> (&'static str, f32) { state(&self.e, item, &self.jobs, &mut self.torrents) }
 }
 
 /// A YouTube video or song's button when a list is filled.

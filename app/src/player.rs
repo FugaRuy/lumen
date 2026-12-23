@@ -8,7 +8,8 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, OnceLock};
+use parking_lot::Mutex;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 static MPV: OnceLock<Arc<Mpv>> = OnceLock::new();
@@ -71,21 +72,21 @@ thread_local! {
 const SPEEDS: [f64; 8] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
 
 fn mpv() -> Option<Arc<Mpv>> { MPV.get().cloned() }
-fn jumped() { *JUMPED.lock().unwrap() = Some(Instant::now()); }
+fn jumped() { *JUMPED.lock() = Some(Instant::now()); }
 /// The last item that was opened (for "Try again").
 static LAST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 /// Not bigger than this for the next 10 minutes: a bigger one just stalled.
 static LIMIT: Mutex<Option<(u64, Instant)>> = Mutex::new(None);
-fn limit() -> u64 { LIMIT.lock().unwrap().filter(|l| l.1.elapsed() < Duration::from_secs(600)).map(|l| l.0).unwrap_or(0) }
+fn limit() -> u64 { LIMIT.lock().filter(|l| l.1.elapsed() < Duration::from_secs(600)).map(|l| l.0).unwrap_or(0) }
 /// Another connection: what the last one could handle says nothing about it.
-pub fn new_network() { *LIMIT.lock().unwrap() = None; lumen::yt::device::forget_speed(); }
+pub fn new_network() { *LIMIT.lock() = None; lumen::yt::device::forget_speed(); }
 
 /// How videos are decoded (Settings → Playback): mpv's name, ours.
 pub const DECODING: [(&str, &str); 3] = [("mediacodec-copy", "Standard"), ("mediacodec,mediacodec-copy", "Direct"), ("no", "Processor")];
 pub fn set_decoding(how: &str) {
     if !cfg!(target_os = "android") { return; }
     if let Some(m) = mpv() { let _ = m.set("hwdec", DECODING.iter().find(|d| d.1 == how).unwrap_or(&DECODING[0]).0); }
-    let mut c = CHECK.lock().unwrap();
+    let mut c = CHECK.lock();
     c.verified = false; c.dark_ticks = 0; c.shot = None;
 }
 
@@ -147,12 +148,12 @@ pub fn fail_turn(ui: slint::Weak<AppWindow>, msg: String, turn: u64) { if is_tur
 /// Opens the player straight away with a message (e.g. while a stream is being picked). Stops what was playing.
 pub fn show_loading(ui: &AppWindow, title: &str, text: &str) -> u64 {
     let turn = next_turn();
-    if NOW.lock().unwrap().is_some() {
+    if NOW.lock().is_some() {
         if let Some(m) = mpv() {
-            if NOW.lock().unwrap().as_ref().is_some_and(|n| n.loaded) { save_progress(m.get_f64("time-pos").unwrap_or(0.0), m.get_f64("duration").unwrap_or(0.0)); }
+            if NOW.lock().as_ref().is_some_and(|n| n.loaded) { save_progress(m.get_f64("time-pos").unwrap_or(0.0), m.get_f64("duration").unwrap_or(0.0)); }
             let _ = m.command(&["stop"]);
         }
-        *NOW.lock().unwrap() = None;
+        *NOW.lock() = None;
     }
     let ps = ui.global::<PlayerState>();
     ps.set_open(true);
@@ -255,9 +256,9 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
             sizes: src["sizes"].as_array().into_iter().flatten().map(|s| { let n = |k: &str| s[k].as_u64().unwrap_or(0); (n("h"), n("fps"), n("rate")) }).collect(),
             size: src["height"].as_u64().unwrap_or(0),
         };
-        *HEALTH.lock().unwrap() = None;
-        *NOW.lock().unwrap() = Some(now.clone());
-        { let mut c = CHECK.lock().unwrap(); c.dark_ticks = 0; c.shot = None; } // keeps `verified` once a picture has shown
+        *HEALTH.lock() = None;
+        *NOW.lock() = Some(now.clone());
+        { let mut c = CHECK.lock(); c.dark_ticks = 0; c.shot = None; } // keeps `verified` once a picture has shown
         let url = s("url");
         // Let the picture surface draw once first (see video::DRAWS).
         for _ in 0..40 {
@@ -284,7 +285,7 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
                 let Ok(v) = engine.call("GET", &format!("/api/yt/sponsor/{vid}"), None).await else { return };
                 let skip: Vec<(f64, f64, String)> = v.as_array().into_iter().flatten().filter_map(|x| Some((x["start"].as_f64()?, x["end"].as_f64()?, x["category"].as_str().unwrap_or("").to_string()))).collect();
                 if skip.is_empty() || !is_turn(turn) { return; }
-                if let Some(n) = NOW.lock().unwrap().as_mut().filter(|n| n.id == id) { n.skip = skip.clone(); }
+                if let Some(n) = NOW.lock().as_mut().filter(|n| n.id == id) { n.skip = skip.clone(); }
                 let marks: Vec<f32> = if dur > 0.0 { skip.iter().flat_map(|s| [(s.0 / dur) as f32, (s.1 / dur) as f32]).collect() } else { vec![] };
                 let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { ui.global::<PlayerState>().set_marks(slint::ModelRc::from(std::rc::Rc::new(slint::VecModel::from(marks)))); } });
             });
@@ -318,13 +319,13 @@ fn events_thread(ui: slint::Weak<AppWindow>, m: Arc<Mpv>) {
         match ev {
             Event::Shutdown => break,
             Event::FileLoaded => {
-                let subs = NOW.lock().unwrap().as_ref().map(|n| n.subs.clone()).unwrap_or_default();
+                let subs = NOW.lock().as_ref().map(|n| n.subs.clone()).unwrap_or_default();
                 for s in subs { m.command_async(&["sub-add", &s, "auto"]); }
                 let _ = m.set("start", "none");
-                if let Some(n) = NOW.lock().unwrap().as_mut() { n.loaded = true; }
+                if let Some(n) = NOW.lock().as_mut() { n.loaded = true; }
             }
             Event::PlaybackRestart => {
-                { let mut c = CHECK.lock().unwrap(); c.dark_ticks = 0; c.shot = None; }
+                { let mut c = CHECK.lock(); c.dark_ticks = 0; c.shot = None; }
                 let ui = ui.clone();
                 let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { ui.global::<PlayerState>().set_loading(false); } });
             }
@@ -355,7 +356,7 @@ fn start_polling(ui: &AppWindow) {
         let dur = m.get_f64("duration").unwrap_or(0.0);
         let paused = m.get_flag("pause").unwrap_or(false);
         let caching = m.get_flag("paused-for-cache").unwrap_or(false) || m.get_flag("seeking").unwrap_or(false);
-        let loaded = NOW.lock().unwrap().as_ref().is_some_and(|n| n.loaded);
+        let loaded = NOW.lock().as_ref().is_some_and(|n| n.loaded);
         if std::env::var("LUMEN_VIDEO_DEBUG").is_ok() {
             eprintln!("mpv: pos {pos:.1} drops {:?}/{:?} delayed {:?} vo-configured {:?} vf-fps {:?} draws {}",
                 m.get_f64("frame-drop-count"), m.get_f64("decoder-frame-drop-count"), m.get_f64("vo-delayed-frame-count"),
@@ -368,7 +369,7 @@ fn start_polling(ui: &AppWindow) {
         ps.set_loading(!loaded || caching);
         ps.set_show_next_card(dur > 60.0 && dur - pos < 30.0);
         if loaded && !paused && !caching && pos > 1.0 { check_picture(&m); }
-        if paused { *HEALTH.lock().unwrap() = None; } else { keep_up(&ui, &m, loaded, pos); }
+        if paused { *HEALTH.lock() = None; } else { keep_up(&ui, &m, loaded, pos); }
         // Hide the controls 3 s after the last touch while playing (never while loading).
         if ps.get_controls() && !paused && !ps.get_loading() && ps.get_sheet().is_empty() {
             let idle = TOUCH.with(|t| t.borrow().last_activity.map(|a| a.elapsed()).unwrap_or_default());
@@ -391,7 +392,7 @@ fn start_polling(ui: &AppWindow) {
         }
         // SponsorBlock: jump over sponsors, self-promotion, reminders to subscribe…
         if loaded && !paused {
-            let hit = NOW.lock().unwrap().as_mut().and_then(|n| {
+            let hit = NOW.lock().as_mut().and_then(|n| {
                 let i = n.skip.iter().position(|s| pos >= s.0 && pos < s.1 - 0.5 && s.1 - s.0 > 1.0)?;
                 if n.skipped.contains(&i) && pos > n.skip[i].0 + 1.5 { return None; }
                 if !n.skipped.contains(&i) { n.skipped.push(i); }
@@ -402,15 +403,15 @@ fn start_polling(ui: &AppWindow) {
                 m.command_async(&["seek", &format!("{end}"), "absolute"]);
                 let what = match cat.as_str() { "sponsor" => "sponsor", "selfpromo" => "self-promotion", "interaction" => "subscribe reminder", "intro" => "intro", "outro" => "end cards", "preview" => "preview", "music_offtopic" => "non-music part", "filler" => "filler", _ => "segment" };
                 flash(&ui, &format!("Skipped {what}"), "skip");
-                let n = NOW.lock().unwrap().as_ref().map(|n| n.skipped.len()).unwrap_or(0);
+                let n = NOW.lock().as_ref().map(|n| n.skipped.len()).unwrap_or(0);
                 ui.global::<crate::YtWatch>().set_skipped(n as i32);
             }
         }
         if loaded && m.get_flag("eof-reached").unwrap_or(false) {
-            let next = NOW.lock().unwrap().as_ref().and_then(|n| n.next.clone());
-            let youtube = NOW.lock().unwrap().as_ref().is_some_and(|n| n.youtube);
+            let next = NOW.lock().as_ref().and_then(|n| n.next.clone());
+            let youtube = NOW.lock().as_ref().is_some_and(|n| n.youtube);
             save_progress(dur, dur);
-            if let Some(x) = NOW.lock().unwrap().as_mut() { x.loaded = false; }
+            if let Some(x) = NOW.lock().as_mut() { x.loaded = false; }
             match next {
                 Some((n, _)) => { open(ui.as_weak(), n); }
                 None if youtube && crate::youtube::play_next(&ui, false) => {}
@@ -424,22 +425,22 @@ fn start_polling(ui: &AppWindow) {
 
 /// How much video to keep in memory: a phone with little memory would close other apps (or Lumen) for it.
 fn memory() -> (&'static str, &'static str) {
-    let kb: u64 = std::fs::read_to_string("/proc/meminfo").ok().and_then(|t| t.split_whitespace().nth(1)?.parse().ok()).unwrap_or(8 << 20);
+    let kb = crate::memory_kb();
     if kb < 3_600_000 { ("48MiB", "16MiB") } else if kb < 6_200_000 { ("80MiB", "32MiB") } else { ("150MiB", "50MiB") }
 }
 
 /// YouTube, unless you picked a size: goes to a smaller one when the connection or the phone can't keep up.
 fn keep_up(ui: &AppWindow, m: &Mpv, loaded: bool, pos: f64) {
     if PICKED.load(Relaxed) != 0 { return; }
-    let Some((id, size, sizes)) = NOW.lock().unwrap().as_ref().filter(|n| n.sizes.len() > 1).map(|n| (n.id, n.size, n.sizes.clone())) else { return };
+    let Some((id, size, sizes)) = NOW.lock().as_ref().filter(|n| n.sizes.len() > 1).map(|n| (n.id, n.size, n.sizes.clone())) else { return };
     let dropped = || m.get_f64("frame-drop-count").unwrap_or(0.0) + m.get_f64("decoder-frame-drop-count").unwrap_or(0.0);
     let draws = crate::video::DRAWS.load(Relaxed);
-    let mut lock = HEALTH.lock().unwrap();
+    let mut lock = HEALTH.lock();
     let h = lock.get_or_insert_with(|| Health { stalled: Duration::ZERO, at: Instant::now(), pos: -1.0, window: Instant::now(), dropped: 0.0, draws, bad: 0 });
     let passed = h.at.elapsed().min(Duration::from_secs(1));
     h.at = Instant::now();
     // The connection: the video stood still for 9 s at the start, or 4 s in between.
-    let jumped = JUMPED.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_secs(8));
+    let jumped = JUMPED.lock().is_some_and(|t| t.elapsed() < Duration::from_secs(8));
     if (pos - h.pos).abs() < 0.001 && !jumped { h.stalled += passed; }
     h.pos = pos;
     let speed = lumen::yt::device::speed() as f64;
@@ -463,8 +464,8 @@ fn keep_up(ui: &AppWindow, m: &Mpv, loaded: bool, pos: f64) {
     let Some(next) = next.map(|s| s.0) else { return };
     drop(lock);
     eprintln!("player: {size}p → {next}p ({}, {:.1} Mbit/s)", if slow { "slow connection" } else { "the phone skips pictures" }, speed / 1e6);
-    if weak { lumen::yt::device::set_smooth(next); } else { *LIMIT.lock().unwrap() = Some((next, Instant::now())); }
-    let from = if loaded { Some(pos) } else { NOW.lock().unwrap().as_ref().map(|n| n.start) };
+    if weak { lumen::yt::device::set_smooth(next); } else { *LIMIT.lock() = Some((next, Instant::now())); }
+    let from = if loaded { Some(pos) } else { NOW.lock().as_ref().map(|n| n.start) };
     open_as(ui.as_weak(), id, from, &if slow { format!("Slow connection: {next}p") } else { format!("Smoother in {next}p") });
 }
 
@@ -472,7 +473,7 @@ fn keep_up(ui: &AppWindow, m: &Mpv, loaded: bool, pos: f64) {
 /// black; when the screen stays black while the decoded video is not, mpv is switched to its
 /// simpler drawing mode (no HDR tone mapping or fancy scaling, but a picture).
 fn check_picture(m: &Mpv) {
-    let mut c = CHECK.lock().unwrap();
+    let mut c = CHECK.lock();
     if c.verified { return; }
     if m.get_string("vid").map_or(true, |v| v == "no") { c.verified = true; return; } // sound only
     if crate::video::BRIGHTEST.load(Relaxed) > 12 { c.verified = true; return; }
@@ -508,7 +509,7 @@ fn check_picture(m: &Mpv) {
 }
 
 fn save_progress(pos: f64, dur: f64) {
-    let (Some(engine), Some(id)) = (crate::ENGINE.get().cloned(), NOW.lock().unwrap().as_ref().map(|n| n.id)) else { return };
+    let (Some(engine), Some(id)) = (crate::ENGINE.get().cloned(), NOW.lock().as_ref().map(|n| n.id)) else { return };
     if dur <= 0.0 { return; }
     let watched = pos / dur >= 0.9;
     crate::rt().spawn(async move {
@@ -557,7 +558,7 @@ pub fn layout(ui: &AppWindow) {
 }
 
 /// The library item playing now.
-pub fn current_item() -> Option<i64> { NOW.lock().unwrap().as_ref().map(|n| n.id) }
+pub fn current_item() -> Option<i64> { NOW.lock().as_ref().map(|n| n.id) }
 /// Where the video is now (seconds).
 pub fn position() -> f64 { mpv().and_then(|m| m.get_f64("time-pos")).unwrap_or(0.0) }
 
@@ -567,10 +568,10 @@ pub fn close(ui: &AppWindow) {
     next_turn();
     if let Some(m) = mpv() {
         let (pos, dur) = (m.get_f64("time-pos").unwrap_or(0.0), m.get_f64("duration").unwrap_or(0.0));
-        if NOW.lock().unwrap().as_ref().is_some_and(|n| n.loaded) { save_progress(pos, dur); }
+        if NOW.lock().as_ref().is_some_and(|n| n.loaded) { save_progress(pos, dur); }
         let _ = m.command(&["stop"]);
     }
-    *NOW.lock().unwrap() = None;
+    *NOW.lock() = None;
     POLL.with(|p| *p.borrow_mut() = None);
     // the phone's own brightness again
     if BRIGHTNESS.with(|b| *b.borrow()) >= 0.0 { crate::jvm::set_brightness(-1.0); BRIGHTNESS.with(|b| *b.borrow_mut() = -1.0); }
@@ -601,7 +602,7 @@ fn tracks(kind: &str) -> Vec<Track> {
         return SPEEDS.iter().enumerate().map(|(i, s)| Track { id: i as i32, kind: "speed".into(), title: format!("{s}×").into(), detail: "".into(), selected: (cur - s).abs() < 0.01 }).collect();
     }
     if kind == "quality" {
-        let Some(n) = NOW.lock().unwrap().clone() else { return vec![] };
+        let Some(n) = NOW.lock().clone() else { return vec![] };
         let picked = PICKED.load(Relaxed);
         let row = |id: u64, title: String, detail: String, selected: bool| Track { id: id as i32, kind: "quality".into(), title: title.into(), detail: detail.into(), selected };
         let mut v = vec![row(0, "Automatic".into(), format!("What this connection and phone can handle{}", if picked == 0 { format!(" · now {}p", n.size) } else { String::new() }), picked == 0)];
@@ -705,9 +706,9 @@ fn wire(ui: &AppWindow) {
             "sub" => { let _ = m.set("sid", &if t.id == 0 { "no".into() } else { t.id.to_string() }); ps.set_sheet("".into()); }
             "quality" => {
                 PICKED.store(t.id as u64, Relaxed);
-                *LIMIT.lock().unwrap() = None;
+                *LIMIT.lock() = None;
                 ps.set_sheet("".into());
-                let now = NOW.lock().unwrap().as_ref().map(|n| (n.id, n.size));
+                let now = NOW.lock().as_ref().map(|n| (n.id, n.size));
                 if let Some((id, size)) = now { if t.id as u64 != size { open_as(ui.as_weak(), id, Some(m.get_f64("time-pos").unwrap_or(0.0)), &if t.id == 0 { "Automatic…".to_string() } else { format!("{}p…", t.id) }); } }
             }
             "speed" => {
@@ -752,7 +753,7 @@ fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ps.on_next(move || {
         let Some(ui) = w.upgrade() else { return };
-        let next = NOW.lock().unwrap().as_ref().and_then(|n| n.next.clone());
+        let next = NOW.lock().as_ref().and_then(|n| n.next.clone());
         if next.is_none() && crate::youtube::active() { crate::youtube::play_next(&ui, true); return; }
         if let Some((n, _)) = next {
             if let Some(m) = mpv() { let (p, d) = (m.get_f64("time-pos").unwrap_or(0.0), m.get_f64("duration").unwrap_or(0.0)); save_progress(p.max(d * 0.95), d); }

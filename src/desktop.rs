@@ -1,7 +1,7 @@
 //! The desktop app: Lumen's own window (Windows' built-in WebView2 / WebKitGTK on Linux),
 //! a tray icon, close-to-tray, and a single running copy.
 use crate::Ready;
-use std::sync::Mutex;
+use parking_lot::Mutex;
 use tao::{
     dpi::LogicalSize,
     event::{Event, StartCause, WindowEvent},
@@ -73,7 +73,7 @@ pub fn run(rt: tokio::runtime::Runtime) -> anyhow::Result<()> {
         let p = Mutex::new(proxy.clone());
         std::thread::spawn(move || {
             let _ = rt.block_on(crate::server(Box::new(move |r| {
-                let _ = p.lock().unwrap().send_event(UserEvent::Server(r));
+                let _ = p.lock().send_event(UserEvent::Server(r));
             })));
             // Keep the runtime (downloads, torrents) alive for as long as the window lives.
             loop { std::thread::park(); }
@@ -81,17 +81,17 @@ pub fn run(rt: tokio::runtime::Runtime) -> anyhow::Result<()> {
     }
     {
         let p: Mutex<EventLoopProxy<UserEvent>> = Mutex::new(proxy.clone());
-        let _ = crate::SHOW_WINDOW.set(Box::new(move || { let _ = p.lock().unwrap().send_event(UserEvent::Show); }));
+        let _ = crate::SHOW_WINDOW.set(Box::new(move || { let _ = p.lock().send_event(UserEvent::Show); }));
     }
     {
         let p: Mutex<EventLoopProxy<UserEvent>> = Mutex::new(proxy.clone());
-        let _ = crate::SOLVE_SITE.set(Box::new(move |u: String| { let _ = p.lock().unwrap().send_event(UserEvent::Solve(u)); }));
+        let _ = crate::SOLVE_SITE.set(Box::new(move |u: String| { let _ = p.lock().send_event(UserEvent::Solve(u)); }));
     }
     {
         let p = Mutex::new(proxy.clone());
-        TrayIconEvent::set_event_handler(Some(move |e| { let _ = p.lock().unwrap().send_event(UserEvent::Tray(e)); }));
+        TrayIconEvent::set_event_handler(Some(move |e| { let _ = p.lock().send_event(UserEvent::Tray(e)); }));
         let p = Mutex::new(proxy.clone());
-        MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| { let _ = p.lock().unwrap().send_event(UserEvent::Menu(e)); })));
+        MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| { let _ = p.lock().send_event(UserEvent::Menu(e)); })));
     }
 
     let icon = Icon::from_rgba(logo_rgba(64), 64, 64).ok();
@@ -192,7 +192,7 @@ pub fn run(rt: tokio::runtime::Runtime) -> anyhow::Result<()> {
                     let b = WebViewBuilder::new()
                         .with_url(&url)
                         .with_initialization_script("window.addEventListener('DOMContentLoaded',()=>{try{window.ipc.postMessage(navigator.userAgent)}catch(e){}})")
-                        .with_ipc_handler(move |req| { let _ = p.lock().unwrap().send_event(UserEvent::SolveUa(req.body().clone())); })
+                        .with_ipc_handler(move |req| { let _ = p.lock().send_event(UserEvent::SolveUa(req.body().clone())); })
                         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny);
                     #[cfg(any(target_os = "windows", target_os = "macos"))]
                     let wv = b.build(&w);

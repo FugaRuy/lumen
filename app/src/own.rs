@@ -7,7 +7,7 @@ use serde_json::json;
 use slint::{ComponentHandle, Weak};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use parking_lot::Mutex;
 
 type Folders = BTreeMap<PathBuf, Vec<PathBuf>>;
 /// What was found on the phone, per kind; None until you ask to see it.
@@ -45,7 +45,7 @@ fn count(n: usize, kind: &str) -> String {
 
 pub fn rows(v: &mut Vec<SetRow>) {
     let have = added();
-    let found = FOUND.lock().unwrap();
+    let found = FOUND.lock();
     for (kind, title, what) in [("video", "Videos on this phone", "videos"), ("music", "Music on this phone", "music")] {
         v.push(header(title));
         let Some(f) = &found[n_of(kind)] else {
@@ -78,9 +78,9 @@ pub fn rows(v: &mut Vec<SetRow>) {
 /// A button on the page.
 pub fn act(ui: &AppWindow, key: &str) {
     if let Some(k) = key.strip_prefix("own-pick:") { crate::jvm::pick_files(k, true); return; }
-    if let Some(k) = key.strip_prefix("own-scan:") { crate::jvm::ask_media(k); *ASKING.lock().unwrap() = Some(k.to_string()); return; }
+    if let Some(k) = key.strip_prefix("own-scan:") { crate::jvm::ask_media(k); *ASKING.lock() = Some(k.to_string()); return; }
     if let Some(k) = key.strip_prefix("own-all:") {
-        let dirs = FOUND.lock().unwrap()[n_of(k)].as_ref().map(|f| f.keys().cloned().collect()).unwrap_or_default();
+        let dirs = FOUND.lock()[n_of(k)].as_ref().map(|f| f.keys().cloned().collect()).unwrap_or_default();
         add(ui, k, dirs);
         return;
     }
@@ -104,7 +104,7 @@ fn shown(ui: &AppWindow) { crate::settings::reload(ui.as_weak()); crate::watch::
 
 fn add(ui: &AppWindow, kind: &str, dirs: Vec<PathBuf>) {
     let Some(engine) = crate::ENGINE.get().cloned() else { return };
-    let found = FOUND.lock().unwrap()[n_of(kind)].clone().unwrap_or_default();
+    let found = FOUND.lock()[n_of(kind)].clone().unwrap_or_default();
     let mut a = added();
     for d in &dirs { if !a.iter().any(|x| x.0 == kind && x.1 == *d) { a.push((kind.to_string(), d.clone())); } }
     save_added(&a);
@@ -125,7 +125,7 @@ fn add(ui: &AppWindow, kind: &str, dirs: Vec<PathBuf>) {
 
 /// Called regularly: did the phone's "Allow…?" get an answer?
 pub fn poll(ui: &AppWindow) {
-    let mut asking = ASKING.lock().unwrap();
+    let mut asking = ASKING.lock();
     let Some(kind) = asking.clone() else { return };
     let Some(yes) = crate::jvm::media_answer() else { return };
     *asking = None;
@@ -139,7 +139,7 @@ pub fn poll(ui: &AppWindow) {
     ui.global::<SettingsState>().set_busy(true);
     crate::rt().spawn_blocking(move || {
         let f = scan(&kind);
-        FOUND.lock().unwrap()[n_of(&kind)] = Some(f);
+        FOUND.lock()[n_of(&kind)] = Some(f);
         crate::settings::reload(w);
     });
 }

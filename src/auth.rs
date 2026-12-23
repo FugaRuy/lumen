@@ -10,7 +10,8 @@ use axum::{
 };
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::{collections::HashSet, net::SocketAddr, sync::Mutex, time::{Duration, Instant}};
+use parking_lot::Mutex;
+use std::{collections::HashSet, net::SocketAddr, time::{Duration, Instant}};
 
 pub const COOKIE: &str = "lumen_token";
 const CODE_TTL: Duration = Duration::from_secs(300);
@@ -42,19 +43,19 @@ fn random_bytes<const N: usize>() -> [u8; N] {
 
 impl Auth {
     pub fn load(&self, hashes: Vec<String>) {
-        *self.tokens.lock().unwrap() = hashes.into_iter().collect();
+        *self.tokens.lock() = hashes.into_iter().collect();
     }
 
     pub fn new_code(&self) -> String {
         let r = random_bytes::<4>();
         let n = u32::from_le_bytes(r) % 1_000_000;
         let code = format!("{n:06}");
-        *self.code.lock().unwrap() = Some((code.clone(), Instant::now(), 0));
+        *self.code.lock() = Some((code.clone(), Instant::now(), 0));
         code
     }
 
     pub fn code_status(&self) -> Option<(String, u64)> {
-        let g = self.code.lock().unwrap();
+        let g = self.code.lock();
         g.as_ref().and_then(|(c, t, _)| {
             let left = CODE_TTL.checked_sub(t.elapsed())?;
             Some((c.clone(), left.as_secs()))
@@ -63,7 +64,7 @@ impl Auth {
 
     /// Check a pairing code. Wrong guesses are limited; the code is single-use.
     pub fn redeem(&self, attempt: &str) -> Result<String, &'static str> {
-        let mut g = self.code.lock().unwrap();
+        let mut g = self.code.lock();
         let Some((code, t, tries)) = g.as_mut() else { return Err("No pairing code is active. Start pairing on the PC first.") };
         if t.elapsed() > CODE_TTL {
             *g = None;
@@ -79,16 +80,16 @@ impl Auth {
         }
         *g = None;
         let token = hex(&random_bytes::<32>());
-        self.tokens.lock().unwrap().insert(hash(&token));
+        self.tokens.lock().insert(hash(&token));
         Ok(token)
     }
 
     pub fn valid(&self, token: &str) -> bool {
-        !token.is_empty() && self.tokens.lock().unwrap().contains(&hash(token))
+        !token.is_empty() && self.tokens.lock().contains(&hash(token))
     }
 
     pub fn revoke(&self, token_hash: &str) {
-        self.tokens.lock().unwrap().remove(token_hash);
+        self.tokens.lock().remove(token_hash);
     }
 }
 

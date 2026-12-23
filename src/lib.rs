@@ -26,7 +26,8 @@ pub mod tools;
 pub mod ytdlp;
 pub mod yt;
 
-use std::{collections::HashMap, net::SocketAddr, path::PathBuf, sync::{Arc, Mutex, RwLock}, time::Instant};
+use parking_lot::{Mutex, RwLock};
+use std::{collections::HashMap, net::SocketAddr, path::PathBuf, sync::Arc, time::Instant};
 
 pub struct Inner {
     pub db: db::Db,
@@ -47,7 +48,7 @@ pub type App = Arc<Inner>;
 
 impl Inner {
     pub fn settings(&self) -> db::Settings {
-        self.settings.read().unwrap().clone()
+        self.settings.read().clone()
     }
     /// The cookies.txt to hand yt-dlp. A JSON export (from a browser extension) is converted
     /// into a private copy in Lumen's data folder first.
@@ -182,7 +183,7 @@ fn make(db: db::Db, tools: tools::Tools, data: PathBuf, port: u16, settings: db:
         auth: auth::Auth::default(),
         addons: addons::Addons::default(),
         media: media::Media::default(),
-        http: reqwest::Client::builder().user_agent("Lumen/0.1").timeout(std::time::Duration::from_secs(20)).build()?,
+        http: reqwest::Client::builder().user_agent("Lumen/0.1").connect_timeout(std::time::Duration::from_secs(10)).timeout(std::time::Duration::from_secs(20)).build()?,
     }))
 }
 
@@ -290,7 +291,9 @@ impl Embedded {
         if body.is_some() { req = req.header("content-type", "application/json"); }
         let mut req = req.body(axum::body::Body::from(body.map(|b| b.to_string()).unwrap_or_default()))?;
         req.extensions_mut().insert(axum::extract::ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))));
-        let res = self.router.clone().oneshot(req).await?;
+        // A failure inside the engine becomes a message, not a screen that waits for ever.
+        let run = std::panic::AssertUnwindSafe(self.router.clone().oneshot(req));
+        let res = futures::FutureExt::catch_unwind(run).await.map_err(|_| anyhow::anyhow!("500 Something went wrong in Lumen (Settings → About → Last problem)"))??;
         let status = res.status();
         let bytes = axum::body::to_bytes(res.into_body(), 64 << 20).await?;
         let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()));

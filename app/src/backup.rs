@@ -4,7 +4,7 @@ use crate::{AppWindow, SettingsState};
 use serde_json::json;
 use slint::{ComponentHandle, Weak};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use parking_lot::Mutex;
 
 const WEEK: i64 = 7 * 86_400;
 /// The file waiting for a yes to "Restore this backup?".
@@ -82,7 +82,7 @@ pub fn chosen(ui: &AppWindow, path: PathBuf) {
     let w = ui.as_weak();
     match lumen::backup::about(&path) {
         Ok(a) => {
-            *CHOSEN.lock().unwrap() = Some(path);
+            *CHOSEN.lock() = Some(path);
             ask(ui, "restore-yes", "Restore this backup?", &format!("From {}, with {} in it. It replaces the library and settings on this phone, and Lumen restarts. Files you've downloaded stay. You can undo it afterwards.", date(a.created), if a.items == 1 { "1 title".to_string() } else { format!("{} titles", a.items) }), "Restore");
         }
         Err(e) => { done_with(&path); crate::toast(w, e.to_string()); }
@@ -113,7 +113,7 @@ fn restart_after(w: Weak<AppWindow>, what: &'static str, f: impl FnOnce(&lumen::
 
 /// A yes to "Restore this backup?".
 pub fn restore(ui: &AppWindow) {
-    let Some(p) = CHOSEN.lock().unwrap().take() else { return };
+    let Some(p) = CHOSEN.lock().take() else { return };
     ui.global::<SettingsState>().set_busy(true);
     restart_after(ui.as_weak(), "Restored", move |app| { let r = lumen::backup::stage(app, &p); done_with(&p); r });
 }

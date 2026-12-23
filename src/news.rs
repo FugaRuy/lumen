@@ -272,7 +272,7 @@ mod tests {
         add(&app, n("q1", "shows", "Dark"), How { quiet: true, light: false });
         let mut s = app.settings();
         s.notify_shows = false;
-        *app.settings.write().unwrap() = s;
+        *app.settings.write() = s;
         let g: Value = serde_json::from_str(&take(&app).unwrap()).unwrap();
         assert_eq!(g.as_array().unwrap().len(), 1, "episodes are switched off");
         assert_eq!(g[0]["title"], "3 new chapters");

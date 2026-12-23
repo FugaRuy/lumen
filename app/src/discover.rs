@@ -226,6 +226,7 @@ fn open_title(ui: &AppWindow, m: Meta) {
     ds.set_can_follow(m.typ != "movie");
     ds.set_follow(false);
     ds.set_all_offline(false);
+    ds.set_getting("".into());
     ds.set_resume_label("Play".into());
     ds.set_loading(true);
     ds.set_titles(true);
@@ -288,22 +289,23 @@ fn open_title(ui: &AppWindow, m: Meta) {
     });
 }
 
-fn ep_status(have: Option<&Value>, jobs: &[lumen::jobs::Job]) -> (String, f32, bool, f32) {
-    let Some(h) = have else { return ("remote".into(), 0.0, false, 0.0) };
-    let id = h["id"].as_i64();
+fn ep_status(vid: &str, have: Option<&Value>, now: &mut Option<crate::get::States>) -> (&'static str, f32, bool, f32) {
+    let wait = || if ASKED_FOR.with(|p| p.borrow().get(vid).is_some_and(|t| t.elapsed() < Duration::from_secs(90))) { "queued" } else { "remote" };
+    let Some(h) = have else { return (wait(), 0.0, false, 0.0) };
     let watched = h["watched"] == true;
     let prog = match (h["position"].as_f64(), h["duration"].as_f64()) { (Some(p), Some(d)) if d > 0.0 => (p / d) as f32, _ => 0.0 };
-    if h["status"] == "done" { return ("done".into(), 1.0, watched, prog); }
-    if let Some(j) = jobs.iter().find(|j| j.item_id == id && (j.status == "running" || j.status == "queued")) {
-        return (if j.status == "queued" { "queued".into() } else { "downloading".into() }, j.progress / 100.0, watched, prog);
-    }
-    ("remote".into(), 0.0, watched, prog)
+    let (st, pct) = match (h["id"].as_i64(), now) { _ if h["status"] == "done" => ("done", 1.0), (Some(id), Some(s)) => s.of(id), _ => ("remote", 0.0) };
+    (if st == "remote" { wait() } else { st }, pct, watched, prog)
+}
+thread_local! {
+    /// Episodes and movies you just asked to download: finding a stream takes a moment, and the button shows it.
+    static ASKED_FOR: RefCell<HashMap<String, std::time::Instant>> = RefCell::new(HashMap::new());
 }
 
 /// Episodes of season index `i` (the movie itself shows no list).
 pub fn show_season(ui: &AppWindow, i: usize) {
     let Some(engine) = engine() else { return };
-    let jobs = engine.app.jobs.snapshot();
+    let mut now = crate::get::States::now();
     let scale = ui.window().scale_factor();
     let Some(list) = crate::detail::with_title(|t| {
         t.season = i;
@@ -314,7 +316,7 @@ pub fn show_season(ui: &AppWindow, i: usize) {
         idx.into_iter().map(|n| (n, t.videos[n].clone(), t.have.get(t.videos[n]["id"].as_str().unwrap_or("")).cloned())).collect::<Vec<_>>()
     }) else { return };
     let eps: Vec<Episode> = list.iter().map(|(n, v, h)| {
-        let (status, pct, watched, progress) = ep_status(h.as_ref(), &jobs);
+        let (status, pct, watched, progress) = ep_status(v["id"].as_str().unwrap_or(""), h.as_ref(), &mut now);
         let e = v["episode"].as_i64();
         let name = v["name"].as_str().or(v["title"].as_str()).unwrap_or("").to_string();
         let mut sub = Vec::new();
@@ -363,6 +365,13 @@ fn refresh_labels(ui: &AppWindow) {
         (label, all)
     }).unwrap_or(("Play".into(), false));
     ds.set_resume_label(label.into());
+    // How far the movie, or the episodes on screen, are.
+    let mut now = crate::get::States::now();
+    let going: Vec<f32> = crate::detail::with_title(|t| {
+        let ids: Vec<String> = if t.shown.is_empty() { vec![t.id.clone()] } else { t.shown.iter().filter_map(|n| t.videos[*n]["id"].as_str().map(String::from)).collect() };
+        ids.iter().map(|id| ep_status(id, t.have.get(id), &mut now)).filter(|s| matches!(s.0, "queued" | "downloading" | "paused")).map(|s| s.1).collect()
+    }).unwrap_or_default();
+    ds.set_getting(if going.is_empty() { "".into() } else { format!("{:.0} %", going.iter().sum::<f32>() / going.len() as f32 * 100.0).into() });
     ds.set_all_offline(all_done);
     ds.set_any_offline(!downloaded(None).is_empty());
 }
@@ -383,17 +392,17 @@ pub fn update(ui: &AppWindow) {
     let w = ui.as_weak();
     crate::rt().spawn(async move {
         let have = engine.call("GET", &format!("/api/discover/have/{}", enc(&id)), None).await.unwrap_or(json!({}));
-        let jobs = engine.app.jobs.snapshot();
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = w.upgrade() else { return };
             let map: HashMap<String, Value> = have.as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
-            let rows = crate::detail::with_title(|t| { t.have = map; t.shown.iter().map(|n| t.have.get(t.videos[*n]["id"].as_str().unwrap_or("")).cloned()).collect::<Vec<_>>() });
+            let rows = crate::detail::with_title(|t| { t.have = map; t.shown.iter().map(|n| { let id = t.videos[*n]["id"].as_str().unwrap_or("").to_string(); let h = t.have.get(&id).cloned(); (id, h) }).collect::<Vec<_>>() });
             let Some(rows) = rows else { return };
             let eps = ui.global::<DetailState>().get_episodes();
-            for (row, h) in rows.iter().enumerate() {
+            let mut now = crate::get::States::now();
+            for (row, (id, h)) in rows.iter().enumerate() {
                 let Some(mut e) = eps.row_data(row) else { continue };
-                let (status, pct, watched, progress) = ep_status(h.as_ref(), &jobs);
-                if e.status != status.as_str() || (e.pct - pct).abs() > 0.005 || e.watched != watched || (e.progress - progress).abs() > 0.01 {
+                let (status, pct, watched, progress) = ep_status(id, h.as_ref(), &mut now);
+                if e.status != status || (e.pct - pct).abs() > 0.005 || e.watched != watched || (e.progress - progress).abs() > 0.01 {
                     e.status = status.into(); e.pct = pct; e.watched = watched; e.progress = progress;
                     eps.set_row_data(row, e);
                 }
@@ -406,7 +415,7 @@ pub fn update(ui: &AppWindow) {
 /// Plays a video of the open title: from the library if it's there, else the best stream.
 pub fn play(ui: &AppWindow, n: usize) {
     let Some((typ, vid, label, have)) = crate::detail::with_title(|t| {
-        let v = &t.videos[n];
+        let v = t.videos.get(n).unwrap_or(&Value::Null);
         let vid = v["id"].as_str().unwrap_or("").to_string();
         let label = format!("{} · S{} E{}", t.name, v["season"].as_i64().unwrap_or(1), v["episode"].as_i64().unwrap_or(1));
         (t.typ.clone(), vid.clone(), label, t.have.get(&vid).cloned())
@@ -425,7 +434,7 @@ pub fn play_resume(ui: &AppWindow) {
         play_best(ui, typ, id, name);
         return;
     }
-    play(ui, next.unwrap());
+    if let Some(n) = next { play(ui, n); }
 }
 
 /// Finds the best stream (your preferred quality and size), adds it and plays it.
@@ -458,11 +467,18 @@ pub fn download(ui: &AppWindow, n: Option<usize>) {
     let Some(engine) = engine() else { return };
     let Some((typ, id, body, label)) = crate::detail::with_title(|t| {
         match n {
-            Some(n) => { let v = &t.videos[n]; (t.typ.clone(), t.id.clone(), json!({ "episodes": [v["id"]] }), format!("S{} E{}", v["season"].as_i64().unwrap_or(1), v["episode"].as_i64().unwrap_or(1))) }
+            Some(n) => { let v = t.videos.get(n).unwrap_or(&Value::Null); (t.typ.clone(), t.id.clone(), json!({ "episodes": [v["id"]] }), format!("S{} E{}", v["season"].as_i64().unwrap_or(1), v["episode"].as_i64().unwrap_or(1))) }
             None if t.typ == "movie" || t.seasons.is_empty() => (t.typ.clone(), t.id.clone(), json!({ "season": null }), t.name.clone()),
-            None => { let s = t.seasons[t.season]; (t.typ.clone(), t.id.clone(), json!({ "season": s }), season_label(s)) }
+            None => { let s = t.seasons.get(t.season).copied().unwrap_or(1); (t.typ.clone(), t.id.clone(), json!({ "season": s }), season_label(s)) }
         }
     }) else { return };
+    // Shown at once; the engine still has to find a stream.
+    let asked: Vec<String> = match body["episodes"].as_array() {
+        Some(l) => l.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+        None => crate::detail::with_title(|t| if t.shown.is_empty() { vec![t.id.clone()] } else { t.shown.iter().filter_map(|n| t.videos[*n]["id"].as_str().map(String::from)).collect() }).unwrap_or_default(),
+    };
+    ASKED_FOR.with(|p| { let mut p = p.borrow_mut(); for a in asked { p.insert(a, std::time::Instant::now()); } });
+    update(ui);
     let mut body = body;
     body["type"] = json!(typ);
     body["id"] = json!(id);
@@ -541,7 +557,7 @@ fn release_name(st: &Value) -> String {
 /// "Red.Planet.2024.1080p.WEB-DL.DDP5.1.H.264.mkv" → "Red Planet 2024 1080p WEB-DL DDP5.1 H.264"
 fn readable(name: &str) -> String {
     let lower = name.to_lowercase();
-    let name = [".mkv", ".mp4", ".avi", ".m4v", ".ts", ".webm"].iter().find(|e| lower.ends_with(*e)).map(|e| &name[..name.len() - e.len()]).unwrap_or(name);
+    let name = [".mkv", ".mp4", ".avi", ".m4v", ".ts", ".webm"].iter().find(|e| lower.ends_with(*e)).and_then(|e| name.get(..name.len() - e.len())).unwrap_or(name);
     if name.contains(' ') && !name.contains('.') { return name.to_string(); }
     let c: Vec<char> = name.chars().collect();
     let mut out = String::with_capacity(c.len());

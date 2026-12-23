@@ -20,7 +20,8 @@ use scraper::{ElementRef, Html, Selector};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
+use parking_lot::Mutex;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -164,7 +165,7 @@ static PASSED_FILE: OnceLock<std::path::PathBuf> = OnceLock::new();
 /// Load the saved site checks (call once at start-up).
 pub fn load_passed(file: std::path::PathBuf) {
     if let Ok(t) = std::fs::read_to_string(&file) {
-        if let Ok(v) = serde_json::from_str::<HashMap<String, (Vec<(String, String)>, String)>>(&t) { *passed().lock().unwrap() = v; }
+        if let Ok(v) = serde_json::from_str::<HashMap<String, (Vec<(String, String)>, String)>>(&t) { *passed().lock() = v; }
     }
     let _ = PASSED_FILE.set(file);
 }
@@ -175,7 +176,7 @@ pub fn site_passed(url: &str, cookies: Vec<(String, String)>, ua: &str) {
     let host = host_of(url);
     if host.is_empty() || cookies.is_empty() { return; }
     {
-        let mut p = passed().lock().unwrap_or_else(|e| e.into_inner());
+        let mut p = passed().lock();
         p.insert(host.clone(), (cookies, ua.to_string()));
         if let Some(f) = PASSED_FILE.get() { let _ = std::fs::write(f, serde_json::to_string(&*p).unwrap_or_default()); }
     }
@@ -189,19 +190,19 @@ fn site_of(host: &str) -> String {
 
 /// (cookies, user agent) saved for this host or its parent site.
 fn passed_for(host: &str) -> Option<(Vec<(String, String)>, String)> {
-    let p = passed().lock().unwrap_or_else(|e| e.into_inner());
+    let p = passed().lock();
     p.get(host).cloned().or_else(|| p.iter().find(|(h, _)| site_of(h) == site_of(host)).map(|x| x.1.clone()))
 }
 
 pub fn has_passed(url: &str) -> bool { passed_for(&host_of(url)).is_some() }
 
 fn forget_host(host: &str) {
-    let mut c = cache().lock().unwrap_or_else(|e| e.into_inner());
+    let mut c = cache().lock();
     c.retain(|e| !e.0.contains(host));
 }
 
 fn cookie_header(host: &str, extra: &str) -> String {
-    let j = jar().lock().unwrap_or_else(|e| e.into_inner());
+    let j = jar().lock();
     let mut parts: Vec<String> = extra.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     if let Some(list) = j.get(host) {
         for (k, v) in list {
@@ -218,7 +219,7 @@ fn cookie_header(host: &str, extra: &str) -> String {
 }
 
 fn keep_cookies(host: &str, res: &reqwest::Response) {
-    let mut j = jar().lock().unwrap_or_else(|e| e.into_inner());
+    let mut j = jar().lock();
     let list = j.entry(host.to_string()).or_default();
     for v in res.headers().get_all(reqwest::header::SET_COOKIE) {
         let Ok(s) = v.to_str() else { continue };
@@ -233,7 +234,7 @@ fn keep_cookies(host: &str, res: &reqwest::Response) {
 async fn wait_turn(key: &str, gap_ms: u64) {
     static LAST: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
     let wait = {
-        let mut m = LAST.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        let mut m = LAST.get_or_init(Default::default).lock();
         let now = Instant::now();
         let next = m.get(key).map(|t| *t + Duration::from_millis(gap_ms)).unwrap_or(now).max(now);
         m.insert(key.to_string(), next);
@@ -261,13 +262,13 @@ fn cache() -> &'static Mutex<Vec<(String, Instant, String, String)>> {
 /// Read a site fresh next time (a refresh must see new chapters, not a copy from a minute ago).
 pub fn forget(url: &str) {
     let host = host_of(url);
-    cache().lock().unwrap_or_else(|e| e.into_inner()).retain(|e| host_of(e.0.split('\n').nth(1).unwrap_or("")) != host);
+    cache().lock().retain(|e| host_of(e.0.split('\n').nth(1).unwrap_or("")) != host);
 }
 
 async fn fetch(src: &Src, r: &Req) -> Result<(String, String)> {
     let key = format!("{}\n{}\n{}", r.method, r.url, r.body.as_deref().unwrap_or(""));
     {
-        let mut c = cache().lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = cache().lock();
         c.retain(|e| e.1.elapsed() < Duration::from_secs(90));
         if let Some(e) = c.iter().find(|e| e.0 == key) { return Ok((e.2.clone(), e.3.clone())); }
     }
@@ -304,7 +305,7 @@ async fn fetch(src: &Src, r: &Req) -> Result<(String, String)> {
         if status.as_u16() == 404 { bail!("{host} says this page doesn't exist (404) — the site may have moved it"); }
         bail!("{host} answered with an error ({status})");
     }
-    let mut c = cache().lock().unwrap_or_else(|e| e.into_inner());
+    let mut c = cache().lock();
     c.push((key, Instant::now(), final_url.clone(), text.clone()));
     if c.len() > 40 { c.remove(0); }
     Ok((final_url, text))
@@ -382,7 +383,7 @@ struct Cx<'v> {
 
 fn re_cached(pat: &str) -> Option<Regex> {
     static C: OnceLock<Mutex<HashMap<String, Regex>>> = OnceLock::new();
-    let mut m = C.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    let mut m = C.get_or_init(Default::default).lock();
     if let Some(r) = m.get(pat) { return Some(r.clone()); }
     let r = Regex::new(pat).ok()?;
     if m.len() > 500 { m.clear(); }
@@ -392,7 +393,7 @@ fn re_cached(pat: &str) -> Option<Regex> {
 
 fn sel_cached(s: &str) -> Option<Selector> {
     static C: OnceLock<Mutex<HashMap<String, Selector>>> = OnceLock::new();
-    let mut m = C.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    let mut m = C.get_or_init(Default::default).lock();
     if let Some(r) = m.get(s) { return Some(r.clone()); }
     let r = Selector::parse(s).ok()?;
     if m.len() > 500 { m.clear(); }

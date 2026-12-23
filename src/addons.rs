@@ -4,7 +4,8 @@
 use crate::{db::{now, Entry}, jobs, protect, torrent, App};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
-use std::{collections::HashMap, sync::Mutex, time::{Duration, Instant}};
+use parking_lot::Mutex;
+use std::{collections::HashMap, time::{Duration, Instant}};
 #[allow(unused_imports)]
 use crate::db::Settings;
 
@@ -61,7 +62,7 @@ pub async fn ensure_catalog(app: &App) -> Option<String> {
 }
 
 async fn get_json(app: &App, url: &str, ttl: Duration) -> Result<Value> {
-    if let Some((v, t)) = app.addons.cache.lock().unwrap().get(url) {
+    if let Some((v, t)) = app.addons.cache.lock().get(url) {
         if t.elapsed() < ttl {
             return Ok(v.clone());
         }
@@ -72,7 +73,7 @@ async fn get_json(app: &App, url: &str, ttl: Duration) -> Result<Value> {
         bail!("Addon answered {}", r.status());
     }
     let v: Value = r.json().await.map_err(|_| anyhow!("The addon sent something that isn't addon data"))?;
-    app.addons.cache.lock().unwrap().insert(url.to_string(), (v.clone(), Instant::now()));
+    app.addons.cache.lock().insert(url.to_string(), (v.clone(), Instant::now()));
     Ok(v)
 }
 

@@ -2,7 +2,7 @@
 //! "foreground service", KeepAlive.java), and since Android 15 only 6 hours a day, so it's there only while
 //! something is really being downloaded.
 
-use std::sync::Mutex;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -12,7 +12,7 @@ static SHOWN: Mutex<Shown> = Mutex::new(Shown { what: String::new(), at: None, i
 /// Every 2 seconds (from the thread that watches the network).
 pub fn tick() {
     let Some(e) = crate::ENGINE.get() else { return };
-    let mut s = SHOWN.lock().unwrap();
+    let mut s = SHOWN.lock();
     match lumen::jobs::working(&e.app) {
         Some((pct, text)) => {
             s.idle_since = None;

@@ -189,14 +189,14 @@ pub fn adapters() -> Vec<Value> {
 
 /// Set by the phone app: the adapter of the VPN that Lumen's traffic goes through (None = no VPN).
 /// Its name can change with every connection, so it's asked for again and again.
-static PHONE_VPN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static PHONE_VPN: parking_lot::Mutex<Option<String>> = parking_lot::Mutex::new(None);
 /// "auto" as the chosen adapter: whichever VPN is connected.
 pub const AUTO: &str = "auto";
 
 /// The chosen adapter's name right now ("auto" becomes e.g. "tun0"; empty = none).
 pub fn adapter_name(chosen: &str) -> String {
     if chosen != AUTO { return chosen.trim().to_string(); }
-    let phone = PHONE_VPN.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let phone = PHONE_VPN.lock().clone();
     if phone.is_some() || cfg!(target_os = "android") { return phone.unwrap_or_default(); }
     adapters().iter().find(|a| a["vpn"] == true).and_then(|a| a["name"].as_str()).unwrap_or("").to_string()
 }
@@ -205,7 +205,7 @@ pub fn adapter_name(chosen: &str) -> String {
 pub fn set_phone_vpn(vpn: Option<(String, u64)>) {
     let (name, network) = match vpn { Some((n, h)) => (Some(n), h), None => (None, 0) };
     librqbit_dualstack_sockets::ANDROID_NETWORK.store(network, std::sync::atomic::Ordering::SeqCst);
-    *PHONE_VPN.lock().unwrap_or_else(|e| e.into_inner()) = name;
+    *PHONE_VPN.lock() = name;
 }
 
 /// Tells one connection of the VPN from the next, even when the adapter keeps its name.

@@ -13,7 +13,7 @@ use crate::App;
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
-use std::sync::Mutex;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 const WEB_VERSION: &str = "2.20251212.01.00";
@@ -483,7 +483,7 @@ type Gate = std::sync::Arc<tokio::sync::Mutex<()>>;
 static LOOKING: std::sync::LazyLock<Mutex<std::collections::HashMap<(String, bool), Gate>>> = std::sync::LazyLock::new(Default::default);
 
 fn known_stream(id: &str, audio_only: bool) -> Option<Value> {
-    let mut c = STREAMS.lock().unwrap();
+    let mut c = STREAMS.lock();
     c.retain(|x| x.2.elapsed() < Duration::from_secs(4 * 3600));
     c.iter().find(|x| x.0 == id && x.1 == audio_only).map(|x| x.3.clone())
 }
@@ -493,16 +493,16 @@ fn known_stream(id: &str, audio_only: bool) -> Option<Value> {
 /// working link wins, so one that's refused doesn't hold things up.
 pub async fn stream(app: &App, id: &str, audio_only: bool) -> Result<Value> {
     if let Some(v) = known_stream(id, audio_only) { return Ok(v); }
-    let gate = LOOKING.lock().unwrap().entry((id.to_string(), audio_only)).or_default().clone();
+    let gate = LOOKING.lock().entry((id.to_string(), audio_only)).or_default().clone();
     let _one = gate.lock().await;
     if let Some(v) = known_stream(id, audio_only) { return Ok(v); }
     // It just failed for whoever was before us in the queue: no need to ask YouTube the same again.
     static FAILED: Mutex<Vec<(String, Instant, String)>> = Mutex::new(Vec::new());
-    { let mut f = FAILED.lock().unwrap(); f.retain(|x| x.1.elapsed() < Duration::from_secs(1)); if let Some(x) = f.iter().find(|x| x.0 == id) { bail!("{}", x.2); } }
+    { let mut f = FAILED.lock(); f.retain(|x| x.1.elapsed() < Duration::from_secs(1)); if let Some(x) = f.iter().find(|x| x.0 == id) { bail!("{}", x.2); } }
     let r = find_stream(app, id, audio_only).await;
-    LOOKING.lock().unwrap().remove(&(id.to_string(), audio_only));
-    if let Ok(v) = &r { STREAMS.lock().unwrap().push((id.to_string(), audio_only, Instant::now(), v.clone())); }
-    if let Err(e) = &r { FAILED.lock().unwrap().push((id.to_string(), Instant::now(), e.to_string())); }
+    LOOKING.lock().remove(&(id.to_string(), audio_only));
+    if let Ok(v) = &r { STREAMS.lock().push((id.to_string(), audio_only, Instant::now(), v.clone())); }
+    if let Err(e) = &r { FAILED.lock().push((id.to_string(), Instant::now(), e.to_string())); }
     r
 }
 
@@ -645,7 +645,7 @@ fn pick(videos: &[Value], sound: u64, want: Option<u64>, pref: u64, screen: u64,
 /// What this device can do. The phone app fills it in; everything is "don't know" (0) until then.
 pub mod device {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-    use std::sync::{Mutex, RwLock};
+    use parking_lot::{Mutex, RwLock};
     use std::time::{Duration, Instant};
     static SCREEN: AtomicU64 = AtomicU64::new(0);
     static SMOOTH: AtomicU64 = AtomicU64::new(0);
@@ -658,10 +658,10 @@ pub mod device {
     pub fn set_smooth(h: u64) { SMOOTH.store(h, Relaxed); }
     pub fn smooth() -> u64 { SMOOTH.load(Relaxed) }
     /// Kinds of video the phone's own chip decodes, e.g. "h264 hevc vp9".
-    pub fn set_codecs(list: &str) { *CODECS.write().unwrap() = list.to_string(); }
-    pub fn decodes(codec: &str) -> bool { CODECS.read().unwrap().split(' ').any(|c| c == codec) }
+    pub fn set_codecs(list: &str) { *CODECS.write() = list.to_string(); }
+    pub fn decodes(codec: &str) -> bool { CODECS.read().split(' ').any(|c| c == codec) }
     /// The list is known, and this kind isn't in it (it would be decoded by the processor: slow and hot).
-    pub fn lacks(codec: &str) -> bool { !CODECS.read().unwrap().is_empty() && !decodes(codec) }
+    pub fn lacks(codec: &str) -> bool { !CODECS.read().is_empty() && !decodes(codec) }
 
     /// How fast the connection is (bits per second), measured while videos come in.
     pub fn speed() -> u64 { SPEED.load(Relaxed) }
@@ -673,12 +673,12 @@ pub mod device {
     /// enough, nothing is asked for and the connection isn't slow. Picture and sound come at the same time: counted together.
     pub struct Waiting;
     impl Waiting {
-        pub fn start() -> Self { let mut m = METER.lock().unwrap(); if m.waiting == 0 { m.since = Some(Instant::now()); } m.waiting += 1; Waiting }
-        pub fn got(self, bytes: usize) { METER.lock().unwrap().bytes += bytes as u64; }
+        pub fn start() -> Self { let mut m = METER.lock(); if m.waiting == 0 { m.since = Some(Instant::now()); } m.waiting += 1; Waiting }
+        pub fn got(self, bytes: usize) { METER.lock().bytes += bytes as u64; }
     }
     impl Drop for Waiting {
         fn drop(&mut self) {
-            let mut m = METER.lock().unwrap();
+            let mut m = METER.lock();
             m.waiting = m.waiting.saturating_sub(1);
             if m.waiting == 0 { if let Some(t) = m.since.take() { m.busy += t.elapsed(); } }
             let busy = m.busy + m.since.map(|t| t.elapsed()).unwrap_or_default();
@@ -733,7 +733,7 @@ pub async fn sponsor_segments(app: &App, id: &str) -> Value {
     let s = app.settings();
     if !s.sponsorblock { return json!([]); }
     {
-        let mut c = SPONSOR.lock().unwrap();
+        let mut c = SPONSOR.lock();
         c.retain(|x| x.1.elapsed() < Duration::from_secs(3600));
         if let Some(x) = c.iter().find(|x| x.0 == id) { return x.2.clone(); }
     }
@@ -751,7 +751,7 @@ pub async fn sponsor_segments(app: &App, id: &str) -> Value {
         .filter_map(|s| Some(json!({ "start": s["segment"][0].as_f64()?, "end": s["segment"][1].as_f64()?, "category": s["category"] })))
         .collect();
     let out = Value::Array(segs);
-    SPONSOR.lock().unwrap().push((id.to_string(), Instant::now(), out.clone()));
+    SPONSOR.lock().push((id.to_string(), Instant::now(), out.clone()));
     out
 }
 
@@ -1108,7 +1108,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lumen-relay-{}", std::process::id()));
         let (app, _) = crate::boot(dir, 0).await.expect("engine");
         let tok = "t".repeat(32);
-        PROXY.lock().unwrap().insert(tok.clone(), Proxied { url: format!("http://127.0.0.1:{port}/v?clen={}&mime=video%2Fmp4", data.len()), ua: "x".into(), made: std::time::Instant::now(), of: None });
+        PROXY.lock().insert(tok.clone(), Proxied { url: format!("http://127.0.0.1:{port}/v?clen={}&mime=video%2Fmp4", data.len()), ua: "x".into(), made: std::time::Instant::now(), of: None });
         async fn body(r: axum::response::Response) -> Vec<u8> { axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap().to_vec() }
         let whole = proxy_serve(&app, &tok, None).await;
         assert_eq!(whole.status(), StatusCode::OK);
@@ -1207,14 +1207,14 @@ struct Proxied {
 /// A new link to exactly the same file, if YouTube has one.
 async fn renew(app: &App, old: &str, of: &Option<(String, bool, bool)>) -> Option<(String, String)> {
     let (id, audio_only, sound) = of.as_ref()?;
-    STREAMS.lock().unwrap().retain(|x| x.0 != *id);
+    STREAMS.lock().retain(|x| x.0 != *id);
     let v = stream(app, id, *audio_only).await.ok()?;
     let links: Vec<&str> = if *sound { v["audio"].as_str().into_iter().collect() } else { v["videos"].as_array().into_iter().flatten().filter_map(|x| x["url"].as_str()).collect() };
     let url = links.into_iter().find(|url| ["itag", "clen"].iter().all(|k| param(url, k) == param(old, k)))?;
     Some((url.to_string(), v["ua"].as_str().unwrap_or("").to_string()))
 }
 
-static PROXY: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Proxied>>> = std::sync::LazyLock::new(Default::default);
+static PROXY: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<String, Proxied>>> = std::sync::LazyLock::new(Default::default);
 
 /// A loopback address for a YouTube stream link, for the player.
 pub fn proxied(app: &App, url: &str, ua: &str, of: Option<(String, bool, bool)>) -> String {
@@ -1223,7 +1223,7 @@ pub fn proxied(app: &App, url: &str, ua: &str, of: Option<(String, bool, bool)>)
     let mut seed = [0u8; 16];
     getrandom_fill(&mut seed);
     let token: String = seed.iter().map(|b| format!("{b:02x}")).collect();
-    let mut m = PROXY.lock().unwrap();
+    let mut m = PROXY.lock();
     m.retain(|_, p| p.made.elapsed() < Duration::from_secs(6 * 3600));
     m.insert(token.clone(), Proxied { url: url.to_string(), ua: ua.to_string(), made: std::time::Instant::now(), of });
     format!("http://127.0.0.1:{}/stream/yt/{token}", app.port)
@@ -1252,7 +1252,7 @@ fn param<'a>(url: &'a str, key: &str) -> Option<&'a str> {
 pub async fn proxy_serve(app: &App, token: &str, range: Option<&str>) -> axum::response::Response {
     use axum::http::{header, HeaderValue, StatusCode};
     use axum::response::IntoResponse;
-    let Some((url, ua, of)) = PROXY.lock().unwrap().get(token).map(|p| (p.url.clone(), p.ua.clone(), p.of.clone())) else { return StatusCode::NOT_FOUND.into_response() };
+    let Some((url, ua, of)) = PROXY.lock().get(token).map(|p| (p.url.clone(), p.ua.clone(), p.of.clone())) else { return StatusCode::NOT_FOUND.into_response() };
     // total size: from the link (clen) or by asking for one byte
     let mut total: Option<u64> = param(&url, "clen").and_then(|c| c.parse().ok());
     if total.is_none() {
@@ -1292,7 +1292,7 @@ pub async fn proxy_serve(app: &App, token: &str, range: Option<&str>) -> axum::r
             // (no limit on the whole piece: a slow connection may need minutes for it, and a paused video doesn't read)
             loop {
                 let w = device::Waiting::start();
-                let ask = http.get(&url).header("User-Agent", &ua).header("Range", format!("bytes={pos}-{last}")).send();
+                let ask = http.get(&url).header("User-Agent", &ua).header("Range", format!("bytes={pos}-{last}")).timeout(Duration::from_secs(6 * 3600)).send();
                 let resp = tokio::time::timeout(Duration::from_secs(20), ask).await;
                 drop(w);
                 let resp = match resp { Ok(r) => r.map_err(|e| e.to_string()), Err(_) => Err("no answer".into()) };
@@ -1301,7 +1301,7 @@ pub async fn proxy_serve(app: &App, token: &str, range: Option<&str>) -> axum::r
                     renewed = true;
                     if let Some((u, a)) = renew(&app, &url, &of).await {
                         (url, ua) = (u, a);
-                        if let Some(p) = PROXY.lock().unwrap().get_mut(&token) { p.url = url.clone(); p.ua = ua.clone(); }
+                        if let Some(p) = PROXY.lock().get_mut(&token) { p.url = url.clone(); p.ua = ua.clone(); }
                         continue;
                     }
                 }

@@ -46,6 +46,7 @@ export global DetailState {
     in-out property <bool> can-follow;
     in-out property <bool> follow;
     in-out property <bool> all-offline;
+    in-out property <string> getting;       // "33 %" while it downloads
     in-out property <bool> any-offline;         // something here can be exported
     in-out property <bool> can-remove;          // a library entry that can be taken out
     in-out property <bool> removing;            // the question is open
@@ -268,7 +269,7 @@ export component DetailScreen inherits Rectangle {
                 FilledButton { big: true; text: DetailState.resume-label; icon: Icons.play-arrow-fill; horizontal-stretch: 1; clicked => { DetailState.play-resume(); } }
                 FilledButton {
                     big: true;
-                    text: DetailState.all-offline ? "Offline" : "Download";
+                    text: DetailState.getting != "" ? DetailState.getting : DetailState.all-offline ? "Offline" : "Download";
                     icon: DetailState.all-offline ? Icons.download-done : Icons.download;
                     tonal: true;
                     clicked => { DetailState.download-all(); }

@@ -10,7 +10,8 @@ use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, OnceLock};
+use parking_lot::Mutex;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]
@@ -68,7 +69,7 @@ thread_local! {
 }
 
 fn engine() -> Option<Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
-fn with<R>(f: impl FnOnce(&mut Player) -> R) -> R { let mut g = P.lock().unwrap(); f(g.get_or_insert_with(Player::default)) }
+fn with<R>(f: impl FnOnce(&mut Player) -> R) -> R { let mut g = P.lock(); f(g.get_or_insert_with(Player::default)) }
 fn audio() -> Option<Arc<Mpv>> {
     if let Some(m) = AUDIO.get() { return Some(m.clone()); }
     let android = cfg!(target_os = "android");
@@ -846,7 +847,12 @@ fn load_mine(ui: &AppWindow, fresh: bool) {
             // Nothing to go by: ask, once.
             if v["empty"] == true && !ASKED.replace(true) { ms.set_asking(true); }
             let sig = json!([songs.iter().map(|s| &s["id"]).collect::<Vec<_>>(), recent.iter().map(|s| &s["id"]).collect::<Vec<_>>(), likes]).to_string();
-            if MINE.with(|m| m.replace(sig.clone()) == sig) { mark_current(&ui); return; }
+            if MINE.with(|m| m.replace(sig.clone()) == sig) {
+                // The same songs; one may have been downloaded or deleted since.
+                for v in &songs { let (st, pct) = remote_state(v); show_remote(&ui, v["id"].as_str().unwrap_or(""), st, pct); }
+                mark_current(&ui);
+                return;
+            }
             ms.set_likes(model(likes.iter().filter_map(|l| l.as_str().map(SharedString::from)).collect()));
             ms.set_picks(model(songs.iter().enumerate().map(|(i, s)| remote_song(i, s, "")).collect()));
             ms.set_recent(model(recent.iter().enumerate().map(|(i, s)| Card {

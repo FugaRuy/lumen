@@ -9,7 +9,8 @@ use crate::{db::now, App};
 use anyhow::{anyhow, bail, Context, Result};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
-use std::{collections::HashMap, sync::{Mutex, OnceLock}, time::Duration};
+use parking_lot::Mutex;
+use std::{collections::HashMap, sync::OnceLock, time::Duration};
 
 pub const SERVICES: &[(&str, &str)] = &[("anilist", "AniList"), ("mal", "MyAnimeList"), ("trakt", "Trakt")];
 /// The services' addresses. LUMEN_TRACK_MOCK points them all at a test server instead.
@@ -98,7 +99,7 @@ pub async fn connect(app: &App, svc: &str) -> Result<Value> {
         "mal" => {
             let state = random_hex(12);
             let verifier = random_hex(48); // 96 characters, plain PKCE (what MAL supports)
-            pending().lock().unwrap().insert(state.clone(), ("mal".into(), verifier.clone()));
+            pending().lock().insert(state.clone(), ("mal".into(), verifier.clone()));
             Ok(json!({ "url": format!("{}/v1/oauth2/authorize?response_type=code&client_id={}&state={state}&code_challenge={verifier}&code_challenge_method=plain&redirect_uri={}", base("mal-web"), enc(&id), enc(&redirect(app, "mal"))) }))
         }
         "trakt" => {
@@ -161,7 +162,7 @@ pub async fn anilist_token(app: &App, token: &str) -> Result<String> {
 }
 
 pub async fn mal_callback(app: &App, code: &str, state: &str) -> Result<String> {
-    let (_, verifier) = pending().lock().unwrap().remove(state).ok_or_else(|| anyhow!("This sign-in link is old — press Connect again in Lumen"))?;
+    let (_, verifier) = pending().lock().remove(state).ok_or_else(|| anyhow!("This sign-in link is old — press Connect again in Lumen"))?;
     let a = acct(app, "mal");
     let mut form = vec![("client_id", s(&a, "client_id")), ("grant_type", "authorization_code".into()), ("code", code.to_string()),
                         ("redirect_uri", redirect(app, "mal")), ("code_verifier", verifier)];

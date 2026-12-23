@@ -5,7 +5,8 @@
 use crate::{db::Item, tools::cmd, App};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
-use std::{collections::HashMap, path::{Path, PathBuf}, process::Stdio, sync::Mutex, time::{Duration, Instant}};
+use parking_lot::Mutex;
+use std::{collections::HashMap, path::{Path, PathBuf}, process::Stdio, time::{Duration, Instant}};
 use tokio::sync::OnceCell;
 
 #[derive(Default)]
@@ -33,14 +34,14 @@ pub fn input_for(app: &App, it: &Item) -> Option<String> {
 
 /// Like `probe`, but always reads the file again (for checking a file that was just made).
 pub async fn probe_fresh(app: &App, input: &str) -> Result<Value> {
-    app.media.probes.lock().unwrap().remove(input);
+    app.media.probes.lock().remove(input);
     let v = probe(app, input).await;
-    app.media.probes.lock().unwrap().remove(input);
+    app.media.probes.lock().remove(input);
     v
 }
 
 pub async fn probe(app: &App, input: &str) -> Result<Value> {
-    if let Some((v, t)) = app.media.probes.lock().unwrap().get(input) {
+    if let Some((v, t)) = app.media.probes.lock().get(input) {
         if t.elapsed() < Duration::from_secs(1800) { return Ok(v.clone()); }
     }
     let out = tokio::time::timeout(Duration::from_secs(60),
@@ -51,7 +52,7 @@ pub async fn probe(app: &App, input: &str) -> Result<Value> {
     }
     let raw: Value = serde_json::from_slice(&out.stdout)?;
     let v = summarize(&raw);
-    app.media.probes.lock().unwrap().insert(input.to_string(), (v.clone(), Instant::now()));
+    app.media.probes.lock().insert(input.to_string(), (v.clone(), Instant::now()));
     Ok(v)
 }
 
@@ -372,7 +373,7 @@ pub fn sidecars(it: &Item) -> Vec<(PathBuf, String)> {
                 let n = e.file_name().to_string_lossy().to_string();
                 let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
                 if n.starts_with(&stem) && matches!(ext.as_str(), "srt" | "vtt" | "ass" | "ssa") && !v.iter().any(|x| x.0 == p) {
-                    let lang = n[stem.len()..n.len() - ext.len() - 1].trim_matches(['.', '_', '-', ' ']).to_string();
+                    let lang = n.get(stem.len()..n.len() - ext.len() - 1).unwrap_or("").trim_matches(['.', '_', '-', ' ']).to_string();
                     v.push((p, lang));
                 }
             }
@@ -396,7 +397,7 @@ fn cache_dir(app: &App) -> PathBuf {
 /// One lock per subtitle file being made, so two requests never write the same file at once.
 fn sub_lock(key: &Path) -> std::sync::Arc<tokio::sync::Mutex<()>> {
     static L: std::sync::OnceLock<Mutex<HashMap<PathBuf, std::sync::Arc<tokio::sync::Mutex<()>>>>> = std::sync::OnceLock::new();
-    L.get_or_init(Default::default).lock().unwrap().entry(key.to_path_buf()).or_default().clone()
+    L.get_or_init(Default::default).lock().entry(key.to_path_buf()).or_default().clone()
 }
 
 fn cached_vtt(p: &Path) -> Option<String> {

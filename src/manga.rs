@@ -22,10 +22,11 @@ use axum::{
 use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use parking_lot::Mutex;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path as FsPath, PathBuf},
-    sync::{atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering}, Mutex, OnceLock},
+    sync::{atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering}, OnceLock},
     time::{Duration, Instant},
 };
 use tokio::sync::oneshot;
@@ -132,7 +133,7 @@ fn sources_changed() { GEN.fetch_add(1, Ordering::SeqCst); }
 pub fn all_sources(app: &App) -> Vec<Src> {
     let gen = GEN.load(Ordering::SeqCst);
     {
-        let c = src_cache().lock().unwrap_or_else(|e| e.into_inner());
+        let c = src_cache().lock();
         if c.0 == gen { return c.1.clone(); }
     }
     let mut out: Vec<Src> = msrc::builtins().iter().filter_map(|d| msrc::build(d, "builtin").ok()).collect();
@@ -155,7 +156,7 @@ pub fn all_sources(app: &App) -> Vec<Src> {
             if base.starts_with("http") { s.base = base.trim_end_matches('/').to_string(); s.def["base"] = json!(s.base); }
         }
     }
-    *src_cache().lock().unwrap_or_else(|e| e.into_inner()) = (gen, out.clone());
+    *src_cache().lock() = (gen, out.clone());
     out
 }
 
@@ -363,7 +364,7 @@ pub fn img_key(src: &str, url: &str, referer: &str) -> String {
     use sha2::{Digest, Sha256};
     let h = Sha256::digest(format!("{src}\n{url}").as_bytes());
     let key: String = h.iter().take(16).map(|b| format!("{b:02x}")).collect();
-    let mut r = registry().lock().unwrap_or_else(|e| e.into_inner());
+    let mut r = registry().lock();
     if r.len() > 60_000 { r.clear(); }
     r.insert(key.clone(), (src.to_string(), url.to_string(), referer.to_string()));
     key
@@ -429,7 +430,7 @@ async fn img_handler(State(app): State<App>, Path(key): Path<String>) -> Respons
         let mime = msrc::sniff_mime(&b).unwrap_or("image/jpeg");
         return bytes(mime, b, 86_400 * 7);
     }
-    let Some((src, url, referer)) = registry().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() else {
+    let Some((src, url, referer)) = registry().lock().get(&key).cloned() else {
         return (StatusCode::GONE, "This picture link expired — reopen the chapter").into_response();
     };
     match get_picture(&app, &src, &url, &referer).await {
@@ -670,7 +671,7 @@ fn begin_update(app: &App, cat: Option<i64>, only: Option<Vec<i64>>) -> Option<V
     u.done.store(0, Ordering::SeqCst);
     u.found.store(0, Ordering::SeqCst);
     u.total.store(ids.len(), Ordering::SeqCst);
-    u.errors.lock().unwrap().clear();
+    u.errors.lock().clear();
     Some(ids)
 }
 
@@ -678,14 +679,14 @@ async fn run_update(app: &App, ids: Vec<i64>, how: crate::news::How) {
     use futures::StreamExt;
     // Also when it's stopped halfway (Android ends a check while Lumen is closed).
     struct Done;
-    impl Drop for Done { fn drop(&mut self) { let u = upd(); u.current.lock().unwrap().clear(); u.running.store(false, Ordering::SeqCst); } }
+    impl Drop for Done { fn drop(&mut self) { let u = upd(); u.current.lock().clear(); u.running.store(false, Ordering::SeqCst); } }
     let _done = Done;
     let auto = app.settings().manga_auto_dl;
     let mut s = futures::stream::iter(ids.into_iter().map(|id| {
         let app = app.clone();
         async move {
             let title = manga(&app, id).map(|m| m.title).unwrap_or_default();
-            *upd().current.lock().unwrap() = title.clone();
+            *upd().current.lock() = title.clone();
             let r = tokio::time::timeout(Duration::from_secs(120), refresh(&app, id, false, true)).await;
             (id, title, r)
         }
@@ -705,13 +706,13 @@ async fn run_update(app: &App, ids: Vec<i64>, how: crate::news::How) {
                     crate::news::add(app, crate::news::News { kind: "chapters", key: &format!("item:{i}"), title: &title, text: &it.title, open }, how);
                 }
             }
-            Ok(Err(e)) => u.errors.lock().unwrap().push(json!({ "id": id, "title": title, "error": e.to_string() })),
-            Err(_) => u.errors.lock().unwrap().push(json!({ "id": id, "title": title, "error": "took too long" })),
+            Ok(Err(e)) => u.errors.lock().push(json!({ "id": id, "title": title, "error": e.to_string() })),
+            Err(_) => u.errors.lock().push(json!({ "id": id, "title": title, "error": "took too long" })),
         }
     }
     let u = upd();
     // Nothing could be reached while Lumen is closed: try again next time.
-    if how.light && u.errors.lock().unwrap().len() >= u.total.load(Ordering::SeqCst).max(1) { return; }
+    if how.light && u.errors.lock().len() >= u.total.load(Ordering::SeqCst).max(1) { return; }
     u.last.store(now(), Ordering::SeqCst);
     app.db.set_kv("manga_last_update", &now().to_string());
 }
@@ -1216,7 +1217,7 @@ fn upd_json() -> Value {
     let u = upd();
     json!({
         "running": u.running.load(Ordering::SeqCst), "done": u.done.load(Ordering::SeqCst), "total": u.total.load(Ordering::SeqCst),
-        "found": u.found.load(Ordering::SeqCst), "current": u.current.lock().unwrap().clone(), "errors": u.errors.lock().unwrap().clone(),
+        "found": u.found.load(Ordering::SeqCst), "current": u.current.lock().clone(), "errors": u.errors.lock().clone(),
     })
 }
 

@@ -20,7 +20,8 @@ struct Page {
     seasons: Vec<Option<i64>>,
     /// A Discover title (movie or series from Cinemeta / add-ons) instead of a library source.
     title: Option<crate::discover::Title>,
-    timer: slint::Timer,
+    /// Keeps the page up to date for as long as it's open.
+    _timer: slint::Timer,
     /// Opened from a search: it goes from the library again unless you did something with it.
     looking: bool,
 }
@@ -37,17 +38,8 @@ fn ep_sub(it: &Item) -> String {
     parts.join(" · ")
 }
 
-fn status_of(it: &Item, jobs: &[lumen::jobs::Job]) -> (String, f32) {
-    if it.status == "done" { return ("done".into(), 1.0); }
-    if let Some(j) = jobs.iter().find(|j| j.item_id == Some(it.id) && (j.status == "running" || j.status == "queued")) {
-        return (if j.status == "queued" { "queued".into() } else { "downloading".into() }, j.progress / 100.0);
-    }
-    if it.status == "error" { return ("error".into(), 0.0); }
-    ("remote".into(), 0.0)
-}
-
-fn episode(it: &Item, jobs: &[lumen::jobs::Job], old: Option<&Episode>) -> Episode {
-    let (status, pct) = status_of(it, jobs);
+fn episode(it: &Item, now: &mut crate::get::States, old: Option<&Episode>) -> Episode {
+    let (status, pct) = now.of_item(it);
     let dur = it.duration.unwrap_or(0.0);
     Episode {
         id: it.id as i32,
@@ -96,6 +88,7 @@ pub fn open(ui: &AppWindow, source: i64) {
     ds.set_can_follow(src.kind != "movie");
     ds.set_follow(src.follow);
     ds.set_all_offline(!items.is_empty() && offline == items.len());
+    ds.set_getting("".into());
     ds.set_any_offline(offline > 0);
     ds.set_loading(false);
     ds.set_titles(false);
@@ -112,7 +105,7 @@ pub fn open(ui: &AppWindow, source: i64) {
     let timer = slint::Timer::default();
     let w = ui.as_weak();
     timer.start(slint::TimerMode::Repeated, Duration::from_secs(2), move || { if let Some(ui) = w.upgrade() { update(&ui); } });
-    PAGE.with(|p| *p.borrow_mut() = Some(Page { source, items, seasons, title: None, timer, looking: false }));
+    PAGE.with(|p| *p.borrow_mut() = Some(Page { source, items, seasons, title: None, _timer: timer, looking: false }));
     show_season(ui, start_season);
 
     // Pictures: the cover (poster + backdrop) and each episode's picture.
@@ -151,7 +144,7 @@ fn resume_label(items: &[Item]) -> String {
 fn show_season(ui: &AppWindow, i: usize) {
     let Some(engine) = crate::ENGINE.get().cloned() else { return };
     if PAGE.with(|p| p.borrow().as_ref().is_some_and(|p| p.title.is_some())) { crate::discover::show_season(ui, i); return; }
-    let jobs = engine.app.jobs.snapshot();
+    let Some(mut now) = crate::get::States::now() else { return };
     let (list, source) = PAGE.with(|p| {
         let p = p.borrow();
         let Some(p) = p.as_ref() else { return (vec![], 0) };
@@ -159,7 +152,7 @@ fn show_season(ui: &AppWindow, i: usize) {
         let all = p.seasons.len() <= 1;
         (p.items.iter().filter(|it| all || it.season == want).take(400).cloned().collect::<Vec<_>>(), p.source)
     });
-    let eps: Vec<Episode> = list.iter().map(|it| episode(it, &jobs, None)).collect();
+    let eps: Vec<Episode> = list.iter().map(|it| episode(it, &mut now, None)).collect();
     let model = Rc::new(VecModel::from(eps));
     ui.global::<DetailState>().set_episodes(ModelRc::from(model));
     // pictures
@@ -190,20 +183,22 @@ fn update(ui: &AppWindow) {
     let ds = ui.global::<DetailState>();
     if !ds.get_open() { return; }
     if PAGE.with(|p| p.borrow().as_ref().is_some_and(|p| p.title.is_some())) { crate::discover::update(ui); return; }
-    let jobs = engine.app.jobs.snapshot();
+    let Some(mut now) = crate::get::States::now() else { return };
     let eps = ds.get_episodes();
     let mut all_done = true;
     PAGE.with(|p| {
         let mut p = p.borrow_mut();
         let Some(p) = p.as_mut() else { return };
+        // (one question to the library, not one for each of up to 2000 videos)
+        let mut fresh: std::collections::HashMap<i64, Item> = engine.app.db.items(&ItemQuery { source: Some(p.source), limit: Some(2000), ..Default::default() }).unwrap_or_default().into_iter().map(|i| (i.id, i)).collect();
         for it in p.items.iter_mut() {
-            if let Some(fresh) = engine.app.db.item(it.id) { *it = fresh; }
+            if let Some(f) = fresh.remove(&it.id) { *it = f; }
             all_done &= it.status == "done";
         }
         for n in 0..eps.row_count() {
             let Some(old) = eps.row_data(n) else { continue };
             if let Some(it) = p.items.iter().find(|i| i.id == old.id as i64) {
-                let new = episode(it, &jobs, Some(&old));
+                let new = episode(it, &mut now, Some(&old));
                 if new.status != old.status || (new.pct - old.pct).abs() > 0.005 || new.watched != old.watched || (new.progress - old.progress).abs() > 0.01 {
                     eps.set_row_data(n, new);
                 }
@@ -222,7 +217,7 @@ pub fn open_title(ui: &AppWindow, title: crate::discover::Title) {
     let timer = slint::Timer::default();
     let w = ui.as_weak();
     timer.start(slint::TimerMode::Repeated, Duration::from_secs(2), move || { if let Some(ui) = w.upgrade() { update(&ui); } });
-    PAGE.with(|p| *p.borrow_mut() = Some(Page { source: 0, items: vec![], seasons: vec![], title: Some(title), timer, looking: false }));
+    PAGE.with(|p| *p.borrow_mut() = Some(Page { source: 0, items: vec![], seasons: vec![], title: Some(title), _timer: timer, looking: false }));
     ui.global::<DetailState>().set_can_remove(false);
     ui.global::<DetailState>().set_removing(false);
     ui.global::<DetailState>().set_open(true);
@@ -290,7 +285,10 @@ pub fn wire(ui: &AppWindow) {
     ds.on_pick_season(move |i| { if let Some(ui) = w.upgrade() { ui.global::<DetailState>().set_season(i); show_season(&ui, i as usize); } });
     let w = ui.as_weak();
     ds.on_download(move |id| {
-        if is_title() { if let Some(ui) = w.upgrade() { crate::discover::download(&ui, Some(id as usize)); } return; }
+        let Some(ui) = w.upgrade() else { return };
+        let status = { let eps = ui.global::<DetailState>().get_episodes(); (0..eps.row_count()).filter_map(|n| eps.row_data(n)).find(|e| e.id == id).map(|e| e.status).unwrap_or_default() };
+        if !crate::get::go_ahead(&ui, &status) { return; }
+        if is_title() { crate::discover::download(&ui, Some(id as usize)); return; }
         let Some(engine) = crate::ENGINE.get().cloned() else { return };
         let w = w.clone();
         crate::rt().spawn(async move {
@@ -336,7 +334,12 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ds.on_download_all(move || {
         let Some(ui) = w.upgrade() else { return };
-        if is_title() { crate::discover::download(&ui, None); return; }
+        if is_title() {
+            let ds = ui.global::<DetailState>();
+            let one = ds.get_episodes().row_count() == 0; // (a season can have more to get)
+            if crate::get::go_ahead(&ui, if ds.get_all_offline() { "done" } else if one && ds.get_getting() != "" { "downloading" } else { "" }) { crate::discover::download(&ui, None); }
+            return;
+        }
         let Some(engine) = crate::ENGINE.get().cloned() else { return };
         // The season on screen (or the whole thing when there are no seasons).
         let ids: Vec<i64> = current_ids(&ui).into_iter()

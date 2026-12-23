@@ -251,10 +251,11 @@ pub fn friendly(msg: &str) -> String {
 /// Subtitles a video site offers (YouTube: uploaded ones, plus automatic captions in the
 /// video's own language and English). Remembered for a few hours per video.
 pub async fn subtitles(app: &App, it: &crate::db::Item) -> Result<Vec<Value>> {
-    use std::{collections::HashMap, sync::{Mutex, OnceLock}, time::Instant};
+    use parking_lot::Mutex;
+    use std::{collections::HashMap, sync::OnceLock, time::Instant};
     static CACHE: OnceLock<Mutex<HashMap<i64, (Vec<Value>, Instant)>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    if let Some((v, t)) = cache.lock().unwrap().get(&it.id) {
+    if let Some((v, t)) = cache.lock().get(&it.id) {
         if t.elapsed() < Duration::from_secs(3 * 3600) { return Ok(v.clone()); }
     }
     if !it.url.starts_with("http") { return Ok(vec![]); }
@@ -279,6 +280,6 @@ pub async fn subtitles(app: &App, it: &crate::db::Item) -> Result<Vec<Value>> {
     };
     let mut list = pick(&v["subtitles"], false);
     list.extend(pick(&v["automatic_captions"], true));
-    cache.lock().unwrap().insert(it.id, (list.clone(), Instant::now()));
+    cache.lock().insert(it.id, (list.clone(), Instant::now()));
     Ok(list)
 }

@@ -14,7 +14,6 @@ use std::sync::Arc;
 struct Open {
     item: i64,
     manga: i64,          // series (manga source id) for reading mode, 0 for books
-    is_manga: bool,
     pages: Vec<String>,  // image paths (engine) for images
     prev: Option<i64>,
     next: Option<i64>,
@@ -44,7 +43,7 @@ pub fn open(ui: &AppWindow, item: i64) {
     let rs = ui.global::<ReaderState>();
     let gen = with(|o| { o.gen += 1; o.gen });
     let width_px = (ui.window().size().width.max(720)).min(1600);
-    with(|o| { *o = Open { item, gen, width_px, manga: it.source_id.unwrap_or(0), is_manga: it.section == "manga", ..Default::default() }; });
+    with(|o| { *o = Open { item, gen, width_px, manga: it.source_id.unwrap_or(0), ..Default::default() }; });
     rs.set_open(true);
     rs.set_loading(true);
     rs.set_error("".into());
@@ -152,7 +151,7 @@ fn load_around(ui: &AppWindow, at: usize) {
     let model = rs.get_pages();
     // drop far pages
     for i in 0..n {
-        if (i + 10 < at || i > at + 12) && with(|o| o.loaded.get(i).copied().unwrap_or(false)) {
+        if (i + 4 < at || i > at + 8) && with(|o| o.loaded.get(i).copied().unwrap_or(false)) {
             if let Some(mut p) = model.row_data(i) { p.image = Default::default(); p.has_image = false; model.set_row_data(i, p); }
             with(|o| o.loaded[i] = false);
         }
@@ -192,7 +191,7 @@ fn decode_page(b: &[u8], width: u32) -> Option<(crate::images::Pixels, f32)> {
     let (w0, h0) = (img.width().max(1), img.height().max(1));
     let ratio = h0 as f32 / w0 as f32;
     let tw = w0.min(width);
-    let th = ((tw as f32 * ratio) as u32).clamp(1, 12000);
+    let th = ((tw as f32 * ratio) as u32).clamp(1, 8192); // what the graphics chip of a simple phone still shows
     let img = if tw != w0 { img.resize_exact(tw, th, image::imageops::FilterType::Triangle) } else { img };
     let rgba = img.to_rgba8();
     Some((crate::images::Pixels { w: rgba.width(), h: rgba.height(), rgba: Arc::new(rgba.into_raw()) }, ratio))

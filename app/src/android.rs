@@ -19,8 +19,15 @@ fn android_main(app: AndroidApp) {
         Err(e) => log(&format!("tools not ready: {e:#}")), // the app still opens; downloads say what's missing
     }
     crate::jvm::ask_notifications();
-    if let Err(e) = crate::run(files.join("lumen")) {
-        log(&format!("Lumen stopped: {e:#}"));
+    let started = std::time::Instant::now();
+    match std::panic::catch_unwind(|| crate::run(files.join("lumen"))) {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => log(&format!("Lumen stopped: {e:#}")),
+        // A screen failed. Rather than just disappearing, Lumen opens again and says so (unless that's what fails).
+        Err(_) => {
+            log("Lumen failed (Settings → About → Last problem)");
+            if started.elapsed().as_secs() > 20 { let _ = std::fs::write(files.join("lumen").join("reopened"), ""); crate::jvm::restart(); }
+        }
     }
 }
 

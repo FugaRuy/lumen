@@ -187,7 +187,7 @@ async fn info(State(app): State<App>) -> R {
         "lan": app.lan_url(),
         "data_dir": app.data.to_string_lossy(),
         "media_dir": s.media_dir,
-        "tools": app.versions.lock().unwrap().clone(),
+        "tools": app.versions.lock().clone(),
         "bundled": app.tools.bundled,
         "storage_bytes": app.db.storage_bytes(),
     })))
@@ -224,7 +224,7 @@ async fn save_settings(State(app): State<App>, Extension(Local(local)): Extensio
         s.presets = Settings::default().presets;
     }
     app.db.save_settings(&s)?;
-    *app.settings.write().unwrap() = s.clone();
+    *app.settings.write() = s.clone();
     let net_changed = cur.killswitch != s.killswitch || cur.vpn_adapter != s.vpn_adapter || cur.proxy_url != s.proxy_url
         || cur.blocklist_url != s.blocklist_url || cur.upnp != s.upnp || cur.peer_limit != s.peer_limit
         || cur.dl_limit_kb != s.dl_limit_kb || cur.ul_limit_kb != s.ul_limit_kb || cur.torrent_dir != s.torrent_dir
@@ -472,14 +472,14 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
 /// Resolved stream links are kept for a few hours so reopening a video is instant.
 async fn stream_url(app: &App, id: i64, url: &str, audio: bool, refresh: bool) -> anyhow::Result<String> {
     if !refresh {
-        if let Some((u, t)) = app.streams.lock().unwrap().get(&id) {
+        if let Some((u, t)) = app.streams.lock().get(&id) {
             if t.elapsed() < Duration::from_secs(3 * 3600) {
                 return Ok(u.clone());
             }
         }
     }
     let u = ytdlp::resolve(app, &crate::music::stream_target(url), audio).await?;
-    app.streams.lock().unwrap().insert(id, (u.clone(), Instant::now()));
+    app.streams.lock().insert(id, (u.clone(), Instant::now()));
     Ok(u)
 }
 
@@ -490,7 +490,7 @@ fn prefetch_next(app: &App, id: i64) {
             if n.status != "done" {
                 if let Some(vid) = crate::yt::video_id(&n.url) { let _ = crate::yt::stream(&app, &vid, n.is_audio || n.section == "music").await; return; }
             }
-            if n.status != "done" && !n.url.starts_with("torrent:") && !app.streams.lock().unwrap().contains_key(&n.id) {
+            if n.status != "done" && !n.url.starts_with("torrent:") && !app.streams.lock().contains_key(&n.id) {
                 let _ = stream_url(&app, n.id, &n.url, n.is_audio, false).await;
             }
         }
@@ -989,7 +989,7 @@ pub async fn refresh_versions(app: App) {
         "ffmpeg": tools::version(&ff, "-version").await,
         "deno": match (&app.tools.deno, &app.tools.qjs) { (Some(d), _) => tools::version(d, "--version").await, (None, Some(_)) => "QuickJS (Android)".into(), _ => "not found".into() },
     });
-    *app.versions.lock().unwrap() = v;
+    *app.versions.lock() = v;
 }
 
 /// A second copy of Lumen was started: bring this one's window to the front instead.
@@ -1016,7 +1016,7 @@ async fn addons_add(State(app): State<App>, Extension(Local(local)): Extension<L
     let mut m = addons::add(&app, &b.url).await?;
     if !b.url.contains("cinemeta") {
         let mut st = app.settings();
-        if st.cinemeta_removed { st.cinemeta_removed = false; app.db.save_settings(&st)?; *app.settings.write().unwrap() = st; }
+        if st.cinemeta_removed { st.cinemeta_removed = false; app.db.save_settings(&st)?; *app.settings.write() = st; }
     }
     if let Some(name) = addons::ensure_catalog(&app).await {
         m["also_added"] = json!(name);
@@ -1030,7 +1030,7 @@ async fn addons_remove(State(app): State<App>, Extension(Local(local)): Extensio
         let mut st = app.settings();
         if a.url.contains("cinemeta") { st.cinemeta_removed = true; } else { st.opensubs_removed = true; }
         app.db.save_settings(&st)?;
-        *app.settings.write().unwrap() = st;
+        *app.settings.write() = st;
     }
     app.db.addon_remove(id);
     Ok(Json(json!({ "ok": true })))
@@ -1402,7 +1402,7 @@ async fn cookies_set(State(app): State<App>, Extension(Local(local)): Extension<
     s.yt_cookies = "file".into();
     s.yt_cookies_file = dest.to_string_lossy().to_string();
     app.db.save_settings(&s)?;
-    *app.settings.write().unwrap() = s;
+    *app.settings.write() = s;
     Ok(Json(json!({ "ok": true, "cookies": n })))
 }
 
@@ -1413,7 +1413,7 @@ async fn cookies_clear(State(app): State<App>, Extension(Local(local)): Extensio
     s.yt_cookies.clear();
     s.yt_cookies_file.clear();
     app.db.save_settings(&s)?;
-    *app.settings.write().unwrap() = s;
+    *app.settings.write() = s;
     Ok(Json(json!({ "ok": true })))
 }
 

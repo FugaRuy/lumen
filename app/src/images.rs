@@ -4,7 +4,8 @@
 
 use image::{imageops::FilterType, DynamicImage, GenericImageView, RgbaImage};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use parking_lot::Mutex;
+use std::sync::{Arc, OnceLock};
 
 /// Decoded pixels, safe to send between threads; turned into a `slint::Image` on the UI thread.
 #[derive(Clone)]
@@ -29,20 +30,42 @@ pub enum Slot {
     Shaped,
 }
 
-fn cache() -> &'static Mutex<HashMap<(String, u32, u32), Pixels>> {
-    static C: OnceLock<Mutex<HashMap<(String, u32, u32), Pixels>>> = OnceLock::new();
-    C.get_or_init(Default::default)
+type Key = (String, u32, u32);
+/// The pictures used last, up to a number of bytes: a wide one on a phone's screen takes 2 to 3 MB, and a phone short
+/// of memory closes the app. Others are read again from the engine's disk cache.
+#[derive(Default)]
+struct Cache { all: HashMap<Key, (Pixels, u64)>, bytes: usize, uses: u64 }
+impl Cache {
+    fn get(&mut self, k: &Key) -> Option<Pixels> {
+        self.uses += 1;
+        let n = self.uses;
+        self.all.get_mut(k).map(|e| { e.1 = n; e.0.clone() })
+    }
+    fn put(&mut self, k: Key, p: Pixels, max: usize) {
+        self.uses += 1;
+        self.bytes += p.rgba.len();
+        if let Some(old) = self.all.insert(k, (p, self.uses)) { self.bytes -= old.0.rgba.len(); }
+        if self.bytes <= max { return; }
+        // A quarter at once, so this isn't done for every picture.
+        let mut by_use: Vec<(u64, Key)> = self.all.iter().map(|(k, e)| (e.1, k.clone())).collect();
+        by_use.sort();
+        for (_, k) in by_use {
+            if self.bytes <= max / 4 * 3 { break; }
+            if let Some(e) = self.all.remove(&k) { self.bytes -= e.0.rgba.len(); }
+        }
+    }
 }
+static CACHE: std::sync::LazyLock<Mutex<Cache>> = std::sync::LazyLock::new(Default::default);
+/// 1/64 of the phone's memory: 64 MB with 4 GB, at most 128 MB.
+fn cache_max() -> usize { static M: OnceLock<usize> = OnceLock::new(); *M.get_or_init(|| ((crate::memory_kb() * 1024 / 64) as usize).clamp(24 << 20, 128 << 20)) }
 
 /// Fetches `path` from the engine (e.g. "/api/cover/i/12") and prepares it for a w×h pixel slot.
 pub async fn load(engine: &lumen::Embedded, path: &str, w: u32, h: u32, slot: Slot) -> Option<Pixels> {
     let key = (path.to_string(), w, h);
-    if let Some(p) = cache().lock().unwrap().get(&key) { return Some(p.clone()); }
+    if let Some(p) = CACHE.lock().get(&key) { return Some(p); }
     let bytes = match engine.bytes(path).await { Ok(b) => b, Err(e) => { if !e.to_string().starts_with("404") { eprintln!("cover {path}: {e:#}"); } return None; } };
     let p = tokio::task::spawn_blocking(move || prepare(&bytes, w, h, slot)).await.ok()??;
-    let mut c = cache().lock().unwrap();
-    if c.len() > 600 { c.clear(); } // simple bound; covers are re-read from the engine's disk cache
-    c.insert(key, p.clone());
+    CACHE.lock().put(key, p.clone(), cache_max());
     Some(p)
 }
 
@@ -89,6 +112,20 @@ mod tests {
         let px = |x: u32, y: u32| { let i = ((y * p.w + x) * 4) as usize; [p.rgba[i], p.rgba[i + 1], p.rgba[i + 2]] };
         assert!(px(2, 90)[0] < 120);
         assert_eq!(px(160, 90), [200, 100, 50]);
+    }
+
+    #[test]
+    fn cache_stays_small() {
+        let (mut c, k) = (Cache::default(), |n: usize| (n.to_string(), 1, 1));
+        let pic = || Pixels { w: 5, h: 5, rgba: Arc::new(vec![0; 100]) };
+        for n in 0..10 { c.put(k(n), pic(), 1000); }
+        assert_eq!((c.all.len(), c.bytes), (10, 1000));
+        assert!(c.get(&k(0)).is_some());
+        c.put(k(10), pic(), 1000);
+        assert_eq!((c.all.len(), c.bytes), (7, 700), "the ones not used for longest went");
+        assert!(c.get(&k(0)).is_some() && c.get(&k(1)).is_none() && c.get(&k(10)).is_some());
+        c.put(k(10), pic(), 1000);
+        assert_eq!(c.bytes, 700, "the same picture again");
     }
 
     #[test]

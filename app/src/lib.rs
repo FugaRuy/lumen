@@ -55,11 +55,11 @@ pub async fn engine(data: PathBuf) -> anyhow::Result<Arc<lumen::Embedded>> {
     Ok(ENGINE.get().unwrap().clone())
 }
 
-static WINDOW: std::sync::Mutex<Option<slint::Weak<AppWindow>>> = std::sync::Mutex::new(None);
+static WINDOW: parking_lot::Mutex<Option<slint::Weak<AppWindow>>> = parking_lot::Mutex::new(None);
 
 /// Opens an item in the player from another thread (tests, "open with" links).
 pub fn open_player_from_outside(id: i64) {
-    if let Some(w) = WINDOW.lock().unwrap().clone() {
+    if let Some(w) = WINDOW.lock().clone() {
         // LUMEN_DEMO_PAGE=1: show it on a YouTube-style watch page with sample details (layout testing)
         if std::env::var("LUMEN_DEMO_PAGE").is_ok() {
             let w2 = w.clone();
@@ -68,6 +68,9 @@ pub fn open_player_from_outside(id: i64) {
         player::open(w, id);
     }
 }
+
+/// How much memory this device has.
+pub fn memory_kb() -> u64 { std::fs::read_to_string("/proc/meminfo").ok().and_then(|t| t.split_whitespace().nth(1)?.parse().ok()).unwrap_or(8 << 20) }
 
 /// Keeps a note of what went wrong when a part of the app fails (Settings → About → Last problem).
 fn note_problems(data: &std::path::Path) {
@@ -88,7 +91,7 @@ fn note_problems(data: &std::path::Path) {
 pub fn run(data: PathBuf) -> anyhow::Result<()> {
     note_problems(&data);
     let ui = AppWindow::new()?;
-    *WINDOW.lock().unwrap() = Some(ui.as_weak());
+    *WINDOW.lock() = Some(ui.as_weak());
     wire(&ui);
     jvm::give_ffmpeg_java_vm();
     player::setup(&ui);
@@ -107,8 +110,10 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     youtube::wire(&ui);
     let weak = ui.as_weak();
     rt().spawn(async move {
+        let reopened = std::fs::remove_file(data.join("reopened")).is_ok();
         match engine(data).await {
             Ok(_) => {
+                if reopened { toast(weak.clone(), "Something went wrong, so Lumen opened again. Sorry about that.".into()); }
                 let w = weak.clone();
                 let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { settings::apply_look(&ui); player::set_decoding(settings::local()["decoding"].as_str().unwrap_or("")); backup::auto(); own::refresh(ui.as_weak()); news::start(&ui); } });
                 watch::refresh(weak.clone())

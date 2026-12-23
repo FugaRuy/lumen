@@ -3,7 +3,8 @@ use anyhow::Result;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{path::Path, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
+use parking_lot::Mutex;
+use std::{path::Path, time::{SystemTime, UNIX_EPOCH}};
 
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
@@ -352,12 +353,12 @@ impl Db {
         Ok(Db(Mutex::new(c)))
     }
 
-    fn c(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    fn c(&self) -> parking_lot::MutexGuard<'_, Connection> {
+        self.0.lock()
     }
 
     /// For modules that keep their own tables (manga.rs).
-    pub fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub fn conn(&self) -> parking_lot::MutexGuard<'_, Connection> {
         self.c()
     }
 

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 /// out is the Application, not the Activity, so Activity calls (intents, window, PiP) need this.
 /// This is Lumen's own reference: the one from `AndroidApp` ends when the window is closed, while downloads go on in
 /// the background and still ask Android things (Wi-Fi, VPN, notifications).
-static ACTIVITY: std::sync::Mutex<Option<jni::objects::GlobalRef>> = std::sync::Mutex::new(None);
+static ACTIVITY: parking_lot::Mutex<Option<jni::objects::GlobalRef>> = parking_lot::Mutex::new(None);
 
 /// Called each time the app's window starts, with `AndroidApp::activity_as_ptr()`.
 pub fn set_activity(ptr: *mut std::ffi::c_void) {
@@ -21,7 +21,7 @@ pub fn set_activity(ptr: *mut std::ffi::c_void) {
         let act = unsafe { JObject::from_raw(ptr.cast()) }; // (only borrowed: a JObject doesn't free anything)
         Ok(env.new_global_ref(&act)?)
     };
-    match own() { Ok(r) => *ACTIVITY.lock().unwrap() = Some(r), Err(e) => eprintln!("activity: {e:#}") }
+    match own() { Ok(r) => *ACTIVITY.lock() = Some(r), Err(e) => eprintln!("activity: {e:#}") }
 }
 
 /// Runs `f` with the Java environment and this app's activity. Each call gets its own local
@@ -29,7 +29,7 @@ pub fn set_activity(ptr: *mut std::ffi::c_void) {
 /// references.
 pub fn with_activity<T>(f: impl FnOnce(&mut jni::JNIEnv, &JObject) -> jni::errors::Result<T>) -> anyhow::Result<T> {
     if !cfg!(target_os = "android") { anyhow::bail!("not on Android"); }
-    let Some(activity) = ACTIVITY.lock().unwrap().clone() else { anyhow::bail!("the activity isn't ready yet") };
+    let Some(activity) = ACTIVITY.lock().clone() else { anyhow::bail!("the activity isn't ready yet") };
     let ctx = ndk_context::android_context();
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }?;
     let mut env = vm.attach_current_thread()?;
@@ -177,12 +177,12 @@ pub fn set_clipboard(text: &str) {
 /// hands over copies of what was chosen. (Desktop preview: the files named in LUMEN_PICK, one per line.)
 pub fn pick_files(purpose: &str, many: bool) {
     sys("pickFile", "(Landroid/app/Activity;Z)V", &[JValue::Bool(many as u8)]);
-    *PICKING.lock().unwrap() = Some(purpose.to_string());
+    *PICKING.lock() = Some(purpose.to_string());
 }
-static PICKING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static PICKING: parking_lot::Mutex<Option<String>> = parking_lot::Mutex::new(None);
 pub enum Picked { Copying, Files(String, Vec<PathBuf>), Failed(String) }
 pub fn picked_files() -> Option<Picked> {
-    let mut picking = PICKING.lock().unwrap();
+    let mut picking = PICKING.lock();
     let purpose = picking.clone()?;
     let p = if cfg!(target_os = "android") { sys_string("pickedFile")? } else { std::env::var("LUMEN_PICK").ok()? };
     if p == "~" { return Some(Picked::Copying); }

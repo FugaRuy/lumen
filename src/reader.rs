@@ -91,7 +91,8 @@ pub fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) { out.push(v); i += 3; continue; }
+            let hex = |c: u8| (c as char).to_digit(16);
+            if let (Some(a), Some(c)) = (hex(b[i + 1]), hex(b[i + 2])) { out.push((a * 16 + c) as u8); i += 3; continue; }
         }
         out.push(b[i]);
         i += 1;
@@ -197,8 +198,8 @@ pub fn as_zip(path: &Path) -> Result<PathBuf> {
     let dir = CONVERTED.get().cloned().unwrap_or_else(std::env::temp_dir);
     let out = dir.join(format!("{key}.cbz"));
     if out.exists() { return Ok(out); }
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    static LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let _g = LOCK.lock();
     if out.exists() { return Ok(out); }
     std::fs::create_dir_all(&dir)?;
     let mut pages: Vec<(String, Vec<u8>)> = vec![];

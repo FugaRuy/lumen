@@ -3,7 +3,8 @@ use crate::{db::now, tools::{safe_name, split_args}, ytdlp, App};
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::HashMap, path::{Path, PathBuf}, process::Stdio, sync::{atomic::{AtomicU64, Ordering}, Mutex}, time::Duration};
+use parking_lot::Mutex;
+use std::{collections::HashMap, path::{Path, PathBuf}, process::Stdio, sync::atomic::{AtomicU64, Ordering}, time::Duration};
 use tokio::{io::{AsyncBufReadExt, BufReader}, sync::oneshot};
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -30,7 +31,7 @@ pub struct Job {
 /// Set by the phone app: the network in use is mobile data (or another connection that counts data).
 pub static METERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Are downloads waiting for Wi-Fi right now?
-pub fn held(app: &App) -> bool { METERED.load(Ordering::Relaxed) && app.settings.read().unwrap().wifi_only }
+pub fn held(app: &App) -> bool { METERED.load(Ordering::Relaxed) && app.settings.read().wifi_only }
 /// The stage of a download that was stopped because Wi-Fi went away.
 const WIFI: &str = "waiting for Wi-Fi";
 fn uses_data(j: &Job) -> bool { j.kind == "download" || j.kind == "gallery" }
@@ -43,8 +44,8 @@ pub struct Jobs {
 }
 
 impl Jobs {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Job>> {
-        self.list.lock().unwrap_or_else(|e| e.into_inner())
+    fn lock(&self) -> parking_lot::MutexGuard<'_, Vec<Job>> {
+        self.list.lock()
     }
 
     pub fn add(&self, j: Job) -> u64 {
@@ -91,7 +92,7 @@ impl Jobs {
     }
 
     pub fn cancel(&self, id: u64) -> Option<i64> {
-        let tx = self.cancels.lock().unwrap().remove(&id);
+        let tx = self.cancels.lock().remove(&id);
         let mut item = None;
         self.update(id, |j| {
             item = j.item_id;
@@ -122,7 +123,7 @@ impl Jobs {
             }
         });
         if was_running {
-            if let Some(tx) = self.cancels.lock().unwrap().remove(&id) { let _ = tx.send(()); }
+            if let Some(tx) = self.cancels.lock().remove(&id) { let _ = tx.send(()); }
         }
         changed
     }
@@ -130,7 +131,7 @@ impl Jobs {
     /// Wi-Fi is gone: running downloads stop (keeping what they have) and go back in the queue.
     fn hold_running(&self) {
         let ids: Vec<u64> = {
-            let started = self.cancels.lock().unwrap();
+            let started = self.cancels.lock();
             self.lock().iter().filter(|j| j.status == "running" && uses_data(j) && started.contains_key(&j.id)).map(|j| j.id).collect()
         };
         for id in ids {
@@ -290,13 +291,13 @@ async fn run(app: App, id: u64) {
     let Some(job) = app.jobs.get(id) else { return };
     app.jobs.update(id, |j| { j.progress = 0.0; j.stage.clear(); }); // a resumed job reports afresh
     let (tx, rx) = oneshot::channel();
-    app.jobs.cancels.lock().unwrap().insert(id, tx);
+    app.jobs.cancels.lock().insert(id, tx);
     let res = match job.kind.as_str() {
         "gallery" => run_gallery(&app, &job, rx).await,
         "export" => crate::export::run(&app, &job, rx).await,
         _ => run_download(&app, &job, rx).await,
     };
-    app.jobs.cancels.lock().unwrap().remove(&id);
+    app.jobs.cancels.lock().remove(&id);
     let paused = app.jobs.get(id).map_or(false, |j| j.status == "paused");
     if paused && app.jobs.get(id).is_some_and(|j| j.stage == WIFI) {
         if let Some(item) = job.item_id {
@@ -549,7 +550,7 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
         if attempt_subs && s.subtitles && msg.to_lowercase().contains("subtitle") {
             attempt_subs = false;
             let (tx, rx) = oneshot::channel();
-            app.jobs.cancels.lock().unwrap().insert(id, tx);
+            app.jobs.cancels.lock().insert(id, tx);
             cancel = Some(rx);
             continue;
         }
@@ -566,7 +567,7 @@ fn find_subs(file: &Path) -> Value {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             if name.starts_with(&format!("{stem}.")) && name.ends_with(".vtt") {
-                let lang = name[stem.len() + 1..name.len() - 4].to_string();
+                let lang = name.get(stem.len() + 1..name.len() - 4).filter(|l| !l.is_empty()).unwrap_or("Subtitles").to_string(); // "Film.vtt" has none
                 out.push(json!({ "lang": lang, "path": e.path().to_string_lossy() }));
             }
         }
@@ -674,7 +675,7 @@ pub async fn check_source(app: &App, source_id: i64, how: crate::news::How) -> R
 
 /// The episodes of a podcast feed, newest first. None = the address isn't a feed.
 async fn podcast_entries(app: &App, url: &str) -> Result<Option<Vec<(crate::db::Entry, i64)>>> {
-    let r = app.http.get(url).header("accept", "application/rss+xml, application/xml, text/xml, */*;q=0.5").send().await?;
+    let r = app.http.get(url).header("accept", "application/rss+xml, application/xml, text/xml, */*;q=0.5").timeout(Duration::from_secs(60)).send().await?;
     if !r.status().is_success() { return Ok(None); }
     if r.content_length().is_some_and(|n| n > 40 << 20) { return Ok(None); }
     let kind = r.headers().get("content-type").and_then(|t| t.to_str().ok()).unwrap_or("").to_lowercase();
@@ -756,7 +757,7 @@ mod wifi_tests {
     async fn downloads_wait_for_wifi() {
         let dir = std::env::temp_dir().join(format!("lumen-wifi-{}", std::process::id()));
         let app = crate::boot(dir.clone(), 0).await.unwrap().0;
-        app.settings.write().unwrap().wifi_only = true;
+        app.settings.write().wifi_only = true;
         METERED.store(true, Ordering::Relaxed);
         let id = app.jobs.add(Job { kind: "download".into(), url: "http://127.0.0.1:1/x".into(), ..Default::default() });
         tokio::time::sleep(Duration::from_millis(1500)).await;
@@ -765,7 +766,7 @@ mod wifi_tests {
         // One that was already running stops and goes back in the queue by itself.
         let r = app.jobs.add_running(Job { kind: "download".into(), url: "http://127.0.0.1:1/y".into(), ..Default::default() });
         let (tx, rx) = oneshot::channel();
-        app.jobs.cancels.lock().unwrap().insert(r, tx);
+        app.jobs.cancels.lock().insert(r, tx);
         tokio::time::timeout(Duration::from_secs(3), rx).await.expect("the running download should be told to stop").unwrap();
 
         METERED.store(false, Ordering::Relaxed);
