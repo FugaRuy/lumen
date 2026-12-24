@@ -477,7 +477,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete android-latest --cleanup-tag --yes 2>/dev/null || true
-          gh release create android-latest dist/Lumen.apk --prerelease --target "$GITHUB_SHA" \
-            --title "Latest Android build" \
-            --notes "Built automatically from commit $GITHUB_SHA. On your phone: download Lumen.apk and open it (allow installing from your browser when Android asks)."
+          notes="Built automatically from commit $GITHUB_SHA. On your phone: download Lumen.apk and open it (allow installing from your browser when Android asks)."
+          # The old APK stays until the new one is there. (Deleting the release first left no download at all on 24 Dec: GitHub
+          # refuses a new release for a commit whose workflow files aren't the newest. publish.yml helps then.)
+          if gh release view android-latest >/dev/null 2>&1; then
+            gh release upload android-latest dist/Lumen.apk --clobber
+            gh release edit android-latest --notes "$notes"
+          else
+            gh release create android-latest dist/Lumen.apk --prerelease --target "$GITHUB_SHA" --title "Latest Android build" --notes "$notes"
+          fi

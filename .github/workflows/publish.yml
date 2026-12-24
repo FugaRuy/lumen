@@ -1,0 +1,33 @@
+# Puts the APK of a build that's already done and tested up for download, when only that last step went wrong.
+# Actions → "Publish an APK" → the number of the build's run.
+name: Publish an APK
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Number of the run that built it
+        required: true
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ inputs.run }}
+    steps:
+      - run: |
+          case "$RUN" in *[!0-9]*|"") echo "not a run number"; exit 1 ;; esac
+          sha=$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq .head_sha)
+          gh run download "$RUN" -n Lumen-android -D dist
+          ls -la dist
+          notes="Built automatically from commit $sha. On your phone: download Lumen.apk and open it (allow installing from your browser when Android asks)."
+          if gh release view android-latest >/dev/null 2>&1; then
+            gh release upload android-latest dist/Lumen.apk --clobber
+            gh release edit android-latest --notes "$notes"
+          else
+            gh release create android-latest dist/Lumen.apk --prerelease --target "$GITHUB_SHA" --title "Latest Android build" --notes "$notes"
+          fi
