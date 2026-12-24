@@ -366,6 +366,13 @@ pub fn shaken() -> bool {
     if !cfg!(target_os = "android") { return std::env::var("LUMEN_SHAKE").is_ok_and(|p| std::fs::remove_file(p).is_ok()); }
     sys("shaken", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).is_some_and(|f| f > 0.5)
 }
+fn sound(name: &str, sig: &str, args: &[JValue]) -> i32 { sys(name, sig, args).and_then(|v| v.f().ok()).unwrap_or(0.0) as i32 }
+/// The players' own sound numbers (0 songs, 1 videos), so the phone's effects find them. 0 = none.
+pub fn sound_session(who: i32) -> i32 { sound("soundSession", "(Landroid/app/Activity;I)F", &[JValue::Int(who)]) }
+/// Loud and soft closer together, by the phone.
+pub fn sound_night(who: i32, on: bool) -> bool { sound("soundNight", "(Landroid/app/Activity;II)F", &[JValue::Int(who), JValue::Int(on as i32)]) > 0 }
+/// A big room around the sound: 0 (off) to 100.
+pub fn sound_room(who: i32, level: i32) -> bool { sound("soundRoom", "(Landroid/app/Activity;II)F", &[JValue::Int(who), JValue::Int(level)]) > 0 }
 /// Android's share sheet with some words.
 pub fn share_text(text: &str) -> bool { if !cfg!(target_os = "android") { return false; } sys_text("shareText", text); true }
 /// Android's share sheet with these files. They're saved in Downloads/Lumen/Reports first.

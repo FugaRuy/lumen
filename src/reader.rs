@@ -371,6 +371,8 @@ pub fn read_page(path: &Path, name: &str) -> Result<Vec<u8>> {
     if path.is_dir() { Ok(std::fs::read(path.join(name))?) } else { zip_read(&as_zip(path)?, name) }
 }
 
+/// What kind of picture these bytes are (jpeg, png, webp).
+pub fn image_kind(b: &[u8]) -> Option<&'static str> { if b.starts_with(&[0xff, 0xd8, 0xff]) { Some("jpeg") } else if b.starts_with(b"\x89PNG") { Some("png") } else if b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WEBP") { Some("webp") } else { None } }
 pub fn mime_of(name: &str) -> &'static str {
     match ext_of(Path::new(name)).as_str() {
         "xhtml" | "xht" => "application/xhtml+xml",

@@ -63,6 +63,7 @@ fn web_song(it: &Item) -> bool {
 
 /// Cover for one library item.
 pub async fn item(app: &App, it: &Item) -> Option<Cover> {
+    if let Some(b) = crate::songs::own_cover(app, it.id).and_then(|p| std::fs::read(p).ok()) { return Some(Cover::Bytes(b)); }
     let key = format!("i{}-{}", it.id, fingerprint(&[&it.file, &it.status, &it.thumb, &it.title, &it.artist, &it.album]));
     let own = remembered(app, &key, item_own(app, it)).await;
     if own.is_some() { return own; }

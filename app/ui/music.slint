@@ -5,7 +5,7 @@ import { DownloadsButton } from "downloads.slint";
 import { AccountButton } from "account.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Art, WordTabs, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Dialog, TextField, Page, Tops, Scroller, Past, PastList, Net } from "components.slint";
+import { Art, WordTabs, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Dialog, TextField, Page, Tops, Scroller, Past, PastList, Net, Switch } from "components.slint";
 
 export struct Song {
     id: int,             // item id (library) or result index (search)
@@ -176,6 +176,12 @@ export global NowState {
     callback get();
     callback skip(float);
     callback set-speed(float);
+    // songs: slowed, sped up, in a big room (the sheet "Sound")
+    in-out property <float> pace: 1;
+    in-out property <int> room;          // reverb: 0..100
+    in-out property <bool> pitch: true;  // higher and lower with the speed
+    callback set-sound();
+    in-out property <string> asking;     // a sheet over the player: sound | sleep | speed
     callback toggle();
     callback next();
     callback previous();
@@ -1183,13 +1189,61 @@ component Small inherits Rectangle {
     ta := TouchArea { clicked => { root.clicked(); } }
 }
 
+/// Slowed + reverb, sped up: how the songs sound.
+component SoundSheet inherits Rectangle {
+    in property <length> bottom-inset;
+    callback closed();
+    function to(p: float, r: int, pitch: bool) { NowState.pace = p; NowState.room = r; NowState.pitch = pitch; NowState.set-sound(); }
+    background: Theme.scrim;
+    TouchArea { clicked => { root.closed(); } }
+    Rectangle {
+        y: parent.height - self.height;
+        height: sl.preferred-height;
+        border-top-left-radius: Theme.corner-xl; border-top-right-radius: Theme.corner-xl;
+        background: Theme.surface-container-low;
+        TouchArea { }
+        sl := VerticalLayout {
+            padding: 24px; padding-top: 12px; padding-bottom: root.bottom-inset + 20px; spacing: 18px;
+            Rectangle { height: 10px; Rectangle { width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant.with-alpha(0.4); } }
+            Display { text: "Sound"; font-size: 22px; }
+            for line in [[{ n: "Normal", p: 1.0, r: 0 }, { n: "Slowed + reverb", p: 0.85, r: 45 }], [{ n: "Sped up", p: 1.2, r: 0 }, { n: "Very slow, big hall", p: 0.72, r: 85 }]]: HorizontalLayout {
+                spacing: 8px;
+                for o in line: Rectangle {
+                    property <bool> on: abs(NowState.pace - o.p) < 0.005 && NowState.room == o.r;
+                    horizontal-stretch: 1; preferred-width: 10px; height: 56px; border-radius: 20px;
+                    background: self.on ? Theme.primary : Theme.on-surface.with-alpha(0.09);
+                    animate background { duration: Theme.short; }
+                    StateLayer { border-radius: 20px; pressed: ota.pressed; }
+                    Label { text: o.n; font-weight: Type.medium; font-size: 15px; color: parent.on ? Theme.on-primary : Theme.on-surface; }
+                    ota := TouchArea { clicked => { root.to(o.p, o.r, true); } }
+                }
+            }
+            for k in [0, 1]: HorizontalLayout {
+                height: 48px;
+                Label { horizontal-stretch: 1; text: k == 0 ? "Speed" : "Reverb"; font-size: Type.body-large; vertical-alignment: center; }
+                IconButton { icon: Icons.remove; ink: Theme.on-surface; clicked => { if k == 0 { root.to(max(0.5, round(NowState.pace * 100 - 5) / 100), NowState.room, NowState.pitch); } else { root.to(NowState.pace, max(0, NowState.room - 10), NowState.pitch); } } }
+                Label { width: 62px; text: k == 0 ? round(NowState.pace * 100) / 100 + "×" : NowState.room == 0 ? "Off" : NowState.room + "%"; font-weight: Type.medium; font-size: Type.body-large; horizontal-alignment: center; vertical-alignment: center; }
+                IconButton { icon: Icons.add; ink: Theme.on-surface; clicked => { if k == 0 { root.to(min(1.6, round(NowState.pace * 100 + 5) / 100), NowState.room, NowState.pitch); } else { root.to(NowState.pace, min(100, NowState.room + 10), NowState.pitch); } } }
+            }
+            HorizontalLayout {
+                spacing: 16px;
+                VerticalLayout {
+                    horizontal-stretch: 1; spacing: 2px;
+                    Label { text: "Lower and higher with the speed"; font-size: Type.body-large; }
+                    Label { text: "Off: the voice keeps its own height"; font-size: Type.body-small; color: Theme.on-surface-variant; }
+                }
+                VerticalLayout { alignment: center; Switch { checked: NowState.pitch; toggled => { root.to(NowState.pace, NowState.room, !NowState.pitch); } } }
+            }
+            Label { text: "For every song, until you choose Normal again or close Lumen."; font-size: Type.body-small; color: Theme.on-surface-variant; }
+        }
+    }
+}
+
 export component FullPlayer inherits Rectangle {
     in property <length> top-inset;
     in property <length> bottom-inset;
     background: Theme.surface;
     clip: true;
-    property <bool> sleeping;
-    property <bool> speeding;
     pure function clock(s: float) -> string {
         if s <= 0 { return "0:00"; }
         let t = floor(s);
@@ -1348,40 +1402,92 @@ export component FullPlayer inherits Rectangle {
             padding-right: 20px;
             spacing: 10px;
             Small { horizontal-stretch: 1; icon: Icons.queue-music; text: "Up next"; on: NowState.view == "queue"; clicked => { NowState.show(NowState.view == "queue" ? "" : "queue"); } }
-            if NowState.talk: Small { horizontal-stretch: 1; icon: Icons.speed; text: round(NowState.speed * 100) / 100 + "×"; on: NowState.speed != 1; clicked => { root.speeding = true; } }
+            if NowState.talk: Small { horizontal-stretch: 1; icon: Icons.speed; text: round(NowState.speed * 100) / 100 + "×"; on: NowState.speed != 1; clicked => { NowState.asking = "speed"; } }
             if !NowState.talk: Small { horizontal-stretch: 1; icon: Icons.lyrics; text: "Lyrics"; on: NowState.view == "lyrics"; clicked => { NowState.show(NowState.view == "lyrics" ? "" : "lyrics"); } }
-            Small { width: NowState.sleep-min > 0 ? 96px : 52px; icon: Icons.bedtime; text: NowState.sleep-min > 0 ? NowState.sleep-min + " min" : ""; on: NowState.sleep-min > 0; clicked => { root.sleeping = true; } }
+            if !NowState.talk: Small { width: 52px; icon: Icons.graphic-eq; on: NowState.pace != 1 || NowState.room > 0; clicked => { NowState.asking = "sound"; } }
+            Small { width: NowState.sleep-min > 0 ? 96px : 52px; icon: Icons.bedtime; text: NowState.sleep-min > 0 ? NowState.sleep-min + " min" : ""; on: NowState.sleep-min > 0; clicked => { NowState.asking = "sleep"; } }
         }
     }
 
-    if root.speeding: Dialog {
+    if NowState.asking == "sound": SoundSheet { bottom-inset: root.bottom-inset; closed => { NowState.asking = ""; } }
+    if NowState.asking == "speed": Dialog {
         title: "Speed";
         body: "For podcasts and audiobooks. Voices keep their normal pitch.";
         confirm: "Close";
         dismiss: "";
-        confirmed => { root.speeding = false; }
-        dismissed => { root.speeding = false; }
+        confirmed => { NowState.asking = ""; }
+        dismissed => { NowState.asking = ""; }
         for line in [[0.8, 1, 1.2, 1.4], [1.6, 1.8, 2, 2.5]]: HorizontalLayout {
             spacing: 8px;
             alignment: start;
-            for v in line: Chip { text: v + "×"; selected: abs(NowState.speed - v) < 0.01; clicked => { NowState.set-speed(v); root.speeding = false; } }
+            for v in line: Chip { text: v + "×"; selected: abs(NowState.speed - v) < 0.01; clicked => { NowState.set-speed(v); NowState.asking = ""; } }
         }
     }
-    if root.sleeping: Dialog {
+    if NowState.asking == "sleep": Dialog {
         title: "Sleep timer";
         body: NowState.sleep-min > 0 ? (NowState.talk ? "Stops in " : "Music stops in ") + NowState.sleep-min + " min" : (NowState.talk ? "Stop after…" : "Stop the music after…");
         confirm: "Close";
         dismiss: NowState.sleep-min > 0 ? "Turn off" : "";
-        confirmed => { root.sleeping = false; }
-        dismissed => { NowState.sleep(0); root.sleeping = false; }
-        closed => { root.sleeping = false; }
+        confirmed => { NowState.asking = ""; }
+        dismissed => { NowState.sleep(0); NowState.asking = ""; }
+        closed => { NowState.asking = ""; }
         HorizontalLayout {
             spacing: 8px;
-            Chip { text: "15 min"; clicked => { NowState.sleep(15); root.sleeping = false; } }
-            Chip { text: "30 min"; clicked => { NowState.sleep(30); root.sleeping = false; } }
-            Chip { text: "1 hour"; clicked => { NowState.sleep(60); root.sleeping = false; } }
+            Chip { text: "15 min"; clicked => { NowState.sleep(15); NowState.asking = ""; } }
+            Chip { text: "30 min"; clicked => { NowState.sleep(30); NowState.asking = ""; } }
+            Chip { text: "1 hour"; clicked => { NowState.sleep(60); NowState.asking = ""; } }
         }
-        HorizontalLayout { alignment: start; Chip { text: NowState.talk ? "End of episode" : "End of song"; clicked => { NowState.sleep(-1); root.sleeping = false; } } }
+        HorizontalLayout { alignment: start; Chip { text: NowState.talk ? "End of episode" : "End of song"; clicked => { NowState.sleep(-1); NowState.asking = ""; } } }
+    }
+}
+
+/// A song's title, artist, album and cover (app/src/songedit.rs).
+export global SongEdit {
+    in-out property <bool> open;
+    in-out property <int> id;
+    in-out property <string> title;
+    in-out property <string> artist;
+    in-out property <string> album;
+    in-out property <image> cover;
+    in-out property <bool> has-cover;
+    in-out property <string> picture;    // the picture just chosen, not saved yet
+    in-out property <bool> edited;       // changed before: can be put back
+    in-out property <bool> busy;
+    callback save();
+    callback put-back();
+    callback choose();
+    callback close();
+}
+export component SongEditScreen inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    background: Theme.surface;
+    TouchArea { }
+    VerticalLayout {
+        padding-top: root.top-inset + 8px; spacing: 14px; alignment: start;
+        HorizontalLayout {
+            padding-left: 4px; padding-right: 8px;
+            IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { SongEdit.close(); } }
+            Display { horizontal-stretch: 1; text: "Edit song"; font-size: 22px; vertical-alignment: center; }
+            TextButton { y: 4px; text: "Save"; enabled: !SongEdit.busy && SongEdit.title != ""; clicked => { SongEdit.save(); } }
+        }
+        if SongEdit.busy: LinearProgress { }
+        HorizontalLayout {
+            padding-left: 20px; padding-right: 20px; spacing: 18px;
+            SquareArt { width: 128px; height: 128px; corner: 20px; image: SongEdit.cover; has-image: SongEdit.has-cover; paper: @linear-gradient(145deg, Theme.vivid 0%, Theme.vivid2 100%); ink: Theme.on-vivid; }
+            VerticalLayout {
+                alignment: center; spacing: 10px;
+                HorizontalLayout { alignment: start; FilledButton { tonal: true; text: "Choose a picture"; icon: Icons.image; clicked => { SongEdit.choose(); } } }
+                Label { text: "From your phone, as a JPG, PNG or WebP"; font-size: 13px; color: Theme.on-surface-variant; wrap: word-wrap; }
+            }
+        }
+        VerticalLayout {
+            padding-left: 20px; padding-right: 20px; spacing: 10px;
+            TextField { label: "Title"; text <=> SongEdit.title; }
+            TextField { label: "Artist"; text <=> SongEdit.artist; }
+            TextField { label: "Album"; text <=> SongEdit.album; }
+            if SongEdit.edited: HorizontalLayout { alignment: start; TextButton { text: "Put the original back"; clicked => { SongEdit.put-back(); } } }
+        }
     }
 }
 
@@ -1412,6 +1518,7 @@ export component SongSheet inherits Rectangle {
                     { key: "download", label: "Download", icon: Icons.download },
                     { key: "export", label: "Export to Downloads", icon: Icons.folder-open },
                     { key: "album", label: "Go to album", icon: Icons.album },
+                    { key: "edit", label: "Edit title, artist and cover", icon: Icons.edit },
                 ]: Rectangle {
                     property <bool> on: !(o.key == "download" && SongMenu.offline) && !(o.key == "album" && !SongMenu.has-album);
                     height: on ? 56px : 0px;

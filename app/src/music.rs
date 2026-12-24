@@ -92,9 +92,40 @@ fn audio() -> Option<Arc<Mpv>> {
         ("input-default-bindings", "no"), ("msg-level", "all=warn"),
     ];
     match Mpv::new(&opts) {
-        Ok(m) => { let m = Arc::new(m); let _ = AUDIO.set(m.clone()); Some(m) }
+        Ok(m) => { crate::player::own_sound(&m, 0); let m = Arc::new(m); let _ = AUDIO.set(m.clone()); Some(m) }
         Err(e) => { eprintln!("music: {e:#}"); None }
     }
+}
+
+/// The room around the songs now (0 = none), so the phone is only told when it changes.
+static ROOM: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+/// Slowed, sped up, reverb: as chosen under Sound, for every song until it's back on Normal.
+fn song_sound(ui: &AppWindow, m: &Mpv) {
+    let ns = ui.global::<NowState>();
+    let (pace, room) = ((ns.get_pace() as f64).clamp(0.5, 1.6), ns.get_room().clamp(0, 100));
+    let _ = m.set("audio-pitch-correction", if ns.get_pitch() { "no" } else { "yes" });
+    let _ = m.set("speed", &format!("{pace:.2}"));
+    if ROOM.swap(room, std::sync::atomic::Ordering::Relaxed) == room { return; }
+    if cfg!(target_os = "android") { if !crate::jvm::sound_room(0, room) && room > 0 { ns.set_room(0); ROOM.store(0, std::sync::atomic::Ordering::Relaxed); crate::toast(ui.as_weak(), "This phone has no reverb".into()); } }
+    // (On a computer: many quick echoes, for trying it out.)
+    else { let w = room as f64 / 100.0; let _ = m.set("af", &if room > 0 { format!("lavfi=[aecho=1:0.8:23|41|59|83|109|139|173|211:{}]", [0.5, 0.45, 0.4, 0.35, 0.3, 0.25, 0.2, 0.15].map(|d| format!("{:.2}", d * w)).join("|")) } else { String::new() }); }
+}
+
+/// A song got another name or cover: everywhere it's shown.
+pub fn renamed(ui: &AppWindow, id: i64) {
+    let Some(it) = engine().and_then(|e| e.app.db.item(id)) else { return };
+    let new = q_of(&it);
+    let now = with(|p| { let at = p.order.get(p.at).copied(); let mut now = false; for (i, q) in p.queue.iter_mut().enumerate() { if q.id == id { q.title = new.title.clone(); q.artist = new.artist.clone(); q.album = new.album.clone(); q.thumb = new.thumb.clone(); now |= Some(i) == at; } } now });
+    if now {
+        let ns = ui.global::<NowState>();
+        ns.set_title(new.title.as_str().into()); ns.set_artist(new.artist.as_str().into()); ns.set_album(new.album.as_str().into());
+        if let Some(e) = engine() { let (w, scale, turn) = (ui.as_weak(), ui.window().scale_factor(), with(|p| p.turn)); crate::rt().spawn(show_cover(e, w, new.clone(), scale, turn)); }
+    }
+    show_queue(ui);
+    tunes::forget_art(id);
+    tunes::refresh(ui);
+    let ls = ui.global::<ListState>();
+    if ls.get_open() { let k = ls.get_key().to_string(); if let Some(n) = k.strip_prefix("playlist").and_then(|n| n.parse().ok()) { open_list(ui, true, n); } else if let Some(n) = k.strip_prefix("album").and_then(|n| n.parse().ok()) { open_list(ui, false, n); } }
 }
 
 /// Podcast episodes and audiobook chapters (sound you come back to), as opposed to songs.
@@ -299,7 +330,7 @@ pub fn song_of(q: &Q, current: Option<i64>) -> Song {
 pub fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> { ModelRc::from(Rc::new(VecModel::from(v))) }
 
 /// Where a song's picture comes from: the file's own cover if downloaded, else its thumbnail.
-pub fn art_path(q: &Q) -> String { if q.video { q.thumb.clone() } else if q.talk { format!("/api/cover/i/{}", q.id) } else if q.offline { format!("/api/music/cover/{}", q.id) } else { q.thumb.clone() } }
+pub fn art_path(q: &Q) -> String { if q.thumb.starts_with("/api/own-cover/") { q.thumb.clone() } else if q.video { q.thumb.clone() } else if q.talk { format!("/api/cover/i/{}", q.id) } else if q.offline { format!("/api/music/cover/{}", q.id) } else { q.thumb.clone() } }
 
 /// Loads pictures for the songs in a model (48 dp squares).
 fn load_song_art(ui: &AppWindow, which: &'static str, qs: Vec<Q>) {
@@ -508,6 +539,7 @@ fn load_current(ui: &AppWindow) {
     }
     let speed = if q.talk && !q.video { talk_speed() } else { 1.0 };
     let _ = m.set("speed", &format!("{speed}"));
+    if q.talk { let _ = m.set("audio-pitch-correction", "yes"); if ROOM.swap(0, std::sync::atomic::Ordering::Relaxed) != 0 { crate::jvm::sound_room(0, 0); } } else { song_sound(ui, &m); }
     let ns = ui.global::<NowState>();
     ns.set_has(true);
     ns.set_title(q.title.as_str().into());
@@ -1277,6 +1309,8 @@ pub fn wire(ui: &AppWindow) {
         if ui.global::<NowState>().get_kind() == "video" { return; }
         let mut l = crate::settings::local(); l["talk_speed"] = json!((s as f64 * 100.0).round() / 100.0); crate::settings::save_local_pub(&l);
     });
+    let w = ui.as_weak();
+    ns.on_set_sound(move || { let (Some(ui), Some(m)) = (w.upgrade(), AUDIO.get()) else { return }; song_sound(&ui, m); });
     ns.on_seek(move |s| { if let Some(m) = AUDIO.get() { let _ = m.command(&["seek", &format!("{s}"), "absolute"]); } });
     let w = ui.as_weak();
     ns.on_toggle_shuffle(move || {
@@ -1461,6 +1495,7 @@ pub fn wire(ui: &AppWindow) {
                 let name = sm.get_title();
                 crate::export::open_ids(&ui, &[id], &format!("Export “{name}”"));
             }
+            "edit" => { sm.set_open(false); crate::songedit::open(&ui, id); }
             "album" => {
                 sm.set_open(false);
                 if let Some(src) = engine.app.db.item(id).and_then(|i| i.source_id) {
@@ -1545,9 +1580,10 @@ pub fn wire(ui: &AppWindow) {
 pub fn back(ui: &AppWindow) -> bool {
     let ms = ui.global::<MusicState>();
     let sm = ui.global::<SongMenu>();
+    if crate::songedit::back(ui) { return true; }
     if sm.get_open() { if sm.get_picking() { sm.set_picking(false); } else { sm.set_open(false); } return true; }
     let ns = ui.global::<NowState>();
-    if ns.get_full() { if !ns.get_view().is_empty() { ns.set_view("".into()); } else { ns.set_full(false); } return true; }
+    if ns.get_full() { if !ns.get_asking().is_empty() { ns.set_asking("".into()); } else if !ns.get_view().is_empty() { ns.set_view("".into()); } else { ns.set_full(false); } return true; }
     if ui.global::<ListState>().get_open() { leave(ui); return true; }
     if ui.global::<MusicPage>().get_open() { ui.global::<MusicPage>().invoke_back(); return true; }
     if ui.global::<MusicSearchState>().get_open() { ui.global::<MusicSearchState>().invoke_back(); return true; }

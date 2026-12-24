@@ -508,6 +508,8 @@ pub fn arrange(ui: &AppWindow) {
 
 pub fn long(secs: f64) -> String { if secs >= 3600.0 { format!("{} h {} min", (secs / 3600.0) as u64, ((secs % 3600.0) / 60.0) as u64) } else { format!("{} min", (secs / 60.0).round() as u64) } }
 
+/// A song got another cover.
+pub fn forget_art(id: i64) { ART.with(|a| a.borrow_mut().remove(&id)); }
 /// A row of Songs came into view: its picture (the ones asked for last come first; you may be scrolling past the others).
 fn seen(ui: &AppWindow, row: usize) {
     static WANTED: parking_lot::Mutex<(Vec<Q>, usize)> = parking_lot::Mutex::new((Vec::new(), 0));

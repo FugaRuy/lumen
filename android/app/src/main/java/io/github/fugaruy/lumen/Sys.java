@@ -253,6 +253,11 @@ public final class Sys {
 
     public static String phone(Activity a) { return Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " (" + Build.VERSION.SDK_INT + ")"; }
 
+    /** Sound.java: the player's sound number, night sound, and a big room. */
+    public static float soundSession(Activity a, int who) { return Sound.session(a, who); }
+    public static float soundNight(Activity a, int who, int on) { return Sound.night(a, who, on != 0) ? 1 : 0; }
+    public static float soundRoom(Activity a, int who, int level) { return Sound.room(a, who, level) ? 1 : 0; }
+
     /** Android's share sheet with some words (notes from a book). */
     public static void shareText(Activity a, String text) {
         a.runOnUiThread(() -> {

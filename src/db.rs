@@ -1029,6 +1029,9 @@ impl Db {
     pub fn rename_item(&self, id: i64, title: &str) {
         let _ = self.c().execute("UPDATE items SET title=?2 WHERE id=?1", params![id, title]);
     }
+    pub fn set_thumb(&self, id: i64, thumb: &str) {
+        let _ = self.c().execute("UPDATE items SET thumb=?2 WHERE id=?1", params![id, thumb]);
+    }
     pub fn set_idx(&self, id: i64, idx: i64) {
         let _ = self.c().execute("UPDATE items SET idx=?2 WHERE id=?1", params![id, idx]);
     }

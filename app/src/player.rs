@@ -120,6 +120,9 @@ pub const SOUND: [&str; 2] = ["pulse,alsa,null", "alsa,pulse,null"];
 pub const AHEAD: [(&str, u32); 4] = [("30 seconds", 30), ("1 minute", 60), ("3 minutes", 180), ("10 minutes", 600)];
 fn ahead() -> u32 { let l = crate::settings::local(); AHEAD.iter().find(|a| Some(a.0) == l["ahead"].as_str()).unwrap_or(&AHEAD[1]).1 }
 
+/// Gives a player its own sound number, so the phone's effects (Sound.java) work on it and on nothing else.
+pub fn own_sound(m: &Mpv, who: i32) { if cfg!(target_os = "android") { let s = crate::jvm::sound_session(who); if s > 0 { let _ = m.set("audiotrack-session-id", &s.to_string()); } } }
+
 /// Creates mpv and hooks the player into the window. Call once at start.
 pub fn setup(ui: &AppWindow) {
     let android = cfg!(target_os = "android");
@@ -165,6 +168,7 @@ pub fn setup(ui: &AppWindow) {
         Ok(m) => Arc::new(m),
         Err(e) => { eprintln!("player: {e:#}"); return; }
     };
+    own_sound(&m, 1);
     let _ = MPV.set(m.clone());
     crate::video::install(ui, m.clone());
     events_thread(ui.as_weak(), m);
@@ -1434,6 +1438,8 @@ fn wire_sync(ui: &AppWindow) {
 /// Settled by you in the player's menu, for every video.
 fn night_sound() -> bool { crate::settings::local()["night_sound"] == true }
 fn set_night(m: &Mpv, on: bool) -> bool {
+    // (The phone does it: the player library that Lumen uses there has no filters.)
+    if cfg!(target_os = "android") { let ok = crate::jvm::sound_night(1, on); if on { eprintln!("player: night sound {}", if ok { "on" } else { "isn't possible here" }); } return ok; }
     // Evens out the loudness over about ten seconds, and never makes silence roar.
     m.set("af", if on { "lavfi=[dynaudnorm=f=300:g=21:p=0.6:m=6:s=12]" } else { "" }).is_ok()
 }

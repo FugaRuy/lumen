@@ -40,6 +40,7 @@ mod past;
 pub mod player;
 pub mod read;
 pub mod book;
+pub mod songedit;
 pub mod reader;
 pub mod video;
 pub mod watch;
@@ -148,6 +149,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     read::wire(&ui);
     manga::wire(&ui);
     reader::wire(&ui);
+    songedit::wire(&ui);
     youtube::wire(&ui);
     past::wire(&ui);
     menu::wire(&ui);
@@ -337,6 +339,7 @@ fn picked_now(ui: &AppWindow, p: jvm::Picked) {
     };
     match what.as_str() {
         "open" => opened(ui, files),
+        "songcover" => if let Some(f) = files.into_iter().next() { songedit::picked(ui, f) },
         "mihon" | "backup" | "source" => if let Some(f) = files.into_iter().next() { match what.as_str() { "mihon" => manga::mihon(ui, f), "backup" => backup::chosen(ui, f), _ => connect::file(ui, f) } },
         _ => own::chosen(ui, what, files),
     }

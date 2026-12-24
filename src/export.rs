@@ -216,10 +216,13 @@ pub async fn run(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<
         let mut c = cmd(&media::tool(app, "ffmpeg"));
         c.args(["-hide_banner", "-nostats", "-loglevel", "error", "-y", "-progress", "pipe:1"]);
         if p.audio {
-            let cover = with_cover && info["cover"] == true && p.id != "opus";
+            // (a picture and names you gave it yourself go along)
+            let mine = crate::songs::own_cover(app, it.id).filter(|_| with_cover && !from_wav && p.id != "opus");
+            let cover = with_cover && info["cover"] == true && p.id != "opus" || mine.is_some();
             if from_wav { c.arg("-i").arg(&wav); } else { c.args(["-vn", "-sn", "-dn", "-i"]).arg(&it.file); }
-            if cover || from_wav { c.args(["-an", "-sn", "-dn", "-i"]).arg(&it.file); }
+            if let Some(m) = &mine { c.arg("-i").arg(m); } else if cover || from_wav { c.args(["-an", "-sn", "-dn", "-i"]).arg(&it.file); }
             c.args(plan_audio(p, cover, if from_wav { 1 } else { 0 }));
+            c.args(crate::songs::names(app, &it));
             c.arg(&part);
             return c;
         }

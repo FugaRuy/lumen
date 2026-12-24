@@ -147,6 +147,8 @@ pub fn router(app: App) -> Router {
         .route("/api/music/forget/{id}", post(music_forget))
         .route("/api/music/lyrics/{id}", get(music_lyrics))
         .route("/api/music/cover/{id}", get(music_cover))
+        .route("/api/items/{id}/song", get(crate::songs::get).post(crate::songs::set))
+        .route("/api/own-cover/{id}/{n}", get(crate::songs::cover))
         .route("/api/cover/i/{id}", get(cover_item))
         .route("/api/cover/s/{id}", get(cover_source))
         .route("/api/playlists", get(playlists_list).post(playlist_new))
@@ -1320,6 +1322,7 @@ async fn music_lyrics(State(app): State<App>, Path(id): Path<i64>) -> R {
 
 async fn music_cover(State(app): State<App>, Path(id): Path<i64>) -> Response {
     let Some(it) = app.db.item(id).filter(|i| !i.file.is_empty()) else { return StatusCode::NOT_FOUND.into_response() };
+    if let Some(b) = crate::songs::own_cover(&app, id).and_then(|p| std::fs::read(p).ok()) { return (([(header::CONTENT_TYPE, "image/jpeg")]), b).into_response(); }
     match crate::music::cover_of(&app, id, &it.file).await {
         Some(b) => ([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "max-age=86400")], b).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
