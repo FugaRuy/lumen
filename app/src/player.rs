@@ -77,11 +77,13 @@ fn mpv() -> Option<Arc<Mpv>> { MPV.get().cloned() }
 fn jumped() { *JUMPED.lock() = Some(Instant::now()); }
 /// The last item that was opened (for "Try again").
 static LAST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+/// The YouTube video that was already looked up again by itself after its links didn't work.
+static AGAIN: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 /// Not bigger than this for the next 10 minutes: a bigger one just stalled.
 static LIMIT: Mutex<Option<(u64, Instant)>> = Mutex::new(None);
 fn limit() -> u64 { LIMIT.lock().filter(|l| l.1.elapsed() < Duration::from_secs(600)).map(|l| l.0).unwrap_or(0) }
 /// Another connection: what the last one could handle says nothing about it.
-pub fn new_network() { *LIMIT.lock() = None; lumen::yt::device::forget_speed(); }
+pub fn new_network() { *LIMIT.lock() = None; lumen::yt::new_network(); }
 
 /// How videos are decoded (Settings → Playback): mpv's name, ours.
 pub const DECODING: [(&str, &str); 3] = [("mediacodec-copy", "Standard"), ("mediacodec,mediacodec-copy", "Direct"), ("no", "Processor")];
@@ -123,7 +125,9 @@ pub fn setup(ui: &AppWindow) {
     let log = std::env::var("LUMEN_MPV_LOG").unwrap_or_default();
     let mut opts = opts;
     // Simpler scaling: hard to see on a phone's screen, much less work for its graphics chip (mpv's own "fast" set).
-    if android { opts.insert(0, ("profile", "fast")); }
+    // It also avoids mpv's scaling tables: their unused places hold whatever was in memory, and if that happens to be
+    // "not a number" the whole picture is black (mpv 0.37, seen in about one of three starts).
+    opts.insert(0, ("profile", "fast"));
     if !log.is_empty() { opts.push(("log-file", log.as_str())); }
     // Extra mpv options for testing, e.g. LUMEN_MPV_OPTS="gpu-dumb-mode=yes,opengl-pbo=no"
     let extra = std::env::var("LUMEN_MPV_OPTS").unwrap_or_default();
@@ -217,6 +221,7 @@ pub fn show_loading(ui: &AppWindow, title: &str, text: &str) -> u64 {
     ps.set_loading(true);
     ps.set_loading_text(text.into());
     ps.set_error("".into());
+    ps.set_elsewhere("".into());
     ps.set_can_retry(false);
     ps.set_quality_label("".into());
     ps.set_title(title.into());
@@ -246,7 +251,18 @@ pub fn pause_if_open(ui: &AppWindow) {
     if ui.global::<PlayerState>().get_open() { if let Some(m) = mpv() { let _ = m.set("pause", "yes"); } }
 }
 
-pub fn open(ui: slint::Weak<AppWindow>, id: i64) { open_as(ui, id, None, ""); }
+pub fn open(ui: slint::Weak<AppWindow>, id: i64) { AGAIN.store(0, Relaxed); open_as(ui, id, None, ""); }
+
+/// The YouTube id of an item, if it's a YouTube video.
+fn youtube_id(id: i64) -> Option<String> { crate::ENGINE.get()?.app.db.item(id).and_then(|i| lumen::yt::video_id(&i.url)) }
+
+/// It couldn't be played: says why, and what else you can do.
+fn show_error(ui: &AppWindow, why: &str) {
+    let ps = ui.global::<PlayerState>();
+    ps.set_loading(false);
+    ps.set_error(format!("Can't play this: {why}").into());
+    ps.set_elsewhere(youtube_id(LAST.load(Relaxed)).map(|v| format!("https://youtu.be/{v}")).unwrap_or_default().into());
+}
 
 /// `from`: go on at this second, for the same video in another size; `why` is shown while it loads.
 fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
@@ -265,6 +281,7 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
                 ps.set_loading(true);
                 ps.set_loading_text(why.into());
                 ps.set_error("".into());
+                ps.set_elsewhere("".into());
                 ps.set_can_retry(true);
                 if from.is_none() { ps.set_position(0.0); ps.set_duration(0.0); }
                 ps.set_controls(true);
@@ -284,9 +301,7 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
             Err(e) => {
                 let msg = e.to_string();
                 let msg = msg.splitn(2, ' ').nth(1).unwrap_or(&msg).to_string();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = ui.upgrade() { let ps = ui.global::<PlayerState>(); ps.set_loading(false); ps.set_error(format!("Can't play this: {msg}").into()); }
-                });
+                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { show_error(&ui, &msg); } });
                 return;
             }
         };
@@ -314,6 +329,10 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
             size: src["height"].as_u64().unwrap_or(0),
             torrent: s("url").split_once("/torrent/").and_then(|(_, r)| r.split('/').next()).map(String::from),
         };
+        // Only the small file (360p) could be had: said once, so you know why it isn't sharp.
+        let small = src["whole"] == true;
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if small && !SAID.swap(true, Relaxed) { crate::toast(ui.clone(), format!("YouTube only gives {}p on this internet connection right now", now.size)); }
         *HEALTH.lock() = None;
         *NOW.lock() = Some(now.clone());
         { let mut c = CHECK.lock(); c.dark_ticks = 0; c.shot = None; } // keeps `verified` once a picture has shown
@@ -363,7 +382,7 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
                 let ps = ui.global::<PlayerState>();
                 ps.set_title(title.into());
                 ps.set_subtitle(sub.into());
-                ps.set_quality_label(if now.sizes.len() > 1 { format!("{}p", now.size).into() } else { "".into() });
+                ps.set_quality_label(if now.sizes.len() > 1 || small { format!("{}p", now.size).into() } else { "".into() });
                 ps.set_marks(slint::ModelRc::from(std::rc::Rc::new(slint::VecModel::from(marks))));
                 if !ps.get_page() || next.is_some() {
                     ps.set_has_next(next.is_some());
@@ -398,7 +417,15 @@ fn events_thread(ui: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                 if reason == 4 {
                     let msg = error.unwrap_or_else(|| "this video couldn't be played".into());
                     let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = ui.upgrade() { let ps = ui.global::<PlayerState>(); ps.set_loading(false); ps.set_error(format!("Can't play this: {}", plainly(&msg)).into()); }
+                        let Some(ui) = ui.upgrade() else { return };
+                        let Some((id, youtube, loaded)) = NOW.lock().as_ref().map(|n| (n.id, n.youtube, n.loaded)) else { return show_error(&ui, &plainly(&msg)) };
+                        // YouTube's links sometimes stop working: get new ones and go on, once, without bothering you.
+                        if let Some(v) = youtube_id(id).filter(|_| youtube && AGAIN.swap(id, Relaxed) != id) {
+                            lumen::yt::forget(&v);
+                            let at = ui.global::<PlayerState>().get_position() as f64;
+                            return open_as(ui.as_weak(), id, (loaded && at > 1.0).then_some(at), "Asking YouTube again…");
+                        }
+                        show_error(&ui, &if youtube { "YouTube didn't hand it over.".to_string() } else { plainly(&msg) });
                     });
                 }
             }
@@ -1040,6 +1067,7 @@ fn touch(ui: &AppWindow, kind: &str, x: f32, y: f32) {
     });
     let _ = SharedString::new(); // (keeps the import used on all platforms)
     let w = ui.as_weak();
+    ps.on_open_elsewhere(|url| crate::jvm::open_url(&url));
     ps.on_retry(move || { let id = LAST.load(Relaxed); if id != 0 { open(w.clone(), id); } });
     let _ = ps.get_sheet_tracks().row_count();
 }

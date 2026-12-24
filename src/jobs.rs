@@ -456,7 +456,7 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
     std::fs::create_dir_all(path_file.parent().unwrap()).ok();
     let _ = std::fs::remove_file(&path_file);
     let started = std::time::SystemTime::now() - Duration::from_secs(5);
-    let build = |subs: bool| {
+    let build = |subs: bool, small: bool| {
         let mut a: Vec<String> = [
             "--ignore-config", "--newline", "--no-colors", "--no-playlist", "--windows-filenames", "--no-mtime",
             "--no-simulate", "--progress", "--continue",
@@ -495,6 +495,7 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
         if !s.rate_limit.trim().is_empty() {
             a.extend(["-r".to_string(), s.rate_limit.trim().to_string()]);
         }
+        if small { a.extend(["--extractor-args".to_string(), "youtube:player_client=android".to_string()]); }
         a.push("--".into());
         a.push(target.clone());
         a
@@ -502,10 +503,12 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
 
     let id = job.id;
     let mut attempt_subs = true;
+    // YouTube refused the good versions on this connection: take the one small file it still gives (360p).
+    let mut small = false;
     let mut cancel = Some(cancel);
     loop {
         let mut c = app.ytdlp();
-        c.args(build(attempt_subs));
+        c.args(build(attempt_subs, small));
         let mut file: Option<String> = None;
         let mut parts = 0u32;
         let (ok, errors) = run_tool(c, cancel.take().unwrap(), |l| {
@@ -520,7 +523,7 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
                     j.progress = pct;
                     j.speed = speed;
                     j.eta = eta;
-                    j.stage = if parts > 1 { format!("part {parts}") } else { "downloading".into() };
+                    j.stage = if small { "downloading (360p)".into() } else if parts > 1 { format!("part {parts}") } else { "downloading".into() };
                 });
             } else if let Some(f) = l.strip_prefix("LUMENFILE ") {
                 file = Some(f.trim().to_string());
@@ -549,6 +552,14 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
         // Subtitle hiccups (often rate limits) shouldn't cost you the video: retry once without them.
         if attempt_subs && s.subtitles && msg.to_lowercase().contains("subtitle") {
             attempt_subs = false;
+            let (tx, rx) = oneshot::channel();
+            app.jobs.cancels.lock().insert(id, tx);
+            cancel = Some(rx);
+            continue;
+        }
+        if !small && crate::yt::is_robot(&msg) {
+            small = true;
+            app.jobs.update(id, |j| { j.stage = "YouTube only gives 360p here".into(); j.progress = 0.0; });
             let (tx, rx) = oneshot::channel();
             app.jobs.cancels.lock().insert(id, tx);
             cancel = Some(rx);

@@ -195,6 +195,8 @@ component Player inherits Rectangle {
     callback fullscreen();
     callback retry();
     in property <bool> can-retry;
+    in property <string> elsewhere;       // a link that opens it in another app (YouTube)
+    callback open-elsewhere();
 
     // The picture is drawn underneath by mpv (whole window), so the player itself is see-through.
     background: transparent;
@@ -279,14 +281,19 @@ component Player inherits Rectangle {
         Label { text: root.error; color: #ffffff; wrap: word-wrap; horizontal-alignment: center; font-size: root.compact ? Type.body-medium : Type.body-large; }
         HorizontalLayout {
             alignment: center;
-            spacing: 12px;
+            spacing: root.compact ? 8px : 12px;
             Rectangle {
-                width: 120px; height: 48px; border-radius: 24px; background: root.can-retry ? Theme.secondary-container : Theme.primary;
+                width: root.elsewhere != "" ? 84px : 120px; height: 48px; border-radius: 24px; background: root.can-retry ? Theme.secondary-container : Theme.primary;
                 Label { text: "Close"; color: root.can-retry ? Theme.on-secondary-container : Theme.on-primary; font-weight: Type.medium; }
                 TouchArea { clicked => { root.close(); } }
             }
+            if root.elsewhere != "": Rectangle {
+                width: 128px; height: 48px; border-radius: 24px; background: Theme.secondary-container;
+                Label { text: "YouTube app"; color: Theme.on-secondary-container; font-weight: Type.medium; }
+                TouchArea { clicked => { root.open-elsewhere(); } }
+            }
             if root.can-retry: Rectangle {
-                width: 120px; height: 48px; border-radius: 24px; background: Theme.primary;
+                width: root.elsewhere != "" ? 108px : 120px; height: 48px; border-radius: 24px; background: Theme.primary;
                 Label { text: "Try again"; color: Theme.on-primary; font-weight: Type.medium; }
                 TouchArea { clicked => { root.retry(); } }
             }
@@ -493,6 +500,8 @@ export global PlayerState {
     in-out property <string> quality-label;
     in-out property <bool> can-retry;
     callback retry();
+    in-out property <string> elsewhere;
+    callback open-elsewhere(string);
     in-out property <bool> has-next;
     in-out property <string> next-title;
     in-out property <bool> show-next-card;
@@ -557,6 +566,8 @@ export component PlayerScreen inherits Rectangle {
         quality-label: PlayerState.quality-label;
         can-retry: PlayerState.can-retry;
         retry => { PlayerState.retry(); }
+        elsewhere: PlayerState.elsewhere;
+        open-elsewhere => { PlayerState.open-elsewhere(PlayerState.elsewhere); }
         has-next: PlayerState.has-next;
         next-title: PlayerState.next-title;
         show-next-card: PlayerState.show-next-card;

@@ -52,6 +52,8 @@ struct Player {
     last_media: (bool, i64),
     /// Start the next song here (seconds), e.g. "Listen" from a video.
     start_at: f64,
+    /// The turn in which a song was already looked up again after its link did not work.
+    again: u64,
     /// The place last saved for a podcast or audiobook (item, 5-second step).
     saved: (i64, i64),
 }
@@ -662,7 +664,22 @@ fn events(w: slint::Weak<AppWindow>, m: Arc<Mpv>) {
             }
             Some(Event::EndFile { reason: 4, error }) => {
                 let w = w.clone();
-                crate::toast(w, format!("Couldn't play this song{}", error.map(|e| format!(": {}", crate::player::plainly(&e))).unwrap_or_default()));
+                let _ = slint::invoke_from_event_loop(move || {
+                    let (Some(ui), Some(engine)) = (w.upgrade(), engine()) else { return };
+                    let Some((q, again)) = with(|p| { let q = current(p)?; let again = p.again == p.turn; Some((q, again)) }) else { return };
+                    let vid = q.yt.as_ref().and_then(|y| y["id"].as_str().map(String::from)).or_else(|| engine.app.db.item(q.id).and_then(|i| lumen::yt::video_id(&i.url)));
+                    // YouTube's links sometimes stop working: get new ones and go on, once, without bothering you.
+                    if let (Some(v), false) = (&vid, again) {
+                        lumen::yt::forget(v);
+                        let at = ui.global::<NowState>().get_position() as f64;
+                        with(|p| { p.start_at = if at > 1.0 { at } else { 0.0 }; p.again = p.turn + 1; });
+                        return load_current(&ui);
+                    }
+                    let why = if vid.is_some() { "YouTube didn't hand it over".to_string() } else { error.map(|e| crate::player::plainly(&e)).unwrap_or_default() };
+                    crate::toast(ui.as_weak(), format!("Couldn't play “{}”{}{why}", q.title, if why.is_empty() { "" } else { ": " }));
+                    ui.global::<NowState>().set_loading(false);
+                    ui.global::<NowState>().set_playing(false);
+                });
             }
             Some(Event::FileLoaded) => {
                 let _ = m.set("start", "none");

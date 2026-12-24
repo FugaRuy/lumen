@@ -432,7 +432,7 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
         let audio = st["audio"].as_str().map(|a| px(a, true));
         let video = if audio_only { None } else { crate::yt::choose(&app, &st, want, limit) };
         let sizes: Vec<Value> = st["videos"].as_array().into_iter().flatten().map(|v| json!({ "h": v["h"], "fps": v["fps"], "rate": v["rate"] })).collect();
-        extra = json!({ "audio_url": if audio_only { Value::Null } else { json!(audio) }, "user_agent": st["ua"], "live": st["live"], "height": video.as_ref().map(|v| v["h"].clone()), "sizes": sizes });
+        extra = json!({ "audio_url": if audio_only || st["whole"] == true { Value::Null } else { json!(audio) }, "whole": st["whole"], "user_agent": st["ua"], "live": st["live"], "height": video.as_ref().map(|v| v["h"].clone()), "sizes": sizes });
         if audio_only { audio.unwrap_or_default() } else { video.as_ref().and_then(|v| v["url"].as_str()).or(st["video"].as_str()).map(|v| px(v, false)).or(audio).unwrap_or_default() }
     } else if let Some(input) = media::input_for(&app, &it) {
         if it.url.starts_with("torrent:") && it.status != "done" {

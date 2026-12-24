@@ -239,6 +239,9 @@ pub async fn podcast_search(app: &App, q: &str) -> Result<Value> {
 pub fn friendly(msg: &str) -> String {
     let l = msg.to_lowercase();
     if l.contains("not a bot") || l.contains("sign in to confirm") {
+        if cfg!(target_os = "android") {
+            return "YouTube takes this internet connection for a robot and wants a sign-in. It often works again after switching between Wi-Fi and mobile data, or without a VPN.".to_string();
+        }
         return "YouTube wants a sign-in check for this connection. Turn on Advanced → Downloads & formats → \"YouTube sign-in\" \
                 (uses your browser's YouTube login) and try again.".to_string();
     }

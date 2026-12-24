@@ -239,7 +239,8 @@ pub fn toast(ui: slint::Weak<AppWindow>, msg: String) {
         if let Some(ui) = ui.upgrade() {
             ui.set_toast(msg.clone().into());
             let w = ui.as_weak();
-            slint::Timer::single_shot(std::time::Duration::from_secs(3), move || {
+            // Long enough to read it.
+            slint::Timer::single_shot(std::time::Duration::from_millis(3000 + 45 * (msg.chars().count() as u64).saturating_sub(45)), move || {
                 if let Some(ui) = w.upgrade() { if ui.get_toast() == msg.as_str() { ui.set_toast("".into()); } }
             });
         }
