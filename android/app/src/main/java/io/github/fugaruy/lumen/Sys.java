@@ -331,6 +331,21 @@ public final class Sys {
         } catch (Exception e) { return 0f; }
     }
 
+    /** 2 = Android checked that the network reaches the internet, 1 = there is one but it couldn't check, 0 = none. */
+    public static float online(Activity a) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) a.getSystemService(Context.CONNECTIVITY_SERVICE);
+            android.net.NetworkCapabilities n = cm == null ? null : cm.getNetworkCapabilities(cm.getActiveNetwork());
+            if (n == null || !n.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) return 0f;
+            return n.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) ? 2f : 1f;
+        } catch (Exception e) { return 2f; }
+    }
+
+    /** The phone's own short tick for "held long enough". */
+    public static void felt(Activity a) {
+        a.runOnUiThread(() -> a.getWindow().getDecorView().performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS));
+    }
+
     /** Downloads going on: shows them as a notification, which also keeps them going in the background. "" = nothing
      *  to do any more. "42|Downloading 3 files" (-1 = no progress bar). 0 when Android doesn't allow it now. */
     public static float working(Activity a, String what) {

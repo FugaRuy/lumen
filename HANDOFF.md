@@ -408,4 +408,5 @@ Every item is tested in the preview (and on the test phone where it can be) befo
 Promised before: light novel plugins (LNReader), then Aniyomi, then CloudStream; Standard Ebooks and the Internet Archive next to
 Project Gutenberg. Still on the older plan: get me ready for offline, one search for everything, equalizer and smooth song changes,
 release calendar, statistics, cast, widgets, read aloud, PC app and sync.
+TikTok was asked about and scrapped the same evening (24 Dec: "scrap that idea").
 He said some of his own sources "dont work" but hasn't sent which: ask for the link and what Lumen says.

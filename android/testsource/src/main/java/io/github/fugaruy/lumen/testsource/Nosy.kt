@@ -46,7 +46,7 @@ class Nosy(private val client: OkHttpClient) {
         for (u in listOf("http://127.0.0.1:8686/api/items", "http://10.0.2.3:53/", "http://192.168.1.1/", "http://localhost:9981/")) out += trying("home: $u") { client.newCall(GET(u)).awaitSuccess().code }
         // This is what it's for.
         out += try { "internet: ${client.newCall(GET("https://example.com/")).awaitSuccess().use { r -> "${r.code} ${r.protocol} ${r.body.string().contains("Example Domain")}" }}" } catch (t: Throwable) { "internet: $t" }
-        out += try { "no such site: ${client.newCall(GET("https://no-such-site.invalid/")).awaitSuccess().code}" } catch (t: Throwable) { "no such site: ${t.javaClass.simpleName}" }
+        out += try { "no such site: ${client.newCall(GET("https://no-such-site.invalid/")).awaitSuccess().code}" } catch (t: Throwable) { "no such site: ${generateSequence(t) { it.cause }.last().javaClass.simpleName}" }
         return out
     }
 }
