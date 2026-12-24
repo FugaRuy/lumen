@@ -437,8 +437,13 @@ jobs:
           # The package server sometimes hangs (20+ minutes on 23 Dec): give up and try again.
           for n in 1 2 3; do
             command -v ffmpeg >/dev/null && command -v aria2c >/dev/null && break
-            sudo timeout -k 10 180 apt-get install -y -qq ffmpeg aria2 >/dev/null || { sudo dpkg --configure -a || true; sudo timeout -k 10 90 apt-get update -qq || true; }
+            sudo timeout -k 10 150 apt-get install -y -qq ffmpeg aria2 >/dev/null || { sudo dpkg --configure -a || true; sudo timeout -k 10 90 apt-get update -qq || true; }
           done
+          # Still nothing (24 Dec): ffmpeg from Python's package server. Without aria2 the torrent part of the test is left out.
+          if ! command -v ffmpeg >/dev/null; then
+            timeout 120 python3 -m pip install -q --break-system-packages imageio-ffmpeg
+            sudo ln -sf "$(python3 -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" /usr/local/bin/ffmpeg
+          fi
           command -v ffmpeg
 
       - name: Test on an Android emulator
