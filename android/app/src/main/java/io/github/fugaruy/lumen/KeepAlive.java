@@ -37,6 +37,13 @@ public class KeepAlive extends Service {
         } catch (Exception e) { return false; }
     }
 
+    /** Night.java: big downloads go on without a screen. */
+    static void night(Context c) {
+        text = "Looking at tonight's downloads";
+        percent = -1;
+        try { c.startForegroundService(new Intent(c, KeepAlive.class).setAction(Night.GO)); } catch (Exception e) { android.util.Log.w("Lumen", "night: " + e); }
+    }
+
     static void stop(Context c) {
         try { c.stopService(new Intent(c, KeepAlive.class)); } catch (Exception e) { }
     }
@@ -68,12 +75,23 @@ public class KeepAlive extends Service {
             if (Build.VERSION.SDK_INT >= 29) startForeground(ID, note(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
             else startForeground(ID, note(this));
             running = true;
+            // Without this the phone's processor falls asleep with the screen off, and downloads stand still.
+            awake = getSystemService(android.os.PowerManager.class).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "lumen:downloads");
+            awake.acquire(6 * 3600_000L);
+            android.net.wifi.WifiManager w = getApplicationContext().getSystemService(android.net.wifi.WifiManager.class);
+            if (w != null) { wifi = w.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "lumen:downloads"); wifi.acquire(); }
         } catch (Exception e) { // Android 15: the 6 hours for today are used up
             stopSelf();
         }
     }
 
-    @Override public void onDestroy() { running = false; super.onDestroy(); }
+    private android.os.PowerManager.WakeLock awake;
+    private android.net.wifi.WifiManager.WifiLock wifi;
+    @Override public void onDestroy() {
+        running = false;
+        try { if (awake != null && awake.isHeld()) awake.release(); if (wifi != null && wifi.isHeld()) wifi.release(); } catch (Exception e) { }
+        super.onDestroy();
+    }
 
     /** Android 15 allows 6 hours a day in the background; an app that goes on after this call is closed by force. */
     @Override public void onTimeout(int startId, int type) {
@@ -95,6 +113,7 @@ public class KeepAlive extends Service {
             stopSelf();
             android.os.Process.killProcess(android.os.Process.myPid()); // quits Lumen completely
         }
+        if (intent != null && Night.GO.equals(intent.getAction())) new Thread(() -> Night.work(this), "lumen-night").start();
         return START_NOT_STICKY;
     }
 }

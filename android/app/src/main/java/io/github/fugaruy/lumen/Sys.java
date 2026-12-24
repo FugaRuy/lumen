@@ -400,11 +400,12 @@ public final class Sys {
     }
 
     /** 1 while the connection in use counts data (mobile data, a metered hotspot), else 0. */
-    public static float metered(Activity a) {
+    public static float metered(Activity a) { return isMetered(a) ? 1f : 0f; }
+    static boolean isMetered(Context a) {
         try {
             ConnectivityManager cm = (ConnectivityManager) a.getSystemService(Context.CONNECTIVITY_SERVICE);
-            return cm != null && cm.isActiveNetworkMetered() ? 1f : 0f;
-        } catch (Exception e) { return 0f; }
+            return cm != null && cm.isActiveNetworkMetered();
+        } catch (Exception e) { return false; }
     }
 
     /** 2 = Android checked that the network reaches the internet, 1 = there is one but it couldn't check, 0 = none. */
@@ -502,7 +503,8 @@ public final class Sys {
     }
 
     /** The VPN that Lumen's own traffic goes through, as "adapter handle" (e.g. "tun0 432902426637"), or "". */
-    public static String vpn(Activity a) {
+    public static String vpn(Activity a) { return vpnOf(a); }
+    static String vpnOf(Context a) {
         try {
             ConnectivityManager cm = (ConnectivityManager) a.getSystemService(Context.CONNECTIVITY_SERVICE);
             Network n = cm == null ? null : cm.getActiveNetwork();
