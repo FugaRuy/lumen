@@ -211,6 +211,26 @@ The lesson: a tiny test movie and a friendly pretend YouTube prove nothing. Rehe
   Settings is a tab (`SettingsState.open` is only for a page over another screen); Downloads is a page behind the button at the
   top right of every tab (`DownloadsButton`), with the number that's still going.
 
+### The basics of a video player (Ruy asked to study them, 24 Dec; Lumen checked against them)
+
+| Basic | How it should be | Lumen |
+| --- | --- | --- |
+| One clock | The sound leads; pictures are held or dropped to match it | mpv does this |
+| A jump | Start at a key frame, decode up to the exact spot; fast taps add up and only the last jump counts | `jump_by`, one thread, the newest target wins |
+| Decoder after a jump | Must be told to forget what it had; chips that can't do that get a new decoder (Chromium and ExoPlayer do the same) | `go_to` |
+| Noticing a stall | New pictures against the sound, not only "is it playing" | `keep_moving`, `revive_picture`, `check_picture` |
+| Buffer | Start with little, continue with more after it ran dry, stop at a limit that fits the phone's memory | `memory()`, `cache-pause-wait` |
+| Size | What screen, chip and connection can carry; go down before it stalls | `yt::choose`, `keep_up` |
+| The window goes | Let go of the decoder and the surface, wait, come back at the same spot | `window_gone` / `window_back` |
+| Sound of others | Ask for the sound, wait for a call, pause when the headphones go | `Watching.java`, `keep_manners` (music: `Playback.java`) |
+| Screen | On while it plays, not while it's paused | `keep_manners` |
+| Errors | Try again once by itself, then say why with a way out | `show_error`, `play_best` |
+
+Not done: telling Android the video's frame rate (`ANativeWindow_setFrameRate`; smoother pans at 24 fps on a 120 Hz screen,
+but the controls share the surface, so only while they're hidden), a small preview picture while dragging, sound that
+fades instead of stopping. Sources: developer.android.com (scrubbing mode, frame rate, MediaCodec), Amazon's
+multimedia app requirements, Chromium's `CodecNeedsFlushWorkaround`.
+
 ### Video on slow connections and simple phones
 
 - YouTube, Automatic: the biggest size up to the preferred quality that the screen can show and the measured connection

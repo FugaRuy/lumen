@@ -36,6 +36,8 @@ public class Playback extends Service {
     private static MediaSession session;
     private static AudioManager audio;
     private static AudioFocusRequest focus;
+    /** Hears the headphones going away while music plays. */
+    private static android.content.BroadcastReceiver noisy;
     private static Playback running;
     private static String lastArt = "";
     private static Bitmap art;
@@ -54,6 +56,7 @@ public class Playback extends Service {
                 title = t; artist = ar; album = al; artPath = ap; playing = p; pos = positionMs; dur = durationMs;
                 if (session == null) setUp(app);
                 if (p) takeFocus(app);
+                noisy = Watching.headphones(app, p, noisy, () -> presses.add("pause"));
                 show(app);
                 if (running == null) {
                     Intent i = new Intent(app, Playback.class);
@@ -70,6 +73,7 @@ public class Playback extends Service {
     public static void stop(Context c) {
         MAIN.post(() -> {
             playing = false;
+            noisy = Watching.headphones(c.getApplicationContext(), false, noisy, null);
             if (session != null) { session.setActive(false); }
             if (audio != null && focus != null) audio.abandonAudioFocusRequest(focus);
             if (running != null) { running.stopForeground(STOP_FOREGROUND_REMOVE); running.stopSelf(); }

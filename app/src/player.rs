@@ -122,7 +122,7 @@ pub fn setup(ui: &AppWindow) {
         ("sub-margin-y", "40"),
         ("msg-level", "all=warn"),
     ];
-    let log = std::env::var("LUMEN_MPV_LOG").unwrap_or_default();
+    let log = std::env::var("LUMEN_MPV_LOG").ok().or_else(|| crate::jvm::test_switch("debug.lumen.mpvlog")).unwrap_or_default();
     let mut opts = opts;
     // Simpler scaling: hard to see on a phone's screen, much less work for its graphics chip (mpv's own "fast" set).
     // It also avoids mpv's scaling tables: their unused places hold whatever was in memory, and if that happens to be
@@ -140,6 +140,42 @@ pub fn setup(ui: &AppWindow) {
     crate::video::install(ui, m.clone());
     events_thread(ui.as_weak(), m);
     wire(ui);
+}
+
+// ---------------------------------------------------------------- the sound, and the screen
+
+/// 0 = nothing plays, 1 = plays, 2 = paused: what Android was told last.
+static TOLD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Paused for a call or another app: goes on when that's over.
+static WAITING: AtomicBool = AtomicBool::new(false);
+/// The screen is kept on (not while it's paused: a forgotten video would empty the battery).
+static AWAKE: AtomicBool = AtomicBool::new(true);
+
+/// Tells Android whether a video plays (other apps' sound stops, the screen stays on), and does what it says back: wait
+/// for a call, pause when the headphones go.
+fn keep_manners(ui: &AppWindow, m: &Mpv, paused: bool, loading: bool) {
+    let now = if paused { 2 } else { 1 };
+    if TOLD.swap(now, Relaxed) != now {
+        crate::jvm::watching(!paused);
+        if !paused { WAITING.store(false, Relaxed); }
+    }
+    let awake = !paused || loading;
+    if AWAKE.swap(awake, Relaxed) != awake { crate::jvm::keep_screen_on(awake); }
+    while let Some(e) = crate::jvm::watching_event() {
+        eprintln!("player: the phone says: {e}");
+        match e.as_str() {
+            "pause" => {
+                WAITING.store(false, Relaxed);
+                WAS_PLAYING.store(false, Relaxed);
+                let _ = m.set("pause", "yes");
+                ui.global::<PlayerState>().set_controls(true);
+            }
+            "wait" => if !paused { WAITING.store(true, Relaxed); let _ = m.set("pause", "yes"); TOLD.store(2, Relaxed); crate::jvm::watching(false); },
+            // (in another app now: it goes on when you're back)
+            "go on" => if WAITING.swap(false, Relaxed) { if AWAY.load(Relaxed) { WAS_PLAYING.store(true, Relaxed); } else { let _ = m.set("pause", "no"); } },
+            _ => {}
+        }
+    }
 }
 
 // ---------------------------------------------------------------- jumping
@@ -335,6 +371,7 @@ pub fn show_loading(ui: &AppWindow, title: &str, text: &str) -> u64 {
     ps.set_show_next_card(false);
     activity(ui);
     crate::jvm::immersive(true);
+    AWAKE.store(true, Relaxed);
     crate::jvm::keep_screen_on(true);
     turn
 }
@@ -392,7 +429,8 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
                 ps.set_show_next_card(false);
                 activity(&ui);
                 crate::jvm::immersive(true);
-                crate::jvm::keep_screen_on(true);
+                AWAKE.store(true, Relaxed);
+    crate::jvm::keep_screen_on(true);
             }
         });
     }
@@ -562,6 +600,7 @@ fn start_polling(ui: &AppWindow) {
         ps.set_loading(!loaded || caching);
         if ps.get_loading() { say_progress(&ps); }
         ps.set_show_next_card(dur > 60.0 && dur - pos < 30.0);
+        if loaded { keep_manners(&ui, &m, paused, caching); }
         if loaded { revive_picture(&ui, &m); }
         if loaded && !paused && !caching && pos > 1.0 { check_picture(&m); }
         if loaded && !paused && !caching && !AWAY.load(Relaxed) { keep_moving(&ui, &m, dur); }
@@ -810,6 +849,9 @@ pub fn close(ui: &AppWindow) {
     crate::youtube::closed();
     crate::jvm::immersive(false);
     crate::jvm::keep_screen_on(false);
+    TOLD.store(0, Relaxed);
+    WAITING.store(false, Relaxed);
+    crate::jvm::watching_done();
     crate::jvm::orientation("unspecified");
     crate::watch::refresh(ui.as_weak());
 }

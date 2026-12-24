@@ -146,7 +146,8 @@ timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 tap $((W * 9 / 10)) $NAVY ; sleep 3
 shot 10-settings
 # Your own files (6th row): a video in Movies/Mine is found and added from where it is.
-timeout 30 adb shell mkdir -p /sdcard/Movies/Mine; timeout 60 adb push /tmp/www/clip.mp4 /sdcard/Movies/Mine/holiday.mp4 >/dev/null
+timeout 30 adb shell mkdir -p /sdcard/Movies/Mine; ffmpeg -loglevel error -y -f lavfi -i testsrc=size=1280x720:rate=24 -f lavfi -i sine -t 100 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac /tmp/holiday.mp4 || fail "make the holiday video"
+timeout 60 adb push /tmp/holiday.mp4 /sdcard/Movies/Mine/holiday.mp4 >/dev/null
 timeout 30 adb shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null 2>&1 ; sleep 2
 tap $(DP 100) $(DP 483) ; sleep 2
 shot 10d-own-files
@@ -225,6 +226,7 @@ if command -v aria2c >/dev/null; then
   # How bright the middle of a screenshot is (0 to 255; 16 = black).
   bright() { ffmpeg -loglevel error -i "$SHOTS/$1.png" -vf "crop=iw:iw*9/16:0:(ih-iw*9/16)/2,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-" -f null - 2>/dev/null | sed -n 's/.*YAVG=\([0-9]*\).*/\1/p' | head -1; }
   picture() { b=$(bright "$1"); echo "brightness of $1: ${b:-?}"; [ "${b:-0}" -gt 40 ]; }
+  MPVLOG=/sdcard/Android/media/$PKG/mpv.log; timeout 30 adb shell setprop debug.lumen.mpvlog $MPVLOG
   timeout 30 adb shell am force-stop $PKG ; timeout 30 adb logcat -c
   timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 10
   tap $((W * 5 / 10)) $NAVY ; sleep 3
@@ -260,6 +262,28 @@ if command -v aria2c >/dev/null; then
   moving "after jumping back" || fail "the picture stands still after jumping back"
   timeout 30 adb logcat -d -s Lumen:* | grep -iE "player:|mpv" | tail -12
   ok "the picture goes on after jumping"
+
+  # The same with a video that this phone's video chip decodes (it can't do 10-bit): there a jump works differently.
+  timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
+  HID=$(curl -s -m 20 "$B/api/items?limit=100" | python3 -c "
+import json,sys
+d=json.load(sys.stdin); l=d if isinstance(d,list) else d.get('items',[])
+print(next((i['id'] for i in l if 'holiday' in json.dumps(i)), ''))" 2>/dev/null)
+  echo "the holiday video is item '$HID'"
+  timeout 60 adb shell "am start -W -n $PKG/.LumenActivity -a news --es news '{\"to\":\"play\",\"id\":$HID}'" >/dev/null ; sleep 12
+  shot 24-chip
+  moving "chip, before a jump" || echo "::warning::the chip's video wasn't moving before the jump"
+  timeout 30 adb shell setprop debug.lumen.jump plain
+  jump 91 ; if moving "chip, after a plain jump"; then echo "chip: a plain jump works on this phone"; else echo "chip: a plain jump stops the picture on this phone too"; fi
+  timeout 30 adb shell "setprop debug.lumen.jump ''"
+  jump 91 ; shot 25-chip-after-jump
+  moving "chip, after a jump" || fail "the picture stands still after jumping forward (video chip)"
+  jump -91 ; jump -91
+  moving "chip, after jumping back" || fail "the picture stands still after jumping back (video chip)"
+  timeout 30 adb logcat -d -s Lumen:* | grep "player:" | tail -8
+  timeout 30 adb shell cat $MPVLOG | grep -iE "hwdec|mediacodec|hardware|Failed|error" | cut -c1-200 | awk '!seen[substr($0,20)]++' | tail -50
+  if timeout 30 adb logcat -d -s Lumen:* | grep -q "fresh start for the video chip"; then ok "the picture goes on after jumping with the video chip"; else echo "::warning::the video chip wasn't used"; fi
+  timeout 30 adb shell "setprop debug.lumen.mpvlog ''"
   timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
   timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 fi
@@ -300,6 +324,23 @@ if timeout 30 adb shell dumpsys notification --noredact | grep -q "Part 2"; then
 timeout 30 adb shell cmd statusbar collapse ; sleep 1
 timeout 60 adb shell "am start -W -n $PKG/.LumenActivity -a news --es news '{\"to\":\"news\"}'" >/dev/null ; sleep 12
 shot 17-whats-new
+
+# A video's sound: Android has to know it's in use, and the headphones going away pause it. (Only a phone with root can
+# pretend that, so it's done here at the end.)
+if [ -s /tmp/hash ] && command -v aria2c >/dev/null; then
+  timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
+  tap $((W * 5 / 10)) $NAVY ; sleep 3
+  tap $(DP 120) $(DP 200) ; sleep 12
+  shot 22-movie-again
+  if moving "before the headphones go"; then
+    timeout 30 adb shell dumpsys audio | grep -A12 -i "audio focus stack" | grep -i "lumen" | head -2 | cut -c1-200
+    timeout 30 adb shell dumpsys audio | grep -A12 -i "audio focus stack" | grep -q "$PKG" && ok "Android knows a video uses the sound" || warn "Android doesn't know a video uses the sound"
+    timeout 30 adb shell am broadcast -a android.media.AUDIO_BECOMING_NOISY >/dev/null ; sleep 5
+    if moving "after the headphones went"; then warn "the video plays on when the headphones go"; else ok "the video pauses when the headphones go"; fi
+    shot 23-headphones
+  else warn "the movie didn't play a second time"; fi
+  timeout 30 adb logcat -d -s Lumen:* | grep -iE "player:|video sound" | tail -6
+fi
 timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|JNI ERROR" | head -10
 echo "ALL GOOD"
 # The emulator can hang while shutting down (seen on GitHub's servers) — stop it hard ourselves.

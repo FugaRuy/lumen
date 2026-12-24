@@ -377,6 +377,43 @@ pub fn media_poll() -> Option<String> {
     }).ok().filter(|s| !s.is_empty())
 }
 
+/// The video plays or is paused (Watching.java: sound of other apps, calls, headphones).
+pub fn watching(on: bool) {
+    if !cfg!(target_os = "android") { return; }
+    let r = with_activity(|env, act| {
+        let cls = app_class(env, act, "Watching")?;
+        env.call_static_method(&cls, "playing", "(Landroid/app/Activity;Z)V", &[JValue::Object(act), JValue::Bool(on as u8)])?;
+        Ok(())
+    });
+    if let Err(e) = r { eprintln!("video sound: {e:#}"); }
+}
+
+/// The video player is closed.
+pub fn watching_done() {
+    if !cfg!(target_os = "android") { return; }
+    let _ = with_activity(|env, act| {
+        let cls = app_class(env, act, "Watching")?;
+        env.call_static_method(&cls, "done", "(Landroid/app/Activity;)V", &[JValue::Object(act)])?;
+        Ok(())
+    });
+}
+
+/// What happened to the video's sound: "pause", "wait" (a call) or "go on".
+pub fn watching_event() -> Option<String> {
+    if !cfg!(target_os = "android") {
+        let f = std::env::var("LUMEN_SOUND").ok()?; // a file with the event, for the preview
+        let s = std::fs::read_to_string(&f).ok()?;
+        let _ = std::fs::remove_file(&f);
+        return Some(s.trim().to_string()).filter(|s| !s.is_empty());
+    }
+    with_activity(|env, act| {
+        let cls = app_class(env, act, "Watching")?;
+        let v = env.call_static_method(&cls, "event", "(Landroid/app/Activity;)Ljava/lang/String;", &[JValue::Object(act)])?.l()?;
+        let s: String = env.get_string(&jni::objects::JString::from(v))?.into();
+        Ok(s)
+    }).ok().filter(|s| !s.is_empty())
+}
+
 /// A switch for tests (`adb shell setprop debug.lumen.…`); elsewhere an environment variable with that name.
 pub fn test_switch(name: &str) -> Option<String> {
     #[cfg(target_os = "android")]
