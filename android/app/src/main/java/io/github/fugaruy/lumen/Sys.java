@@ -205,6 +205,82 @@ public final class Sys {
         });
     }
 
+    /** The same for one backup, starting in Downloads/Lumen. */
+    public static void pickBackup(Activity a) {
+        picked = "";
+        a.runOnUiThread(() -> {
+            try {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                i.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload%2FLumen"));
+                a.startActivityForResult(i, PICK);
+            } catch (Exception e) { picked = "!This phone has no file picker"; }
+        });
+    }
+
+    // ---------------- "Something wrong?" ----------------
+
+    private static volatile boolean shaken, shaking = true;
+    private static android.hardware.SensorEventListener ear;
+
+    public static void watchShaking(Activity a, boolean on) { shaking = on; listen(a, on); }
+    /** From LumenActivity: only while Lumen is on the screen. */
+    static void listen(Activity a, boolean on) {
+        android.hardware.SensorManager m = a.getSystemService(android.hardware.SensorManager.class);
+        if (m == null) return;
+        if (ear != null) { m.unregisterListener(ear); ear = null; }
+        android.hardware.Sensor s = m.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER);
+        if (!on || !shaking || s == null) return;
+        ear = new android.hardware.SensorEventListener() {
+            private final long[] at = new long[4];
+            private float lastX, lastY, lastZ;
+            private int n;
+            // Four hard jerks, back and forth, within a second and a bit: walking or putting it down doesn't do that.
+            @Override public void onSensorChanged(android.hardware.SensorEvent e) {
+                float x = e.values[0], y = e.values[1], z = e.values[2];
+                double force = Math.sqrt(x * x + y * y + z * z);
+                if (force < 24) return;
+                if (x * lastX + y * lastY + z * lastZ > 0 && n > 0) { lastX = x; lastY = y; lastZ = z; return; }
+                lastX = x; lastY = y; lastZ = z;
+                long now = android.os.SystemClock.elapsedRealtime();
+                at[n++ % 4] = now;
+                if (n >= 4 && now - at[n % 4] < 1300) { n = 0; java.util.Arrays.fill(at, 0); shaken = true; felt(a); }
+            }
+            @Override public void onAccuracyChanged(android.hardware.Sensor s, int i) { }
+        };
+        m.registerListener(ear, s, android.hardware.SensorManager.SENSOR_DELAY_GAME);
+    }
+    public static float shaken(Activity a) { boolean s = shaken; shaken = false; return s ? 1f : 0f; }
+
+    public static String phone(Activity a) { return Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " (" + Build.VERSION.SDK_INT + ")"; }
+
+    /** Saves the files in Downloads/Lumen/Reports and shows Android's share sheet with them. */
+    public static void share(Activity a, String paths) {
+        if (Build.VERSION.SDK_INT < 29) return;
+        new Thread(() -> {
+            java.util.ArrayList<Uri> uris = new java.util.ArrayList<>();
+            for (String p : paths.split("\n")) {
+                File f = new File(p);
+                String mime = p.endsWith(".png") ? "image/png" : "text/plain";
+                android.content.ContentValues v = new android.content.ContentValues();
+                v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, f.getName());
+                v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime);
+                v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Download/Lumen/Reports");
+                Uri u = a.getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                if (u == null) continue;
+                try (InputStream in = new java.io.FileInputStream(f); OutputStream out = a.getContentResolver().openOutputStream(u)) { copy(in, out); uris.add(u); } catch (Exception e) { android.util.Log.w("Lumen", "report: " + e); }
+            }
+            if (uris.isEmpty()) return;
+            ClipData cd = ClipData.newRawUri("", uris.get(0));
+            for (int i = 1; i < uris.size(); i++) cd.addItem(new ClipData.Item(uris.get(i)));
+            Intent i = new Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*").putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            i.setClipData(cd);
+            a.runOnUiThread(() -> a.startActivity(Intent.createChooser(i, "Send the report")));
+        }, "share").start();
+    }
+
+    /** At this hour Lumen goes on with big downloads, also when it's closed (Night.java). */
+    public static void wakeAt(Activity a, String hour) { Night.set(a.getApplicationContext(), Integer.parseInt(hour)); }
+
     /** A site's own page, where it can check that you're a person (android/sources, SiteCheck). */
     public static void siteCheck(Activity a, String url) {
         a.runOnUiThread(() -> a.startActivity(new Intent(a, io.github.fugaruy.lumen.sources.SiteCheck.class).putExtra("url", url)));

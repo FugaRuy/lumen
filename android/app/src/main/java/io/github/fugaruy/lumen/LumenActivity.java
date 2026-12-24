@@ -22,6 +22,13 @@ public class LumenActivity extends NativeActivity {
     protected void onResume() {
         super.onResume();
         SignIn.bringBack(this);
+        Sys.listen(this, true);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        Sys.listen(this, false);
     }
 
     /** A file was chosen in Android's file picker (Sys.pickFile). */

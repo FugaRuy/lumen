@@ -263,14 +263,18 @@ class Host(context: Context, what: JSONObject, apk: ByteArray) {
             val words = "${p.key} ${p.title}".lowercase()
             if (listOf("password", "passwd", "passphrase", "api key", "apikey", "api_key", "token", "secret").any { it in words }) return true
             // (what the source does to the field is only readable inside that library)
-            return quiet {
+            return try {
                 val field = EditText(app)
                 val get = EditTextPreference::class.java.getDeclaredMethod("getOnBindEditTextListener").apply { isAccessible = true }
                 quiet { (get.invoke(p) as? EditTextPreference.OnBindEditTextListener)?.onBindEditText(field) }
                 val v = field.inputType and InputType.TYPE_MASK_VARIATION
                 field.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT && (v == InputType.TYPE_TEXT_VARIATION_PASSWORD || v == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD) ||
                     field.transformationMethod is android.text.method.PasswordTransformationMethod
-            } ?: false
+            } catch (t: Throwable) {
+                // Can't tell: then it's treated like one.
+                android.util.Log.w("Lumen", "box: a text field", t)
+                true
+            }
         }
 
         fun list(): JSONArray = JSONArray(walk(screen).mapIndexed { i, p ->
