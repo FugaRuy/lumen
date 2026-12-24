@@ -267,23 +267,28 @@ fn wire(ui: &AppWindow) {
     let t = slint::Timer::default();
     t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1500), move || {
         let Some(ui) = weak.upgrade() else { return };
-        if let Some(link) = jvm::shared_link() {
-            let l = link.trim();
-            if l.starts_with("lumen-file:") { jvm::expect_files(); }
-            else if l.starts_with("tachiyomi:") || l.starts_with("mihon:") || lumen::ext::looks_like_store(l) || l.starts_with("stremio:") { connect::open(&ui, l); }
-            else { addlink::open(&ui, "", link); }
-        }
-        match jvm::picked_files() {
-            Some(jvm::Picked::Copying) => toast(ui.as_weak(), "Getting the files…".into()),
-            Some(jvm::Picked::Failed(e)) => toast(ui.as_weak(), e),
-            Some(jvm::Picked::Files(what, files)) => if what == "mihon" { if let Some(f) = files.into_iter().next() { manga::mihon(&ui, f); } } else if what == "backup" { if let Some(f) = files.into_iter().next() { backup::chosen(&ui, f); } } else if what == "source" { if let Some(f) = files.into_iter().next() { connect::file(&ui, f); } } else if what == "open" { opened(&ui, files); } else { own::chosen(&ui, what, files); },
-            None => {}
-        }
-        if jvm::shaken() { report::open(&ui); }
         own::poll(&ui);
         settings::refresh_vpn(&ui);
-        news::poll(&ui);
-        news::bell(&ui);
+        // The rest is asked away from the screen's own thread, so scrolling never waits for it.
+        static ASKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !ASKING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            let (weak, shown) = (ui.as_weak(), ui.get_news());
+            rt().spawn_blocking(move || {
+                let mut link = jvm::shared_link();
+                if link.as_ref().is_some_and(|l| l.trim().starts_with("lumen-file:")) { jvm::expect_files(); link = None; }
+                let (picked, shaken) = (jvm::picked_files(), jvm::shaken());
+                let (tap, unseen) = (news::tapped(), news::unseen());
+                ASKING.store(false, std::sync::atomic::Ordering::Relaxed);
+                if link.is_none() && picked.is_none() && !shaken && tap.is_none() && unseen == shown { return; }
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_news(unseen);
+                    if let Some(l) = link { shared(&ui, l); }
+                    if let Some(p) = picked { picked_now(&ui, p); }
+                    if shaken { report::open(&ui); }
+                    if let Some(t) = tap { news::follow(&ui, t); }
+                });
+            });
+        }
         let size = ui.window().size();
         lumen::yt::device::set_screen(std::env::var("LUMEN_SCREEN").ok().and_then(|s| s.parse().ok()).unwrap_or(size.width.min(size.height) as u64));
     });
@@ -316,6 +321,25 @@ fn reload_tab(ui: &AppWindow, t: i32) {
     match t { TAB_WATCH => { discover::popular_again(ui); watch::refresh(ui.as_weak()); } TAB_YOUTUBE => youtube::reselect(ui), TAB_MUSIC => tunes::again(ui), TAB_READ => read::again(ui), _ => {} }
 }
 
+/// A link another app shared with Lumen.
+fn shared(ui: &AppWindow, link: String) {
+    let l = link.trim();
+    if l.starts_with("tachiyomi:") || l.starts_with("mihon:") || lumen::ext::looks_like_store(l) || l.starts_with("stremio:") { connect::open(ui, l); }
+    else { addlink::open(ui, "", link); }
+}
+/// Files you chose in the phone's picker, or that another app opened with Lumen.
+fn picked_now(ui: &AppWindow, p: jvm::Picked) {
+    let (what, files) = match p {
+        jvm::Picked::Copying => return toast(ui.as_weak(), "Getting the files…".into()),
+        jvm::Picked::Failed(e) => return toast(ui.as_weak(), e),
+        jvm::Picked::Files(what, files) => (what, files),
+    };
+    match what.as_str() {
+        "open" => opened(ui, files),
+        "mihon" | "backup" | "source" => if let Some(f) = files.into_iter().next() { match what.as_str() { "mihon" => manga::mihon(ui, f), "backup" => backup::chosen(ui, f), _ => connect::file(ui, f) } },
+        _ => own::chosen(ui, what, files),
+    }
+}
 /// A book, comic or source opened with Lumen from another app.
 fn opened(ui: &AppWindow, files: Vec<PathBuf>) {
     let ext = |f: &PathBuf| f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();

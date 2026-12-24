@@ -46,8 +46,22 @@ pub fn rest() {
 pub fn new_window() { ON.store(false, Relaxed); moving(); }
 
 thread_local! { static BEGAN: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) }; static LAST: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) }; }
-pub fn before() { BEGAN.set(Some(Instant::now())); }
+/// Looking for slow pictures on a computer: LUMEN_FRAMES=1 prints what each one costs this thread, drawing and between.
+#[cfg(not(target_os = "android"))]
+fn cpu() -> f64 { let mut t: libc::timespec = unsafe { std::mem::zeroed() }; unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t); } t.tv_sec as f64 * 1000.0 + t.tv_nsec as f64 / 1e6 }
+#[cfg(not(target_os = "android"))]
+fn trace(end: bool) {
+    thread_local! { static AT: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, 0.0)) }; static WALL: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) }; }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("LUMEN_FRAMES").is_ok()) { return; }
+    let (b, e) = AT.get();
+    let now = cpu();
+    if end { AT.set((b, now)); WALL.set(Some(Instant::now())); eprintln!("frame draw {:.1}", now - b); } else { eprintln!("frame between {:.1} gap {}", now - e, WALL.get().map(|w| w.elapsed().as_millis()).unwrap_or(9999)); AT.set((now, e)); }
+}
+pub fn before() { #[cfg(not(target_os = "android"))] trace(false); BEGAN.set(Some(Instant::now())); }
 pub fn after() {
+    #[cfg(not(target_os = "android"))]
+    trace(true);
     let (Some(b), now) = (BEGAN.take(), Instant::now()) else { return };
     let took = (now - b).as_micros() as u64;
     // Only pictures that follow each other closely say something: after standing still there's no "late".

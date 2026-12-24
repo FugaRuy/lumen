@@ -221,6 +221,7 @@ fn channel_of(runs_holder: &Value) -> (String, String) {
 }
 
 fn vid_thumb(id: &str, from: String) -> String {
+    if cfg!(not(target_os = "android")) && std::env::var("LUMEN_YT_API").is_ok() && !from.is_empty() { return from; } // (a pretend YouTube has its own pictures)
     if from.is_empty() || from.contains("/vi/") && !from.contains("hq720") && !from.contains("maxres") && !from.contains("sddefault") { format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg") } else { from }
 }
 

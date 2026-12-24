@@ -65,7 +65,7 @@ fn job_row(j: &lumen::jobs::Job, engine: &lumen::Embedded) -> Job {
 /// Updates a model's rows in place when the count matches (so lists don't jump);
 /// otherwise returns a new model to set.
 fn update_rows(m: ModelRc<Job>, rows: Vec<Job>) -> Option<ModelRc<Job>> {
-    if m.row_count() == rows.len() && !rows.is_empty() {
+    if m.row_count() == rows.len() {
         for (i, r) in rows.into_iter().enumerate() { if m.row_data(i).as_ref() != Some(&r) { m.set_row_data(i, r); } }
         None
     } else {
@@ -161,41 +161,37 @@ fn soon(w: &slint::Weak<AppWindow>) {
 /// Called when the tab opens: everything, storage included.
 pub fn show(ui: &AppWindow) { ui.global::<DownloadsState>().set_open_page(true); refresh(ui, true); }
 
+/// Everything is looked up away from the screen's own thread: scrolling never waits for the database.
 pub fn refresh(ui: &AppWindow, with_storage: bool) {
     let Some(engine) = engine() else { return };
-    let jobs = engine.app.jobs.snapshot();
-    let mut active = vec![];
-    let mut failed = vec![];
-    let mut finished = vec![];
-    for j in jobs.iter().rev() {
-        let r = job_row(j, &engine);
-        match j.status.as_str() {
-            "running" | "queued" | "paused" => active.push(r),
-            "error" => failed.push(r),
-            _ => finished.push(r),
-        }
-    }
-    // running first, then queued, then paused (stable)
-    active.sort_by_key(|j| match j.status.as_str() { "running" => 0, "queued" => 1, _ => 2 });
-    finished.truncate(100);
-    let ds = ui.global::<DownloadsState>();
-    ds.set_any_running(active.iter().any(|j| j.status != "paused"));
-    ds.set_any_paused(active.iter().any(|j| j.status == "paused"));
-    let jobs = active.iter().filter(|j| j.status != "paused").count() as i32;   // (the torrents are added below)
-    if let Some(m) = update_rows(ds.get_active(), active) { ds.set_active(m); }
-    if let Some(m) = update_rows(ds.get_failed(), failed) { ds.set_failed(m); }
-    if let Some(m) = update_rows(ds.get_finished(), finished) { ds.set_finished(m); }
-
     let w = ui.as_weak();
-    let held = lumen::jobs::held(&engine.app);
-    let night = lumen::jobs::night_wait(&engine.app).map(|h| lumen::jobs::night_words(&engine.app, h));
-    let no_vpn = engine.app.torrents.blocked.load(std::sync::atomic::Ordering::Relaxed);
     crate::rt().spawn(async move {
+        let mut active = vec![];
+        let mut failed = vec![];
+        let mut finished = vec![];
+        for j in engine.app.jobs.snapshot().iter().rev() {
+            match j.status.as_str() {
+                "running" | "queued" | "paused" => active.push(job_row(j, &engine)),
+                "error" => failed.push(job_row(j, &engine)),
+                _ => if finished.len() < 100 { finished.push(job_row(j, &engine)) },
+            }
+        }
+        // running first, then queued, then paused (stable)
+        active.sort_by_key(|j| match j.status.as_str() { "running" => 0, "queued" => 1, _ => 2 });
+        let jobs = active.iter().filter(|j| j.status != "paused").count() as i32;   // (the torrents are added below)
+        let held = lumen::jobs::held(&engine.app);
+        let night = lumen::jobs::night_wait(&engine.app).map(|h| lumen::jobs::night_words(&engine.app, h));
+        let no_vpn = engine.app.torrents.blocked.load(std::sync::atomic::Ordering::Relaxed);
         let torrents = engine.call("GET", "/api/torrents", None).await.unwrap_or(Value::Null);
         let storage = if with_storage { engine.call("GET", "/api/storage", None).await.ok() } else { None };
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = w.upgrade() else { return };
             let ds = ui.global::<DownloadsState>();
+            ds.set_any_running(active.iter().any(|j| j.status != "paused"));
+            ds.set_any_paused(active.iter().any(|j| j.status == "paused"));
+            if let Some(m) = update_rows(ds.get_active(), active) { ds.set_active(m); }
+            if let Some(m) = update_rows(ds.get_failed(), failed) { ds.set_failed(m); }
+            if let Some(m) = update_rows(ds.get_finished(), finished) { ds.set_finished(m); }
             let mut meta = vec![];
             let rows: Vec<Job> = torrents.as_array().into_iter().flatten().enumerate().map(|(i, t)| {
                 let state = t["state"].as_str().unwrap_or("");

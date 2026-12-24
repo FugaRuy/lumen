@@ -24,12 +24,9 @@ pub fn schedule() {
     crate::jvm::schedule_check(if s.notify_closed && any { s.check_hours.max(1).min(manga) } else { 0 });
 }
 
-/// The dot on the bell. Called every second or so.
-pub fn bell(ui: &AppWindow) {
-    let Some(e) = engine() else { return };
-    let n = lumen::news::unseen(&e.app) as i32;
-    if ui.get_news() != n { ui.set_news(n); }
-}
+/// How many new things haven't been looked at (the dot on the bell).
+pub fn unseen() -> i32 { engine().map(|e| lumen::news::unseen(&e.app) as i32).unwrap_or(0) }
+pub fn bell(ui: &AppWindow) { let n = unseen(); if ui.get_news() != n { ui.set_news(n); } }
 
 // ---------------------------------------------------------------- pages in Settings
 
@@ -111,10 +108,8 @@ pub fn act(ui: &AppWindow, key: &str) {
 // ---------------------------------------------------------------- taps
 
 /// A notification was tapped: goes there once the engine is ready.
-pub fn poll(ui: &AppWindow) {
-    if engine().is_none() { return; }
-    let Some(t) = crate::jvm::news_tap() else { return };
-    let Ok(v) = serde_json::from_str::<Value>(&t) else { return };
+pub fn tapped() -> Option<Value> { engine()?; serde_json::from_str(&crate::jvm::news_tap()?).ok() }
+pub fn follow(ui: &AppWindow, v: Value) {
     // Out of whatever is open (the same steps as Back, until there's nothing left to close).
     for _ in 0..20 { if !ui.invoke_back() { break; } }
     go(ui, &v, true);
