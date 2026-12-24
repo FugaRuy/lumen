@@ -280,6 +280,7 @@ pub fn wire(ui: &AppWindow) {
         if page && !(DIRECT.get() && at().is_empty()) { load(&ui); return; }
         ui.global::<SettingsState>().set_open(false);
         ui.invoke_focus_keys();
+        if ui.get_tab() == crate::TAB_SETTINGS { show(&ui); } // the tab underneath showed that page too
     });
     let w = ui.as_weak();
     ss.on_set_switch(move |k, on| {
@@ -532,10 +533,10 @@ fn change(ui: &AppWindow, f: impl FnOnce(&mut Value) -> Result<(), String> + Sen
     });
 }
 
-pub fn open(ui: &AppWindow) {
+/// The Settings tab, at its start.
+pub fn show(ui: &AppWindow) {
     STACK.with(|s| s.borrow_mut().clear());
     DIRECT.set(false);
-    ui.global::<SettingsState>().set_open(true);
     load(ui);
 }
 
@@ -565,6 +566,7 @@ fn load(ui: &AppWindow) {
             if s.is_null() || at() != here { return; } // another page was opened meanwhile
             let (title, rows) = build(&here, &s, &addons, &track, &info_v, &extra, &ui.global::<crate::Icons>());
             CUR.with(|c| *c.borrow_mut() = s);
+            ss.set_deep(!here.is_empty());
             ss.set_title(title.into());
             ss.set_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
             // Seen now; the marks stay until the list is opened again.

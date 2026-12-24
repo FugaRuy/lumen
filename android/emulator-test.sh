@@ -113,10 +113,12 @@ tap() { timeout 30 adb shell input touchscreen swipe $1 $2 $1 $2 90; }
 timeout 30 adb shell am force-stop $PKG
 timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null || fail "restart"
 sleep 10
+# The bottom bar: Music, YouTube, Watch, Read, Settings.
+tap $((W * 5 / 10)) $NAVY ; sleep 3
 shot 2-watch-library
-tap $((W * 5 / 10)) $NAVY ; sleep 2
-shot 3-music-tab
 tap $((W / 10)) $NAVY ; sleep 2
+shot 3-music-tab
+tap $((W * 5 / 10)) $NAVY ; sleep 2
 
 # Open the downloaded video in the native player (first card on the Watch tab).
 DP() { echo $(( $1 * DPI / 160 )); }
@@ -133,14 +135,15 @@ timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while using
 # Every tab and the main screens.
 timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null
 sleep 3
-tap $((W * 5 / 10)) $NAVY ; sleep 6
+tap $((W / 10)) $NAVY ; sleep 6
 shot 7-music
 tap $((W * 7 / 10)) $NAVY ; sleep 3
 shot 8-read-manga
-tap $((W * 9 / 10)) $NAVY ; sleep 3
-shot 9-downloads
-# Settings (gear, top right)
+# Downloads: the button at the top right of every tab
 tap $((W - $(DP 28))) $(DP 52) ; sleep 3
+shot 9-downloads
+timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
+tap $((W * 9 / 10)) $NAVY ; sleep 3
 shot 10-settings
 # Your own files (6th row): a video in Movies/Mine is found and added from where it is.
 timeout 30 adb shell mkdir -p /sdcard/Movies/Mine; timeout 60 adb push /tmp/www/clip.mp4 /sdcard/Movies/Mine/holiday.mp4 >/dev/null
@@ -157,18 +160,21 @@ timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 timeout 30 adb shell input swipe $((W / 2)) $((H * 8 / 10)) $((W / 2)) $((H / 10)) 200 ; sleep 1
 timeout 30 adb shell input swipe $((W / 2)) $((H * 8 / 10)) $((W / 2)) $((H / 10)) 200 ; sleep 2
 shot 10b-settings-end
-tap $(DP 100) $((H - $(DP 276))) ; sleep 2
+tap $(DP 100) $((H - $(DP 340))) ; sleep 2
 tap $((W - $(DP 55))) $(DP 124) ; sleep 6
 shot 10c-backup
 if timeout 30 adb shell "ls -la /sdcard/Download/Lumen/" | grep "Lumen backup"; then ok "backup saved in Downloads/Lumen"; else echo "::warning::no backup file in Downloads/Lumen (see screenshots 10b and 10c)"; timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E | tail -20; fi
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 # Add a link (+ in Downloads)
-tap $((W - $(DP 76))) $(DP 52) ; sleep 2
+tap $((W - $(DP 28))) $(DP 52) ; sleep 2
+tap $((W - $(DP 28))) $(DP 52) ; sleep 2
 shot 11-add-link
 # the first Back hides the keyboard, the second closes the screen
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
+timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
+timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 1
 timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while going through the tabs"
 
 # YouTube: the home feed, then the first video on its watch page (straight from YouTube, no yt-dlp).
@@ -179,7 +185,7 @@ shot 13-youtube-watch
 timeout 30 adb logcat -d -s Lumen:* | grep -iE "player|mpv|youtube|stream" | tail -15
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 2
 # Music → Home (YouTube Music)
-tap $((W * 5 / 10)) $NAVY ; sleep 8
+tap $((W / 10)) $NAVY ; sleep 8
 shot 14-music-home
 timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while using YouTube"
 timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|AndroidRuntime" | head -10
@@ -221,6 +227,7 @@ if command -v aria2c >/dev/null; then
   picture() { b=$(bright "$1"); echo "brightness of $1: ${b:-?}"; [ "${b:-0}" -gt 40 ]; }
   timeout 30 adb shell am force-stop $PKG ; timeout 30 adb logcat -c
   timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 10
+  tap $((W * 5 / 10)) $NAVY ; sleep 3
   tap $(DP 120) $(DP 200) ; sleep 12
   shot 18-movie
   picture 18-movie || fail "no picture in a 10-bit HEVC movie"
@@ -232,6 +239,27 @@ if command -v aria2c >/dev/null; then
   shot 20-movie-controls
   timeout 30 adb logcat -d -s Lumen:* | grep -iE "player|mpv" | tail -12
   ok "the movie has a picture, also after going to another app and back"
+
+  # Jumping: the picture has to go on afterwards, not only the sound (it stood still on a Galaxy S24+).
+  # Two pictures 1.5 s apart, once the controls are gone: how different is the middle?
+  moving() {
+    timeout 30 adb exec-out screencap -p > /tmp/mv1.png ; sleep 1.5 ; timeout 30 adb exec-out screencap -p > /tmp/mv2.png
+    D=$(ffmpeg -loglevel error -i /tmp/mv1.png -i /tmp/mv2.png -filter_complex "[0]format=gray[a];[1]format=gray[b];[a][b]blend=all_mode=difference,crop=iw:iw*9/16:0:(ih-iw*9/16)/2,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-" -f null - 2>/dev/null | sed -n 's/.*YAVG=\([0-9.]*\).*/\1/p' | head -1)
+    echo "difference $1: ${D:-?}"; awk "BEGIN { exit !(${D:-0} > 0.4) }"
+  }
+  # +10 s: the button right of the middle (the controls show after a tap)
+  jump() { tap $((W / 2)) $((H / 5)) ; sleep 0.6 ; tap $((W / 2 + $(DP $1))) $((H / 2)) ; sleep 6 ; }
+  sleep 4
+  moving "before a jump" || echo "::warning::the movie wasn't moving before the jump"
+  timeout 30 adb shell setprop debug.lumen.jump plain
+  jump 91 ; if moving "after a plain jump"; then echo "a plain jump works on this phone"; else echo "a plain jump stops the picture on this phone too"; fi
+  timeout 30 adb shell "setprop debug.lumen.jump ''"
+  jump 91 ; shot 21-movie-after-jump
+  moving "after a jump" || fail "the picture stands still after jumping forward"
+  jump -91 ; jump -91
+  moving "after jumping back" || fail "the picture stands still after jumping back"
+  timeout 30 adb logcat -d -s Lumen:* | grep -iE "player:|mpv" | tail -12
+  ok "the picture goes on after jumping"
   timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
   timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 fi

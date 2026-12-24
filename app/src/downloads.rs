@@ -74,6 +74,8 @@ fn update_rows(m: ModelRc<Job>, rows: Vec<Job>) -> Option<ModelRc<Job>> {
 
 pub fn wire(ui: &AppWindow) {
     let ds = ui.global::<DownloadsState>();
+    let w = ui.as_weak();
+    ds.on_show(move || { if let Some(ui) = w.upgrade() { show(&ui); } });
     let call = |path: String| {
         let Some(engine) = engine() else { return };
         crate::rt().spawn(async move { let _ = engine.call("POST", &path, None).await; });
@@ -132,14 +134,14 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ds.on_open_storage(move || { if let Some(ui) = w.upgrade() { crate::storage::open(&ui); } });
 
-    // Live updates: every second while the Downloads tab is showing, every 5 s otherwise
-    // (the nav badge and pages that show download state use the same data).
+    // Live updates: every second while the Downloads page is showing, every 5 s otherwise
+    // (the number at the top and pages that show download state use the same data).
     let t = slint::Timer::default();
     let w = ui.as_weak();
     t.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
         let Some(ui) = w.upgrade() else { return };
         let n = TICK.with(|t| { let mut t = t.borrow_mut(); *t += 1; *t });
-        if ui.get_tab() == crate::TAB_DOWNLOADS || n % 5 == 0 { refresh(&ui, n % 10 == 1); }
+        if ui.global::<DownloadsState>().get_open_page() || n % 5 == 0 { refresh(&ui, n % 10 == 1); }
     });
     TIMER.with(|x| *x.borrow_mut() = Some(t));
 }
@@ -150,7 +152,7 @@ fn soon(w: &slint::Weak<AppWindow>) {
 }
 
 /// Called when the tab opens: everything, storage included.
-pub fn show(ui: &AppWindow) { refresh(ui, true); }
+pub fn show(ui: &AppWindow) { ui.global::<DownloadsState>().set_open_page(true); refresh(ui, true); }
 
 pub fn refresh(ui: &AppWindow, with_storage: bool) {
     let Some(engine) = engine() else { return };
@@ -172,6 +174,7 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
     let ds = ui.global::<DownloadsState>();
     ds.set_any_running(active.iter().any(|j| j.status != "paused"));
     ds.set_any_paused(active.iter().any(|j| j.status == "paused"));
+    ds.set_count(active.iter().filter(|j| j.status != "paused").count() as i32);
     if let Some(m) = update_rows(ds.get_active(), active) { ds.set_active(m); }
     if let Some(m) = update_rows(ds.get_failed(), failed) { ds.set_failed(m); }
     if let Some(m) = update_rows(ds.get_finished(), finished) { ds.set_finished(m); }

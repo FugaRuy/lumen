@@ -198,6 +198,19 @@ The lesson: a tiny test movie and a friendly pretend YouTube prove nothing. Rehe
   `profile=fast` doesn't use them, so it's on everywhere now, the preview included.
 - ⋮ → Video info in the player: ask for a screenshot of that when a video misbehaves.
 
+### 24 Dec, after he confirmed that movies, YouTube and songs play
+
+- **The picture froze after a jump, the sound went on** (movies and YouTube, until he left and came back). On a jump mpv
+  only flushes the phone's video decoder; on his Galaxy S24+ no picture comes out after that. Every jump goes through
+  `player::jump_to` / `jump_by` now, which gives the decoder a fresh start together with the jump (`go_to`: writing "hwdec"
+  another way makes mpv create it again). Guard: `player::keep_moving` compares new pictures (`video::NEW`) with the sound
+  (`audio-pts`; `time-pos` stands still too when the picture does) and tries a fresh start, then the picture off and on,
+  then the file again. Preview: `LUMEN_STILL=file` = as if no pictures came. Phone test: "the picture goes on after jumping";
+  `adb shell setprop debug.lumen.jump plain` gives the old way back, to compare.
+- **Bottom bar, his order: Music, YouTube, Watch, Read, Settings** (`TAB_*` in `app/src/lib.rs`). The app opens on Music.
+  Settings is a tab (`SettingsState.open` is only for a page over another screen); Downloads is a page behind the button at the
+  top right of every tab (`DownloadsButton`), with the number that's still going.
+
 ### Video on slow connections and simple phones
 
 - YouTube, Automatic: the biggest size up to the preferred quality that the screen can show and the measured connection

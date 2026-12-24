@@ -15,6 +15,9 @@ use std::sync::Arc;
 /// (seen with libmpv 0.37); the player waits for this to move before loading.
 pub static DRAWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Counts new pictures mpv had ready (drawing the same one again doesn't count).
+pub static NEW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Brightest value seen in a sample of the last drawn picture (0..255), for the player's
 /// "is the picture really showing?" check.
 pub static BRIGHTEST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -131,6 +134,8 @@ fn renderer(ui: &AppWindow, mpv: &Mpv, get_proc_address: &dyn Fn(&std::ffi::CStr
         Ok(mut r) => {
             let w = ui.as_weak();
             r.on_update(move || {
+                // (testing: as if no pictures came while this file exists)
+                if cfg!(target_os = "android") || !std::env::var("LUMEN_STILL").is_ok_and(|f| std::path::Path::new(&f).exists()) { NEW.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
                 let w = w.clone();
                 let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { ui.window().request_redraw(); } });
             });

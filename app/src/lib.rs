@@ -34,11 +34,12 @@ use std::sync::{Arc, OnceLock};
 
 /// The engine, once it has started (it starts in the background so the window shows at once).
 /// Tabs, in the order of the navigation bar.
-pub const TAB_WATCH: i32 = 0;
+// The bottom bar, in the order Ruy asked for. The first one is where the app opens.
+pub const TAB_MUSIC: i32 = 0;
 pub const TAB_YOUTUBE: i32 = 1;
-pub const TAB_MUSIC: i32 = 2;
+pub const TAB_WATCH: i32 = 2;
 pub const TAB_READ: i32 = 3;
-pub const TAB_DOWNLOADS: i32 = 4;
+pub const TAB_SETTINGS: i32 = 4;
 
 pub static ENGINE: OnceLock<Arc<lumen::Embedded>> = OnceLock::new();
 static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
@@ -115,7 +116,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
             Ok(_) => {
                 if reopened { toast(weak.clone(), "Something went wrong, so Lumen opened again. Sorry about that.".into()); }
                 let w = weak.clone();
-                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { settings::apply_look(&ui); player::set_decoding(settings::local()["decoding"].as_str().unwrap_or("")); backup::auto(); own::refresh(ui.as_weak()); news::start(&ui); } });
+                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { music::refresh(&ui); settings::apply_look(&ui); player::set_decoding(settings::local()["decoding"].as_str().unwrap_or("")); backup::auto(); own::refresh(ui.as_weak()); news::start(&ui); } });
                 watch::refresh(weak.clone())
             }
             Err(e) => toast(weak, format!("Lumen couldn't start: {e:#}")),
@@ -134,7 +135,7 @@ fn wire(ui: &AppWindow) {
     });
     let weak = ui.as_weak();
     ui.on_back(move || {
-        // Android's back gesture: close a sheet → leave the player → back to Watch → (else) leave the app.
+        // Android's back gesture: close a sheet → leave the player → back to the first tab → (else) leave the app.
         let Some(ui) = weak.upgrade() else { return false };
         let ps = ui.global::<PlayerState>();
         if ps.get_open() { player::back(&ui); return true; }
@@ -147,8 +148,10 @@ fn wire(ui: &AppWindow) {
         if ui.global::<StorageState>().get_open() { ui.global::<StorageState>().set_open(false); return true; }
         if ui.global::<SettingsState>().get_confirm_key() != "" { ui.global::<SettingsState>().set_confirm_key("".into()); return true; }
         if ui.global::<SettingsState>().get_open() { ui.global::<SettingsState>().invoke_back(); return true; }
+        if ui.global::<DownloadsState>().get_open_page() { ui.global::<DownloadsState>().set_open_page(false); return true; }
         if ui.global::<GridState>().get_open() { ui.global::<GridState>().set_open(false); return true; }
         if ui.global::<SearchState>().get_open() { discover::close(&ui); return true; }
+        if ui.get_tab() == TAB_SETTINGS && ui.global::<SettingsState>().get_deep() { ui.global::<SettingsState>().invoke_back(); return true; }
         if ui.get_tab() != 0 { ui.set_tab(0); return true; }
         false
     });
@@ -170,16 +173,15 @@ fn wire(ui: &AppWindow) {
     ui.on_tab_reselected(move |t| {
         if t == TAB_WATCH { watch::refresh(weak.clone()); }
         if t == TAB_YOUTUBE { if let Some(ui) = weak.upgrade() { youtube::reselect(&ui); } }
+        if t == TAB_SETTINGS { if let Some(ui) = weak.upgrade() { settings::show(&ui); } }
     });
     let weak = ui.as_weak();
     ui.on_tab_changed(move |t| {
         let Some(ui) = weak.upgrade() else { return };
-        match t { TAB_WATCH => watch::refresh(ui.as_weak()), TAB_YOUTUBE => youtube::show(&ui), TAB_MUSIC => music::refresh(&ui), TAB_READ => read::refresh(&ui), TAB_DOWNLOADS => downloads::show(&ui), _ => {} }
+        match t { TAB_WATCH => watch::refresh(ui.as_weak()), TAB_YOUTUBE => youtube::show(&ui), TAB_MUSIC => music::refresh(&ui), TAB_READ => read::refresh(&ui), TAB_SETTINGS => settings::show(&ui), _ => {} }
     });
     let weak = ui.as_weak();
     ui.on_search(move || { if let Some(ui) = weak.upgrade() { discover::open(&ui); } });
-    let weak = ui.as_weak();
-    ui.on_settings(move || { if let Some(ui) = weak.upgrade() { settings::open(&ui); } });
     let weak = ui.as_weak();
     ui.on_news_list(move || { if let Some(ui) = weak.upgrade() { settings::open_page(&ui, "news"); } });
     // A link shared to Lumen from another app (or a magnet link tapped in the browser).

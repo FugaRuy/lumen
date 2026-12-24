@@ -376,3 +376,16 @@ pub fn media_poll() -> Option<String> {
         Ok(s)
     }).ok().filter(|s| !s.is_empty())
 }
+
+/// A switch for tests (`adb shell setprop debug.lumen.…`); elsewhere an environment variable with that name.
+pub fn test_switch(name: &str) -> Option<String> {
+    #[cfg(target_os = "android")]
+    {
+        let n = std::ffi::CString::new(name).ok()?;
+        let mut buf = [0u8; 92]; // PROP_VALUE_MAX
+        let len = unsafe { libc::__system_property_get(n.as_ptr(), buf.as_mut_ptr() as *mut _) };
+        (len > 0).then(|| String::from_utf8_lossy(&buf[..len as usize]).into_owned())
+    }
+    #[cfg(not(target_os = "android"))]
+    std::env::var(name.replace('.', "_")).ok()
+}

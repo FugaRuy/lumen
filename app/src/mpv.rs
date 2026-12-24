@@ -32,6 +32,7 @@ extern "C" {
     fn mpv_set_option_string(ctx: *mut mpv_handle, name: *const c_char, data: *const c_char) -> c_int;
     fn mpv_command(ctx: *mut mpv_handle, args: *mut *const c_char) -> c_int;
     fn mpv_command_async(ctx: *mut mpv_handle, reply: u64, args: *mut *const c_char) -> c_int;
+    fn mpv_command_string(ctx: *mut mpv_handle, args: *const c_char) -> c_int;
     fn mpv_set_property_string(ctx: *mut mpv_handle, name: *const c_char, data: *const c_char) -> c_int;
     fn mpv_get_property(ctx: *mut mpv_handle, name: *const c_char, format: c_int, data: *mut c_void) -> c_int;
     fn mpv_get_property_string(ctx: *mut mpv_handle, name: *const c_char) -> *mut c_char;
@@ -104,6 +105,9 @@ impl Mpv {
         ptrs.push(std::ptr::null());
         unsafe { mpv_command_async(self.h, 0, ptrs.as_mut_ptr()); }
     }
+
+    /// Several commands in one go ("a; b"): nothing happens in between.
+    pub fn commands(&self, line: &str) -> anyhow::Result<()> { let l = c(line); check(unsafe { mpv_command_string(self.h, l.as_ptr()) }) }
 
     pub fn set(&self, name: &str, value: &str) -> anyhow::Result<()> {
         let (n, v) = (c(name), c(value));

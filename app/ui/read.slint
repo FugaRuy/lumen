@@ -1,6 +1,7 @@
 // Read tab: Manga (library, updates, history, browse sources — Mihon-style), Books, Novels and
 // Audiobooks (shelves, continue reading, free catalogs), a page for each manga / book series,
 // source browsing and book search.
+import { DownloadsButton } from "downloads.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Card, MediaCard, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader } from "components.slint";
@@ -217,7 +218,6 @@ export component ThumbRow inherits Rectangle {
 
 export component ReadTab inherits Rectangle {
     in property <length> top-inset;
-    callback settings();
     VerticalLayout {
         TopBar {
             title: "Read";
@@ -225,7 +225,7 @@ export component ReadTab inherits Rectangle {
             if ReadState.section == 0 && ReadState.manga-view <= 1: IconButton { icon: Icons.refresh; ink: Theme.on-surface; clicked => { ReadState.check-updates(); } }
             IconButton { icon: Icons.link; ink: Theme.on-surface; clicked => { ReadState.add-link(); } }
             IconButton { icon: Icons.search; ink: Theme.on-surface; clicked => { ReadState.search(); } }
-            IconButton { icon: Icons.settings; ink: Theme.on-surface; clicked => { root.settings(); } }
+            DownloadsButton { }
         }
         Flickable {
             height: 48px;

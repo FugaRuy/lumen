@@ -1,5 +1,6 @@
 // Music: library (albums, playlists, songs), album / playlist pages, YouTube Music search,
 // the mini player above the navigation bar and the full player (queue, lyrics).
+import { DownloadsButton } from "downloads.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Card, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader } from "components.slint";
@@ -234,7 +235,6 @@ component AlbumTile inherits Rectangle {
 
 export component MusicTab inherits Rectangle {
     in property <length> top-inset;
-    callback settings();
     property <bool> naming;
     property <string> new-name;
     property <int> cols: max(2, floor((self.width - 32px + 16px) / (150px + 16px)));
@@ -245,7 +245,7 @@ export component MusicTab inherits Rectangle {
             title: "Music";
             top-inset: root.top-inset;
             IconButton { icon: Icons.search; ink: Theme.on-surface; clicked => { MusicState.search(); } }
-            IconButton { icon: Icons.settings; ink: Theme.on-surface; clicked => { root.settings(); } }
+            DownloadsButton { }
         }
         HorizontalLayout {
             padding-left: 16px;

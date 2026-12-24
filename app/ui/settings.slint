@@ -1,5 +1,6 @@
 // Settings: one scrolling list of groups. Rows are built in Rust (settings.rs) so the list can
 // change (add-ons, trackers) without new screens.
+import { DownloadsButton } from "downloads.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { IconButton, Label, TopBar, ListHeader, Switch, TextButton, Dialog, TextField, StateLayer, LinearProgress } from "components.slint";
@@ -20,7 +21,8 @@ export struct SetRow {
 }
 
 export global SettingsState {
-    in-out property <bool> open;
+    in-out property <bool> open;             // over another screen; otherwise it's the Settings tab
+    in-out property <bool> deep;             // on a page inside the settings
     in-out property <bool> busy;
     in-out property <[SetRow]> rows;
     in-out property <string> title: "Settings";
@@ -129,7 +131,9 @@ export component SettingsScreen inherits Rectangle {
     TouchArea { }
 
     VerticalLayout {
-        TopBar { title: SettingsState.title; top-inset: root.top-inset; back: true; back-clicked => { SettingsState.back(); } }
+        TopBar { title: SettingsState.title; top-inset: root.top-inset; back: SettingsState.open || SettingsState.deep; back-clicked => { SettingsState.back(); }
+            if !SettingsState.open && !SettingsState.deep: DownloadsButton { }
+        }
         if SettingsState.busy: LinearProgress { }
         fl := Flickable {
             vertical-stretch: 1;

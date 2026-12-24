@@ -142,6 +142,95 @@ pub fn setup(ui: &AppWindow) {
     wire(ui);
 }
 
+// ---------------------------------------------------------------- jumping
+
+/// Where the last jump went, and when: taps in a row add up from there, not from where the picture still is.
+static TARGET: Mutex<Option<(f64, Instant)>> = Mutex::new(None);
+
+pub fn jump_by(m: &Mpv, d: f64) {
+    let last = TARGET.lock().filter(|t| t.1.elapsed() < Duration::from_millis(600) || m.get_flag("seeking").unwrap_or(false) && t.1.elapsed() < Duration::from_secs(20)).map(|t| t.0);
+    jump_to(last.or_else(|| m.get_f64("time-pos")).unwrap_or(0.0) + d);
+}
+
+pub fn jump_to(t: f64) {
+    jumped();
+    let t = t.max(0.0);
+    *TARGET.lock() = Some((t, Instant::now()));
+    // On a thread of its own, one after the other: mpv may take a moment, and the screen shouldn't wait for it.
+    static GO: std::sync::OnceLock<Mutex<std::sync::mpsc::Sender<f64>>> = std::sync::OnceLock::new();
+    let go = GO.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<f64>();
+        let _ = std::thread::Builder::new().name("player-jump".into()).spawn(move || while let Ok(mut t) = rx.recv() {
+            while let Ok(later) = rx.try_recv() { t = later; }
+            if let Some(m) = mpv() { go_to(&m, t); }
+        });
+        Mutex::new(tx)
+    });
+    let _ = go.lock().send(t);
+}
+
+/// A phone's video chip can stay silent after a jump: mpv tells it to forget what it had and go on, and on some (his
+/// Galaxy S24+) no picture comes out anymore while the sound goes on. So it gets a fresh start with every jump, the same
+/// as when a file is opened. mpv does that when the "hwdec" option changes, so it's written in another way that means the same.
+fn go_to(m: &Mpv, t: f64) {
+    let seek = format!("seek {t:.3} absolute+exact");
+    let chip = m.get_string("hwdec-current").is_some_and(|h| h.starts_with("mediacodec"));
+    if !chip || crate::jvm::test_switch("debug.lumen.jump").as_deref() == Some("plain") {
+        let _ = m.commands(&seek);
+        eprintln!("player: jumped to {t:.1} s ({})", m.get_string("hwdec-current").unwrap_or_default());
+        return;
+    }
+    let other = same_but_different(&m.get_string("hwdec").unwrap_or_default());
+    let began = Instant::now();
+    if m.commands(&format!("set hwdec {other}; {seek}")).is_err() { let _ = m.commands(&seek); }
+    eprintln!("player: jumped to {t:.1} s with a fresh start for the video chip ({} ms)", began.elapsed().as_millis());
+}
+
+/// "a,b" ↔ "a,b,b": the same to mpv, but a change.
+fn same_but_different(list: &str) -> String {
+    let mut l: Vec<&str> = list.split(',').collect();
+    match l.len() { n if n > 1 && l[n - 1] == l[n - 2] => { l.pop(); } n => l.push(l[n - 1]) }
+    l.join(",")
+}
+
+struct Still { frames: u64, sound: f64, tries: u32, moving_since: Option<Instant> }
+static STILL: Mutex<Still> = Mutex::new(Still { frames: 0, sound: 0.0, tries: 0, moving_since: None });
+/// How often the picture was set going again (for "Video info").
+static HELPED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The sound goes on but no new pictures come: gets the picture going again. First a fresh start for the video chip, then
+/// the picture off and on, then the whole file again, each at the place where the sound is.
+fn keep_moving(ui: &AppWindow, m: &Mpv, dur: f64) {
+    let Some(sound) = m.get_f64("audio-pts") else { return };
+    let mut s = STILL.lock();
+    let frames = crate::video::NEW.load(Relaxed);
+    let new = frames != s.frames;
+    s.frames = frames;
+    if new || (sound - s.sound).abs() > 5.0 || sound < s.sound {
+        s.sound = sound;
+        let since = *s.moving_since.get_or_insert_with(Instant::now);
+        if new && since.elapsed() > Duration::from_secs(4) { s.tries = 0; }
+        return;
+    }
+    let fps = m.get_f64("container-fps").unwrap_or(0.0);
+    let wait = if fps > 0.0 { (3.0 / fps).max(1.2) } else { 3.0 };
+    // (a picture that ends a little before the sound does is normal)
+    if sound - s.sound < wait || dur > 0.0 && dur - sound < 4.0 || s.tries >= 3 || m.get_string("vid").is_none_or(|v| v == "no") { return; }
+    if crate::jvm::test_switch("debug.lumen.jump").as_deref() == Some("plain") { return; }
+    s.tries += 1;
+    s.sound = sound;
+    s.moving_since = None;
+    HELPED.fetch_add(1, Relaxed);
+    let (tries, vid) = (s.tries, m.get_string("vid").unwrap_or_default());
+    drop(s);
+    eprintln!("player: the picture stood still at {sound:.1} s while the sound went on ({}): setting it going again (time {tries})", m.get_string("hwdec-current").unwrap_or_default());
+    match tries {
+        1 => jump_to(sound),
+        2 => { let _ = m.command_async(&["set", "vid", "no"]); let _ = m.command_async(&["set", "vid", &vid]); }
+        _ => { let id = NOW.lock().as_ref().map(|n| n.id); if let Some(id) = id { open_as(ui.as_weak(), id, Some(sound), ""); } }
+    }
+}
+
 // ---------------------------------------------------------------- the window goes away and comes back
 //
 // Android takes the app's window away whenever you go to another app or switch the screen off. mpv's renderer goes
@@ -475,6 +564,7 @@ fn start_polling(ui: &AppWindow) {
         ps.set_show_next_card(dur > 60.0 && dur - pos < 30.0);
         if loaded { revive_picture(&ui, &m); }
         if loaded && !paused && !caching && pos > 1.0 { check_picture(&m); }
+        if loaded && !paused && !caching && !AWAY.load(Relaxed) { keep_moving(&ui, &m, dur); }
         if paused { *HEALTH.lock() = None; } else { keep_up(&ui, &m, loaded, pos); }
         // Hide the controls 3 s after the last touch while playing (never while loading).
         if ps.get_controls() && !paused && !ps.get_loading() && ps.get_sheet().is_empty() {
@@ -506,7 +596,7 @@ fn start_polling(ui: &AppWindow) {
             });
             if let Some((_, end, cat)) = hit {
                 jumped();
-                m.command_async(&["seek", &format!("{end}"), "absolute"]);
+                jump_to(end);
                 let what = match cat.as_str() { "sponsor" => "sponsor", "selfpromo" => "self-promotion", "interaction" => "subscribe reminder", "intro" => "intro", "outro" => "end cards", "preview" => "preview", "music_offtopic" => "non-music part", "filler" => "filler", _ => "segment" };
                 flash(&ui, &format!("Skipped {what}"), "skip");
                 let n = NOW.lock().as_ref().map(|n| n.skipped.len()).unwrap_or(0);
@@ -741,7 +831,7 @@ fn info(m: &Mpv) -> Vec<Track> {
     let bits = if ["pixelformat", "hw-pixelformat"].iter().any(|k| s(&format!("video-params/{k}")).contains("10")) { " · 10-bit" } else { "" };
     rows.push(("Picture", if matches!(s("vid").as_str(), "no" | "") { "off".into() } else { format!("{} · {:.0}×{:.0} · {:.0} fps{hdr}{bits}", s("video-format"), n("width"), n("height"), n("container-fps")) }));
     rows.push(("Decoded by", match s("hwdec-current").as_str() { "" | "no" => "the processor".into(), h => format!("the video chip ({h})") }));
-    rows.push(("Drawing", format!("{} drawn, {:.0} skipped, brightest {}{}", crate::video::DRAWS.load(Relaxed), n("frame-drop-count") + n("decoder-frame-drop-count"), crate::video::BRIGHTEST.load(Relaxed), if s("gpu-dumb-mode") == "yes" { ", simple mode" } else { "" })));
+    rows.push(("Drawing", format!("{} drawn, {:.0} skipped, brightest {}{}", crate::video::DRAWS.load(Relaxed), n("frame-drop-count") + n("decoder-frame-drop-count"), crate::video::BRIGHTEST.load(Relaxed), if s("gpu-dumb-mode") == "yes" { ", simple mode" } else { "" }) + &match HELPED.load(Relaxed) { 0 => String::new(), n => format!(", set going again {n}×") }));
     rows.push(("Sound", if matches!(s("aid").as_str(), "no" | "") { "off".into() } else { format!("{} · {:.0} channels · {}", s("audio-codec-name"), n("audio-params/channel-count"), s("current-ao")) }));
     rows.push(("Ready ahead", format!("{:.0} s", n("demuxer-cache-duration"))));
     rows.push(("Comes from", match &now {
@@ -839,13 +929,13 @@ fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ps.on_skip(move |d| {
         jumped();
-        if let Some(m) = mpv() { m.command_async(&["seek", &d.to_string(), "relative+exact"]); }
+        if let Some(m) = mpv() { jump_by(&m, d as f64); }
         if let Some(ui) = w.upgrade() { activity(&ui); }
     });
     let w = ui.as_weak();
     ps.on_seek(move |t| {
         jumped();
-        if let Some(m) = mpv() { m.command_async(&["seek", &t.to_string(), "absolute+exact"]); }
+        jump_to(t as f64);
         if let Some(ui) = w.upgrade() { ui.global::<PlayerState>().set_position(t); activity(&ui); }
     });
     let w = ui.as_weak();
@@ -1063,7 +1153,7 @@ fn touch(ui: &AppWindow, kind: &str, x: f32, y: f32) {
                         let target = ps.get_seek_preview();
                         ps.set_seek_preview(-1.0);
                         ps.set_hud("".into());
-                        if kind == "up" && target >= 0.0 { m.command_async(&["seek", &target.to_string(), "absolute+exact"]); }
+                        if kind == "up" && target >= 0.0 { jump_to(target as f64); }
                     }
                     Mode::Volume | Mode::Brightness => {
                         let wk = ui.as_weak();
@@ -1081,7 +1171,7 @@ fn touch(ui: &AppWindow, kind: &str, x: f32, y: f32) {
                             if side == 0 { let _ = m.command(&["cycle", "pause"]); return; }
                             if ps.get_ripple_side() != side { t.skip_total = 0.0; }
                             t.skip_total += 10.0;
-                            m.command_async(&["seek", &(side as f64 * 10.0).to_string(), "relative+exact"]);
+                            jump_by(&m, side as f64 * 10.0);
                             ps.set_ripple_side(side);
                             ps.set_ripple_text(format!("{} s", t.skip_total as i64).into());
                             let wk = ui.as_weak();
@@ -1118,4 +1208,17 @@ fn touch(ui: &AppWindow, kind: &str, x: f32, y: f32) {
     ps.on_open_elsewhere(|url| crate::jvm::open_url(&url));
     ps.on_retry(move || { let id = LAST.load(Relaxed); if id != 0 { open(w.clone(), id); } });
     let _ = ps.get_sheet_tracks().row_count();
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn hwdec_spelling() {
+        use super::same_but_different as f;
+        for start in ["mediacodec-copy", "mediacodec,mediacodec-copy"] {
+            let other = f(start);
+            assert_ne!(other, start);
+            assert_eq!(f(&other), start);
+        }
+    }
 }
