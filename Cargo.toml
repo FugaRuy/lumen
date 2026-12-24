@@ -65,6 +65,7 @@ librqbit = { path = "patches/librqbit" }
 
 [build-dependencies]
 zstd = "0.13"
+cc = "1"
 
 [profile.release]
 opt-level = 3

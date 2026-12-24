@@ -61,6 +61,7 @@ fn job_row(j: &lumen::jobs::Job, engine: &lumen::Embedded) -> Job {
         }
         "error" => if j.error.is_empty() { "Failed".into() } else { said(&j.error) },
         "cancelled" => "Cancelled".into(),
+        _ if j.preset.starts_with(lumen::ears::TAG) => format!("Finished · {}. In the player's subtitles", j.stage),
         _ if j.kind == "export" => format!("Saved in {}", folder_of(&j.out).replace('/', " → ")),
         _ => "Finished".into(),
     };

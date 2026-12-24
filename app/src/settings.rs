@@ -187,6 +187,12 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(text("sub_langs", "Languages", "In order, e.g. en,de", &st("sub_langs")));
             v.push(switch("auto_subs", "Find subtitles online", "Searches OpenSubtitles when a video has none in your language", b("auto_subs")));
             v.push(switch("subtitles", "Save subtitles with downloads", "Keeps them next to downloaded videos", b("subtitles")));
+            if let Some(e) = engine() {
+                let mb = lumen::ears::size() / 1_000_000;
+                v.push(header("None at all?"));
+                v.push(info("The phone can write them", &format!("In English, by listening, whatever language it is. In the player: subtitles → Write English subtitles. The first time it gets {mb} MB; after that it works without internet.")));
+                if lumen::ears::ready(&e.app) { v.push(action("ears-delete", "What it needs to listen", &format!("{mb} MB. Subtitles it wrote stay."), "Delete", true)); }
+            }
             "Subtitles"
         }
         "downloads" => {
@@ -558,6 +564,7 @@ pub fn wire(ui: &AppWindow) {
             _ if k.starts_with("manga-") => crate::manga::act(&ui, &k),
             _ if k.starts_with("news-") || k.starts_with("notify-") => crate::news::act(&ui, &k),
             _ if k.starts_with("own-") => crate::own::act(&ui, &k),
+            "ears-delete" => { lumen::ears::delete(&engine.app); load(&ui); }
             "backup-now" => crate::backup::now(&ui),
             "backup-restore" => crate::backup::choose(),
             "restore-yes" => crate::backup::restore(&ui),

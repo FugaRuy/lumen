@@ -67,6 +67,8 @@ pub fn router(app: App) -> Router {
         .route("/api/jobs/all/{action}", post(jobs_all))
         .route("/api/export", get(export_profiles).post(export_start))
         .route("/api/clip", post(crate::clips::post))
+        .route("/api/ears", post(crate::ears::post))
+        .route("/api/ears/{id}", get(crate::ears::text))
         .route("/api/export/job/{id}/file", get(export_file))
         .route("/api/storage", get(storage))
         .route("/api/manga/check", get(site_check_state).post(site_check_open))

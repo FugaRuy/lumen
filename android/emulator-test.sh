@@ -418,6 +418,42 @@ if [ -s "${TEST_SOURCE:-}" ]; then
   timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while reading from a source"
   ok "sources made for Mihon and PDFs"
 fi
+# A clip, a GIF, a video made to fit, and English subtitles written by listening to Japanese (with the real 375 MB model).
+curl -fsSL -m 60 -o /tmp/ja.wav https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/test_wavs/ja.wav && \
+  ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=24:duration=18 -i /tmp/ja.wav -filter_complex "[1:a]aresample=16000,apad=pad_dur=2,aloop=1:150000:0[a]" -map 0:v -map "[a]" -shortest -c:v libx264 -preset ultrafast -c:a aac /tmp/www/talk.mp4
+timeout 20 adb forward tcp:8686 tcp:8686 >/dev/null
+timeout 1300 python3 -u - <<'EOF' && ok "clips, fitting in MB, and subtitles by listening" || { timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E DEBUG:* | tail -40; warn "clips or subtitles by listening didn't work (see above)"; }
+import json, time, urllib.request
+B = "http://127.0.0.1:8686"
+def call(p, body=None):
+    r = urllib.request.Request(B + p, data=None if body is None else json.dumps(body).encode(), headers={"content-type": "application/json"})
+    b = urllib.request.urlopen(r, timeout=120).read()
+    try: return json.loads(b)
+    except ValueError: return b.decode()
+t = call("/api/discover/take", {"title": "Talk", "download": True, "meta_type": "movie", "meta_id": "tt0000002", "stream": {"kind": "direct", "url": "http://10.0.2.2:9960/talk.mp4"}})
+item = t["item"]
+def job(i, secs):
+    end = time.time() + secs; last = ""
+    while time.time() < end:
+        j = next((x for x in call("/api/jobs") if x["id"] == i), None)
+        if j and j["stage"] != last: last = j["stage"]; print("  ", round(j["progress"]), last)
+        if j and j["status"] in ("done", "error", "cancelled"): return j
+        time.sleep(3)
+    return j
+for _ in range(60):
+    if call(f"/api/items/{item}")["status"] == "done": break
+    time.sleep(2)
+bad = []
+for b in ({"from": 2, "to": 6, "kind": "mp4", "mb": 1}, {"from": 2, "to": 4, "kind": "gif"}, {"from": 0, "to": 0, "kind": "mp4", "mb": 1}):
+    j = job(call("/api/clip", {"id": item, **b})["job"], 240)
+    print(b, j["status"], j["error"], j["out"])
+    if j["status"] != "done" or "Downloads/Lumen/" not in j["out"]: bad.append(b)
+s = time.time()
+j = job(call("/api/ears", {"id": item, "at": 0})["job"], 900)
+print("listening:", j["status"], j["error"], j["stage"], round(time.time() - s), "s")
+srt = call(f"/api/ears/{item}"); print(srt)
+assert not bad and j["status"] == "done" and "-->" in srt, bad
+EOF
 # The private space: made with a code, its own library, locked after a minute away, and out again.
 key() { case $1 in ok) r=0; c=1;; 0) r=0; c=0;; *) r=$(( (9 - $1) / 3 + 1 )); c=$(( ($1 - 1) % 3 - 1 ));; esac ; tap $(( W / 2 + $(DP $((c * 96))) )) $(( H - $(DP 132) - $(DP $((r * 86))) )) ; sleep 0.3 ; }
 code() { for k in 2 5 8 0 ok; do key $k; done ; }

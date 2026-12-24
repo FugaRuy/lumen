@@ -17,6 +17,7 @@ pub mod detail;
 pub mod discover;
 pub mod downloads;
 pub mod clip;
+pub mod ears;
 pub mod space;
 pub mod export;
 pub mod get;

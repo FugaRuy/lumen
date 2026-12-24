@@ -377,6 +377,13 @@ expected. TheIntroDB refuses GitHub's machines (403), and YouTube asked for a pa
 - Same story: AniList's staff has to be asked by relevance and picked by role (it called an assistant the author); MyAnimeList (Jikan) fills in when AnimeThemes doesn't answer.
 - The white haze at the top of title pages: a picture coloured with something fully see-through is drawn in its own colours. `Glow` hides itself at strength 0.
 
+### 25 Dec, night: English subtitles written by the phone (first of the sixth group)
+
+- `src/ears.rs`, `native/ears.c` (a C layer over sherpa-onnx's C API, header in `native/`, opened with dlopen), `app/src/ears.rs`. `POST /api/ears {id, at, track, url}` → an export job (`preset` = `ears:{…}`), `GET /api/ears/{id}` = the text so far. Silero finds where someone speaks, Whisper small (int8, 375 MB from Hugging Face, sizes and SHA-256 in `FILES`) writes it in English (`task = translate`). Whisper base was tried and repeats itself on Japanese; small is about the least that works. No timestamps from Whisper: each piece of speech is a line.
+- From where you are to the end, then the part before; `heard-ID.json` keeps lines and parts so it can go on later, `heard-ID.srt` is what mpv reads (`sub-reload` every time it changes). The language is found by vote over the first 8 pieces. `clean` throws out what Whisper makes up. The files are shared by the normal library and the private space (`files/ears`).
+- `libonnxruntime.so` and `libsherpa-onnx-c-api.so` come from sherpa-onnx's release (`android/fetch-tools.sh`, +10 MB).
+- To try it here: `LUMEN_EARS` (folder with the four files), `LUMEN_EARS_LIB` (libsherpa-onnx-c-api.so for Linux), `LUMEN_EARS_WAV`; the build does that too (report only), and the phone test with the real model.
+
 ### The basics of a video player (Ruy asked to study them, 24 Dec; Lumen checked against them)
 
 | Basic | How it should be | Lumen |

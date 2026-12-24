@@ -679,6 +679,7 @@ fn events_thread(ui: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                 let subs = NOW.lock().as_ref().map(|n| n.subs.clone()).unwrap_or_default();
                 for s in subs { m.command_async(&["sub-add", &s, "auto"]); }
                 let _ = m.set("start", "none");
+                crate::ears::loaded(ui.clone());
                 look_for_parts(ui.clone(), m.clone());
                 let caps = NOW.lock().as_mut().map(|n| { n.loaded = true; n.cap.clear(); n.caps.clone() }).unwrap_or_default();
                 // The language you last chose for YouTube stays on.
@@ -1125,6 +1126,7 @@ fn tracks(kind: &str) -> Vec<Track> {
     if kind == "sub" && !caps.is_empty() {
         if !cap.is_empty() { if let Some(o) = out.first_mut() { o.selected = false; } }
         out.extend(caps.iter().enumerate().map(|(i, c)| Track { id: i as i32, kind: "caption".into(), title: cap_title(c).into(), detail: cap_detail(c).into(), selected: cap == c.0 }));
+        if !caps.iter().any(|c| c.1.starts_with("en")) { out.extend(crate::ears::row(&list)); }
         return out;
     }
     for t in list.as_array().into_iter().flatten().filter(|t| t["type"] == want) {
@@ -1141,8 +1143,10 @@ fn tracks(kind: &str) -> Vec<Track> {
         if let Some(c) = t["codec"].as_str() { detail.push(c.to_uppercase()); }
         if t["external"] == true { detail.push("file".into()); }
         if t["forced"] == true { detail.push("forced".into()); }
+        if title == crate::ears::NAME { out.push(Track { id: t["id"].as_i64().unwrap_or(0) as i32, kind: want.into(), title: "English".into(), detail: "Written by your phone, so not perfect".into(), selected: t["selected"] == true }); continue; }
         out.push(Track { id: t["id"].as_i64().unwrap_or(0) as i32, kind: want.into(), title: name.into(), detail: detail.join(" · ").into(), selected: t["selected"] == true });
     }
+    if kind == "sub" { out.extend(crate::ears::row(&list)); }
     out
 }
 
@@ -1306,6 +1310,7 @@ fn wire(ui: &AppWindow) {
                 jump_to(at);
                 ps.set_sheet("".into());
             }
+            "ears" => { ps.set_sheet("".into()); crate::ears::tap(&ui); }
             "caption" => {
                 let Some(c) = NOW.lock().as_ref().and_then(|n| n.caps.get(t.id as usize).cloned()) else { return };
                 let _ = m.set("sid", "no");

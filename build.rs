@@ -3,6 +3,8 @@
 use std::{collections::hash_map::DefaultHasher, env, fs, hash::Hasher, path::PathBuf};
 
 fn main() {
+    println!("cargo:rerun-if-changed=native");
+    cc::Build::new().file("native/ears.c").warnings(false).compile("ears");
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let (folder, ext) = match os.as_str() {
         "windows" => ("windows", ".exe"),

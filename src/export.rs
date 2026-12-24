@@ -184,6 +184,7 @@ fn sidecar_subs(it: &Item) -> Vec<(PathBuf, String)> {
 pub async fn run(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<()> {
     let id: i64 = job.url.strip_prefix("item:").and_then(|x| x.parse().ok()).ok_or_else(|| anyhow!("missing item"))?;
     let it = app.db.item(id).ok_or_else(|| anyhow!("It was removed from your library"))?;
+    if job.preset.starts_with(crate::ears::TAG) { return crate::ears::run(app, job, &it, cancel).await; }
     if let Some(w) = crate::clips::Want::parse(&job.preset) { return crate::clips::run(app, job, &it, w, cancel).await; }
     if it.status != "done" || !Path::new(&it.file).is_file() { bail!("The downloaded file is gone — download it again first"); }
     let p = profile(&job.preset).ok_or_else(|| anyhow!("Unknown export format"))?;

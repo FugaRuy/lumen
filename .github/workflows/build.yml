@@ -35,6 +35,15 @@ jobs:
         env:
           LUMEN_LIVE_YT: "1"
         run: cargo test --release --no-default-features --lib yt::tests::live_youtube -- --nocapture
+      - name: Writing English subtitles for Japanese speech, with the real thing (report only)
+        continue-on-error: true
+        run: |
+          which ffmpeg >/dev/null || { sudo apt-get update -q; sudo apt-get install -yq ffmpeg; }
+          curl -fsSL -o /tmp/s.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-v2.0.3-linux-x64-shared.tar.bz2
+          mkdir -p /tmp/s && tar -C /tmp/s --strip-components=1 -xjf /tmp/s.tar.bz2
+          curl -fsSL -o /tmp/ja.wav https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/test_wavs/ja.wav
+          ffmpeg -loglevel error -y -i /tmp/ja.wav -af "apad=pad_dur=2,aloop=2:150000:0" -ar 16000 /tmp/ja3.wav
+          LUMEN_EARS=/tmp/ears LUMEN_EARS_LIB=/tmp/s/lib/libsherpa-onnx-c-api.so LUMEN_EARS_WAV=/tmp/ja3.wav cargo test --release --no-default-features --lib ears::tests::really -- --nocapture
 
   windows:
     name: Lumen.exe (Windows)

@@ -155,6 +155,12 @@ pub async fn live(app: &App) {
     let show = |v: Vec<Value>| v.iter().map(|x| format!("{}: {} ({})", s(x, "kind"), s(x, "title"), s(x, "sub"))).collect::<Vec<_>>().join(" | ");
     match anime(app, Some(40028), "", 0).await { Some(m) => println!("YT-LIVE story manga: {}", show(printed(&m))), None => println!("YT-LIVE story manga: nothing") }
     println!("YT-LIVE story by name: {}", anime(app, None, "Attack on Titan", 2013).await.map(|m| m["idMal"].to_string()).unwrap_or("nothing".into()));
+    // (which of its two doors answers, and with what)
+    let get = |r: reqwest::RequestBuilder| async move { match r.header("User-Agent", UA).header("Accept", "application/json").timeout(Duration::from_secs(20)).send().await { Ok(r) => { let s = r.status(); format!("{s} {}", r.text().await.unwrap_or_default().chars().take(700).collect::<String>().replace('\n', " ")) } Err(e) => format!("{e:?}") } };
+    println!("YT-LIVE animethemes list: {}", get(app.http.get("https://api.animethemes.moe/anime?filter[has]=resources&filter[site]=MyAnimeList&filter[external_id]=16498&include=animethemes.song.artists")).await);
+    println!("YT-LIVE animethemes plain: {}", get(app.http.get("https://api.animethemes.moe/anime/shingeki_no_kyojin?include=animethemes.song.artists")).await);
+    println!("YT-LIVE animethemes graphql: {}", get(app.http.post("https://graphql.animethemes.moe").json(&json!({ "query": "{ __type(name:\"Query\") { fields { name args { name type { name kind ofType { name } } } } } }" }))).await);
+    println!("YT-LIVE animethemes by number: {}", get(app.http.post("https://graphql.animethemes.moe").json(&json!({ "query": "{ findAnimeByExternalSite(site: MAL, id: [16498]) { name animethemes { type sequence song { title performances { artist { ... on Artist { name } } } } } } }" }))).await);
     match songs_of(app, 16498).await { Ok(v) => println!("YT-LIVE story songs: {}", show(v)), Err(e) => println!("YT-LIVE story songs: {e}") }
     match json_of(app.http.get("https://api.jikan.moe/v4/anime/16498/themes")).await { Ok(v) => println!("YT-LIVE story songs (MyAnimeList): {}", show(songs_mal(&v))), Err(e) => println!("YT-LIVE story songs (MyAnimeList): {e}") }
     let q = "SELECT ?bLabel ?aLabel ?kLabel WHERE { ?f wdt:P345 \"tt0111161\"; wdt:P144 ?b. OPTIONAL { ?b wdt:P50 ?a. } OPTIONAL { ?b wdt:P31 ?k. } SERVICE wikibase:label { bd:serviceParam wikibase:language \"en,mul\". } } LIMIT 20";

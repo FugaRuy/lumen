@@ -49,7 +49,7 @@ pub fn plan(mb: f64, long: f64, height: i64, sound: bool) -> Option<(i64, i64, i
 }
 
 /// Where the picture and the sound come from: the file, a torrent that's coming in, or YouTube.
-async fn inputs(app: &App, it: &Item) -> Result<Vec<String>> {
+pub(crate) async fn inputs(app: &App, it: &Item) -> Result<Vec<String>> {
     if let Some(i) = media::input_for(app, it) { return Ok(vec![i]); }
     let Some(vid) = crate::yt::video_id(&it.url) else { bail!("Download this one first, then you can make a clip of it") };
     let st = crate::yt::stream(app, &vid, false).await?;
