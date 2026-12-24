@@ -802,6 +802,7 @@ export component MusicTab inherits Rectangle {
         TopBar {
             title: "Music";
             top-inset: root.top-inset;
+            IconButton { icon: Icons.casino; ink: Theme.on-surface; clicked => { Tops.pick(2); } }
             IconButton { icon: Icons.search; ink: Theme.on-surface; clicked => { MusicState.search(); } }
             DownloadsButton { }
             AccountButton { of: "music"; }

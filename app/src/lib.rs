@@ -40,6 +40,7 @@ mod past;
 pub mod player;
 pub mod read;
 pub mod book;
+pub mod pick;
 pub mod songedit;
 pub mod reader;
 pub mod video;
@@ -150,6 +151,8 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     manga::wire(&ui);
     reader::wire(&ui);
     songedit::wire(&ui);
+    pick::wire(&ui);
+    { let w = ui.as_weak(); ui.global::<Tops>().on_pick(move |k| { if let Some(ui) = w.upgrade() { pick::open(&ui, k); } }); }
     youtube::wire(&ui);
     past::wire(&ui);
     menu::wire(&ui);
@@ -213,6 +216,7 @@ fn wire(ui: &AppWindow) {
         if ui.global::<DownloadsState>().get_open_page() { ui.global::<DownloadsState>().set_open_page(false); return true; }
         if ui.global::<GridState>().get_open() { ui.global::<GridState>().set_open(false); return true; }
         if ui.global::<SearchState>().get_open() { discover::close(&ui); return true; }
+        if pick::back(&ui) { return true; }
         if ui.get_tab() == TAB_SETTINGS && ui.global::<SettingsState>().get_deep() { ui.global::<SettingsState>().invoke_back(); return true; }
         if ui.get_tab() != 0 { ui.set_tab(0); return true; }
         false

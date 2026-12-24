@@ -61,6 +61,8 @@ pub async fn ensure_catalog(app: &App) -> Option<String> {
     }
 }
 
+/// Remembered for an hour.
+pub async fn cached(app: &App, url: &str) -> Result<Value> { get_json(app, url, Duration::from_secs(3600)).await }
 /// Straight from the add-on, nothing remembered (the sources tester).
 pub async fn fresh(app: &App, url: &str) -> Result<Value> { get_json(app, url, Duration::ZERO).await }
 

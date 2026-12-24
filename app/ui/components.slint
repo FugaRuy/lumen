@@ -146,6 +146,7 @@ export component NetLine inherits Rectangle {
 export global Tops {
     in-out property <bool> at: true;
     in-out property <int> up;       // one more: everything that scrolls goes to its top
+    callback pick(int);             // "Pick for me": 0 watch, 1 read, 2 listen
 }
 
 /// The scrolling part of a tab.
@@ -665,6 +666,21 @@ export component Chip inherits Rectangle {
     ta := TouchArea { clicked => { root.clicked(); } }
 }
 
+
+/// A choice in a row of a few.
+export component Choice inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    horizontal-stretch: 1;
+    min-width: l.preferred-width + 20px;
+    height: 38px; border-radius: 19px;
+    background: root.on ? Theme.primary : Theme.on-surface.with-alpha(0.09);
+    animate background { duration: Theme.short; }
+    StateLayer { border-radius: 19px; pressed: ta.pressed; }
+    l := Label { text: root.text; font-size: Type.label-large; font-weight: Type.medium; color: root.on ? Theme.on-primary : Theme.on-surface-variant; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
 
 /// Text-only button (Material "text button"): 40 dp tall, primary label.
 export component TextButton inherits Rectangle {

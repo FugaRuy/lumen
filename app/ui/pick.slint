@@ -1,0 +1,102 @@
+// "Pick for me": spins through things to watch, read or listen to and stops at one (app/src/pick.rs).
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, Label, StateLayer, LinearProgress, FilledButton, Choice, Touch } from "components.slint";
+
+export struct PickCard { title: string, sub: string, because: string, why: string, image: image, has-image: bool }
+
+export global PickState {
+    in-out property <bool> open;
+    in-out property <int> kind;              // 0 watch · 1 read · 2 listen
+    in-out property <int> minutes;           // 0 = any
+    in-out property <[PickCard]> cards;
+    in-out property <bool> loading;
+    in-out property <string> note;
+    in-out property <bool> spinning;
+    in-out property <bool> landed;
+    in-out property <int> pick;              // the card it stops at
+    in-out property <int> at: 0;             // how far the strip is, in cards (it goes round several times)
+    callback choose(int, int);               // kind, minutes
+    callback spin();
+    callback landed-now();
+    callback go();
+    callback back();
+}
+
+export component PickScreen inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    background: Theme.surface;
+    TouchArea { }
+    property <int> n: max(1, PickState.cards.length);
+    property <length> cw: PickState.kind == 2 ? 168px : 148px;
+    property <length> ch: PickState.kind == 2 ? 168px : 222px;
+    property <length> step: root.cw + 14px;
+    property <PickCard> won: PickState.cards[mod(PickState.pick, root.n)];
+    Rectangle { background: @linear-gradient(180deg, Theme.glow.with-alpha(0.25) 0%, Theme.glow.with-alpha(0.85) 38%, Theme.glow.with-alpha(0) 72%); }
+
+    VerticalLayout {
+        padding-top: root.top-inset + 8px; padding-bottom: root.bottom-inset + 20px;
+        HorizontalLayout {
+            padding-left: 4px; padding-right: 16px;
+            IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { PickState.back(); } }
+            Label { horizontal-stretch: 1; text: "Pick for me"; font-family: Theme.display; font-weight: Type.bold; font-size: Type.title-large; vertical-alignment: center; }
+        }
+        HorizontalLayout {
+            padding: 16px; padding-top: 10px; padding-bottom: 8px; spacing: 6px;
+            for t[i] in ["Watch", "Read", "Listen"]: Choice { text: t; on: PickState.kind == i; clicked => { if !PickState.spinning { PickState.choose(i, PickState.minutes); } } }
+        }
+        if PickState.kind == 0: HorizontalLayout {
+            padding-left: 16px; padding-right: 16px; spacing: 6px;
+            for t in [{ m: 0, n: "Any time" }, { m: 25, n: "25 min" }, { m: 45, n: "45 min" }, { m: 90, n: "1½ h" }, { m: 120, n: "2 h" }]: Choice { text: t.n; on: PickState.minutes == t.m; clicked => { if !PickState.spinning { PickState.choose(0, t.m); } } }
+        }
+
+        // the strip
+        Rectangle {
+            vertical-stretch: 1; min-height: root.ch * 1.12 + 20px; clip: true;
+            if PickState.loading: Rectangle { width: 120px; height: 4px; LinearProgress { width: parent.width; } }
+            if !PickState.loading && PickState.cards.length == 0: Label { width: parent.width - 64px; text: PickState.note; wrap: word-wrap; horizontal-alignment: center; color: Theme.on-surface-variant; font-size: Type.body-large; }
+            if !PickState.loading && PickState.cards.length > 0: strip := Rectangle {
+                property <length> gone: PickState.at * root.step;
+                // Fast at first, then slower and slower, like a real wheel.
+                animate gone { duration: PickState.spinning ? 4600ms : 0ms; easing: cubic-bezier(0.08, 0.72, 0.12, 1); }
+                property <int> first: floor(self.gone / root.step) - 2;
+                for k in 7: Rectangle {
+                    property <int> i: strip.first + k;
+                    property <PickCard> c: PickState.cards[mod(self.i, root.n)];
+                    property <length> off: self.i * root.step - strip.gone;
+                    property <bool> mid: PickState.landed && self.i == PickState.at;
+                    property <float> big: self.mid ? 1.12 : 1;
+                    animate big { duration: 350ms; easing: cubic-bezier(0.2, 0, 0, 1.3); }
+                    width: root.cw * self.big; height: root.ch * self.big;
+                    x: (strip.width - self.width) / 2 + self.off;
+                    y: (strip.height - self.height) / 2;
+                    border-radius: 24px; clip: true;
+                    background: @linear-gradient(150deg, Theme.vivid 0%, Theme.vivid2 100%);
+                    opacity: PickState.landed && !self.mid ? 0.35 : 1;
+                    if !c.has-image: VerticalLayout { padding: 14px; alignment: center; Label { text: c.title; font-family: Theme.display; font-weight: Type.bold; font-size: 18px; color: Theme.on-vivid; wrap: word-wrap; horizontal-alignment: center; } }
+                    if c.has-image: Image { source: c.image; width: 100%; height: 100%; image-fit: cover; }
+                    TouchArea { enabled: parent.mid; clicked => { PickState.go(); } }
+                }
+                // where it stops
+                if !PickState.landed: Rectangle { y: (strip.height - root.ch) / 2 - 12px; width: 5px; height: root.ch + 24px; border-radius: 2.5px; background: Theme.primary; }
+                Timer { interval: 4650ms; running: PickState.spinning; triggered => { PickState.spinning = false; PickState.landed = true; Touch.felt(); PickState.landed-now(); } }
+            }
+        }
+
+        // what it is
+        VerticalLayout {
+            height: 142px; padding-left: 24px; padding-right: 24px; spacing: 6px; alignment: center;
+            if PickState.landed: Label { text: root.won.because; font-size: 13.5px; font-weight: Type.medium; color: Theme.primary; horizontal-alignment: center; overflow: elide; }
+            if PickState.landed: Label { text: root.won.title; font-family: Theme.display; font-weight: Type.bold; font-size: 25px; horizontal-alignment: center; wrap: word-wrap; max-height: 62px; overflow: elide; }
+            if PickState.landed: Label { text: root.won.sub; color: Theme.on-surface-variant; horizontal-alignment: center; overflow: elide; }
+            if !PickState.landed && !PickState.spinning && PickState.cards.length > 0: Label { text: "Some are yours, some fit you, some are pure chance."; color: Theme.on-surface-variant; font-size: Type.body-large; horizontal-alignment: center; wrap: word-wrap; }
+        }
+        HorizontalLayout {
+            padding-left: 24px; padding-right: 24px; spacing: 10px;
+            if PickState.landed: FilledButton { horizontal-stretch: 1; big: true; tonal: true; text: "Again"; icon: Icons.casino; clicked => { PickState.spin(); } }
+            if PickState.landed: FilledButton { horizontal-stretch: 1; big: true; text: PickState.kind == 2 ? "Play" : "Open"; icon: Icons.play-arrow-fill; clicked => { PickState.go(); } }
+            if !PickState.landed: FilledButton { horizontal-stretch: 1; big: true; text: PickState.spinning ? "…" : "Spin"; icon: Icons.casino; clicked => { if !PickState.spinning && PickState.cards.length > 0 { PickState.spin(); } } }
+        }
+    }
+}

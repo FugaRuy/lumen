@@ -526,6 +526,14 @@ fn open_result(ui: &AppWindow, i: usize) {
 
 // ---------------------------------------------------------------- book search
 
+/// Looks for a book by its title (from "Pick for me").
+pub fn find_book(ui: &AppWindow, q: String) {
+    let rs = ui.global::<ReadState>();
+    if !(1..=2).contains(&rs.get_section()) { rs.set_section(1); }
+    let bs = ui.global::<BookSearchState>();
+    bs.set_query(q.as_str().into()); bs.set_results(Default::default()); bs.set_open(true);
+    book_search(ui, q);
+}
 fn book_search(ui: &AppWindow, q: String) {
     let Some(engine) = engine() else { return };
     let section = SECTIONS[(ui.global::<ReadState>().get_section().clamp(1, 3)) as usize];

@@ -3,7 +3,7 @@
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { ListView } from "std-widgets.slint";
-import { IconButton, Label, StateLayer, Chip, TextButton, LinearProgress, HoldArea, FilledButton, TextField, Switch } from "components.slint";
+import { IconButton, Label, StateLayer, Chip, TextButton, LinearProgress, HoldArea, FilledButton, TextField, Switch, Choice } from "components.slint";
 
 export struct PageImg {
     image: image,
@@ -153,20 +153,6 @@ component Tool inherits Rectangle {
     StateLayer { border-radius: 20px; pressed: ta.pressed; }
     Image { y: 9px; source: root.icon; width: 24px; height: 24px; colorize: root.on ? Theme.primary : Theme.on-surface; }
     Label { y: 36px; height: 16px; text: root.name; font-size: 11.5px; font-weight: Type.medium; color: root.on ? Theme.primary : Theme.on-surface-variant; }
-    ta := TouchArea { clicked => { root.clicked(); } }
-}
-/// A choice in a row of a few.
-component Choice inherits Rectangle {
-    in property <string> text;
-    in property <bool> on;
-    callback clicked();
-    horizontal-stretch: 1;
-    min-width: l.preferred-width + 20px;
-    height: 38px; border-radius: 19px;
-    background: root.on ? Theme.primary : Theme.on-surface.with-alpha(0.09);
-    animate background { duration: Theme.short; }
-    StateLayer { border-radius: 19px; pressed: ta.pressed; }
-    l := Label { text: root.text; font-size: Type.label-large; font-weight: Type.medium; color: root.on ? Theme.on-primary : Theme.on-surface-variant; }
     ta := TouchArea { clicked => { root.clicked(); } }
 }
 component Stepper inherits Rectangle {

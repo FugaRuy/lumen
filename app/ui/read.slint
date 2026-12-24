@@ -278,6 +278,7 @@ export component ReadTab inherits Rectangle {
             title: "Read";
             top-inset: root.top-inset;
             if ReadState.section == 0 && ReadState.manga-view <= 1: IconButton { icon: Icons.refresh; ink: Theme.on-surface; clicked => { ReadState.check-updates(); } }
+            IconButton { icon: Icons.casino; ink: Theme.on-surface; clicked => { Tops.pick(1); } }
             IconButton { icon: Icons.link; ink: Theme.on-surface; clicked => { ReadState.add-link(); } }
             IconButton { icon: Icons.search; ink: Theme.on-surface; clicked => { ReadState.search(); } }
             DownloadsButton { }

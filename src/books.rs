@@ -77,6 +77,8 @@ pub async fn search(app: &App, section: &str, q: &str) -> Result<Value> {
     Ok(json!({ "results": out, "errors": errors }))
 }
 
+/// Free books by a word.
+pub async fn gutenberg(app: &App, q: &str) -> Result<Vec<Value>> { gutenberg_search(app, q).await }
 async fn gutenberg_search(app: &App, q: &str) -> Result<Vec<Value>> {
     let xml = get_text(app, &format!("https://www.gutenberg.org/ebooks/search.opds/?query={}", enc(q)), None).await?;
     Ok(parse_gutenberg(&xml))
