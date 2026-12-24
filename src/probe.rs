@@ -72,7 +72,7 @@ pub fn list(app: &App) -> Vec<Value> {
     let off = manga::switched_off(app);
     for s in manga::all_sources(app) {
         let lang = if s.lang.is_empty() || s.lang == "all" { String::new() } else { format!(", {}", s.lang) };
-        v.push(json!({ "key": format!("manga:{}", s.id), "kind": "manga", "name": s.name, "tab": 3, "about": format!("Manga{lang}{}", if ext::is(&s) { ", made for Mihon" } else { "" }), "icon": s.icon, "off": off.contains(&s.id), "site": if s.base.is_empty() { s.def["home"].clone() } else { json!(s.base) }, "settings": s.def["settings"] == true, "apk": ext::is(&s) }));
+        v.push(json!({ "key": format!("manga:{}", s.id), "kind": "manga", "name": s.name, "tab": 3, "about": format!("Manga{lang}{}", if ext::is(&s) { ", made for Mihon" } else { "" }), "icon": s.icon, "off": off.contains(&s.id), "site": if s.base.is_empty() { s.def["home"].clone() } else { json!(s.base) }, "settings": s.def["settings"] == true, "apk": ext::is(&s), "pkg": if ext::is(&s) { s.origin.as_str() } else { "" } }));
     }
     for c in app.db.catalogs() {
         v.push(json!({ "key": format!("catalog:{}", c.id), "kind": "catalog", "name": c.title, "tab": 3, "about": if c.builtin { "Books, built in" } else { "Books" }, "icon": "", "site": c.url, "builtin": c.builtin }));

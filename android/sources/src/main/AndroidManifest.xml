@@ -1,12 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
-        <!-- Where Mihon's sources run: a process of their own. -->
+        <!-- The gate between Lumen and the sources you installed. No code of a source runs in it. -->
         <service
             android:name=".SourcesService"
             android:process=":sources"
             android:exported="false" />
-        <!-- A site's own page, when it wants to see a person. In the same process, so the source gets the site's cookies. -->
+        <!-- The closed box one source runs in: a user of its own, without any rights (isolatedProcess). -->
+        <service
+            android:name=".BoxService"
+            android:process=":box"
+            android:isolatedProcess="true"
+            android:exported="false" />
+        <!-- A site's own page, when it wants to see a person. -->
         <activity
             android:name=".SiteCheck"
             android:process=":sources"

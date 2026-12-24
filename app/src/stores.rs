@@ -275,6 +275,10 @@ pub fn page(at: &str, d: &Value, v: &mut Vec<SetRow>) -> String {
         for p in x["prefs"].as_array().into_iter().flatten() { if let Some(r) = pref(id, p) { v.push(r); } }
         if !s(x, "base").is_empty() { v.push(action(&format!("ext-forget:{id}"), "Forget the site's cookies", &format!("Sign-ins and passed checks for {}", s(x, "base").split("://").last().unwrap_or("").trim_end_matches('/')), "Forget", false)); }
     }
+    v.push(header("Its closed box"));
+    v.push(info("Cut off from the rest", "It can't open your files, your library or your sign-ins, and can't see other sources. It only learns what you search for, open and fill in here."));
+    let hosts: Vec<&str> = d["hosts"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+    v.push(info("Sites it went to", &match hosts.len() { 0 => "None yet".to_string(), 1..=12 => hosts.join(", "), n => format!("{}, and {} more", hosts[..12].join(", "), n - 12) }));
     v.push(header("About"));
     v.push(info("Version", &format!("{}, {}", s(d, "version"), d["store_name"].as_str().map(|n| format!("from {n}")).unwrap_or("from a file".into()))));
     let n = d["in_library"].as_u64().unwrap_or(0);

@@ -1,54 +1,15 @@
 package eu.kanade.tachiyomi.network
 
-import android.webkit.CookieManager
+import io.github.fugaruy.lumen.sources.Outside
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 
+/** (Lumen's own version: the same members as Mihon's. Each source file has cookies of its own, and sees no others.) */
 class AndroidCookieJar : CookieJar {
-
-    private val manager by lazy { CookieManager.getInstance() }
-
-    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-        val urlString = url.toString()
-
-        cookies.forEach { manager.setCookie(urlString, it.toString()) }
-    }
-
-    override fun loadForRequest(url: HttpUrl): List<Cookie> {
-        return get(url)
-    }
-
-    fun get(url: HttpUrl): List<Cookie> {
-        val cookies = manager.getCookie(url.toString())
-
-        return if (cookies != null && cookies.isNotEmpty()) {
-            cookies.split(";").mapNotNull { Cookie.parse(url, it) }
-        } else {
-            emptyList()
-        }
-    }
-
-    fun remove(url: HttpUrl, cookieNames: List<String>? = null, maxAge: Int = -1): Int {
-        val urlString = url.toString()
-        val cookies = manager.getCookie(urlString) ?: return 0
-
-        fun List<String>.filterNames(): List<String> {
-            return if (cookieNames != null) {
-                this.filter { it in cookieNames }
-            } else {
-                this
-            }
-        }
-
-        return cookies.split(";")
-            .map { it.substringBefore("=") }
-            .filterNames()
-            .onEach { manager.setCookie(urlString, "$it=;Max-Age=$maxAge") }
-            .count()
-    }
-
-    fun removeAll() {
-        manager.removeAllCookies {}
-    }
+    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) = Outside.cookies.put(cookies)
+    override fun loadForRequest(url: HttpUrl): List<Cookie> = get(url)
+    fun get(url: HttpUrl): List<Cookie> = Outside.cookies.of(url)
+    fun remove(url: HttpUrl, cookieNames: List<String>? = null, maxAge: Int = -1): Int = if (maxAge > 0) 0 else Outside.cookies.remove(url, cookieNames)
+    fun removeAll() = Outside.cookies.clear()
 }

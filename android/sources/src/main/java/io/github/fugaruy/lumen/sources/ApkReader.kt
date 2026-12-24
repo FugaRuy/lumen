@@ -1,12 +1,11 @@
 package io.github.fugaruy.lumen.sources
 
-import android.app.Application
+import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
-import eu.kanade.tachiyomi.source.Source
-import eu.kanade.tachiyomi.source.SourceFactory
-import mihon.data.dalvik.DelegateLastClassLoaderCompat
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
@@ -18,18 +17,14 @@ class ApkInfo(
     /** SHA-256 of the certificates it's signed with. */
     val keys: List<String>,
     val classes: List<String>,
-)
+) {
+    fun fits() = lib == ApkReader.LIB
+    fun json(): JSONObject = JSONObject().put("pkg", pkg).put("name", name).put("version", version).put("code", code).put("lib", lib)
+        .put("adult", adult).put("keys", JSONArray(keys)).put("fits", fits()).put("why", if (fits()) "" else ApkReader.old(this))
+}
 
-class Refused(message: String) : Exception(message)
-
-/**
- * Loads sources made for Mihon. They are .apk files, but nothing is installed on the phone: the file stays in Lumen's
- * own folder and its classes are loaded into this process, as Mihon does with its "private" extensions.
- */
-class Loader(private val app: Application) {
-    private class Loaded(val code: Long, val stamp: Long, val sources: List<Source>)
-    private val loaded = HashMap<String, Loaded>()
-
+/** Android itself reads the file: who signed it, which version it is and which classes are its sources. */
+class ApkReader(private val app: Context) {
     @Suppress("DEPRECATION")
     fun read(file: File): ApkInfo {
         val flags = PackageManager.GET_CONFIGURATIONS or PackageManager.GET_META_DATA or PackageManager.GET_SIGNATURES or
@@ -59,29 +54,6 @@ class Loader(private val app: Application) {
             when { i == null -> null; i.hasMultipleSigners() -> i.apkContentsSigners; else -> i.signingCertificateHistory }
         } else p.signatures
         return s.orEmpty().map { c -> MessageDigest.getInstance("SHA-256").digest(c.toByteArray()).joinToString("") { "%02x".format(it) } }
-    }
-
-    /** The sources in a file that was put in Lumen's folder. Loaded once, and again after an update. */
-    @Synchronized
-    fun sources(path: String, code: Long): List<Source> {
-        val file = File(path)
-        val stamp = file.lastModified()
-        loaded[path]?.let { if (it.code == code && it.stamp == stamp) return it.sources }
-        if (!file.exists()) throw Refused("Its file is gone. Install it again from its store")
-        if (file.canWrite()) file.setReadOnly() // (Android 14 and up only load code from files that can't be changed)
-        val info = read(file)
-        if (info.lib != LIB) throw Refused(old(info))
-        val loader = DelegateLastClassLoaderCompat(path, null, app.classLoader)
-        val list = info.classes.flatMap { name ->
-            when (val o = Class.forName(name, false, loader).getDeclaredConstructor().newInstance()) {
-                is Source -> listOf(o)
-                is SourceFactory -> o.createSources()
-                else -> throw Refused("Lumen doesn't know this kind of source")
-            }
-        }
-        if (list.isEmpty()) throw Refused("There are no sources in this file")
-        loaded[path] = Loaded(code, stamp, list)
-        return list
     }
 
     companion object {

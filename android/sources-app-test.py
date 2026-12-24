@@ -25,6 +25,12 @@ src = [s for s in call('/api/manga/sources')['sources'] if s['name'] == 'Paper L
 need(len(src) == 1, 'the installed source is listed')
 sid = src[0]['id']
 ok(f"a source installed from it ({time.time() - t:.1f} s): {r.get('name')} {r.get('version')}")
+# The made-up site is on the computer next to the test phone: for a phone that's "at home", and a source may only go there
+# when you typed the address in its settings.
+try: urllib.request.urlopen(urllib.request.Request(B + f'/api/manga/src/{sid}/browse', data=b'{"mode":"popular","page":1}', headers={'content-type': 'application/json'}), timeout=120); sys.exit('FAIL: the source went into the home network by itself')
+except urllib.error.HTTPError as e: why = e.read().decode(); need('home network' in why, f'refused for another reason: {why[:300]}')
+ok('a source can\'t go into the home network by itself')
+call(f'/api/ext/src/{sid}/prefs', {'key': 'address', 'value': SITE})
 t = time.time()
 page = call(f'/api/manga/src/{sid}/browse', {'mode': 'popular', 'page': 1})
 cards = page.get('items') or page.get('results') or page.get('cards')

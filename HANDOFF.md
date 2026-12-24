@@ -42,8 +42,10 @@ manga, books and novels, with everything playable offline.
 - Lumen comes without any store or source filled in, and nothing for pirate sites goes in the app or the repo: no links, no
   rules, no tuning. Ruy adds sources himself. (He agrees: "not something that should be added to the app or repo".)
 - Lumen's own manga sources are rule files that never run code. Since 24 Dec 2026 Ruy wants sources made for Mihon (.apk) too:
-  those are programs, so they run in a process of their own (`android/sources`), only when he installed them, only when signed by
-  the store they come from. The app warns that they can reach what Lumen has saved. Never install one without him asking.
+  those are programs, so each one runs in a closed box (`android/sources`: an isolated Android process without files, internet or
+  rights), only when he installed it, only when signed by the store it comes from. He asked for that on 24 Dec: "cut it off so it
+  only comunnicates to give me what i need and never give naything to the soruces". Everything a source gets goes through the
+  gate (`Gate.kt`); never give it more than it needs for that. Never install one without him asking.
 - A "verify you're human" page is shown to him and passed by him. Never solved, skipped or faked.
 - Only Lumen's own downloads may be deleted, never imported files.
 - Tracker keys, tokens and passwords typed in a source's settings are never returned to the UI.
@@ -393,7 +395,7 @@ Every item is tested in the preview (and on the test phone where it can be) befo
 2. **YouTube and the video player:** subtitles while streaming, with YouTube's English translation (1); skip intro and ending
    (2; AniSkip, TheIntroDB, chapters in the file); comments, Watch later, play next, search by length and date (8); chapters on
    the bar (9); a picture while dragging (13); night sound (14); subtitles that run early or late put right (15); calmer titles
-   and pictures (DeArrow) and dislikes as an estimate (16); notes with a time in a video (38, explained to him, he can still say no).
+   and pictures (DeArrow) and dislikes as an estimate (16). (38, notes with a time in a video: "skip 38 i dont need that".)
 3. **Reading:** contents, bookmarks and search in books (11); auto-scroll (25); hold a word for its meaning, mark sentences,
    notes (26); two pages side by side, white borders cut off (27); Kindle files (28).
 4. **Surprise and more:** a wheel that picks something to watch, read or play so he doesn't have to choose: some of what he likes,

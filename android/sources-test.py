@@ -46,6 +46,17 @@ def t(**q):
 i = ask(op='read', path=paths['test']); print(i); check('read the file', i['pkg'].endswith('paperlantern') and i['fits'] and i['code'] == 3 and len(i['keys'][0]) == 64, i)
 src = {s['name']: s for s in t(op='sources')['sources']}; print(src); check('two sources', set(src) == {'Paper Lantern', 'Old Lantern'} and src['Paper Lantern']['settings'] and src['Paper Lantern']['latest'], src)
 P, O = src['Paper Lantern']['id'], src['Old Lantern']['id']
+# ---- the closed box
+def procs(): return [l.split() for l in adb('shell', 'ps -A -o USER,PID,NAME').splitlines() if PKG in l]
+print(procs()); mine = next(u for u, _, n in procs() if n.endswith(':sources')); boxes = [u for u, _, n in procs() if ':box' in n]
+check('the source runs as a user of its own, without rights', len(boxes) == 1 and boxes[0] != mine and '_i' in boxes[0], procs())
+a = ask(op='browse', path=paths['test'], code=3, id=P, mode='popular', page=1); print(a); check('an address at home is refused', 'home network' in a.get('error', ''), a)
+t(op='pref', id=P, key='address', value='http://10.0.2.2:9981')
+r = [x['title'] for x in t(op='browse', id=P, mode='search', q='look around', page=1)['items']]; print('\n'.join(r))
+nos = [x for x in r if not x.startswith(('internet', 'no such site'))]
+check(f'none of its {len(nos)} ways out work', len(nos) > 15 and all(': no' in x for x in nos), [x for x in nos if ': no' not in x])
+check('through Lumen it reaches the internet, with a secure connection', any(x.startswith('internet: 200') and x.endswith('true') for x in r), r)
+check('a site that does not exist', any(x == 'no such site: UnknownHostException' for x in r), r)
 l = t(op='browse', id=P, mode='popular', page=1); check('popular', len(l['items']) == 24 and l['next'] and l['items'][0]['title'] == 'The Quiet Harbour', l)
 check('next page', t(op='browse', id=P, mode='popular', page=2)['items'][0] != l['items'][0]); check('latest', t(op='browse', id=P, mode='latest', page=1)['items'][0]['title'] == 'The Lost River')
 fs = t(op='filters', id=P)['filters']; print(json.dumps(fs)); by = {f['name']: f for f in fs}
@@ -81,6 +92,15 @@ a = ask(op='browse', path=paths['test'], code=3, id=O, mode='popular', page=1); 
 check('and its page closed by itself', 'SiteCheck' not in adb('shell', 'dumpsys activity activities | grep -i resumed'), adb('shell', 'dumpsys activity activities | grep -i resumed'))
 o = a['items'][0]; d = t(op='manga', id=O, url=o['url'], title=o['title'], details=True, list=True); check('an old-style source', d['manga']['title'] == 'Old book' and [c['name'] for c in d['chapters']] == ['Chapter 1', 'Chapter 2'], d)
 p = t(op='pages', id=O, **d['chapters'][0])['pages']; j, b = t(op='image', id=O, index=0, **p[0]); check('its pages', len(p) == 3 and b[:4] == b'\x89PNG', (p, j))
+h = ask(op='hosts', pkg=i['pkg'])['hosts']; print('went to:', h); check('where it went is written down', set(h) >= {'10.0.2.2', 'example.com'} and '127.0.0.1' not in h, h)
+# Its box stops in the middle of things: the next question opens a new one. Then the gate itself stops: what was kept is still there.
+adb('shell', 'kill -9 ' + next(p for _, p, n in procs() if ':box' in n)); time.sleep(2)
+check('after its box stopped, it goes on', len(t(op='browse', id=P, mode='popular', page=1)['items']) == 24)
+adb('shell', 'kill -9 ' + next(p for _, p, n in procs() if n.endswith(':sources'))); time.sleep(3)
+adb('shell', f'am startservice -n {PKG}/.sources.SourcesService'); time.sleep(3)
+s = {x['key']: x for x in t(op='prefs', id=P)['prefs']}; check('its settings are still there', s['quality']['value'] == 'h' and s['pass']['has'] and s['address']['value'] == 'http://10.0.2.2:9981', s)
+check('and the check you passed', len(t(op='browse', id=O, mode='popular', page=1).get('items', [])) == 12)
+t(op='forget', id=P, url='http://10.0.2.2:9981/old/'); a = ask(op='browse', path=paths['test'], code=3, id=O, mode='popular', page=1); check('until you make it forget', 'check' in a, a)
 a = ask(op='manga', path=paths['test'], code=3, id=P, url='/m/not-there', details=True, list=True); check('a plain message', '404' in a.get('error', ''), a)
 for n, path in paths.items():
     if n == 'test': continue
@@ -88,4 +108,7 @@ for n, path in paths.items():
     check(f"{i.get('name')} {i.get('version')}", a.get('sources'), a)
     for x in a['sources'][:3]:
         for op in ('filters', 'prefs'): r = ask(op=op, path=path, code=i['code'], id=x['id']); print(op, json.dumps(r)[:900])
+print(procs()); check('each file has a box of its own', len({u for u, _, n in procs() if ':box' in n}) == len(paths), procs())
+adb('shell', f'touch {DIR}/files/boxes/gone.pkg.json'); ask(op='clean', pkgs=[i['pkg'] for i in (ask(op='read', path=p) for p in paths.values())])
+l = adb('shell', f'ls {DIR}/files/boxes'); print(l); check('what a removed source kept goes', 'gone.pkg' not in l and 'paperlantern' in l, l)
 log(); print('ALL GOOD')

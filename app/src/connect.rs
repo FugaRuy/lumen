@@ -15,7 +15,7 @@ thread_local! {
 fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
 fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
 
-const TRUST: &str = "Sources from a store are small programs, written by the people behind it. They run apart from the rest of Lumen, but they can use the internet and can reach what Lumen has saved, your YouTube sign-in included. Only add a store you trust.";
+const TRUST: &str = "Sources from a store are small programs, written by the people behind it. Lumen runs each one in a closed box: it can't open your files, your library or your sign-ins. It does learn what you search for, open and fill in there.";
 
 /// Opens the screen; with a link it's looked up at once.
 pub fn open(ui: &AppWindow, url: &str) {
@@ -155,7 +155,7 @@ pub fn file(ui: &AppWindow, f: PathBuf) {
                     c.set_name(s(&v, "name").into());
                     c.set_about(format!("A source for manga, version {}{}.", s(&v, "version"), if v["adult"] == 2 { ", with 18+ content" } else { "" }).into());
                     c.set_sample("".into());
-                    c.set_warning(if by.is_empty() { format!("None of your stores signed this file, so Lumen can't tell who made it. {} (Signed with key {}…)", TRUST.replace("Sources from a store are small programs, written by the people behind it. They run", "A source is a small program. It runs").replace("but they can use the internet and can reach", "but it can use the internet and can reach").replace("Only add a store you trust.", "Only install it if you trust where you got it."), v["keys"][0].as_str().unwrap_or("").chars().take(12).collect::<String>()) } else { format!("Signed by {by}, one of your stores.") }.into());
+                    c.set_warning(if by.is_empty() { format!("None of your stores signed this file, so Lumen can't tell who made it. {} (Signed with key {}…)", TRUST.replace("Sources from a store are small programs, written by the people behind it. Lumen runs each one in a closed box: it", "A source is a small program. Lumen runs it in a closed box: it"), v["keys"][0].as_str().unwrap_or("").chars().take(12).collect::<String>()) } else { format!("Signed by {by}, one of your stores.") }.into());
                     FOUND.with(|x| *x.borrow_mut() = json!({ "kind": "file" }));
                     FILE.with(|x| *x.borrow_mut() = Some(f));
                 }

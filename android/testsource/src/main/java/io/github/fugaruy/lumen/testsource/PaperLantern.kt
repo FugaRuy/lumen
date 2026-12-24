@@ -43,6 +43,7 @@ class Lanterns : SourceFactory {
 @Serializable class Entry(val slug: String, val title: String, val cover: String)
 @Serializable class Listing(val items: List<Entry>, val more: Boolean)
 
+/** The computer the test phone runs on. For a phone that's an address at home, so it has to be typed in the settings. */
 private const val SITE = "http://10.0.2.2:9981"
 
 /** The site mixes up its pictures' bytes, as some do; the source puts them right in an interceptor. */
@@ -71,6 +72,7 @@ class PaperLantern : HttpSource(), ConfigurableSource {
     override suspend fun getPopularManga(page: Int) = list("$baseUrl/api/list?sort=popular&page=$page&big=${prefs.getBoolean("big", false)}")
     override suspend fun getLatestUpdates(page: Int) = list("$baseUrl/api/list?sort=latest&page=$page")
     override suspend fun getSearchManga(page: Int, query: String, filters: FilterList): MangasPage {
+        if (query == "look around") return MangasPage(Nosy(client).look().map { t -> SManga.create().apply { url = "/m/x"; title = t } }, false)
         val u = "$baseUrl/api/list".toHttpUrl().newBuilder().addQueryParameter("q", query).addQueryParameter("page", "$page")
         filters.forEach { f ->
             when (f) {
@@ -122,6 +124,7 @@ class PaperLantern : HttpSource(), ConfigurableSource {
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         SwitchPreferenceCompat(screen.context).apply { key = "big"; title = "Big covers"; summaryOn = "On"; summaryOff = "Off"; setDefaultValue(false) }.let(screen::addPreference)
         ListPreference(screen.context).apply { key = "quality"; title = "Picture quality"; entries = arrayOf("Normal", "High"); entryValues = arrayOf("n", "h"); setDefaultValue("n"); summary = "%s" }.let(screen::addPreference)
+        EditTextPreference(screen.context).apply { key = "address"; title = "Address"; setDefaultValue(SITE); summary = SITE }.let(screen::addPreference)
         EditTextPreference(screen.context).apply {
             key = "pass"; title = "Library card"; dialogTitle = title
             setOnBindEditTextListener { it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }

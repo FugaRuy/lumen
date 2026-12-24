@@ -29,7 +29,7 @@ import java.io.File
 
 /**
  * A site's own page, for when it wants to see a person ("verify you're human"), or wants you to sign in on it. You do
- * that yourself; Lumen only keeps the cookies the site gives, for the source of that site. Closes by itself once the
+ * that yourself; Lumen only keeps the cookies the site gives, for the source that asked for it. Closes by itself once the
  * site lets you through.
  */
 class SiteCheck : Activity() {
@@ -47,7 +47,7 @@ class SiteCheck : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        SourcesService.prepare()
+        SourcesService.prepare(this)
         start = intent.getStringExtra("url").orEmpty()
         val ink = Color.rgb(0x0d, 0x12, 0x10)
         val all = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(ink) }
@@ -99,6 +99,7 @@ class SiteCheck : Activity() {
 
     override fun finish() {
         CookieManager.getInstance().flush()
+        Gate.checked(applicationContext, start)
         // Lumen's own process waits for this file (app/src/jvm.rs, site_checked).
         try { File(cacheDir, "site-checked").writeText(start) } catch (_: Exception) {}
         super.finish()

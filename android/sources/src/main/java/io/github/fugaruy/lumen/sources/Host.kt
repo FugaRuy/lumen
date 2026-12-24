@@ -5,8 +5,8 @@ import android.app.Application
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.InputType
-import android.webkit.CookieManager
 import android.widget.EditText
 import androidx.preference.CheckBoxPreference
 import androidx.preference.EditTextPreference
@@ -24,6 +24,7 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.SourceFactory
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
@@ -37,6 +38,7 @@ import kotlinx.serialization.protobuf.ProtoBuf
 import nl.adaptivity.xmlutil.XmlDeclMode
 import nl.adaptivity.xmlutil.core.XmlVersion
 import nl.adaptivity.xmlutil.serialization.XML
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
@@ -45,7 +47,6 @@ import uy.kohesive.injekt.api.InjektScope
 import uy.kohesive.injekt.api.addSingleton
 import uy.kohesive.injekt.api.addSingletonFactory
 import uy.kohesive.injekt.registry.default.DefaultRegistrar
-import java.io.File
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -53,13 +54,11 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLException
 
-/** The answer to one question: words (JSON), or a picture's bytes. */
-class Answer(val json: JSONObject, val bytes: ByteArray? = null)
-
-/** Answers Lumen's questions with the sources you installed. Every question names the source's file and the source. */
-class Host(private val app: Application) {
-    private val loader = Loader(app)
+/** Answers questions with the sources of one file. Runs in that file's closed box (BoxService). */
+class Host(context: Context, what: JSONObject, apk: ByteArray) {
+    private val app: Application = Outside.App(context.applicationContext)
     private val network = NetworkHelper(app)
+    private val sources: List<Source>
 
     init {
         // What Mihon hands to its sources (they ask for these by type).
@@ -78,12 +77,20 @@ class Host(private val app: Application) {
                 setIndent(2)
             }
         }
+        val names = what.getJSONArray("classes").let { a -> (0 until a.length()).map { a.getString(it) } }
+        val loader = SourceLoader.load(apk, app.classLoader)
+        sources = names.flatMap { name ->
+            when (val o = Class.forName(name, false, loader).getDeclaredConstructor().newInstance()) {
+                is Source -> listOf(o)
+                is SourceFactory -> o.createSources()
+                else -> throw Refused("Lumen doesn't know this kind of source")
+            }
+        }
+        if (sources.isEmpty()) throw Refused("There are no sources in this file")
     }
 
     suspend fun answer(q: JSONObject): Answer = when (val op = q.getString("op")) {
-        "hello" -> Answer(JSONObject().put("lib", Loader.LIB))
-        "read" -> Answer(info(loader.read(File(q.getString("path")))))
-        "sources" -> Answer(JSONObject().put("sources", JSONArray(all(q).map(::source))))
+        "sources" -> Answer(JSONObject().put("sources", JSONArray(sources.map(::source))))
         "browse" -> Answer(browse(find(q), q))
         "filters" -> Answer(JSONObject().put("filters", filters(find(q).getFilterList())))
         "manga" -> Answer(manga(find(q), q))
@@ -92,19 +99,15 @@ class Host(private val app: Application) {
         "prefs" -> Answer(JSONObject().put("prefs", onMain { Settings(find(q)).list() }))
         "pref" -> Answer(onMain { Settings(find(q)).set(q.getString("key"), q.opt("value")) })
         "address" -> Answer(address(find(q), q))
-        "cookies" -> Answer(JSONObject().put("cookies", CookieManager.getInstance().getCookie(q.getString("url")).orEmpty()).put("ua", NetworkHelper.userAgent))
-        "forget" -> { forget(q.getString("url")); Answer(JSONObject()) }
+        // (its own cookies; the gate forgets what the site's page gave)
+        "forget" -> { q.getString("url").toHttpUrlOrNull()?.let { Outside.cookies.remove(it, null) }; Answer(JSONObject()) }
         else -> throw Refused("Unknown question: $op")
     }
 
-    private fun all(q: JSONObject): List<Source> = loader.sources(q.getString("path"), q.getLong("code"))
     private fun find(q: JSONObject): Source {
         val id = q.getString("id")
-        return all(q).firstOrNull { it.id.toString() == id } ?: throw Refused("This source isn't in its file any more. It may have a new name after an update")
+        return sources.firstOrNull { it.id.toString() == id } ?: throw Refused("This source isn't in its file any more. It may have a new name after an update")
     }
-
-    private fun info(i: ApkInfo) = JSONObject().put("pkg", i.pkg).put("name", i.name).put("version", i.version).put("code", i.code).put("lib", i.lib)
-        .put("adult", i.adult).put("keys", JSONArray(i.keys)).put("fits", i.lib == Loader.LIB).put("why", if (i.lib == Loader.LIB) "" else Loader.old(i))
 
     @Suppress("DEPRECATION")
     private fun source(s: Source): JSONObject = JSONObject().put("id", s.id.toString()).put("name", s.name).put("lang", s.lang.ifEmpty { s.language })
@@ -236,13 +239,6 @@ class Host(private val app: Application) {
         return JSONObject().put("url", url.orEmpty())
     }
 
-    /** Throws away what a site remembers about you (sign-ins and passed checks). */
-    private fun forget(url: String) {
-        val c = CookieManager.getInstance()
-        c.getCookie(url).orEmpty().split(';').map { it.substringBefore('=').trim() }.filter { it.isNotEmpty() }.forEach { c.setCookie(url, "$it=; Max-Age=0; Path=/") }
-        c.flush()
-    }
-
     // ---------------------------------------------------------------- a source's own settings
 
     /** The settings screen a source fills in: Android's own objects stay the model, Lumen draws them in its own way. */
@@ -266,15 +262,15 @@ class Host(private val app: Application) {
         private fun secret(p: EditTextPreference): Boolean {
             val words = "${p.key} ${p.title}".lowercase()
             if (listOf("password", "passwd", "passphrase", "api key", "apikey", "api_key", "token", "secret").any { it in words }) return true
-            val field = EditText(app)
             // (what the source does to the field is only readable inside that library)
-            quiet {
+            return quiet {
+                val field = EditText(app)
                 val get = EditTextPreference::class.java.getDeclaredMethod("getOnBindEditTextListener").apply { isAccessible = true }
-                (get.invoke(p) as? EditTextPreference.OnBindEditTextListener)?.onBindEditText(field)
-            }
-            val v = field.inputType and InputType.TYPE_MASK_VARIATION
-            return field.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT && (v == InputType.TYPE_TEXT_VARIATION_PASSWORD || v == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD) ||
-                field.transformationMethod is android.text.method.PasswordTransformationMethod
+                quiet { (get.invoke(p) as? EditTextPreference.OnBindEditTextListener)?.onBindEditText(field) }
+                val v = field.inputType and InputType.TYPE_MASK_VARIATION
+                field.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT && (v == InputType.TYPE_TEXT_VARIATION_PASSWORD || v == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD) ||
+                    field.transformationMethod is android.text.method.PasswordTransformationMethod
+            } ?: false
         }
 
         fun list(): JSONArray = JSONArray(walk(screen).mapIndexed { i, p ->
@@ -301,7 +297,8 @@ class Host(private val app: Application) {
 
         fun set(key: String, value: Any?): JSONObject {
             val p = walk(screen).filterIndexed { i, x -> (x.key ?: "#$i") == key }.firstOrNull() ?: throw Refused("That setting isn't there any more")
-            fun ok(v: Any) { if (!p.callChangeListener(v)) throw Refused("The source didn't accept that") }
+            // (Sources like to show "restart the app" on the screen at this point. A box has no screen: that's not a no.)
+            fun ok(v: Any) { val yes = try { p.callChangeListener(v) } catch (t: Throwable) { if (t.stackTrace.any { it.className.startsWith("android.widget.Toast") }) true else throw t }; if (!yes) throw Refused("The source didn't accept that") }
             when (p) {
                 is MultiSelectListPreference -> { val a = value as JSONArray; val v = (0 until a.length()).map { a.getString(it) }.toMutableSet(); ok(v); p.values = v }
                 is ListPreference -> { val v = value.toString(); ok(v); p.value = v }
@@ -325,12 +322,22 @@ class Host(private val app: Application) {
     companion object {
         inline fun <T> quiet(f: () -> T?): T? = try { f() } catch (_: Exception) { null } catch (_: LinkageError) { null }
 
+        /** When a source last tried to open a web browser of its own. */
+        @Volatile private var browser = -100_000L
+        private fun wantsBrowser(t: Throwable) = generateSequence(t) { it.cause }.take(12).any { x -> x.stackTrace.any { it.className.startsWith("android.webkit.") || it.className.startsWith("com.android.webview.") } }
+        /** Something went wrong outside of a question (on the main thread). */
+        fun noticed(t: Throwable) { if (wantsBrowser(t)) browser = SystemClock.elapsedRealtime() }
+
         /** Says in plain words what went wrong. */
         fun problem(t: Throwable): JSONObject {
             val chain = generateSequence(t) { it.cause }.take(12).toList()
             val o = JSONObject()
             chain.firstNotNullOfOrNull { it as? CheckNeeded }?.let { return o.put("error", it.message).put("check", it.url) }
             chain.firstNotNullOfOrNull { it as? Refused }?.let { return o.put("error", it.message) }
+            chain.firstNotNullOfOrNull { it as? Outside.AtHome }?.let { return o.put("error", it.message) }
+            noticed(t)
+            if (SystemClock.elapsedRealtime() - browser < 45_000) return o.put("error", "This source needs a web browser of its own, and the closed box it runs in has none. It can't work in Lumen for now").put("kind", "browser")
+            if (chain.any { it is SecurityException && it.message.orEmpty().contains("INTERNET") }) return o.put("error", "This source goes to the internet in a way its closed box doesn't allow").put("kind", "internet")
             val last = chain.last()
             val http = chain.firstNotNullOfOrNull { it as? HttpException }
             val text = when {

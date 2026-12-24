@@ -1,6 +1,7 @@
 //! Sources made for Mihon: small Android programs (.apk) you add yourself, from a store's link or from a file. Lumen comes
-//! without any. They run in a process of their own on the phone (android/sources); this is Lumen's side: stores,
-//! installing and updating with a check of who signed them, and asking them for manga, chapters and pages.
+//! without any. Each runs in a closed box on the phone, without files, internet or rights of its own (android/sources);
+//! this is Lumen's side: stores, installing and updating with a check of who signed them, and asking them for manga,
+//! chapters and pages.
 //!
 //! A manga or chapter from such a source is known by "x<number of the source>:<the source's own address for it>".
 use crate::{api::R, auth::Local, db::now, manga::{exec, one, q_rows}, mihon::Msg, msrc::{Card, Chap, Info, Src}, App};
@@ -10,7 +11,7 @@ use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::{Path as FsPath, PathBuf}, sync::{atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering::Relaxed}, OnceLock}, time::Duration};
 
-/// The version of Mihon's source interface Lumen has (android/sources, Loader.LIB).
+/// The version of Mihon's source interface Lumen has (android/sources, ApkReader.LIB).
 pub const LIB: &str = "1.6";
 const MAX_APK: usize = 80 << 20;
 
@@ -542,6 +543,8 @@ pub async fn bring_back(app: &App) -> usize {
 pub async fn care(app: App) {
     tokio::time::sleep(Duration::from_secs(15)).await;
     loop {
+        // What removed sources had kept: settings, cookies.
+        if supported() && app.db.kv("ext_gone").is_some_and(|x| x == "1") && ask(json!({ "op": "clean", "pkgs": installed(&app).keys().collect::<Vec<_>>() })).await.is_ok() { app.db.set_kv("ext_gone", ""); }
         if supported() && !installed(&app).is_empty() {
             let n = bring_back(&app).await;
             if n > 0 { println!("  {n} manga sources installed again from their stores"); }
@@ -652,10 +655,11 @@ async fn install_h(State(app): State<App>, Extension(Local(local)): Extension<Lo
     let e = s.list.iter().find(|e| e["pkg"].as_str() == Some(pkg)).cloned().ok_or_else(|| anyhow!("That source isn't in the store any more"))?;
     Ok(Json(install(&app, &e, &s).await?))
 }
-async fn update_all(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(_): Json<Value>) -> R {
+/// New versions of all of them, or of one ({"pkg"}).
+async fn update_all(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(b): Json<Value>) -> R {
     crate::api::pc_only(local)?;
     let (mut done, mut trouble) = (0, vec![]);
-    for (e, s) in updates(&app) { match install(&app, &e, &s).await { Ok(_) => done += 1, Err(x) => trouble.push(x.to_string()) } }
+    for (e, s) in updates(&app).into_iter().filter(|x| b["pkg"].is_null() || x.0["pkg"] == b["pkg"]) { match install(&app, &e, &s).await { Ok(_) => done += 1, Err(x) => trouble.push(x.to_string()) } }
     Ok(Json(json!({ "done": done, "trouble": trouble })))
 }
 
@@ -675,13 +679,16 @@ async fn from_file(State(app): State<App>, Extension(Local(local)): Extension<Lo
 async fn one_pkg(State(app): State<App>, Path(pkg): Path<String>) -> R {
     let h = installed(&app).remove(&pkg).ok_or_else(|| anyhow!("That source isn't installed any more"))?;
     let n: i64 = h.sources.iter().filter_map(|s| s["id"].as_str()).map(|i| one::<i64>(&app, "SELECT COUNT(*) FROM sources WHERE msrc=?1 AND in_library=1", &[&format!("x{i}")]).unwrap_or(0)).sum();
-    Ok(Json(json!({ "pkg": pkg, "name": h.name, "version": h.version, "adult": h.adult, "sources": h.sources, "store_name": stores(&app).iter().find(|s| s.0.url == h.store).map(|s| s.0.name.clone()), "in_library": n })))
+    // Where it went so far (the gate writes that down).
+    let hosts = ask(json!({ "op": "hosts", "pkg": pkg })).await.map(|v| v.0["hosts"].clone()).unwrap_or(json!([]));
+    Ok(Json(json!({ "hosts": hosts, "pkg": pkg, "name": h.name, "version": h.version, "adult": h.adult, "sources": h.sources, "store_name": stores(&app).iter().find(|s| s.0.url == h.store).map(|s| s.0.name.clone()), "in_library": n })))
 }
 async fn remove(State(app): State<App>, Path(pkg): Path<String>) -> R {
     if !good_pkg(&pkg) { return Err(anyhow!("Not a source").into()); }
     exec(&app, "DELETE FROM xapks WHERE pkg=?1", &[&pkg]);
-    let _ = std::fs::remove_file(file(&app, &pkg));
-    let _ = std::fs::remove_file(dir(&app).join(format!("{pkg}.icon")));
+    app.db.set_kv("ext_gone", "1"); // (its settings and cookies go a bit later: you may take it back)
+    crate::undo::delete(&file(&app, &pkg));
+    crate::undo::delete(&dir(&app).join(format!("{pkg}.icon")));
     crate::manga::sources_changed();
     Ok(Json(json!({ "ok": true })))
 }

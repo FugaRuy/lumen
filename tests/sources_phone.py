@@ -48,6 +48,8 @@ def answer(q):
         return dict(type='image/png'), bytes(x ^ 0x5A for x in b) if h.get('X-Mixed') else b
     if op == 'address': return dict(url=SITE + (q.get('manga') or {}).get('url', '')), b''
     if op in ('forget', 'cookies'): return dict(cookies='', ua=''), b''
+    if op == 'hosts': return dict(hosts=['10.0.2.2', 'covers.example.org']), b''
+    if op == 'clean': return {}, b''
     return dict(error='Unknown question: ' + op), b''
 def talk(c):
     def need(n):
