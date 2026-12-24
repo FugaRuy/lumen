@@ -92,7 +92,7 @@ a = ask(op='browse', path=paths['test'], code=3, id=O, mode='popular', page=1); 
 check('and its page closed by itself', 'SiteCheck' not in adb('shell', 'dumpsys activity activities | grep -i resumed'), adb('shell', 'dumpsys activity activities | grep -i resumed'))
 o = a['items'][0]; d = t(op='manga', id=O, url=o['url'], title=o['title'], details=True, list=True); check('an old-style source', d['manga']['title'] == 'Old book' and [c['name'] for c in d['chapters']] == ['Chapter 1', 'Chapter 2'], d)
 p = t(op='pages', id=O, **d['chapters'][0])['pages']; j, b = t(op='image', id=O, index=0, **p[0]); check('its pages', len(p) == 3 and b[:4] == b'\x89PNG', (p, j))
-h = ask(op='hosts', pkg=i['pkg'])['hosts']; print('went to:', h); check('where it went is written down', set(h) >= {'10.0.2.2', 'example.com'} and '127.0.0.1' not in h, h)
+h = ask(op='hosts', pkg='eu.kanade.tachiyomi.extension.en.paperlantern')['hosts']; print('went to:', h); check('where it went is written down', set(h) >= {'10.0.2.2', 'example.com'} and '127.0.0.1' not in h, h)
 # Its box stops in the middle of things: the next question opens a new one. Then the gate itself stops: what was kept is still there.
 adb('shell', 'kill -9 ' + next(p for _, p, n in procs() if ':box' in n)); time.sleep(2)
 check('after its box stopped, it goes on', len(t(op='browse', id=P, mode='popular', page=1)['items']) == 24)
