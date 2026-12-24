@@ -299,17 +299,17 @@ component Player inherits Rectangle {
             alignment: center;
             spacing: root.compact ? 8px : 12px;
             Rectangle {
-                width: root.elsewhere != "" ? 84px : 120px; height: 48px; border-radius: 24px; background: root.can-retry ? Theme.secondary-container : Theme.primary;
+                width: root.elsewhere != "" ? 80px : 120px; height: 48px; border-radius: 24px; background: root.can-retry ? Theme.secondary-container : Theme.primary;
                 Label { text: "Close"; color: root.can-retry ? Theme.on-secondary-container : Theme.on-primary; font-weight: Type.medium; }
                 TouchArea { clicked => { root.close(); } }
             }
             if root.elsewhere != "": Rectangle {
-                width: 128px; height: 48px; border-radius: 24px; background: Theme.secondary-container;
-                Label { text: "YouTube app"; color: Theme.on-secondary-container; font-weight: Type.medium; }
+                width: root.compact ? 96px : 128px; height: 48px; border-radius: 24px; background: Theme.secondary-container;
+                Label { text: root.compact ? "YouTube" : "YouTube app"; color: Theme.on-secondary-container; font-weight: Type.medium; }
                 TouchArea { clicked => { root.open-elsewhere(); } }
             }
             if root.can-retry: Rectangle {
-                width: root.elsewhere != "" ? 108px : 120px; height: 48px; border-radius: 24px; background: Theme.primary;
+                width: root.elsewhere != "" ? 104px : 120px; height: 48px; border-radius: 24px; background: Theme.primary;
                 Label { text: "Try again"; color: Theme.on-primary; font-weight: Type.medium; }
                 TouchArea { clicked => { root.retry(); } }
             }
