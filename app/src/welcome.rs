@@ -104,7 +104,7 @@ pub fn look(ui: &AppWindow) {
 }
 /// For the card in Settings.
 pub fn newer() -> Option<String> {
-    NEWER.with(|n| { let n = n.borrow(); (n["newer"] == true).then(|| { let k = n["news"].as_array().map_or(0, |l| l.len()); if k > 0 { format!("{k} new things, {}", crate::downloads::size(n["size"].as_u64().unwrap_or(0))) } else { crate::downloads::size(n["size"].as_u64().unwrap_or(0)) } }) })
+    NEWER.with(|n| { let n = n.borrow(); (n["newer"] == true).then(|| { let k = n["news"].as_array().map_or(0, |l| l.len()); if k > 0 { format!("{k} new thing{}, {}", if k == 1 { "" } else { "s" }, crate::downloads::size(n["size"].as_u64().unwrap_or(0))) } else { crate::downloads::size(n["size"].as_u64().unwrap_or(0)) } }) })
 }
 pub fn update_rows(v: &mut Vec<SetRow>) {
     let n = NEWER.with(|n| n.borrow().clone());
@@ -114,7 +114,7 @@ pub fn update_rows(v: &mut Vec<SetRow>) {
     v.push(info("2. Open the file you downloaded", "Lumen.apk"));
     v.push(info("3. Tap Get my backup back", "Lumen asks for it when it starts for the first time"));
     let l: Vec<&str> = n["news"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
-    if !l.is_empty() { v.push(header("What's new")); for x in l { v.push(info(x, "")); } }
+    if !l.is_empty() { v.push(header("What's new")); for x in l { v.push(crate::settings::note(x)); } }
 }
 pub fn get_update(ui: &AppWindow) {
     let url = NEWER.with(|n| n.borrow()["url"].as_str().unwrap_or("").to_string());

@@ -55,6 +55,8 @@ fn number(key: &str, title: &str, sub: &str, value: f64, min: i32, max: i32) -> 
 }
 pub fn text(key: &str, title: &str, sub: &str, value: &str) -> SetRow { SetRow { value: value.into(), ..r(key, "text", title, sub) } }
 pub fn action(key: &str, title: &str, sub: &str, button: &str, danger: bool) -> SetRow { SetRow { action: button.into(), danger, ..r(key, "action", title, sub) } }
+/// A line of text.
+pub fn note(text: &str) -> SetRow { r("", "note", text, "") }
 pub fn info(title: &str, sub: &str) -> SetRow { r("", "info", title, sub) }
 
 // Labels for the engine's values.
@@ -332,7 +334,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             if let Some(p) = problem() { v.push(action("problem-copy", "Last problem", p.lines().last().unwrap_or(""), "Copy", false)); }
             v.push(action("github", "Lumen on GitHub", "Updates and source code", "", false));
             v.push(header("New in this version"));
-            for x in lumen::update::news() { v.push(r("", "note", &x, "")); }
+            for x in lumen::update::news() { v.push(note(&x)); }
             "About"
         }
         _ => "Settings",
@@ -653,7 +655,9 @@ pub fn open_page(ui: &AppWindow, p: &str) {
     if ss.get_open() || ui.get_tab() == crate::TAB_SETTINGS { let now = (STACK.with(|s| s.borrow().clone()), DIRECT.get(), ss.get_open()); if !now.0.is_empty() { OUTER.with(|o| o.borrow_mut().push(now)); } }
     STACK.with(|s| *s.borrow_mut() = vec![p.to_string()]);
     DIRECT.set(true);
-    ui.global::<SettingsState>().set_open(true);
+    // (never the page from before in the meantime)
+    if !ss.get_open() { ss.set_title("".into()); ss.set_rows(ModelRc::default()); }
+    ss.set_open(true);
     load(ui);
 }
 
@@ -665,7 +669,8 @@ fn load(ui: &AppWindow) {
         let s = engine.call("GET", "/api/settings", None).await.unwrap_or(Value::Null);
         let addons = engine.call("GET", "/api/addons", None).await.unwrap_or(Value::Null);
         let track = engine.call("GET", "/api/track", None).await.map(|t| t["services"].clone()).unwrap_or(Value::Null);
-        let info_v = engine.call("GET", "/api/info", None).await.unwrap_or(Value::Null);
+        // (this one waits for yt-dlp to say its version, a few seconds the first time)
+        let info_v = if ["", "advanced", "tools", "about"].contains(&here.as_str()) { engine.call("GET", "/api/info", None).await.unwrap_or(Value::Null) } else { Value::Null };
         let extra = if here.starts_with("manga-") { crate::manga::fetch(&here).await } else if here == "torrents" { engine.call("GET", "/api/torrents/status", None).await.unwrap_or(Value::Null) } else { Value::Null };
         let engine2 = engine.clone();
         let _ = slint::invoke_from_event_loop(move || {

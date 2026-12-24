@@ -344,11 +344,14 @@ fn magnet_for(st: &Value, title: &str) -> Option<String> {
 
 /// Turn a chosen stream into a library item (and start it). Returns the item to play.
 pub async fn take(app: &App, st: &Value, title: &str, download: bool, meta: Option<(&str, &str)>) -> Result<Value> {
-    let mut res = take_inner(app, st, title, download).await?;
+    let direct = matches!(s(st, "kind").as_str(), "direct" | "youtube");
+    let mut res = take_inner(app, st, title, download && !direct).await?;
     if let (Some((t, id)), Some(item)) = (meta, res["item"].as_i64()) {
         app.db.set_meta(item, t, id);
         if let Ok(src) = group_under_title(app, item, t, id).await { res["source"] = json!(src); }
     }
+    // (only now that it's known to be a movie or an episode: those may have to wait for the night)
+    if let (true, Some(item)) = (download && direct, res["item"].as_i64()) { jobs::enqueue_download(app, item, ""); }
     Ok(res)
 }
 

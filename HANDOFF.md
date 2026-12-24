@@ -66,6 +66,11 @@ manga, books and novels, with everything playable offline.
 | `app/src/jvm.rs` | Android calls through JNI (Sys.java). Uses the **real Activity** (`set_activity` in `android.rs`), not the ndk-context Application |
 | `src/ext.rs`, `android/sources` | Sources made for Mihon: stores, installing with the signature checked, updates (engine); the Kotlin part that loads and runs the .apk files in the process `:sources` and answers over a unix socket (`README.md` there) |
 | `src/connect.rs`, `app/src/connect.rs`, `app/ui/sources.slint` | "Add a source": tells what any link is, tries it, adds it in the right place |
+| `android/sources`: `Gate.kt`, `BoxService.kt`, `Outside.kt`, `Kept.kt` | The closed boxes: a source's file runs in an isolated process and only gets lines to servers and its own small notes, both through the gate |
+| `app/src/tester.rs` | My sources: tests every source (movies, manga, books, stores), says how fast or what's wrong |
+| `app/src/welcome.rs`, `src/update.rs`, `WHATSNEW.md` | First start (backup back or fresh), "Welcome back", the card about a newer Lumen. WHATSNEW: one line per new thing, newest version only; it's in the app and on the download page |
+| `app/src/menu.rs`, `undo.rs`, `past.rs`, `net.rs`, `report.rs` | The sheet after holding something, Undo in the message at the bottom, past searches, no internet, the report with a picture of the screen |
+| `app/src/night.rs`, `Night.java`, `KeepAlive.java` | Big downloads only at night: an alarm starts the engine without a window |
 | `app/src/check.rs`, `SiteCheck.kt` | A site that wants to see a person: errors end with `[check:URL]`, the screen offers "Open the site" |
 | `android/testsource`, `tests/sources_mock.py`, `tests/sources_phone.py` | A made-up source, its made-up site and store, and a pretend `:sources` process for the preview |
 | `android/` | Gradle project. Java helpers: `LumenActivity`, `Sys`, `Playback` (MediaSession), `KeepAlive`. Also `emulator-test.sh` |
@@ -295,6 +300,19 @@ Try here: `tests/ytmock.py` + `tests/covers.py` (pretend YouTube Music with made
   (`app/ui/listen.slint`). A video he listens to stays a video: not in Music's "Listen again", and the music he had on waits
   (`music::WAITING`). Those listed wrongly before are taken out once (`yt::videos_out_of_music`).
 
+### 24 Dec, evening: sources in closed boxes, and the first group of picks
+
+- **Closed boxes** (his words are under Hard limits). `BoxService` is `isolatedProcess`: no internet, no files, no other apps.
+  `Gate.kt` opens it, hands it connected sockets for servers on the internet (never the phone itself or the home network, unless
+  he typed that address in the source's own settings), and keeps its settings and cookies apart from every other source.
+  `Nosy.kt` in the test source tries 18 ways out; all fail on the test phone. Settings → Manga → Manga sources → a source lists the sites it
+  went to. A box has no screen, so sources that need a web browser of their own say so and don't work.
+  What a source still learns: what he searches, opens and fills in there; the site sees his internet address.
+- A movie from a direct link is queued only after it's known to be a movie (`addons::take`), or it wouldn't wait for the night.
+- Search in Watch shows what he has first ("In your library"), without waiting for the add-ons.
+- The published APK is for arm64 only; the test phone uses the universal one from the same build.
+- The preview skips the first-start question with `LUMEN_NO_WELCOME=1`; `LUMEN_OFFLINE=file` and `LUMEN_SHAKE=file` pretend.
+
 ### The basics of a video player (Ruy asked to study them, 24 Dec; Lumen checked against them)
 
 | Basic | How it should be | Lumen |
@@ -374,7 +392,7 @@ multimedia app requirements, Chromium's `CodecNeedsFlushWorkaround`.
 
 ## Known problems and open work
 
-- Not confirmed on his phone: everything from 24 Dec, music home, gestures and brightness, adding Torrentio, a real VPN.
+- Not confirmed on his phone: night downloads, shaking, sharing a report, PDFs, music home, gestures and brightness, adding Torrentio, a real VPN.
 - GitHub's machines get YouTube's robot check in the emulator, so real playback only shows on his phone.
 - `LUMEN_VERSION_CODE` is probably always 1 (the checkout on GitHub has no history).
 - Followed sites without a feed still use yt-dlp for checks, only while the app is open.
@@ -386,7 +404,7 @@ multimedia app requirements, Chromium's `CodecNeedsFlushWorkaround`.
 Numbers are from the ideas list in the chat. Each APK means reinstalling for him, so picks go out in a few APKs, in this order.
 Every item is tested in the preview (and on the test phone where it can be) before it goes in.
 
-1. **Start and sources:** a "Welcome back" screen after a reinstall with Restore my backup (3); a sources tester: every source he
+1. **Start and sources (built 24 Dec, evening):** a "Welcome back" screen after a reinstall with Restore my backup (3); a sources tester: every source he
    added, does it work, how fast, and why not (4, his words: "sources tester and probing"); watched by itself from 80 %, he can
    change the number, and marking it himself (10); undo after deleting, pull down to refresh, a second tap on a tab goes to the
    top, past searches (12); no internet: every tab shows what's on the phone by itself (30); big downloads only at night on

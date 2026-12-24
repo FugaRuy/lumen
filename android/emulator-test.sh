@@ -36,6 +36,11 @@ done
 ok "engine running inside the app"
 sleep 8
 timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed"
+# The very first start asks for a backup: "Start fresh", at the bottom.
+shot 0-first-start
+read W H <<<"$(timeout 30 adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /')"
+DPI=$(timeout 30 adb shell wm density | tail -1 | sed 's/.*: //' | tr -d '\r')
+timeout 30 adb shell input touchscreen swipe $((W / 2)) $((H - 84 * DPI / 160)) $((W / 2)) $((H - 84 * DPI / 160)) 90 ; sleep 3
 shot 1-watch-empty
 timeout 30 adb logcat -d -s Lumen:* | tail -20
 python3 - <<'EOF' || fail "tools"
@@ -416,6 +421,40 @@ fi
 timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|JNI ERROR" | head -10
 timeout 30 adb shell wm size reset ; timeout 30 adb shell wm density reset
 if timeout 30 adb shell dumpsys window | grep mCurrentFocus | grep -q "$PKG"; then ok "every tab looked at with the room of an S24+"; else warn "Lumen wasn't in front when its tabs were looked at (see screenshots 33 to 36)"; fi
+
+# "Only at night": a movie waits by day, and downloads at the hour you chose while Lumen is closed.
+timeout 20 adb forward tcp:8686 tcp:8686 >/dev/null
+NOW=$(timeout 30 adb shell date +%H | tr -d '\r'); NOW=$((10#$NOW)); FROM=$(( (NOW + 3) % 24 ))
+cp /tmp/www/clip.mp4 /tmp/www/night.mp4
+if python3 - $FROM <<'EOF'
+import json, sys, time, urllib.request
+B, H = "http://127.0.0.1:8686", int(sys.argv[1])
+def call(p, body=None):
+    r = urllib.request.Request(B + p, data=None if body is None else json.dumps(body).encode(), headers={"content-type": "application/json"})
+    return json.loads(urllib.request.urlopen(r, timeout=90).read())
+s = call("/api/settings"); s.update(night_only=True, night_from=H, night_to=(H + 4) % 24); call("/api/settings", s)
+t = call("/api/discover/take", {"title": "Night movie", "download": True, "meta_type": "movie", "meta_id": "tt0000001", "stream": {"kind": "direct", "url": "http://10.0.2.2:9960/night.mp4"}})
+time.sleep(12)
+j = [x for x in call("/api/jobs") if x.get("item_id") == t["item"]]
+print("by day:", [(x["status"], x.get("error")) for x in j])
+open("/tmp/night-id", "w").write(str(t["item"]))
+assert j and j[0]["status"] == "queued"
+EOF
+then ok "a movie waits for the night"; else warn "the movie didn't wait for the night"; fi
+timeout 30 adb shell dumpsys alarm | grep -A4 "$PKG" | grep -iE "NIGHT|origWhen|when=" | head -4
+timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 3
+timeout 30 adb shell "kill -9 \$(pidof $PKG)" ; sleep 3
+timeout 30 adb logcat -c
+timeout 30 adb shell settings put global auto_time 0
+D=$(timeout 30 adb shell date +%s | tr -d '\r') ; AT=$(( D - D % 3600 + 3 * 3600 + 40 ))   # 00:40 past the hour, 20 seconds before the alarm
+timeout 30 adb shell "date @$AT" ; timeout 30 adb shell date
+for i in $(seq 1 40); do timeout 20 adb logcat -d -s Lumen:* | grep -q "night: going on" && break; sleep 3; done
+timeout 30 adb shell cmd statusbar expand-notifications ; sleep 2 ; shot 44-night ; timeout 30 adb shell cmd statusbar collapse
+timeout 20 adb forward tcp:8686 tcp:8686 >/dev/null
+DONE=""
+for i in $(seq 1 30); do curl -s -m 10 "$B/api/items/$(cat /tmp/night-id)" | grep -q '"status":"done"' && { DONE=1; break; } ; sleep 3; done
+timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E | tail -12
+if [ -n "$DONE" ]; then ok "it downloaded at night while Lumen was closed"; else warn "nothing was downloaded at night (see above)"; fi
 echo "ALL GOOD"
 # The emulator can hang while shutting down (seen on GitHub's servers) — stop it hard ourselves.
 kill $WWW ${TOR1:-} ${TOR2:-} ${MOCK:-} 2>/dev/null || true

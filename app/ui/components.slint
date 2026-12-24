@@ -629,7 +629,7 @@ export component FilledButton inherits Rectangle {
     row := HorizontalLayout {
         alignment: center;
         spacing: 8px;
-        Image { source: root.icon; width: root.big ? 24px : 18px; height: self.width; y: (parent.height - self.height) / 2; colorize: root.tonal ? Theme.on-secondary-container : Theme.on-primary; }
+        if root.icon.width > 0: Image { source: root.icon; width: root.big ? 24px : 18px; height: self.width; y: (parent.height - self.height) / 2; colorize: root.tonal ? Theme.on-secondary-container : Theme.on-primary; }
         Label {
             text: root.text;
             font-size: Type.label-large;

@@ -251,7 +251,7 @@ fn hold(ui: &AppWindow, id: i32) {
     let before: Vec<i32> = if show { earlier(id).unwrap_or_else(|| ids(&eps[..=at])) } else { vec![] };
     let all = ids(&eps);
     let ic = ui.global::<crate::Icons>();
-    let mut l = vec![if e.watched { crate::menu::row("no", ic.get_visibility_off(), "Not watched") } else { crate::menu::row("yes", ic.get_check_circle(), "Watched") }];
+    let mut l = vec![if e.watched { crate::menu::row("no", ic.get_visibility_off(), "Mark as not watched") } else { crate::menu::row("yes", ic.get_check_circle(), "Mark as watched") }];
     if before.len() > 1 { l.push(crate::menu::row2("before", ic.get_done_all(), "Watched up to here", &if before.len() == 2 { "This one and the one before it".to_string() } else { format!("This one and the {} before it", before.len() - 1) })); }
     if all.len() > 1 { if eps.iter().all(|e| e.watched) { l.push(crate::menu::row2("none", ic.get_undo(), "Watch it all again", &format!("Marks all {} here as not watched", all.len()))); } else { l.push(crate::menu::row2("all", ic.get_done_all(), if show { "Watched the whole season" } else { "Watched all of them" }, &format!("All {} in this list", all.len()))); } }
     if e.progress > 0.01 || e.watched { l.push(crate::menu::row("start", ic.get_replay(), "Play from the start")); }
