@@ -1316,6 +1316,25 @@ mod tests {
             Err(e) => println!("YT-LIVE {name}: FAIL {e:#}"),
         };
         let n = |v: &Value| v["items"].as_array().map(|a| a.len()).unwrap_or(0);
+        // The clients whose links have a puzzle, with YouTube's script of today: is each edition there, does it still have
+        // both functions, and do the links open? (The account's edition can only be tried without its links here.)
+        for e in [Edition::Tv, Edition::Tcl] {
+            let made = async {
+                let p = ytjs::player(&app, e).await?;
+                let mut a = json!({ "streamingData": { "adaptiveFormats": [{ "signatureCipher": "s=AOq0QJ8wRgIhAKtest1234567890abcdefghijklmnopqrstuvwxyzABCDEFGH&sp=sig&url=https%3A%2F%2Fx.googlevideo.com%2Fvideoplayback%3Fn%3DZdZIqFPQK-Ty8wId" }] } });
+                ytjs::unlock(&app, &p, &mut a).await?;
+                anyhow::Ok((p.sts, a["streamingData"]["adaptiveFormats"][0]["url"].as_str().unwrap_or("not solved").to_string()))
+            }.await;
+            match made { Ok((sts, u)) => println!("YT-LIVE script {e:?}: OK, version {sts}, {u}"), Err(x) => println!("YT-LIVE script {e:?}: FAIL {x:#}") }
+        }
+        let tv = PLAYER_CLIENTS.iter().position(|c| c.js.is_some() && !c.account).unwrap();
+        for id in ["dQw4w9WgXcQ", "jNQXAC9IVRw"] {
+            match ask(&app, tv, id, false).await {
+                Ok(Answer::Works(v)) => println!("YT-LIVE as TV {id}: OK sizes {:?}", v["videos"].as_array().map(|a| a.iter().map(|x| x["h"].as_u64().unwrap_or(0)).collect::<Vec<_>>())),
+                Ok(Answer::Later(at, _)) => println!("YT-LIVE as TV {id}: opens in {} s", at.saturating_duration_since(Instant::now()).as_secs()),
+                Err(e) => println!("YT-LIVE as TV {id}: FAIL {e:#}"),
+            }
+        }
         let s = search(&app, "lofi hip hop", "videos", None).await;
         report("search", &s, &|v| format!("{} items, first {:?}, next {}", n(v), v["items"][0]["title"], v["next"].is_string()));
         if let Ok(v) = &s { if let Some(t) = v["next"].as_str() { let m = search(&app, "lofi hip hop", "videos", Some(t)).await; report("search page 2", &m, &|v| format!("{} items", n(v))); } }
