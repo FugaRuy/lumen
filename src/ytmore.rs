@@ -166,7 +166,7 @@ pub fn sheets(v: &Value, dur: f64) -> Value {
     let s = &v["storyboards"];
     let Some(spec) = s["playerStoryboardSpecRenderer"]["spec"].as_str() else { return Value::Null };
     let mut p = spec.split('|');
-    let Some(base) = p.next().filter(|b| b.starts_with("https://")) else { return Value::Null };
+    let Some(base) = p.next().filter(|b| b.starts_with("https://") || std::env::var("LUMEN_YT_API").is_ok_and(|m| b.starts_with(&m))) else { return Value::Null };
     let mut best = Value::Null;
     for (level, l) in p.enumerate() {
         let f: Vec<&str> = l.split('#').collect();

@@ -209,6 +209,8 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
         }
         "youtube" => {
             v.push(switch("sponsorblock", "Skip sponsors (SponsorBlock)", "Jumps over sponsors, self-promotion and subscribe reminders, and cuts them from downloads", b("sponsorblock")));
+            v.push(switch("calm_titles", "Calmer titles and pictures", "Without shouting and bait: from viewers (DeArrow, dearrow.ajay.app). The video's own title is under …more", b("calm_titles")));
+            v.push(switch("show_dislikes", "Dislikes", "About how many: an estimate by Return YouTube Dislike (returnyoutubedislike.com)", b("show_dislikes")));
             v.push(switch("autoplay_next", "Autoplay", "Plays the next video when one ends", b("autoplay_next")));
             v.push(action("yt-test", "Videos or songs start slowly?", "Tries every way to play one and shows how long each takes", "Test", false));
             "YouTube"

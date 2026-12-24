@@ -18,13 +18,13 @@ import { AddScreen, AddState, Pick } from "addlink.slint";
 import { SettingsScreen, SettingsState, SetRow, SetTile, SetTile } from "settings.slint";
 import { ReadTab, ReadState, PageState, BrowseState, BookSearchState, FindState, FindScreen, Row, ReadPageScreen, BrowseScreen, BookSearchScreen } from "read.slint";
 import { ReaderScreen, ReaderState, PageImg, Block } from "reader.slint";
-import { YouTubeTab, YtState, YtPage, YtWatch, Vid, YtPageScreen, YtWatchPanel } from "youtube.slint";
+import { YouTubeTab, YtState, YtPage, YtWatch, Vid, Comment, YtPageScreen, YtWatchPanel, YtFilterSheet } from "youtube.slint";
 import { AccountState, Acc, AccountSheet, SignInQuestion } from "account.slint";
 import { ListenScreen } from "listen.slint";
 import { ConnectState, ConnectScreen, StoreState, StoreScreen, StoreItem, FilterState, FilterSheet, FilterRow, CatalogState, CatalogScreen, CatRow } from "sources.slint";
 import { MusicTab, MusicState, MusicPage, MusicPageScreen, Tile, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ListScreen, MusicSearchScreen, MiniPlayer, FullPlayer, SongSheet } from "music.slint";
 
-export { ReportState, WelcomeState, BackRow, MenuState, MenuRow, Touch, TestState, TestRow, TestStep, Tops, Past, Net, ConnectState, StoreState, StoreItem, FilterState, FilterRow, CatalogState, CatRow, Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block , YtState, YtPage, YtWatch, Vid , AppKeys, Icons }
+export { ReportState, WelcomeState, BackRow, MenuState, MenuRow, Touch, TestState, TestRow, TestStep, Tops, Past, Net, ConnectState, StoreState, StoreItem, FilterState, FilterRow, CatalogState, CatRow, Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block , YtState, YtPage, YtWatch, Vid, Comment, AppKeys, Icons }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;
@@ -349,8 +349,10 @@ export component AppWindow inherits Window {
             y: root.top + root.width * 9 / 16;
             width: parent.width;
             height: parent.height - self.y;
+            bottom-inset: root.bottom;
         }
     }
+    if YtPage.open && YtPage.filtering: YtFilterSheet { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
 
     if AccountState.open != "": AccountSheet { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
     if AccountState.ask != "": SignInQuestion { width: parent.width; height: parent.height; }

@@ -32,6 +32,9 @@ struct Now {
     parts: Vec<(f64, f64, String)>,
     /// Chapters: where they start and what they're called.
     chapters: Vec<(f64, String)>,
+    /// Small pictures for while you drag: YouTube's sheets, or made from the file.
+    sheets: serde_json::Value,
+    on_phone: bool,
     /// Settings → Playback → Skip intros and endings.
     how: String,
     skipped: Vec<usize>,
@@ -411,6 +414,7 @@ pub fn show_loading(ui: &AppWindow, title: &str, text: &str) -> u64 {
     ps.set_sheet("".into());
     ps.set_show_next_card(false);
     ps.set_has_chapters(false);
+    forget_peeks(ui);
     ps.set_chapters(Default::default());
     ps.set_chapter("".into());
     ps.set_skip_label("".into());
@@ -528,6 +532,8 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
             skipped: vec![],
             parts: vec![],
             chapters: vec![],
+            sheets: src["sheets"].clone(),
+            on_phone: engine.app.db.item(id).is_some_and(|i| i.status == "done" && !i.is_audio),
             how: crate::settings::local()["skip_parts"].as_str().unwrap_or(SKIP[0].0).to_string(),
             youtube: src["youtube"].is_string(),
             video: src["youtube"].as_str().map(String::from),
@@ -959,6 +965,7 @@ fn save_progress(pos: f64, dur: f64) {
 pub fn back(ui: &AppWindow) {
     let ps = ui.global::<PlayerState>();
     if !ps.get_sheet().is_empty() { ps.set_sheet("".into()); return; }
+    if ps.get_page() && ui.global::<crate::YtWatch>().get_comments_open() { ui.global::<crate::YtWatch>().set_comments_open(false); return; }
     if ps.get_sync() { ps.set_sync(false); return; }
     if ps.get_can_shrink() && !ps.get_page() { shrink(ui); return; }
     close(ui);
@@ -1021,6 +1028,7 @@ pub fn close(ui: &AppWindow) {
     ps.set_marks(Default::default());
     ps.set_chapters(Default::default());
     ps.set_has_chapters(false);
+    forget_peeks(ui);
     ps.set_chapter("".into());
     ps.set_skip_label("".into());
     ps.set_sync(false);
@@ -1169,7 +1177,60 @@ fn lang_name(code: &str) -> String {
     }.to_string()
 }
 
+thread_local! {
+    /// The sheets and pictures of this video (dropped with it), and where you're dragging now.
+    static PEEKS: RefCell<std::collections::HashMap<String, Option<slint::Image>>> = RefCell::new(Default::default());
+    static PEEK_AT: std::cell::Cell<f32> = const { std::cell::Cell::new(-1.0) };
+}
+fn forget_peeks(ui: &AppWindow) { PEEKS.with(|p| p.borrow_mut().clear()); let ps = ui.global::<PlayerState>(); ps.set_has_peek(false); ps.set_peek(Default::default()); }
+/// Shows the picture at `t`, or gets it and shows it if you're still about there.
+fn peek(ui: &AppWindow, t: f32) {
+    PEEK_AT.with(|p| p.set(t));
+    let Some((id, sh, on_phone)) = NOW.lock().as_ref().map(|n| (n.id, n.sheets.clone(), n.on_phone)) else { return };
+    let ps = ui.global::<PlayerState>();
+    let n = |k: &str| sh[k].as_f64().unwrap_or(0.0);
+    let (key, clip) = if let Some(url) = sh["url"].as_str().filter(|_| n("every") > 0.0) {
+        let i = ((t as f64 / n("every")) as i64).clamp(0, n("count") as i64 - 1);
+        let (cols, rows) = (n("cols") as i64, n("rows") as i64);
+        let on = i % (cols * rows).max(1);
+        (url.replace("$M", &(i / (cols * rows).max(1)).to_string()), Some(((on % cols) as i32 * n("w") as i32, (on / cols) as i32 * n("h") as i32, n("w") as i32, n("h") as i32)))
+    } else if on_phone { (format!("/api/items/{id}/frame?t={}", (t / 5.0) as i64 * 5), None) } else { return };
+    match PEEKS.with(|p| p.borrow().get(&key).cloned()) {
+        Some(Some(img)) => {
+            let s = img.size();
+            let (x, y, w, h) = clip.unwrap_or((0, 0, s.width as i32, s.height as i32));
+            ps.set_peek(img); ps.set_peek_x(x); ps.set_peek_y(y); ps.set_peek_w(w); ps.set_peek_h(h);
+            ps.set_has_peek(true);
+        }
+        Some(None) => {}   // on its way, or there is none
+        None => {
+            // One at a time from a file: each takes a moment, and only the last place you were counts.
+            if clip.is_none() && PEEKS.with(|p| p.borrow().values().filter(|v| v.is_none()).count()) >= 2 { return; }
+            PEEKS.with(|p| p.borrow_mut().insert(key.clone(), None));
+            let Some(engine) = crate::ENGINE.get().cloned() else { return };
+            let w = ui.as_weak();
+            crate::rt().spawn(async move {
+                let got = match engine.bytes(&key).await { Ok(b) => tokio::task::spawn_blocking(move || image::load_from_memory(&b).ok().map(|i| i.to_rgba8())).await.ok().flatten(), Err(_) => None };
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = w.upgrade() else { return };
+                    if NOW.lock().as_ref().is_none_or(|n| n.id != id) { return; }
+                    PEEKS.with(|p| {
+                        let mut p = p.borrow_mut();
+                        match got {
+                            Some(i) => { p.insert(key, Some(slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(i.as_raw(), i.width(), i.height())))); }
+                            None if clip.is_none() => { p.remove(&key); }
+                            None => {}
+                        }
+                    });
+                    if ui.global::<PlayerState>().get_seek_preview() >= 0.0 { peek(&ui, PEEK_AT.with(|p| p.get())); }
+                });
+            });
+        }
+    }
+}
+
 fn wire(ui: &AppWindow) {
+    { let w = ui.as_weak(); ui.global::<PlayerState>().on_peek_at(move |t| { if let Some(ui) = w.upgrade() { peek(&ui, t); } }); }
     wire_sync(ui);
     let ps = ui.global::<PlayerState>();
     let w = ui.as_weak();

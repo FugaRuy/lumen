@@ -362,7 +362,7 @@ component Player inherits Rectangle {
         }
 
         // centre: −10 · play/pause · +10 (the loading message takes this place while loading)
-        if !root.loading: HorizontalLayout {
+        if !root.loading && !(root.seek-preview >= 0 && PlayerState.has-peek): HorizontalLayout {
             y: (parent.height - 72px) / 2;
             height: 72px;
             alignment: center;
@@ -449,8 +449,30 @@ component Player inherits Rectangle {
         }
     }
 
+    // Dragging: the picture at that place, above your finger.
+    property <float> peek-frac: root.duration > 0 ? clamp(root.seek-preview / root.duration, 0, 1) : 0;
+    if root.seek-preview >= 0 && PlayerState.has-peek && root.error == "": Rectangle {
+        property <length> bar-x: (root.compact ? 12px : 16px) + root.side-inset + 56px;
+        property <length> bar-w: root.width - 2 * self.bar-x - (root.compact ? 48px : 8px);
+        width: root.compact ? 144px : 176px;
+        height: self.width * PlayerState.peek-h / max(1, PlayerState.peek-w);
+        x: clamp(self.bar-x + self.bar-w * root.peek-frac - self.width / 2, 8px + root.side-inset, root.width - self.width - 8px - root.side-inset);
+        y: parent.height - root.bottom-inset - (root.compact ? 50px : 116px) - self.height;
+        border-radius: 12px;
+        clip: true;
+        background: #000000;
+        Image {
+            width: parent.width; height: parent.height;
+            source: PlayerState.peek;
+            source-clip-x: PlayerState.peek-x; source-clip-y: PlayerState.peek-y; source-clip-width: PlayerState.peek-w; source-clip-height: PlayerState.peek-h;
+            image-fit: cover;
+        }
+        Rectangle { border-width: 1.5px; border-color: #ffffffa0; border-radius: 12px; }
+        Rectangle { y: parent.height - 24px; height: 24px; background: #000000a0; Label { text: root.fmt(root.seek-preview) + (PlayerState.chapter != "" ? "  " + PlayerState.chapter : ""); color: #ffffff; font-size: Type.label-medium; horizontal-alignment: center; overflow: elide; width: parent.width - 12px; } }
+    }
+
     // The chapter you're in: tap for all of them.
-    if root.controls && !root.locked && !root.compact && PlayerState.has-chapters && root.error == "": Rectangle {
+    if !(root.seek-preview >= 0 && PlayerState.has-peek) && root.controls && !root.locked && !root.compact && PlayerState.has-chapters && root.error == "": Rectangle {
         x: 16px + root.side-inset;
         y: parent.height - root.bottom-inset - 104px - self.height - 4px;
         height: 36px;
@@ -582,6 +604,14 @@ export global PlayerState {
     /// Where the chapters begin (0..1), the one at this moment, and the button for an intro or ending.
     in-out property <[float]> chapters;
     in-out property <bool> has-chapters;
+    /// The picture at the place you drag to: a piece of a sheet with many.
+    in-out property <image> peek;
+    in-out property <bool> has-peek;
+    in-out property <int> peek-x;
+    in-out property <int> peek-y;
+    in-out property <int> peek-w: 16;
+    in-out property <int> peek-h: 9;
+    callback peek-at(float);
     in-out property <string> chapter;
     in-out property <string> skip-label;
     in-out property <bool> skip-fresh;
@@ -699,6 +729,7 @@ export component PlayerScreen inherits Rectangle {
         sheet: PlayerState.sheet;
         aspect-label: PlayerState.aspect-label;
         seek-preview <=> PlayerState.seek-preview;
+        changed seek-preview => { if self.seek-preview >= 0 { PlayerState.peek-at(self.seek-preview); } }
         touch(a0, a1, a2) => { PlayerState.touch(a0, a1, a2); }
         pinch(a0) => { PlayerState.pinch(a0); }
         toggle-play => { PlayerState.toggle-play(); }

@@ -404,6 +404,8 @@ multimedia app requirements, Chromium's `CodecNeedsFlushWorkaround`.
 
 - **He reported (24 Dec, 19:58): "scrolling through the app is slugging and doesnt feel responsive and llightning fast. it also seems
   that it doesnt work well with my 120 hz display, fix it after you're done".** Goes in the next APK, after the YouTube part.
+- **New icon** (24 Dec, 20:02): the tab colours flowing into each other, filling the icon, no play button, no dark background. Five
+  drawn with `design/icon.py` and sent to him; waiting for his choice, then it goes in as `mipmap` (adaptive).
 
 - Not confirmed on his phone: night downloads, shaking, sharing a report, PDFs, music home, gestures and brightness, adding Torrentio, a real VPN.
 - GitHub's machines get YouTube's robot check in the emulator, so real playback only shows on his phone.

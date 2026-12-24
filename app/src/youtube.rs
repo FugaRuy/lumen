@@ -2,7 +2,7 @@
 //! Everything comes straight from YouTube through the engine (no yt-dlp). Pictures load just
 //! around where you are and are dropped far behind, so long feeds stay light.
 
-use crate::{AppWindow, PlayerState, Vid, YtPage, YtState, YtWatch};
+use crate::{AppWindow, Comment, Icons, PlayerState, Vid, YtPage, YtState, YtWatch};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -29,6 +29,12 @@ struct St {
     current: Value,
     /// Playing a playlist: what comes next.
     queue: Vec<Value>,
+    /// The comments on screen, how to get more, and in which order.
+    comments: Vec<Value>,
+    com_next: Option<String>,
+    com_sort: [Option<String>; 2],
+    com_gen: u64,
+    com_busy: bool,
     suggest_timer: Option<slint::Timer>,
     suggest_gen: u64,
 }
@@ -120,8 +126,24 @@ fn pictures(ui: &AppWindow, w: Which, first: usize) {
             let (engine, weak) = (engine.clone(), weak.clone());
             let (pw, ph) = if channel { (th.min(320), th.min(320)) } else { (tw, th) };
             while set.len() >= 6 { set.join_next().await; }
+            let (vid, title) = (v["id"].as_str().unwrap_or("").to_string(), v["was"].as_str().or(v["title"].as_str()).unwrap_or("").to_string());
+            let plain = !matches!(v["kind"].as_str(), Some("video" | "short" | "live"));
             set.spawn(async move {
-                let Ok(b) = crate::images::bytes(&engine, &url, pw).await else { return };
+                // Its calmer title and picture, if viewers wrote one. The list doesn't wait long for that.
+                let ask = async { if plain { return Value::Null; } let p = format!("/api/yt/calm/{vid}?title={}", enc(&title)); tokio::time::timeout(Duration::from_millis(1800), engine.call("GET", &p, None)).await.ok().and_then(|r| r.ok()).unwrap_or(Value::Null) };
+                let (calm, own) = tokio::join!(ask, crate::images::bytes(&engine, &url, pw));
+                if let Some(t) = calm["title"].as_str().map(String::from) {
+                    let weak = weak.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let Some(ui) = weak.upgrade() else { return };
+                        if list(w, |l| { let ok = l.gen == gen && l.items.get(i).is_some_and(|x| x["id"] == vid.as_str()); if ok { l.items[i]["was"] = json!(title); l.items[i]["title"] = json!(t); } ok }) {
+                            let m = model(&ui, w);
+                            if let Some(mut x) = m.row_data(i) { x.title = t.as_str().into(); m.set_row_data(i, x); }
+                        }
+                    });
+                }
+                let better = match calm["thumb"].as_str() { Some(u) => tokio::time::timeout(Duration::from_secs(4), engine.bytes(u)).await.ok().and_then(|r| r.ok()).filter(|b| b.len() > 500), None => None };
+                let Some(b) = better.or(own.ok()) else { return };
                 let Some(px) = tokio::task::spawn_blocking(move || crate::images::prepare(&b, pw, ph, crate::images::Slot::Square)).await.ok().flatten() else { return };
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak.upgrade() else { return };
@@ -160,6 +182,7 @@ fn load_feed(ui: &AppWindow, more: bool) {
             0 | 1 if crate::net::off() => "/api/yt/phone".to_string(),
             1 => "/api/yt/subs".to_string(),
             2 => "/api/yt/history".to_string(),
+            3 => "/api/yt/later".to_string(),
             _ => match (&next, more) { (Some(t), true) => format!("/api/yt/home?next={}", enc(t)), _ => "/api/yt/home".to_string() },
         };
         let r = engine.call("GET", &path, None).await;
@@ -203,6 +226,7 @@ fn load_page(ui: &AppWindow, more: bool) {
     let yp = ui.global::<YtPage>();
     let (kind, tab, q) = (yp.get_kind().to_string(), yp.get_tab(), yp.get_query().to_string());
     let id = with(|s| s.page_id.clone());
+    let how = format!("&sort={}&date={}&long={}", ["", "new", "views"][yp.get_f_sort().clamp(0, 2) as usize], ["", "today", "week", "month", "year"][yp.get_f_date().clamp(0, 4) as usize], ["", "short", "middle", "long"][yp.get_f_long().clamp(0, 3) as usize]);
     let next = list(Which::Page, |l| { if l.busy { return None; } if more && l.next.is_none() { return None; } l.busy = true; Some(l.next.clone()) });
     let Some(next) = next else { return };
     if !more { yp.set_loading(true); yp.set_note("".into()); }
@@ -214,7 +238,7 @@ fn load_page(ui: &AppWindow, more: bool) {
         let path = match kind.as_str() {
             "channel" => format!("/api/yt/channel/{}?tab={}{cont}", enc(&id), ["videos", "shorts", "live", "playlists"][tab.clamp(0, 3) as usize]),
             "playlist" => format!("/api/yt/playlist/{}?x=1{cont}", enc(&id)),
-            _ => format!("/api/yt/search?q={}&filter={}{cont}", enc(&q), ["", "videos", "channels", "playlists"][tab.clamp(0, 3) as usize]),
+            _ => format!("/api/yt/search?q={}&filter={}{how}{cont}", enc(&q), ["", "videos", "channels", "playlists"][tab.clamp(0, 3) as usize]),
         };
         let r = engine.call("GET", &path, None).await;
         let avatar = r.as_ref().ok().and_then(|v| v["avatar"].as_str()).filter(|a| !a.is_empty() && !more).map(String::from);
@@ -318,6 +342,14 @@ pub fn play_from(ui: &AppWindow, v: Value, at: Option<f64>) {
     yw.set_description("".into());
     yw.set_desc_open(false);
     yw.set_likes("".into());
+    yw.set_dislikes("".into());
+    yw.set_original(v["was"].as_str().unwrap_or("").into());
+    yw.set_later(false);
+    yw.set_comments_open(false);
+    yw.set_can_comment(false);
+    with(|s| { s.comments.clear(); s.com_next = None; s.com_sort = [None, None]; s.com_gen += 1; s.com_busy = false; });
+    yw.set_comments(ModelRc::default());
+    show_queue(ui);
     yw.set_skipped(0);
     yw.set_loading(true);
     fill(ui, Which::Related, vec![], None, false);
@@ -341,6 +373,26 @@ pub fn play_from(ui: &AppWindow, v: Value, at: Option<f64>) {
         };
         let ((), details) = tokio::join!(start, engine.call("GET", &vpath, None));
         let avatar = details.as_ref().ok().and_then(|d| d["avatar"].as_str()).map(String::from);
+        // The title without the shouting, and about how many didn't like it: both come after the page, not before it.
+        {
+            let (e, w, id) = (engine.clone(), w.clone(), id.clone());
+            let title = details.as_ref().ok().and_then(|d| d["title"].as_str()).unwrap_or("").to_string();
+            crate::rt().spawn(async move {
+                let (cp, dp) = (format!("/api/yt/calm/{}?title={}", enc(&id), enc(&title)), format!("/api/yt/dislikes/{}", enc(&id)));
+                let (c, d) = tokio::join!(e.call("GET", &cp, None), e.call("GET", &dp, None));
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = w.upgrade() else { return };
+                    if with(|s| s.current["id"].as_str() != Some(id.as_str())) { return; }
+                    let yw = ui.global::<YtWatch>();
+                    if let Some(t) = c.ok().and_then(|c| c["title"].as_str().map(String::from)).filter(|_| !title.is_empty()) {
+                        yw.set_title(t.as_str().into());
+                        yw.set_original(title.as_str().into());
+                        ui.global::<PlayerState>().set_title(t.into());
+                    }
+                    if let Some(n) = d.ok().and_then(|d| d["dislikes"].as_str().map(String::from)) { yw.set_dislikes(n.into()); }
+                });
+            });
+        }
         let w2 = w.clone();
         let id2 = id.clone();
         let _ = slint::invoke_from_event_loop(move || {
@@ -358,6 +410,10 @@ pub fn play_from(ui: &AppWindow, v: Value, at: Option<f64>) {
             yw.set_description(d["description"].as_str().unwrap_or("").into());
             crate::player::youtube_chapters(&ui, &id2, &d["chapters"]);
             yw.set_likes(d["likes"].as_str().unwrap_or("").into());
+            yw.set_later(d["later"] == true);
+            yw.set_can_comment(d["comments"].is_string());
+            with(|s| { s.com_next = d["comments"].as_str().map(String::from); });
+            if yw.get_comments_open() { load_comments(&ui); }
             with(|s| { for k in ["channel", "channel_id", "avatar", "subs"] { s.current[k] = d[k].clone(); } });
             let related: Vec<Value> = d["related"].as_array().cloned().unwrap_or_default().into_iter().filter(|x| x["kind"] != "short").collect();
             fill(&ui, Which::Related, related, d["next"].as_str().map(String::from), false);
@@ -392,6 +448,7 @@ pub fn play_next(ui: &AppWindow, by_user: bool) -> bool {
     if !by_user && !crate::settings::engine_flag("autoplay_next") { return false; }
     let Some(v) = next_video() else { return false };
     with(|s| { if !s.queue.is_empty() { s.queue.remove(0); } });
+    show_queue(ui);
     let page = ui.global::<PlayerState>().get_page();
     play(ui, v);
     if !page { ui.global::<PlayerState>().set_page(false); crate::player::layout(ui); }
@@ -478,12 +535,13 @@ pub fn wire(ui: &AppWindow) {
         play(&ui, all[0].clone());
     });
 
-    let yw = ui.global::<YtWatch>();
+        let yw = ui.global::<YtWatch>();
     let w = ui.as_weak();
     yw.on_open(move |i| {
         let Some(ui) = w.upgrade() else { return };
-        if let Some(v) = list(Which::Related, |l| l.items.get(i as usize).cloned()) { with(|s| s.queue.clear()); play(&ui, v); }
+        if let Some(v) = list(Which::Related, |l| l.items.get(i as usize).cloned()) { with(|s| s.queue.retain(|x| x["mine"] == true)); play(&ui, v); }
     });
+    wire_more(ui);
     let w = ui.as_weak();
     yw.on_scrolled(move |i| { if let Some(ui) = w.upgrade() { pictures(&ui, Which::Related, i.max(0) as usize); } });
     let w = ui.as_weak();
@@ -522,6 +580,261 @@ pub fn wire(ui: &AppWindow) {
         let id = with(|s| s.current["id"].as_str().unwrap_or("").to_string());
         crate::jvm::set_clipboard(&format!("https://youtu.be/{id}"));
         crate::toast(ui.as_weak(), "Link copied".into());
+    });
+}
+
+// ---------------------------------------------------------------- hold a video: next, later, download…
+
+fn show_queue(ui: &AppWindow) {
+    let l: Vec<Vid> = with(|s| s.queue.iter().filter(|x| x["mine"] == true).map(vid).collect());
+    ui.global::<YtWatch>().set_queue(ModelRc::from(Rc::new(VecModel::from(l))));
+    if active() { update_next(ui); }
+}
+/// The place in the line of the n-th one you added yourself.
+fn mine_at(s: &St, i: usize) -> Option<usize> { s.queue.iter().enumerate().filter(|x| x.1["mine"] == true).nth(i).map(|x| x.0) }
+
+fn line_up(ui: &AppWindow, mut v: Value, first: bool) {
+    if !active() { play(ui, v); return; }
+    v["mine"] = json!(true);
+    let title = v["title"].as_str().unwrap_or("").to_string();
+    with(|s| {
+        s.queue.retain(|x| x["id"] != v["id"]);
+        // (yours go before the rest of a playlist)
+        let at = if first { 0 } else { s.queue.iter().rposition(|x| x["mine"] == true).map_or(0, |p| p + 1) };
+        s.queue.insert(at, v);
+    });
+    show_queue(ui);
+    crate::toast(ui.as_weak(), if first { format!("Plays next: {title}") } else { format!("In line: {title}") });
+}
+
+fn set_later(ui: &AppWindow, v: Value, on: bool) {
+    let Some(engine) = engine() else { return };
+    // (an undo puts it back where it was)
+    let mut v = v;
+    if !on { if let Some(p) = lumen::ytmore::later(&engine.app).iter().position(|x| x["id"] == v["id"]) { v["at"] = json!(p); } }
+    lumen::ytmore::set_later(&engine.app, &v, on);
+    if with(|s| s.current["id"] == v["id"]) { ui.global::<YtWatch>().set_later(on); }
+    if ui.global::<YtState>().get_view() == 3 { load_feed(ui, false); }
+    if on { crate::toast(ui.as_weak(), "Saved for later. It's in YouTube → Later".into()); }
+    else { crate::toast_with(ui.as_weak(), "Taken off your list".into(), "Undo", move |ui| {
+        if let Some(e) = engine_of() { lumen::ytmore::set_later(&e.app, &v, true); }
+        if with(|s| s.current["id"] == v["id"]) { ui.global::<YtWatch>().set_later(true); }
+        if ui.global::<YtState>().get_view() == 3 { load_feed(ui, false); }
+    }); }
+}
+fn engine_of() -> Option<Arc<lumen::Embedded>> { engine() }
+
+fn held(ui: &AppWindow, w: Which, i: i32) {
+    let (Some(engine), Some(v)) = (engine(), list(w, |l| l.items.get(i.max(0) as usize).cloned())) else { return };
+    let kind = v["kind"].as_str().unwrap_or("").to_string();
+    let ic = ui.global::<Icons>();
+    let mut rows = vec![];
+    use crate::menu::{row, row2};
+    let video = matches!(kind.as_str(), "video" | "short" | "live");
+    let later = lumen::ytmore::later(&engine.app).iter().any(|x| x["id"] == v["id"]);
+    if video {
+        if active() {
+            rows.push(row("next", ic.get_queue_play_next(), "Play next"));
+            rows.push(row("last", ic.get_playlist_add(), "Put it in line"));
+        }
+        rows.push(if later { row("unlater", ic.get_check(), "Take it off Later") } else { row("later", ic.get_schedule(), "Watch later") });
+        if kind != "live" { rows.push(row("get", ic.get_download(), "Download")); rows.push(row("listen", ic.get_headphones(), "Listen")); }
+    }
+    if v["channel_id"].as_str().is_some_and(|c| !c.is_empty()) { rows.push(row2("channel", ic.get_person(), "Go to the channel", v["channel"].as_str().unwrap_or(""))); }
+    rows.push(row("link", ic.get_link(), "Copy link"));
+    let history = w == Which::Feed && ui.global::<YtState>().get_view() == 2;
+    if history { rows.push(crate::menu::danger("forget", ic.get_delete(), "Take it out of History", "")); }
+    let sub = v["channel"].as_str().unwrap_or("").to_string();
+    let title = v["title"].as_str().unwrap_or("").to_string();
+    crate::menu::open(ui, &title, &sub, rows, move |ui, k| match k {
+        "next" => line_up(ui, v, true),
+        "last" => line_up(ui, v, false),
+        "later" => set_later(ui, v, true),
+        "unlater" => set_later(ui, v, false),
+        "get" => crate::get::video(ui, &v, false),
+        "listen" => { crate::player::close(ui); crate::music::play_video_sound(ui, v, 0.0); }
+        "channel" => {
+            crate::player::close(ui);
+            open_page(ui, "channel", v["channel_id"].as_str().unwrap_or(""), v["channel"].as_str().unwrap_or(""));
+        }
+        "link" => {
+            let id = v["id"].as_str().unwrap_or("");
+            crate::jvm::set_clipboard(&match kind.as_str() { "channel" => format!("https://www.youtube.com/channel/{id}"), "playlist" => format!("https://www.youtube.com/playlist?list={id}"), _ => format!("https://youtu.be/{id}") });
+            crate::toast(ui.as_weak(), "Link copied".into());
+        }
+        "forget" => {
+            let Some(e) = engine_of() else { return };
+            let url = format!("https://www.youtube.com/watch?v={}", v["id"].as_str().unwrap_or(""));
+            let Some(it) = e.app.db.item_by_url(&url).and_then(|i| e.app.db.item(i)) else { return };
+            let _ = e.app.db.conn().execute("UPDATE items SET last_played=0 WHERE id=?1", [it.id]);
+            load_feed(ui, false);
+            let (id, at) = (it.id, it.last_played);
+            crate::toast_with(ui.as_weak(), "Taken out of History".into(), "Undo", move |ui| { if let Some(e) = engine_of() { let _ = e.app.db.conn().execute(&format!("UPDATE items SET last_played={at} WHERE id=?1"), [id]); } load_feed(ui, false); });
+        }
+        _ => {}
+    });
+}
+
+// ---------------------------------------------------------------- comments
+
+fn comment(c: &Value) -> Comment {
+    let s = |k: &str| c[k].as_str().unwrap_or("");
+    let n = s("answers");
+    Comment {
+        by: s("by").into(), when: s("when").into(), text: s("text").into(), likes: s("likes").into(),
+        answers: if !c["more"].is_string() { "".into() } else if n == "1" { "1 answer".into() } else if n.is_empty() { "Answers".into() } else if n == "More" { "More answers".into() } else { format!("{n} answers").into() },
+        photo: Default::default(), has_photo: false, answer: c["answer"] == true, pinned: c["pinned"] == true, maker: c["maker"] == true, open: false,
+    }
+}
+fn comment_model(ui: &AppWindow) -> Rc<VecModel<Comment>> {
+    let m = ui.global::<YtWatch>().get_comments();
+    if let Some(v) = m.as_any().downcast_ref::<VecModel<Comment>>() { if v.row_count() == with(|s| s.comments.len()) { let all: Vec<Comment> = v.iter().collect(); let r = Rc::new(VecModel::from(all)); return r; } }
+    Rc::new(VecModel::default())
+}
+/// Puts comments in at a place, and gets the little photos of who wrote them.
+fn put_comments(ui: &AppWindow, at: usize, items: Vec<Value>) {
+    let vm = comment_model(ui);
+    let at = at.min(vm.row_count());
+    for (k, c) in items.iter().enumerate() { vm.insert(at + k, comment(c)); }
+    with(|s| { let at = at.min(s.comments.len()); s.comments.splice(at..at, items.iter().cloned()); });
+    ui.global::<YtWatch>().set_comments(ModelRc::from(vm));
+    let Some(engine) = engine() else { return };
+    let gen = with(|s| s.com_gen);
+    let px = (36.0 * ui.window().scale_factor()) as u32;
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        for c in items {
+            let (Some(url), Some(id)) = (c["photo"].as_str().map(String::from), c["id"].as_str().map(String::from)) else { continue };
+            let Some(img) = crate::images::load(&engine, &url, px, px, crate::images::Slot::Square).await else { continue };
+            let w = w.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = w.upgrade() else { return };
+                let Some(i) = with(|s| (s.com_gen == gen).then(|| s.comments.iter().position(|x| x["id"] == id.as_str())).flatten()) else { return };
+                let m = ui.global::<YtWatch>().get_comments();
+                if let Some(mut r) = m.row_data(i) { r.photo = img.to_image(); r.has_photo = true; m.set_row_data(i, r); }
+            });
+        }
+    });
+}
+/// The next page of comments (or the first).
+fn load_comments(ui: &AppWindow) {
+    let yw = ui.global::<YtWatch>();
+    let Some(engine) = engine() else { return };
+    let Some((next, gen, first)) = with(|s| { if s.com_busy { return None; } let n = s.com_next.take()?; s.com_busy = true; Some((n, s.com_gen, s.comments.is_empty())) }) else { return };
+    yw.set_comments_busy(true);
+    yw.set_comments_note("".into());
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        let r = engine.call("GET", &format!("/api/yt/comments?next={}", enc(&next)), None).await;
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = w.upgrade() else { return };
+            if with(|s| s.com_gen) != gen { return; }
+            let yw = ui.global::<YtWatch>();
+            with(|s| s.com_busy = false);
+            yw.set_comments_busy(false);
+            match r {
+                Ok(v) => {
+                    with(|s| {
+                        s.com_next = v["next"].as_str().map(String::from);
+                        if first { for (k, n) in ["top", "newest"].iter().enumerate() { if s.com_sort[k].is_none() { s.com_sort[k] = v[*n].as_str().map(String::from); } } }
+                    });
+                    if let Some(c) = v["count"].as_str().filter(|c| !c.is_empty()) { yw.set_comments_title(c.into()); }
+                    let n = with(|s| s.comments.len());
+                    put_comments(&ui, n, v["items"].as_array().cloned().unwrap_or_default());
+                }
+                Err(e) => { with(|s| s.com_next = Some(next)); if first { yw.set_comments_note(format!("Couldn't get the comments: {e}").into()); } }
+            }
+        });
+    });
+}
+
+fn wire_more(ui: &AppWindow) {
+    let (ys, yp, yw) = (ui.global::<YtState>(), ui.global::<YtPage>(), ui.global::<YtWatch>());
+    let w = ui.as_weak();
+    ys.on_held(move |i| { if let Some(ui) = w.upgrade() { held(&ui, Which::Feed, i); } });
+    let w = ui.as_weak();
+    yp.on_held(move |i| { if let Some(ui) = w.upgrade() { held(&ui, Which::Page, i); } });
+    let w = ui.as_weak();
+    yw.on_held(move |i| { if let Some(ui) = w.upgrade() { held(&ui, Which::Related, i); } });
+    let w = ui.as_weak();
+    yp.on_filter(move |a, b, c| {
+        let Some(ui) = w.upgrade() else { return };
+        let yp = ui.global::<YtPage>();
+        yp.set_f_sort(a); yp.set_f_date(b); yp.set_f_long(c);
+        list(Which::Page, |l| l.busy = false);
+        fill(&ui, Which::Page, vec![], None, false);
+        if !yp.get_query().is_empty() { load_page(&ui, false); }
+    });
+    let w = ui.as_weak();
+    yw.on_toggle_later(move || { if let Some(ui) = w.upgrade() { let on = !ui.global::<YtWatch>().get_later(); let c = with(|s| s.current.clone()); set_later(&ui, c, on); } });
+    let w = ui.as_weak();
+    yw.on_open_queued(move |i| {
+        let Some(ui) = w.upgrade() else { return };
+        let v = with(|s| mine_at(s, i as usize).map(|p| s.queue.remove(p)));
+        if let Some(v) = v { play(&ui, v); }
+    });
+    let w = ui.as_weak();
+    yw.on_drop_queued(move |i| {
+        let Some(ui) = w.upgrade() else { return };
+        with(|s| { if let Some(p) = mine_at(s, i as usize) { s.queue.remove(p); } });
+        show_queue(&ui);
+    });
+    let w = ui.as_weak();
+    yw.on_open_comments(move || {
+        let Some(ui) = w.upgrade() else { return };
+        let yw = ui.global::<YtWatch>();
+        yw.set_comments_open(true);
+        if with(|s| s.comments.is_empty()) {
+            yw.set_comments_title("Comments".into());
+            yw.set_comments_sort(0);
+            yw.set_comments_note(if yw.get_loading() || yw.get_can_comment() { "" } else { "Comments are off for this video" }.into());
+            load_comments(&ui);
+        }
+    });
+    let w = ui.as_weak();
+    yw.on_more_comments(move || { if let Some(ui) = w.upgrade() { if with(|s| !s.comments.is_empty()) { load_comments(&ui); } } });
+    let w = ui.as_weak();
+    yw.on_sort_comments(move |i| {
+        let Some(ui) = w.upgrade() else { return };
+        let Some(t) = with(|s| s.com_sort.get(i as usize).cloned().flatten()) else { return };
+        with(|s| { s.comments.clear(); s.com_gen += 1; s.com_busy = false; s.com_next = Some(t); });
+        let yw = ui.global::<YtWatch>();
+        yw.set_comments(ModelRc::default());
+        yw.set_comments_sort(i);
+        load_comments(&ui);
+    });
+    let w = ui.as_weak();
+    yw.on_answers(move |i| {
+        let (Some(ui), Some(engine)) = (w.upgrade(), engine()) else { return };
+        let i = i.max(0) as usize;
+        let Some((id, next, gen)) = with(|s| { let gen = s.com_gen; let c = s.comments.get_mut(i)?; let n = c["more"].as_str()?.to_string(); c["more"] = Value::Null; Some((c["id"].clone(), n, gen)) }) else { return };
+        let m = ui.global::<YtWatch>().get_comments();
+        if let Some(mut r) = m.row_data(i) { r.answers = "".into(); m.set_row_data(i, r); }
+        let w = ui.as_weak();
+        crate::rt().spawn(async move {
+            let r = engine.call("GET", &format!("/api/yt/comments?next={}", enc(&next)), None).await;
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = w.upgrade() else { return };
+                if with(|s| s.com_gen) != gen { return; }
+                let Some(at) = with(|s| s.comments.iter().position(|c| c["id"] == id)) else { return };
+                match r {
+                    Ok(v) => {
+                        let mut l: Vec<Value> = v["items"].as_array().cloned().unwrap_or_default();
+                        for c in &mut l { c["answer"] = json!(true); }
+                        // More of them: the last one offers it.
+                        if let (Some(n), Some(c)) = (v["next"].as_str(), l.last_mut()) { c["more"] = json!(n); c["answers"] = json!("More"); }
+                        put_comments(&ui, at + 1, l);
+                    }
+                    Err(e) => {
+                        // (the button is there again)
+                        with(|s| s.comments[at]["more"] = json!(next));
+                        let m = ui.global::<YtWatch>().get_comments();
+                        if let Some(mut r) = m.row_data(at) { r.answers = with(|s| comment(&s.comments[at])).answers; m.set_row_data(at, r); }
+                        crate::toast(ui.as_weak(), format!("Couldn't get the answers: {e}"));
+                    }
+                }
+            });
+        });
     });
 }
 

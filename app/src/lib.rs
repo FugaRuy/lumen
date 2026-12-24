@@ -190,6 +190,7 @@ fn wire(ui: &AppWindow) {
         let ps = ui.global::<PlayerState>();
         if ps.get_open() { player::back(&ui); return true; }
         if ui.global::<ExportState>().get_open() { ui.global::<ExportState>().set_open(false); return true; }
+        if ui.global::<YtPage>().get_open() && ui.global::<YtPage>().get_filtering() { ui.global::<YtPage>().set_filtering(false); return true; }
         if ui.global::<FilterState>().get_open() { ui.global::<FilterState>().invoke_close(); return true; }
         // (what's on top of the settings, of a catalog…: the newest first)
         if ui.global::<ConnectState>().get_open() { ui.global::<ConnectState>().invoke_back(); return true; }
