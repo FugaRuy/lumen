@@ -161,6 +161,7 @@ pub fn router(app: App) -> Router {
         .route("/api/discover/meta/{typ}/{id}", get(discover_meta))
         .route("/api/discover/streams/{typ}/{id}", get(discover_streams))
         .route("/api/discover/take", post(discover_take))
+        .route("/api/discover/ready", post(discover_ready))
         .route("/api/discover/bulk", post(discover_bulk))
         .route("/api/discover/subtitles/{typ}/{id}", get(discover_subs))
         .route("/api/discover/follow", get(follows_list).post(discover_follow))
@@ -1060,6 +1061,8 @@ struct TakeB {
     #[serde(default)] meta_type: Option<String>,
     #[serde(default)] meta_id: Option<String>,
 }
+
+async fn discover_ready(State(app): State<App>, Json(b): Json<TakeB>) -> R { addons::ready(&app, &b.stream, &b.title).await?; Ok(Json(json!({ "ok": true }))) }
 
 async fn discover_take(State(app): State<App>, Json(b): Json<TakeB>) -> R {
     let meta = match (&b.meta_type, &b.meta_id) { (Some(t), Some(i)) => Some((t.as_str(), i.as_str())), _ => None };

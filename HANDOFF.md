@@ -11,7 +11,7 @@ manga, books and novels, with everything playable offline.
 
 - Repo: `FugaRuy/lumen` (**public** since 23 Dec 2026: never commit anything personal). Pushing to `main` builds the Android app on GitHub Actions.
 - **Android is the focus right now.** It must be a 100% native Rust app: Slint UI, no WebView,
-  no web pages, Material 3 / Android look. The phone is a Samsung Galaxy S24+ on Android 14.
+  no web pages, Material 3 / Android look. The phone is a Samsung Galaxy S24+ (notes said Android 14; his screenshots look like 15 or 16).
 - The Windows app keeps its web-UI window for now. Don't work on it unless asked.
 - One thing at a time: finish and verify before starting something else.
 
@@ -44,7 +44,7 @@ manga, books and novels, with everything playable offline.
 | Path | What |
 |---|---|
 | `src/` | The engine (crate `lumen`): axum API, DB, jobs, torrents (librqbit, patched in `patches/`), add-ons, YouTube (`yt.rs`), music, manga, tracking |
-| `src/yt.rs` | YouTube and YouTube Music through the InnerTube API, without yt-dlp. Covers search, home, channels, playlists, watch page, streams (VISIONOS, ANDROID_VR, IOS, ANDROID clients), which size to play (`choose`, `device`), SponsorBlock, Music home/browse/radio/search, and the **stream relay** (`proxied` / `proxy_serve`) |
+| `src/yt.rs` | YouTube and YouTube Music through the InnerTube API, without yt-dlp. Covers search, home, channels, playlists, watch page, streams (VISIONOS, ANDROID, IOS clients), which size to play (`choose`, `device`), SponsorBlock, Music home/browse/radio/search, and the **stream relay** (`proxied` / `proxy_serve`) |
 | `app/` | `lumen-app`: the Slint 1.19 native app. `app/ui/*.slint` for screens, `app/src/*.rs` for the logic of each screen |
 | `src/taste.rs` | Music → Home: songs that fit what he plays and the artists he likes |
 | `app/src/get.rs` | The one-tap download buttons, and the one place that tells how a download stands (`States`) |
@@ -165,6 +165,39 @@ billing message.
 - If a screen fails, Lumen opens again and says so; Settings → About → Last problem has the details. Locks are
   `parking_lot` ones, which stay usable after a failure.
 
+### Night of 24 Dec: he tested that build and hardly anything worked (what was behind it)
+
+The lesson: a tiny test movie and a friendly pretend YouTube prove nothing. Rehearse with something like the real thing
+(a 3 GB movie from a dozen slow people, a YouTube that refuses, leaving the app) before saying it's fixed.
+
+- **Sound but no picture until he left and came back.** Android takes the window away when you go to another app or the
+  screen turns off. mpv's drawing goes with it, and mpv then switches the video track OFF for good. Now
+  `player::window_gone` / `window_back` / `revive_picture`: the movie waits while you're away, the track is selected again,
+  and if that fails twice the file is opened again at the same place. The emulator test (10-bit HEVC in MKV) goes to the
+  home screen and back and measures the brightness; its log says "the picture was off, switching it on".
+  Preview: `LUMEN_NO_WINDOW=/tmp/nowin`; while that file exists there's no window.
+- **"Loading…" for ages, then "loading failed".** librqbit gave each piece to one person. With 8 MB pieces and slow people
+  the first one took up to a minute, which is mpv's limit. Now the ~16 MB a video waits for are shared out in 16 KB
+  parts over everyone, and whoever is fast gets more (`piece_tracker.rs`, `chunk_tracker.rs`, `live/mod.rs`,
+  `live/peer/mod.rs` in `patches/librqbit`). Measured with 12 people of 30 to 2000 KB/s: first data in 2 to 4 s (was 2 to
+  58), a jump in 0.4 to 3 s (was 22). The screen says how many people and how fast (`torrent::waiting_for`).
+- **"Finding the best stream…" forever.** If nobody answers for a source, the next one is asked too after 7 s and the first
+  that answers plays (`discover::play_best`, `/api/discover/ready`). A source he picks himself: after 20 to 30 s with
+  almost nothing coming in, "Pick another source".
+- mpv's `network-timeout` must stay under 2147 (ffmpeg counts in microseconds in an int).
+- **YouTube: "Sign in to confirm you're not a bot"** on his network, for VISIONOS. IOS and ANDROID answer, but their
+  separate picture and sound links give 403 (they need a proof token). So: one visitor id is kept and sent like a browser
+  does (`yt::visitor`); a link only counts as working when real data comes from its start and its middle (`yt::opens`); a
+  refused kind of client rests for 10 minutes; ANDROID's one small file with picture and sound (itag 18, 360p) is the
+  fallback for videos, songs and downloads; the relay reports a refusal instead of sending an empty file; both players
+  look a video up again once by themselves; the error has a "YouTube app" button. Not done on purpose: making proof tokens
+  or changing the visitor id to look like someone new.
+- Known since then (yt-dlp, Dec 2026): ANDROID_VR is dead, default clients are `tv_samsung` (needs JavaScript) and
+  `visionos`; signed in: `tv_downgraded`, `web` (cookies and JavaScript).
+- mpv 0.37's scaling tables contain leftovers from memory; when those are "not a number" the whole picture is black.
+  `profile=fast` doesn't use them, so it's on everywhere now, the preview included.
+- ⋮ → Video info in the player: ask for a screenshot of that when a video misbehaves.
+
 ### Video on slow connections and simple phones
 
 - YouTube, Automatic: the biggest size up to the preferred quality that the screen can show and the measured connection
@@ -224,7 +257,7 @@ billing message.
 
 ## Known problems and open work
 
-- Not confirmed on his phone: everything from the evening of 23 Dec, gestures and brightness, adding Torrentio, a real VPN.
+- Not confirmed on his phone: everything from 24 Dec, music home, gestures and brightness, adding Torrentio, a real VPN.
 - GitHub's machines get YouTube's robot check in the emulator, so real playback only shows on his phone.
 - `LUMEN_VERSION_CODE` is probably always 1 (the checkout on GitHub has no history).
 - Followed sites without a feed still use yt-dlp for checks, only while the app is open.
@@ -233,6 +266,7 @@ billing message.
 
 ## Next steps
 
-1. Ask Ruy to try, in this order: a movie from the sources, a YouTube video, a song he taps, the download buttons.
-2. If YouTube is still slow: a screenshot of Settings → YouTube → Test.
+1. Ask Ruy to try: a movie (leave the app and come back), a YouTube video, a song.
+2. YouTube still refused: his choice between signing in on the phone (cookies file, needs JavaScript solving; some risk for
+   the account), yt-dlp for playback as well (against his rule, so only if he says so), or leaving it at 360p.
 3. Then the open points of the plan, "Get me ready for offline" first.

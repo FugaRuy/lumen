@@ -201,9 +201,20 @@ fn revive_picture(ui: &AppWindow, m: &Mpv) {
 /// closed the player) is dropped, so it's always the last tap that plays.
 static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn next_turn() -> u64 { TURN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 }
-fn is_turn(t: u64) -> bool { TURN.load(std::sync::atomic::Ordering::SeqCst) == t }
+pub fn is_turn(t: u64) -> bool { TURN.load(std::sync::atomic::Ordering::SeqCst) == t }
 /// `open`, if nothing else was asked for since `show_loading` gave this number.
 pub fn open_turn(ui: slint::Weak<AppWindow>, id: i64, turn: u64) { if is_turn(turn) { open(ui, id); } }
+/// Another text while it loads.
+pub fn say_turn(ui: slint::Weak<AppWindow>, text: String, turn: u64) {
+    let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { let ps = ui.global::<PlayerState>(); if is_turn(turn) && ps.get_loading() { ps.set_loading_text(text.into()); } } });
+}
+/// The movie's details still aren't in after this long: offers to pick another source.
+pub fn slow_turn(ui: slint::Weak<AppWindow>, after: Duration, turn: u64) {
+    crate::rt().spawn(async move {
+        tokio::time::sleep(after).await;
+        let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { let ps = ui.global::<PlayerState>(); if is_turn(turn) && ps.get_loading() { ps.set_loading_slow(true); } } });
+    });
+}
 pub fn fail_turn(ui: slint::Weak<AppWindow>, msg: String, turn: u64) { if is_turn(turn) { fail(ui, msg); } }
 
 /// Opens the player straight away with a message (e.g. while a stream is being picked). Stops what was playing.
@@ -220,6 +231,7 @@ pub fn show_loading(ui: &AppWindow, title: &str, text: &str) -> u64 {
     ps.set_open(true);
     ps.set_loading(true);
     ps.set_loading_text(text.into());
+    ps.set_loading_slow(false);
     ps.set_error("".into());
     ps.set_elsewhere("".into());
     ps.set_can_retry(false);
@@ -281,6 +293,7 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
                 ps.set_loading(true);
                 ps.set_loading_text(why.into());
                 ps.set_error("".into());
+                ps.set_loading_slow(false);
                 ps.set_elsewhere("".into());
                 ps.set_can_retry(true);
                 if from.is_none() { ps.set_position(0.0); ps.set_duration(0.0); }
@@ -522,7 +535,15 @@ fn say_progress(ps: &PlayerState) {
     { let mut l = LAST.lock(); if l.is_some_and(|t| t.elapsed() < Duration::from_millis(900)) { return; } *l = Some(Instant::now()); }
     let Some(hash) = NOW.lock().as_ref().and_then(|n| n.torrent.clone()) else { return };
     let Some(e) = crate::ENGINE.get() else { return };
-    if let Some(t) = lumen::torrent::waiting_for(&e.app, &hash) { ps.set_loading_text(t.into()); }
+    let Some((text, speed)) = lumen::torrent::waiting_for(&e.app, &hash) else { return };
+    ps.set_loading_text(text.into());
+    // Half a minute with (almost) nothing coming in: hardly anyone shares this one. Say so, with a way out.
+    static WAIT: Mutex<Option<(String, Instant, Instant)>> = Mutex::new(None); // (which one, since when, last looked)
+    let now = Instant::now();
+    let mut w = WAIT.lock();
+    let since = w.as_ref().filter(|w| w.0 == hash && speed <= 0.15 && w.2.elapsed() < Duration::from_secs(5)).map_or(now, |w| w.1);
+    *w = Some((hash, since, now));
+    ps.set_loading_slow(since.elapsed() > Duration::from_secs(30));
 }
 
 /// mpv's words for what went wrong, in ours.
@@ -710,6 +731,27 @@ fn activity(ui: &AppWindow) {
 
 fn fmt(t: f64) -> String { crate::fmt_duration(t.max(0.0)) }
 
+/// Everything needed to tell what's wrong when something is, on one screenshot.
+fn info(m: &Mpv) -> Vec<Track> {
+    let s = |k: &str| m.get_string(k).unwrap_or_default();
+    let n = |k: &str| m.get_f64(k).unwrap_or(0.0);
+    let now = NOW.lock().clone();
+    let mut rows: Vec<(&str, String)> = vec![];
+    let hdr = match s("video-params/gamma").as_str() { "pq" => " · HDR", "hlg" => " · HDR (HLG)", _ => "" };
+    let bits = if ["pixelformat", "hw-pixelformat"].iter().any(|k| s(&format!("video-params/{k}")).contains("10")) { " · 10-bit" } else { "" };
+    rows.push(("Picture", if matches!(s("vid").as_str(), "no" | "") { "off".into() } else { format!("{} · {:.0}×{:.0} · {:.0} fps{hdr}{bits}", s("video-format"), n("width"), n("height"), n("container-fps")) }));
+    rows.push(("Decoded by", match s("hwdec-current").as_str() { "" | "no" => "the processor".into(), h => format!("the video chip ({h})") }));
+    rows.push(("Drawing", format!("{} drawn, {:.0} skipped, brightest {}{}", crate::video::DRAWS.load(Relaxed), n("frame-drop-count") + n("decoder-frame-drop-count"), crate::video::BRIGHTEST.load(Relaxed), if s("gpu-dumb-mode") == "yes" { ", simple mode" } else { "" })));
+    rows.push(("Sound", if matches!(s("aid").as_str(), "no" | "") { "off".into() } else { format!("{} · {:.0} channels · {}", s("audio-codec-name"), n("audio-params/channel-count"), s("current-ao")) }));
+    rows.push(("Ready ahead", format!("{:.0} s", n("demuxer-cache-duration"))));
+    rows.push(("Comes from", match &now {
+        Some(x) if x.torrent.is_some() => crate::ENGINE.get().and_then(|e| lumen::torrent::waiting_for(&e.app, x.torrent.as_deref().unwrap_or(""))).map(|t| t.0).unwrap_or_else(|| "people who share it".into()),
+        Some(x) if x.youtube => format!("YouTube, {}p", x.size),
+        _ => "this phone or a direct link".into(),
+    }));
+    rows.into_iter().map(|(t, d)| Track { id: 0, kind: "info".into(), title: t.into(), detail: d.into(), selected: false }).collect()
+}
+
 fn tracks(kind: &str) -> Vec<Track> {
     let Some(m) = mpv() else { return vec![] };
     if kind == "speed" {
@@ -730,8 +772,10 @@ fn tracks(kind: &str) -> Vec<Track> {
             ("Subtitles bigger", ""), ("Subtitles smaller", ""),
             ("Subtitles later (+0.1 s)", ""), ("Subtitles earlier (−0.1 s)", ""),
             ("Audio later (+0.1 s)", ""), ("Audio earlier (−0.1 s)", ""),
+            ("Video info", "What's playing and how it's doing"),
         ].iter().enumerate().map(|(i, (t, d))| Track { id: i as i32, kind: "more".into(), title: (*t).into(), detail: (*d).into(), selected: false }).collect();
     }
+    if kind == "info" { return info(&m); }
     let list: serde_json::Value = m.get_string("track-list").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let want = if kind == "sub" { "sub" } else { "audio" };
     let mut out: Vec<Track> = Vec::new();
@@ -831,6 +875,10 @@ fn wire(ui: &AppWindow) {
                 let _ = m.set("speed", &s.to_string());
                 ps.set_speed_label(format!("{s}×").into());
                 ps.set_sheet("".into());
+            }
+            "more" if t.id == 6 => {
+                ps.set_sheet_tracks(ModelRc::from(Rc::new(VecModel::from(tracks("info")))));
+                ps.set_sheet("info".into());
             }
             "more" => {
                 let (prop, step) = match t.id { 0 => ("sub-scale", 0.1), 1 => ("sub-scale", -0.1), 2 => ("sub-delay", 0.1), 3 => ("sub-delay", -0.1), 4 => ("audio-delay", 0.1), _ => ("audio-delay", -0.1) };

@@ -198,23 +198,24 @@ pub fn downloading(app: &App) -> Vec<(String, f32)> {
     }).collect()
 }
 /// What a movie that's still loading is waiting for, in words. None = nothing to say.
-pub fn waiting_for(app: &App, hash: &str) -> Option<String> {
-    if app.torrents.blocked.load(Ordering::Relaxed) { return Some("Waiting for your VPN…".into()); }
+pub fn waiting_for(app: &App, hash: &str) -> Option<(String, f64)> {
+    if app.torrents.blocked.load(Ordering::Relaxed) { return Some(("Waiting for your VPN…".into(), 0.0)); }
     let st = handle(app, hash).ok()?.stats();
     if matches!(st.state, TorrentStatsState::Initializing { .. }) {
         let p = if st.total_bytes > 0 { st.progress_bytes * 100 / st.total_bytes } else { 0 };
-        return Some(if p > 0 { format!("Checking the file… {p} %") } else { "Getting ready…".into() });
+        return Some((if p > 0 { format!("Checking the file… {p} %") } else { "Getting ready…".into() }, 0.0));
     }
     let live = st.live?;
     let peers = &live.snapshot.peer_stats;
     // (mbps here is megabytes per second)
     let speed = live.download_speed.mbps;
-    Some(match peers.live {
+    Some((match peers.live {
         0 if peers.seen == 0 => "Looking for people who share this…".into(),
         0 => format!("Found {} people, connecting…", peers.seen),
         n if speed < 0.05 => format!("Connected to {n}, waiting for the first part…"),
+        1 => format!("Loading from 1 person · {speed:.1} MB/s"),
         n => format!("Loading from {n} people · {speed:.1} MB/s"),
-    })
+    }, speed))
 }
 
 /// Unfinished ones that were paused because there's no Wi-Fi or VPN.
@@ -261,6 +262,12 @@ pub async fn inspect(app: &App, magnet_or_url: Option<String>, file_b64: Option<
         AddTorrent::Url(u) => magnet_hash(u).and_then(|h| sess.get(TorrentIdOrHash::Hash(h))),
         _ => None,
     };
+    // Looked up a moment ago: no need to ask people for its details again.
+    let looked_up = match &add {
+        AddTorrent::Url(u) if known.is_none() => magnet_hash(u).and_then(|h| app.torrents.pending.lock().get(&h.as_string()).map(|p| (p.0.clone(), p.3.clone()))),
+        _ => None,
+    };
+    let (add, known_peers) = match looked_up { Some((b, p)) => (AddTorrent::TorrentFileBytes(b), p), None => (add, vec![]) };
     let res = match known {
         Some(h) => AddTorrentResponse::AlreadyManaged(h.id(), h),
         None => {
@@ -307,6 +314,7 @@ pub async fn inspect(app: &App, magnet_or_url: Option<String>, file_b64: Option<
     let warnings = protect::torrent_warnings(&name, &classified);
     let hash = info_hash.as_string();
     let already = app.db.torrents().iter().any(|t| t.hash == hash);
+    let peers = if peers.is_empty() { known_peers } else { peers };
     let peers_seen = peers.len();
     app.torrents.pending.lock().insert(hash.clone(), (torrent_bytes, name.clone(), plain, peers));
     Ok(json!({

@@ -149,6 +149,7 @@ component Player inherits Rectangle {
     in property <string> title;
     in property <string> subtitle;
     in property <string> loading-text: "Loading…";
+    in property <bool> loading-slow;      // nothing much comes in: offers to pick another source
     in property <float> position;
     in property <float> duration;
     in property <float> buffered;
@@ -271,6 +272,21 @@ component Player inherits Rectangle {
         border-radius: 20px;
         background: #000000a0;
         lt := Label { text: root.loading-text; color: #ffffff; horizontal-alignment: center; }
+    }
+    if root.loading && root.loading-slow && root.error == "": VerticalLayout {
+        y: parent.height / 2 + 36px;
+        height: self.preferred-height;
+        padding-left: 32px; padding-right: 32px;
+        spacing: 14px;
+        Label { text: "Hardly anyone is sharing this one right now. Another source is probably faster."; color: #ffffff; wrap: word-wrap; horizontal-alignment: center; }
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 220px; height: 48px; border-radius: 24px; background: Theme.primary;
+                Label { text: "Pick another source"; color: Theme.on-primary; font-weight: Type.medium; }
+                TouchArea { clicked => { root.close(); } }
+            }
+        }
     }
 
     if root.error != "": VerticalLayout {
@@ -457,7 +473,7 @@ component Player inherits Rectangle {
     }
 
     if root.sheet != "" && !root.compact: TrackSheet {
-        title: root.sheet == "audio" ? "Audio" : root.sheet == "sub" ? "Subtitles" : root.sheet == "speed" ? "Playback speed" : root.sheet == "quality" ? "Quality" : "More";
+        title: root.sheet == "audio" ? "Audio" : root.sheet == "sub" ? "Subtitles" : root.sheet == "speed" ? "Playback speed" : root.sheet == "quality" ? "Quality" : root.sheet == "info" ? "Video info" : "More";
         tracks: root.sheet-tracks;
         bottom-inset: root.bottom-inset;
         pick(t) => { root.pick(t); }
@@ -482,6 +498,7 @@ export global PlayerState {
     in-out property <image> frame;
     in-out property <string> title;
     in-out property <string> loading-text: "Loading…";
+    in-out property <bool> loading-slow;
     in-out property <string> subtitle;
     in-out property <float> position;
     in-out property <float> duration;
@@ -549,6 +566,7 @@ export component PlayerScreen inherits Rectangle {
         title: PlayerState.title;
         subtitle: PlayerState.subtitle;
         loading-text: PlayerState.loading-text;
+        loading-slow: PlayerState.loading-slow;
         position: PlayerState.position;
         duration: PlayerState.duration;
         buffered: PlayerState.buffered;
@@ -597,7 +615,7 @@ export component PlayerScreen inherits Rectangle {
     @children
     // track sheets over the whole screen on a watch page
     if PlayerState.page && PlayerState.sheet != "": TrackSheet {
-        title: PlayerState.sheet == "audio" ? "Audio" : PlayerState.sheet == "sub" ? "Subtitles" : PlayerState.sheet == "speed" ? "Playback speed" : PlayerState.sheet == "quality" ? "Quality" : "More";
+        title: PlayerState.sheet == "audio" ? "Audio" : PlayerState.sheet == "sub" ? "Subtitles" : PlayerState.sheet == "speed" ? "Playback speed" : PlayerState.sheet == "quality" ? "Quality" : PlayerState.sheet == "info" ? "Video info" : "More";
         tracks: PlayerState.sheet-tracks;
         bottom-inset: root.bottom-inset;
         pick(t) => { PlayerState.pick(t); }

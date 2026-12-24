@@ -399,6 +399,15 @@ pub async fn regroup_old(app: &App) {
     }
 }
 
+/// Can this source start? For a torrent: does anyone answer and hand over its details? Nothing is added yet.
+pub async fn ready(app: &App, st: &Value, title: &str) -> Result<()> {
+    if s(st, "kind") != "torrent" { return Ok(()); }
+    let magnet = magnet_for(st, title).ok_or_else(|| anyhow!("Broken torrent stream"))?;
+    let info = torrent::inspect(app, Some(magnet), None).await?;
+    if !info["files"].as_array().is_some_and(|f| f.iter().any(|f| f["kind"] == "video" || f["kind"] == "audio")) { bail!("No playable file in this torrent"); }
+    Ok(())
+}
+
 async fn take_inner(app: &App, st: &Value, title: &str, download: bool) -> Result<Value> {
     match s(st, "kind").as_str() {
         "torrent" => {

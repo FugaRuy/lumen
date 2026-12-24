@@ -445,13 +445,40 @@ fn play_best(ui: &AppWindow, typ: String, vid: String, title: String) {
     crate::rt().spawn(async move {
         let r = engine.call("GET", &format!("/api/discover/streams/{}/{}", enc(&typ), enc(&vid)), None).await;
         let streams = r.as_ref().ok().and_then(|v| v["streams"].as_array().cloned()).unwrap_or_default();
-        let best = streams.into_iter().find(|s| s["kind"] != "external" && s["attrs"]["cam"] != true && s["attrs"]["seeders"] != 0);
-        let Some(best) = best else {
+        // The best few, best first. Someone has to answer for one before it can play: if that takes long, the next
+        // one is asked as well, and the first that answers is played.
+        let mut few: std::collections::VecDeque<Value> = streams.into_iter().filter(|s| s["kind"] != "external" && s["attrs"]["cam"] != true && s["attrs"]["seeders"] != 0).take(5).collect();
+        if few.is_empty() {
             let msg = match r { Err(e) => format!("Couldn't look for streams: {e}"), Ok(_) => "No playable stream found for this.".into() };
             crate::player::fail_turn(w, msg, turn);
             return;
-        };
+        }
         let name = title.split(" · ").next().unwrap_or(&title).to_string();
+        crate::player::say_turn(w.clone(), "Looking for people who share this…".into(), turn);
+        crate::player::slow_turn(w.clone(), std::time::Duration::from_secs(45), turn);
+        let mut asking = tokio::task::JoinSet::new();
+        let (mut best, mut why, mut asked) = (None, String::new(), 0);
+        loop {
+            if let Some(st) = few.pop_front() {
+                asked += 1;
+                if asked > 1 { crate::player::say_turn(w.clone(), format!("Slow to answer. Trying source {asked} as well…"), turn); }
+                let (engine, name) = (engine.clone(), name.clone());
+                asking.spawn(async move { let r = engine.call("POST", "/api/discover/ready", Some(json!({ "stream": st, "title": name }))).await; (st, r) });
+            } else if asking.is_empty() { break; }
+            let wait = std::time::Duration::from_secs(if few.is_empty() { 130 } else { 7 });
+            match tokio::time::timeout(wait, asking.join_next()).await {
+                Ok(Some(Ok((st, Ok(_))))) => { best = Some(st); break; }
+                Ok(Some(Ok((_, Err(e))))) => why = e.to_string(),
+                _ => {}
+            }
+            if !crate::player::is_turn(turn) { return; }
+        }
+        asking.abort_all();
+        let Some(best) = best else {
+            let why = why.split_once(' ').filter(|(n, _)| n.parse::<u16>().is_ok()).map(|x| x.1.to_string()).unwrap_or(why);
+            crate::player::fail_turn(w, if why.contains("active peers") { "None of the best sources answered. Hardly anyone is sharing this right now.".into() } else { format!("Couldn't start it: {why}") }, turn);
+            return;
+        };
         match engine.call("POST", "/api/discover/take", Some(json!({ "stream": best, "title": name, "meta_type": typ, "meta_id": vid }))).await {
             Ok(res) => match res["item"].as_i64() {
                 Some(item) => crate::player::open_turn(w, item, turn),
@@ -715,7 +742,8 @@ fn src_take(ui: &AppWindow, row: usize, download: bool) {
         crate::get::show_source(ui, &key, "queued", 0.0);
     }
     let w = ui.as_weak();
-    let turn = if download { 0 } else { crate::player::show_loading(ui, &label, "Starting this source…") };
+    let turn = if download { 0 } else { crate::player::show_loading(ui, &label, "Looking for people who share this…") };
+    if !download { crate::player::slow_turn(ui.as_weak(), std::time::Duration::from_secs(20), turn); }
     crate::rt().spawn(async move {
         let body = json!({ "stream": st, "title": name, "download": download, "meta_type": typ, "meta_id": vid });
         let r = engine.call("POST", "/api/discover/take", Some(body)).await;
