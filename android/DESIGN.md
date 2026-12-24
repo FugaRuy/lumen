@@ -80,7 +80,7 @@ sections, 18 groups. Everything else in Roboto: 16 list titles, 14 text, 13 seco
 songs gather here" but "No songs yet".
 
 **QHD**: the S24+ in QHD+ is 384 × 832 dp at 3.75 dots per dp. Check every screen at that size (`/tmp/w/q.sh` style: Xvfb
-1440x3120, `SLINT_SCALE_FACTOR=3.75`, `LUMEN_BARS=1`); the phone test does it too. Pictures are asked for in the size they're
+1440x3120, `SLINT_SCALE_FACTOR=3.75`, `LUMEN_BARS=1`); the phone test looks at every tab with the same room (886 x 1920 at 369 dpi). Pictures are asked for in the size they're
 shown (`images::sharp`).
 
 ## 5. Shapes, sizes, motion

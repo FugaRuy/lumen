@@ -454,6 +454,7 @@ fn load_current(ui: &AppWindow) {
     let w = ui.as_weak();
     let scale = ui.window().scale_factor();
     let yt_song = q.yt.clone();
+    crate::rt().spawn(show_cover(engine.clone(), w.clone(), q.clone(), scale, turn));
     crate::rt().spawn(async move {
         let mut q = q;
         // A YouTube Music song: its library item first (one local step), so history, lyrics and downloads work.
@@ -527,38 +528,6 @@ fn load_current(ui: &AppWindow) {
             let vid = n.yt.as_ref().and_then(|y| y["id"].as_str().map(String::from)).or_else(|| engine.app.db.item(n.id).and_then(|i| lumen::yt::video_id(&i.url)));
             if let Some(vid) = vid { let e = engine.clone(); crate::rt().spawn(async move { tokio::time::sleep(Duration::from_secs(8)).await; if is_turn() { let _ = lumen::yt::stream(&e.app, &vid, true).await; } }); }
         }
-        // cover (big) + a file for the lock screen
-        let px = ((380.0 * scale) as u32).min(1300);
-        let path = art_path(&q);
-        let mut bytes = images::bytes(&engine, &path, px).await.ok();
-        if bytes.is_none() && !q.thumb.is_empty() { bytes = images::bytes(&engine, &q.thumb, px).await.ok(); }
-        if let Some(b) = bytes {
-            let file = engine.app.data.join("tmp").join("now-playing.jpg");
-            let _ = std::fs::create_dir_all(file.parent().unwrap());
-            if let Ok(img) = image::load_from_memory(&b) {
-                let _ = img.thumbnail(512, 512).to_rgb8().save(&file);
-                with(|p| { p.art_file = file.to_string_lossy().into(); p.last_media = (false, -1); });
-            }
-            if let Some(img) = images::load(&engine, &path, px, px, Slot::Square).await.or(images::load(&engine, &q.thumb, px, px, Slot::Square).await) {
-                let w = w.clone();
-                let i2 = img.clone();
-                let (round, back) = tokio::task::spawn_blocking(move || (i2.round(), i2.blurred())).await.unwrap_or_else(|_| (img.clone(), img.clone()));
-                let _ = slint::invoke_from_event_loop(move || {
-                    let Some(ui) = w.upgrade() else { return };
-                    if with(|p| p.loaded) == Some(q.id) {
-                        let ns = ui.global::<NowState>();
-                        ns.set_cover(img.to_image());
-                        ns.set_label(round.to_image());
-                        ns.set_backdrop(back.to_image());
-                        ns.set_has_cover(true);
-                        crate::look::page(&ui, "song", Some(&img));
-                    }
-                });
-            }
-        } else {
-            let w = w.clone();
-            let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { ui.global::<NowState>().set_has_cover(false); crate::look::page(&ui, "song", None); } });
-        }
         if q.talk { return; }
         // lyrics
         let lyr = engine.call("GET", &format!("/api/music/lyrics/{}", q.id), None).await.unwrap_or(Value::Null);
@@ -603,6 +572,46 @@ fn show_queue(ui: &AppWindow) {
     ns.set_shuffle(shuffle);
     ns.set_repeat(repeat);
     if ns.get_view() == "queue" { load_song_art(ui, "queue", qs); }
+}
+
+/// The playing song's cover: big, as a record's label, blurred for the player's ground, in the page's colours, and as a file
+/// for the lock screen. Doesn't wait for the song itself.
+async fn show_cover(engine: Arc<lumen::Embedded>, w: slint::Weak<AppWindow>, q: Q, scale: f32, turn: u64) {
+    let is_turn = move || with(|p| p.turn) == turn;
+    let px = ((380.0 * scale) as u32).min(1300);
+    let path = art_path(&q);
+    let mut bytes = images::bytes(&engine, &path, px).await.ok();
+    if bytes.is_none() && !q.thumb.is_empty() { bytes = images::bytes(&engine, &q.thumb, px).await.ok(); }
+    if !is_turn() { return; }
+    if let Some(b) = bytes {
+        let file = engine.app.data.join("tmp").join("now-playing.jpg");
+        let _ = std::fs::create_dir_all(file.parent().unwrap());
+        if let Ok(img) = image::load_from_memory(&b) {
+            let _ = img.thumbnail(512, 512).to_rgb8().save(&file);
+            if is_turn() { with(|p| { p.art_file = file.to_string_lossy().into(); p.last_media = (false, -1); }); }
+        }
+        let mut img = images::load(&engine, &path, px, px, Slot::Square).await;
+        if img.is_none() && !q.thumb.is_empty() { img = images::load(&engine, &q.thumb, px, px, Slot::Square).await; }
+        if let Some(img) = img {
+            let w = w.clone();
+            let i2 = img.clone();
+            let (round, back) = tokio::task::spawn_blocking(move || (i2.round(), i2.blurred())).await.unwrap_or_else(|_| (img.clone(), img.clone()));
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = w.upgrade() else { return };
+                if is_turn() {
+                    let ns = ui.global::<NowState>();
+                    ns.set_cover(img.to_image());
+                    ns.set_label(round.to_image());
+                    ns.set_backdrop(back.to_image());
+                    ns.set_has_cover(true);
+                    crate::look::page(&ui, "song", Some(&img));
+                }
+            });
+        }
+    } else {
+        let w = w.clone();
+        let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade().filter(|_| is_turn()) { ui.global::<NowState>().set_has_cover(false); crate::look::page(&ui, "song", None); } });
+    }
 }
 
 /// Highlights the playing song in every list.

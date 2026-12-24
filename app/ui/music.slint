@@ -478,7 +478,7 @@ component MixCard inherits Rectangle {
         width: 248px;
         x: parent.width - self.width * 0.66;
         y: (parent.height - self.height) / 2;
-        has-label: root.mine ? NowState.has-cover : MusicState.has-mix-label;
+        has-label: (root.mine && NowState.has-cover) || MusicState.has-mix-label;
         label: root.mine && NowState.has-cover ? NowState.label : MusicState.mix-label;
         paper: Theme.primary;
         hole: Theme.vivid2;
@@ -489,7 +489,7 @@ component MixCard inherits Rectangle {
         padding: 20px;
         padding-right: 14px;
         spacing: 6px;
-        Display { text: root.ready || MusicState.home-loading ? MusicState.mix-name : "Your own mix"; font-size: 27px; color: Theme.on-vivid; wrap: word-wrap; }
+        Display { text: root.ready || MusicState.home-loading ? MusicState.mix-name : "Your own mix"; font-size: root.width < 330px ? 20px : 27px; color: Theme.on-vivid; wrap: word-wrap; }
         Label { text: MusicState.home-loading && !root.ready ? "Looking for songs that fit you…" : root.ready ? MusicState.mix-sub : MusicState.home-note != "" ? MusicState.home-note : "Choose your artists and get 24 songs like theirs."; font-size: 13px; color: Theme.on-vivid.with-alpha(0.88); wrap: word-wrap; overflow: elide; vertical-stretch: 1; vertical-alignment: top; }
         HorizontalLayout {
             spacing: 10px;

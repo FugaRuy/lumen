@@ -371,27 +371,29 @@ if timeout 30 adb shell dumpsys activity activities | grep -E "topResumedActivit
 shot 28-after-sign-in-page
 timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|JNI ERROR" | head -10
 
-# The same phone as a Galaxy S24+ in QHD+ (1440 x 3120): every tab, the parts of Music, and a song playing.
-timeout 30 adb shell wm size 1440x3120 ; timeout 30 adb shell wm density 600 ; sleep 4
+# The room a Galaxy S24+ has (384 x 832 dp, in QHD+ and in FHD+): every tab, the parts of Music, and a song. (Android makes a
+# screen at most three times as big as it is, so not all of the 1440 x 3120 dots.)
+timeout 30 adb shell setprop debug.lumen.ask no
+timeout 30 adb shell wm size 886x1920 ; timeout 30 adb shell wm density 369 ; sleep 4
 timeout 30 adb shell am force-stop $PKG ; timeout 30 adb logcat -c
 timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 14
-W=1440 ; H=3120 ; DPI=600 ; NAVY=$(( H - $(DP 36) ))
+W=886 ; H=1920 ; DPI=369 ; NAVY=$(( H - $(DP 36) ))
 tap $((W / 10)) $NAVY ; sleep 6
-shot 30-qhd-music
-tap $(DP 56) $(DP 330) ; sleep 14
-shot 31-qhd-playing
+shot 30-s24-music
+tap $(DP 56) $(DP 308) ; sleep 14
+shot 31-s24-playing
 tap $(DP 150) $((H - $(DP 98))) ; sleep 4
-shot 32-qhd-player
+shot 32-s24-player
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 2
 YP=$(DP 118)
-tap $(DP 130) $YP ; sleep 4 ; shot 33-qhd-songs
-tap $(DP 232) $YP ; sleep 6 ; shot 34-qhd-playlists
-tap $(DP 336) $YP ; sleep 12 ; shot 35-qhd-albums
-for t in 3:youtube 5:watch 7:read 9:settings; do tap $((W * ${t%%:*} / 10)) $NAVY ; sleep 9 ; shot 36-qhd-${t#*:} ; done
-timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed in QHD"
+tap $(DP 130) $YP ; sleep 4 ; shot 33-s24-songs
+tap $(DP 232) $YP ; sleep 6 ; shot 34-s24-playlists
+tap $(DP 336) $YP ; sleep 12 ; shot 35-s24-albums
+for t in 3:youtube 5:watch 7:read 9:settings; do tap $((W * ${t%%:*} / 10)) $NAVY ; sleep 9 ; shot 36-s24-${t#*:} ; done
+timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed on the big screen"
 timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|JNI ERROR" | head -10
 timeout 30 adb shell wm size reset ; timeout 30 adb shell wm density reset
-ok "looked at in QHD"
+ok "every tab looked at with the room of an S24+"
 echo "ALL GOOD"
 # The emulator can hang while shutting down (seen on GitHub's servers) — stop it hard ourselves.
 kill $WWW ${TOR1:-} ${TOR2:-} 2>/dev/null || true

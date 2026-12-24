@@ -112,6 +112,7 @@ export component WordTabs inherits Rectangle {
     in property <[Word]> words;
     in property <int> current;
     in property <length> size: 21px;
+    property <length> fit: root.size * min(1, root.width / 376px);    // smaller on a narrow phone
     in property <bool> wave;
     in property <length> wave-x;
     callback picked(int);
@@ -124,7 +125,7 @@ export component WordTabs inherits Rectangle {
         for p in root.words: Rectangle {
             property <bool> on: root.current == p.n;
             width: w.preferred-width + 16px;
-            w := Label { y: 6px; text: p.text; font-family: Theme.display; font-weight: Type.bold; font-size: root.size; color: parent.on ? Theme.on-surface : Theme.on-surface-variant.with-alpha(pta.pressed ? 1 : 0.85); }
+            w := Label { y: 6px; text: p.text; font-family: Theme.display; font-weight: Type.bold; font-size: root.fit; color: parent.on ? Theme.on-surface : Theme.on-surface-variant.with-alpha(pta.pressed ? 1 : 0.85); }
             Rectangle {
                 y: 34px;
                 height: 12px;
