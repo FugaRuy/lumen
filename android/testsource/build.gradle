@@ -1,0 +1,33 @@
+// A made-up source for a made-up site (tests/sources_mock.py), built the way sources for Mihon are built. Only for
+// the test phone: it proves that Lumen runs real .apk sources. It isn't part of Lumen.apk.
+apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.plugin.serialization'
+
+android {
+    namespace 'io.github.fugaruy.lumen.testsource'
+    compileSdk 37
+    defaultConfig {
+        applicationId 'eu.kanade.tachiyomi.extension.en.paperlantern'
+        minSdk 26
+        targetSdk 36
+        versionCode Integer.parseInt(System.getenv('TESTSOURCE_CODE') ?: '3')
+        versionName "1.6.${versionCode}"
+    }
+    signingConfigs {
+        test {
+            storeFile file(System.getenv('TESTSOURCE_KEYSTORE') ?: "${System.getProperty('user.home')}/.android/debug.keystore")
+            storePassword 'android'; keyAlias 'androiddebugkey'; keyPassword 'android'
+        }
+    }
+    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.test } }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    lint { abortOnError false; checkReleaseBuilds false }
+}
+
+dependencies {
+    // Nothing is packed in: the app that runs it has all of this.
+    compileOnly project(':sources')
+}

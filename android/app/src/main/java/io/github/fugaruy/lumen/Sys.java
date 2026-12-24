@@ -171,7 +171,9 @@ public final class Sys {
                 if (t != null) out = t;
             } else if (Intent.ACTION_VIEW.equals(i.getAction())) {
                 Uri u = i.getData();
-                if (u != null) out = u.toString();
+                // A file opened with Lumen: copied like a chosen one (pickedFile hands it over).
+                if (u != null && ("content".equals(u.getScheme()) || "file".equals(u.getScheme()))) { onPicked(a, i); out = "lumen-file:"; }
+                else if (u != null) out = u.toString();
             }
             // Only a link is used up here: a tapped notification is for newsTap.
             if (!out.isEmpty()) a.setIntent(new Intent(a, a.getClass()));
@@ -201,6 +203,11 @@ public final class Sys {
                 a.startActivityForResult(i, PICK);
             } catch (Exception e) { picked = "!This phone has no file picker"; }
         });
+    }
+
+    /** A site's own page, where it can check that you're a person (android/sources, SiteCheck). */
+    public static void siteCheck(Activity a, String url) {
+        a.runOnUiThread(() -> a.startActivity(new Intent(a, io.github.fugaruy.lumen.sources.SiteCheck.class).putExtra("url", url)));
     }
 
     /** Google's sign-in page for YouTube, in a window of its own. */

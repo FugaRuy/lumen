@@ -1,0 +1,58 @@
+# A quick test (about 8 minutes) of the part that runs Mihon's sources, without building the rest of Lumen.
+name: Sources
+
+on:
+  push:
+    branches: [sources-test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sources
+  cancel-in-progress: true
+
+jobs:
+  sources:
+    name: Mihon's sources on a test phone
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.9.4"
+      - name: Build
+        run: |
+          mkdir -p ~/.android dist
+          keytool -genkeypair -keystore ~/.android/debug.keystore -storetype PKCS12 -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -storepass android -keypass android -dname "CN=Test"
+          gradle -p android --no-daemon :app:assembleRelease :testsource:assembleRelease
+          cp android/app/build/outputs/apk/release/app-release.apk dist/Lumen.apk
+          cp android/testsource/build/outputs/apk/release/testsource-release.apk dist/testsource.apk
+          ls -la dist
+          # Two real ones, by other people, for servers of your own: they only have to load.
+          curl -sSfL -o dist/suwayomi.apk https://github.com/Suwayomi/tachiyomi-extension/releases/download/e92f200/tachiyomi-all.tachidesk-v1.6.34.apk || true
+          curl -sSfL -o dist/kavita.apk https://raw.githubusercontent.com/Kareadita/tach-extension/repo/apk/tachiyomi-all.kavita-v1.6.31.apk || true
+          ls -la dist
+      - name: Enable the emulator's fast mode (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test
+        timeout-minutes: 20
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL: 5
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash android/sources-test.sh

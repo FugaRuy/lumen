@@ -1,3 +1,9 @@
-plugins {
-    id 'com.android.application' version '8.7.3' apply false
+// The same versions as Mihon: its sources are built with these and expect them (android/sources).
+buildscript {
+    repositories { google(); mavenCentral() }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:9.5.3'
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0'
+        classpath 'org.jetbrains.kotlin:kotlin-serialization:2.5.0'
+    }
 }

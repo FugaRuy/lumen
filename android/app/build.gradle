@@ -1,8 +1,8 @@
-plugins { id 'com.android.application' }
+apply plugin: 'com.android.application'
 
 android {
     namespace 'io.github.fugaruy.lumen'
-    compileSdk 35
+    compileSdk 37
 
     defaultConfig {
         applicationId 'io.github.fugaruy.lumen'
@@ -40,4 +40,9 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    // What runs the sources made for Mihon. Everything else in Lumen is Rust.
+    implementation project(':sources')
 }

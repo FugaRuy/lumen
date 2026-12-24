@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Where Mihon's sources run: a process of their own. -->
+        <service
+            android:name=".SourcesService"
+            android:process=":sources"
+            android:exported="false" />
+        <!-- A site's own page, when it wants to see a person. In the same process, so the source gets the site's cookies. -->
+        <activity
+            android:name=".SiteCheck"
+            android:process=":sources"
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode|density"
+            android:windowSoftInputMode="adjustResize" />
+    </application>
+</manifest>

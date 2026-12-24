@@ -36,6 +36,9 @@ public class Checker extends JobService {
         new Thread(() -> {
             try {
                 System.loadLibrary("lumen_app");
+                // Manga from a source made for Mihon: its process is needed for this too.
+                String[] exts = new java.io.File(getFilesDir(), "lumen/exts").list();
+                if (exts != null && exts.length > 0) io.github.fugaruy.lumen.sources.Link.start(this);
                 String news = check(getFilesDir().getAbsolutePath() + "/lumen");
                 android.util.Log.i("Lumen", "check while closed: " + (news.isEmpty() ? "nothing new" : news.length() + " bytes of news"));
                 if (!news.isEmpty()) Sys.showNews(this, news);

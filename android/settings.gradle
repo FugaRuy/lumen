@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "Lumen"
-include ':app'
+include ':app', ':sources', ':testsource'
