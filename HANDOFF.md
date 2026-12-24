@@ -416,11 +416,7 @@ multimedia app requirements, Chromium's `CodecNeedsFlushWorkaround`.
 
 ## Known problems and open work
 
-- **He reported (24 Dec, 19:58): "scrolling through the app is slugging and doesnt feel responsive and llightning fast. it also seems
-  that it doesnt work well with my 120 hz display, fix it after you're done".** Goes in the next APK, after the YouTube part.
-- **New icon** (24 Dec, 20:02): the tab colours flowing into each other, filling the icon, no play button, no dark background. Five
-  drawn with `design/icon.py` and sent to him; waiting for his choice, then it goes in as `mipmap` (adaptive).
-
+- His report of slow scrolling (24 Dec, 19:58) is worked on in the second APK; wait for what he says about it.
 - Not confirmed on his phone: night downloads, shaking, sharing a report, PDFs, music home, gestures and brightness, adding Torrentio, a real VPN.
 - GitHub's machines get YouTube's robot check in the emulator, so real playback only shows on his phone.
 - `LUMEN_VERSION_CODE` is probably always 1 (the checkout on GitHub has no history).
@@ -440,8 +436,7 @@ Every item is tested in the preview (and on the test phone where it can be) befo
    Wi-Fi, watched episodes deleted after a week, both optional (35); a report file with what went wrong, the version and the
    screen, without sign-ins (39). Also: an APK for his kind of phone only (half the size).
    Published 24 Dec 19:48 (`fa9fc4c`); every check on the test phone passed, also a download at night with Lumen closed.
-2. **YouTube and the video player** (on the branch `work`: 1, 2, 9, 14 and 15 are built and looked at in the preview; 8, 13 and 16
-   still to do): subtitles while streaming, with YouTube's English translation (1); skip intro and ending
+2. **YouTube and the video player** (all built, pushed 24 Dec 22:05): subtitles while streaming, with YouTube's English translation (1); skip intro and ending
    (2; AniSkip, TheIntroDB, chapters in the file); comments, Watch later, play next, search by length and date (8); chapters on
    the bar (9); a picture while dragging (13); night sound (14); subtitles that run early or late put right (15); calmer titles
    and pictures (DeArrow) and dislikes as an estimate (16). (38, notes with a time in a video: "skip 38 i dont need that".)
