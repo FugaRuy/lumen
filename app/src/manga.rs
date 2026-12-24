@@ -276,6 +276,9 @@ pub fn find(ui: &AppWindow, moving: bool) {
     if moving { search(ui); }
 }
 
+/// Looks for one title in all your sources.
+pub fn find_for(ui: &AppWindow, title: &str) { find(ui, false); ui.global::<FindState>().set_query(title.into()); search(ui); }
+
 fn search(ui: &AppWindow) {
     let Some(engine) = engine() else { return };
     let fs = ui.global::<FindState>();

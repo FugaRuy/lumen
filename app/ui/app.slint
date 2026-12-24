@@ -8,7 +8,7 @@ import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Card, Shelf, NavDest, NavBar, TopBar, IconButton, ShelfRow, EmptyState, Label, StateLayer } from "components.slint";
 import { PlayerScreen, PlayerState, Track } from "player.slint";
-import { DetailScreen, DetailState, Episode, SrcItem } from "detail.slint";
+import { DetailScreen, DetailState, Episode, SrcItem, StoryCard } from "detail.slint";
 import { SearchScreen, SearchState } from "search.slint";
 import { GridScreen, GridState } from "grid.slint";
 import { DownloadsScreen, DownloadsButton, DownloadsState, Job } from "downloads.slint";
@@ -25,7 +25,7 @@ import { ListenScreen } from "listen.slint";
 import { ConnectState, ConnectScreen, StoreState, StoreScreen, StoreItem, FilterState, FilterSheet, FilterRow, CatalogState, CatalogScreen, CatRow } from "sources.slint";
 import { MusicTab, MusicState, MusicPage, MusicPageScreen, Tile, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ListScreen, MusicSearchScreen, MiniPlayer, FullPlayer, SongSheet, SongEdit, SongEditScreen } from "music.slint";
 
-export { PickState, PickCard, SongEdit, ReportState, WelcomeState, BackRow, MenuState, MenuRow, Touch, TestState, TestRow, TestStep, Tops, Past, Net, ConnectState, StoreState, StoreItem, FilterState, FilterRow, CatalogState, CatRow, Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block, Spot, TocRow, HitRow, Meaning, YtState, YtPage, YtWatch, Vid, Comment, AppKeys, Icons }
+export { StoryCard, PickState, PickCard, SongEdit, ReportState, WelcomeState, BackRow, MenuState, MenuRow, Touch, TestState, TestRow, TestStep, Tops, Past, Net, ConnectState, StoreState, StoreItem, FilterState, FilterRow, CatalogState, CatRow, Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block, Spot, TocRow, HitRow, Meaning, YtState, YtPage, YtWatch, Vid, Comment, AppKeys, Icons }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;

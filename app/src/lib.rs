@@ -41,6 +41,7 @@ pub mod player;
 pub mod read;
 pub mod book;
 pub mod pick;
+pub mod story;
 pub mod songedit;
 pub mod reader;
 pub mod video;
@@ -152,6 +153,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     reader::wire(&ui);
     songedit::wire(&ui);
     pick::wire(&ui);
+    { let w = ui.as_weak(); ui.global::<DetailState>().on_open_story(move |i| { if let Some(ui) = w.upgrade() { story::open(&ui, i.max(0) as usize); } }); }
     { let w = ui.as_weak(); ui.global::<Tops>().on_pick(move |k| { if let Some(ui) = w.upgrade() { pick::open(&ui, k); } }); }
     youtube::wire(&ui);
     past::wire(&ui);

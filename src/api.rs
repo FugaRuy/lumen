@@ -174,6 +174,8 @@ pub fn router(app: App) -> Router {
         .route("/api/addons/{id}", axum::routing::delete(addons_remove))
         .route("/api/discover", get(discover))
         .route("/api/pick", get(crate::pick::get))
+        .route("/api/story/{typ}/{id}", get(crate::story::get))
+        .route("/api/story-of/{id}", get(crate::story::of_source))
         .route("/api/discover/search", get(discover_search))
         .route("/api/discover/meta/{typ}/{id}", get(discover_meta))
         .route("/api/discover/streams/{typ}/{id}", get(discover_streams))

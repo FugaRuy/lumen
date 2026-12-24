@@ -56,7 +56,7 @@ async fn read(app: &App, url: String) -> Value {
 }
 
 /// The anime's number on MyAnimeList (AniSkip goes by that one).
-async fn mal_id(app: &App, id: &str) -> Option<u64> {
+pub async fn mal_id(app: &App, id: &str) -> Option<u64> {
     if let Some(n) = id.strip_prefix("mal:") { return n.parse().ok(); }
     let n: u64 = id.strip_prefix("kitsu:")?.parse().ok()?;
     let key = format!("mal-of:{n}");

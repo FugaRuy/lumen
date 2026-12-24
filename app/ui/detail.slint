@@ -3,6 +3,8 @@ import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { HoldArea, IconButton, GetButton, Label, StateLayer, FilledButton, Chip, OutlinedButton, LinearProgress, Dialog, Page } from "components.slint";
 
+/// Something else with the same story.
+export struct StoryCard { title: string, sub: string, kind: string, image: image, has-image: bool }
 export struct Episode {
     id: int,
     title: string,
@@ -73,6 +75,8 @@ export global DetailState {
     in-out property <int> src-filter;
     in-out property <int> src-total;
     in-out property <bool> sheet;               // sources sheet for an episode
+    in-out property <[StoryCard]> story;
+    callback open-story(int);
     callback play-source(int);
     callback download-source(int);
     callback pick-src-filter(int);
@@ -304,6 +308,33 @@ export component DetailScreen inherits Page {
                     font-size: Type.body-medium;
                     color: Theme.on-surface-variant;
                     wrap: word-wrap;
+                }
+            }
+            // The same story as a manga, a book, a song…
+            if DetailState.story.length > 0: Flickable {
+                height: 92px;
+                content-width: st.preferred-width;
+                st := HorizontalLayout {
+                    padding-left: Theme.margin; padding-right: Theme.margin; padding-top: 20px; spacing: 10px; alignment: start;
+                    for c[i] in DetailState.story: Rectangle {
+                        height: 72px; width: min(270px, sc.preferred-width);
+                        border-radius: 22px; clip: true; background: Theme.on-surface.with-alpha(0.08);
+                        StateLayer { border-radius: 22px; pressed: stt.pressed; }
+                        stt := TouchArea { clicked => { DetailState.open-story(i); } }
+                        sc := HorizontalLayout {
+                            padding: 10px; padding-right: 20px; spacing: 12px;
+                            Rectangle {
+                                width: 52px; border-radius: 14px; clip: true; background: Theme.primary-container;
+                                if c.has-image: Image { source: c.image; width: 100%; height: 100%; image-fit: cover; }
+                                if !c.has-image: Image { source: c.kind == "song" || c.kind == "album" ? Icons.music-note-fill : Icons.menu-book-fill; width: 26px; height: 26px; colorize: Theme.on-primary-container; }
+                            }
+                            VerticalLayout {
+                                alignment: center; spacing: 2px;
+                                Label { text: c.title; font-size: 15px; font-weight: Type.medium; overflow: elide; max-width: 180px; }
+                                Label { text: c.sub; font-size: 13px; color: Theme.on-surface-variant; overflow: elide; max-width: 180px; }
+                            }
+                        }
+                    }
                 }
             }
             // A movie's sources, right on the page

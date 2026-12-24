@@ -93,7 +93,7 @@ fn go(ui: &AppWindow) {
                 let _ = w.upgrade_in_event_loop(move |ui| match r { Ok(v) => if let Some(id) = v["id"].as_i64() { crate::read::open_page(&ui, true, id) }, Err(e) => crate::toast(ui.as_weak(), crate::manga::plain(&e.to_string())) });
             });
         }
-        "find-book" => crate::read::find_book(ui, s("q")),
+        "find-book" => crate::read::find_book(ui, s("q"), 1),
         "song" => crate::music::open_yt(ui, o["v"].clone()),
         _ => {}
     }

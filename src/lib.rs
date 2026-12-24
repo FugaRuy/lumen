@@ -30,6 +30,7 @@ pub mod pick;
 pub mod protect;
 pub mod skip;
 pub mod songs;
+pub mod story;
 pub mod taste;
 pub mod torrent;
 pub mod track;

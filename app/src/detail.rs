@@ -103,6 +103,7 @@ pub fn open(ui: &AppWindow, source: i64) {
     ds.set_season(start_season as i32);
     ds.set_resume_label(resume_label(&items).into());
     crate::look::page(ui, "title", None);
+    crate::story::load(ui, format!("/api/story-of/{source}"));
     ds.set_open(true);
 
     let timer = slint::Timer::default();
@@ -221,6 +222,7 @@ pub fn open_title(ui: &AppWindow, title: crate::discover::Title) {
     let timer = slint::Timer::default();
     let w = ui.as_weak();
     timer.start(slint::TimerMode::Repeated, Duration::from_secs(2), move || { if let Some(ui) = w.upgrade() { update(&ui); } });
+    crate::story::load(ui, format!("/api/story/{}/{}", crate::discover::enc(&title.typ), crate::discover::enc(&title.id)));
     PAGE.with(|p| *p.borrow_mut() = Some(Page { source: 0, items: vec![], seasons: vec![], title: Some(title), _timer: timer, looking: false }));
     ui.global::<DetailState>().set_can_remove(false);
     ui.global::<DetailState>().set_removing(false);
