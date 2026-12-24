@@ -25,6 +25,8 @@ pub mod track;
 pub mod tools;
 pub mod ytdlp;
 pub mod yt;
+pub mod ytaccount;
+pub mod ytjs;
 
 use parking_lot::{Mutex, RwLock};
 use std::{collections::HashMap, net::SocketAddr, path::PathBuf, sync::Arc, time::Instant};
@@ -74,7 +76,8 @@ impl Inner {
         c.env("PYTHONIOENCODING", "utf-8");
         let s = self.settings();
         match s.yt_cookies.as_str() {
-            "" => {}
+            // The account you signed in with on the phone.
+            "" => { if let Some(f) = ytaccount::for_ytdlp(self) { c.arg("--cookies").arg(f); } }
             "file" => {
                 if let Some(f) = self.cookies_file(s.yt_cookies_file.trim()) { c.arg("--cookies").arg(f); }
             }
@@ -185,6 +188,17 @@ fn make(db: db::Db, tools: tools::Tools, data: PathBuf, port: u16, settings: db:
         media: media::Media::default(),
         http: reqwest::Client::builder().user_agent("Lumen/0.1").connect_timeout(std::time::Duration::from_secs(10)).timeout(std::time::Duration::from_secs(20)).build()?,
     }))
+}
+
+/// An engine with an empty library and nothing running, for tests.
+#[cfg(test)]
+pub fn test_app() -> App {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let data = std::env::temp_dir().join(format!("lumen-t{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&data).unwrap();
+    let db = db::Db::open(&data.join("library.db")).unwrap();
+    make(db, tools::prepare(&data), data, 0, db::Settings::default()).unwrap()
 }
 
 /// Opens an existing library without starting anything: no downloads, torrents, server or tools. For the short

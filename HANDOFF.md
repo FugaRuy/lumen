@@ -11,7 +11,7 @@ manga, books and novels, with everything playable offline.
 
 - Repo: `FugaRuy/lumen` (**public** since 23 Dec 2026: never commit anything personal). Pushing to `main` builds the Android app on GitHub Actions.
 - **Android is the focus right now.** It must be a 100% native Rust app: Slint UI, no WebView,
-  no web pages, Material 3 / Android look. The phone is a Samsung Galaxy S24+ (notes said Android 14; his screenshots look like 15 or 16).
+  no web pages (one exception, because Ruy asked for it: Google's sign-in page), Material 3 / Android look. The phone is a Samsung Galaxy S24+ (notes said Android 14; his screenshots look like 15 or 16).
 - The Windows app keeps its web-UI window for now. Don't work on it unless asked.
 - One thing at a time: finish and verify before starting something else.
 
@@ -32,8 +32,8 @@ manga, books and novels, with everything playable offline.
 
 - Never commit or upload an Android signing key. Ruy chose to go without one (23 Dec 2026): don't bring it up again.
 - Never type passwords or keys into anything. He enters them himself.
-- Don't use or commit his YouTube cookies file. The app may send his YouTube cookies (stored by
-  the PC sign-in) to YouTube only.
+- Don't use or commit his YouTube cookies file. The app may send his YouTube cookies (from signing in on the phone, or
+  stored by the PC sign-in) to YouTube only.
 - No live testing against piracy or manga sites. Use mock servers.
 - Manga sources are rule files only and never run code.
 - Only Lumen's own downloads may be deleted, never imported files.
@@ -44,7 +44,8 @@ manga, books and novels, with everything playable offline.
 | Path | What |
 |---|---|
 | `src/` | The engine (crate `lumen`): axum API, DB, jobs, torrents (librqbit, patched in `patches/`), add-ons, YouTube (`yt.rs`), music, manga, tracking |
-| `src/yt.rs` | YouTube and YouTube Music through the InnerTube API, without yt-dlp. Covers search, home, channels, playlists, watch page, streams (VISIONOS, ANDROID, IOS clients), which size to play (`choose`, `device`), SponsorBlock, Music home/browse/radio/search, and the **stream relay** (`proxied` / `proxy_serve`) |
+| `src/yt.rs` | YouTube and YouTube Music through the InnerTube API, without yt-dlp. Covers search, home, channels, playlists, watch page, streams (your account, VISIONOS, TV, ANDROID, IOS clients), which size to play (`choose`, `device`), SponsorBlock, Music home/browse/radio/search, and the **stream relay** (`proxied` / `proxy_serve`) |
+| `src/ytaccount.rs`, `src/ytjs.rs` | The YouTube sign-ins; YouTube's player script for links with a puzzle (solver in `vendor/ejs`) |
 | `app/` | `lumen-app`: the Slint 1.19 native app. `app/ui/*.slint` for screens, `app/src/*.rs` for the logic of each screen |
 | `src/taste.rs` | Music → Home: songs that fit what he plays and the artists he likes |
 | `app/src/get.rs` | The one-tap download buttons, and the one place that tells how a download stands (`States`) |
@@ -200,25 +201,48 @@ The lesson: a tiny test movie and a friendly pretend YouTube prove nothing. Rehe
 
 ### 24 Dec, after he confirmed that movies, YouTube and songs play
 
-- **The picture froze after a jump, the sound went on** (movies and YouTube, until he left and came back). On a jump mpv
-  only flushes the phone's video decoder; on his Galaxy S24+ no picture comes out after that. Every jump goes through
-  `player::jump_to` / `jump_by` now, which gives the decoder a fresh start together with the jump (`go_to`: writing "hwdec"
-  another way makes mpv create it again). Guard: `player::keep_moving` compares new pictures (`video::NEW`) with the sound
-  (`audio-pts`; `time-pos` stands still too when the picture does) and tries a fresh start, then the picture off and on,
-  then the file again. Preview: `LUMEN_STILL=file` = as if no pictures came. Phone test: "the picture goes on after jumping";
-  `adb shell setprop debug.lumen.jump plain` gives the old way back, to compare.
+- **The picture froze after a jump, the sound went on** (movies and YouTube, until he left and came back). First fix (a fresh
+  start for the video decoder with every jump) was wrong and didn't help; the real cause is in the next section.
 - **Bottom bar, his order: Music, YouTube, Watch, Read, Settings** (`TAB_*` in `app/src/lib.rs`). The app opens on Music.
   Settings is a tab (`SettingsState.open` is only for a page over another screen); Downloads is a page behind the button at the
   top right of every tab (`DownloadsButton`), with the number that's still going.
+
+### 24 Dec, 04:30: his next report, and what was behind it
+
+- **The freeze after a jump: the sound output.** mpv times the pictures by the sound's clock. On Samsung phones AAudio
+  reports wrong times after a jump or a pause, so mpv held the next picture back for a moment that never came. (Known:
+  mpv-android issue 1283; Findroid, with the same libmpv, avoids AAudio on Samsung.) Both players use **AudioTrack** now
+  (`player::SOUND`), as mpv-android does; never put `aaudio` first again. A jump is a plain `seek` again. The guard
+  `player::keep_moving` goes by real time, not by the player's clocks (it trusted the broken clock before): no new picture
+  for 1.5 s while playing → sound output and decoder start again, then another sound output, then the file again. Video
+  info shows both clocks. The phone test fails if the sound goes through AAudio; it can't show the Samsung bug itself.
+- **Movies downloaded completely while he watched.** Now only what's watched is fetched: `watch_only` files in the patched
+  librqbit (`Wanted` in `live/mod.rs`): pieces in a window of 32 MB from each reading position, nothing else, nothing while
+  paused or after leaving (a torrent nobody watches goes to sleep after 30 s, `torrent::sync_loop`, "idle"). What was
+  played stays on the phone; the download button (or Downloads → the arrow) gets the rest (`torrent::get_rest`). Per file,
+  so one episode of a season can be watched and another downloaded. Kept in the DB (`torrents.watch_only`). While
+  watching, at most 100 KB/s goes back to others. The player loads 1 minute ahead (`cache-secs`, Settings → Playback:
+  30 s to 10 min). Direct links of movies and shows aren't saved while watching either (`api::watched_only`); nothing of
+  those stays. Idle people stay connected (`read_buf.rs`: silence is fine when nothing was asked).
+  Measured with a 3 GB movie: 143 MB after 40 s of playing (it was "everything as fast as possible"), +0 MB while paused.
+- **YouTube refused him on 5G as every kind of client.** Now: sign in on Google's own page (`SignIn.java`, the only web page
+  in the app; Ruy asked for the login), the question appears on the Music and YouTube tabs (`account.rs`, `account.slint`)
+  and as a button on the error. The cookies go to `src/ytaccount.rs` (own file, 0600, never in a backup, never to the UI,
+  only to YouTube, and to yt-dlp for downloads). One account counts for both; each can have its own. Videos are then asked for
+  as a TV with the account; those links have puzzles that YouTube's player script solves: `src/ytjs.rs` runs it in QuickJS
+  with yt-dlp's solver (once per script version ~5 s, then ~0.5 s per video). Signed out there's a TV client too now.
+  The error lists what each kind of client was told, for screenshots.
+  Try here: `LUMEN_SIGNIN=file` (its text = cookies), `LUMEN_NODE=node`, the pretend YouTube.
+  Not confirmed: signing in with a real account (can't be done from here).
 
 ### The basics of a video player (Ruy asked to study them, 24 Dec; Lumen checked against them)
 
 | Basic | How it should be | Lumen |
 | --- | --- | --- |
-| One clock | The sound leads; pictures are held or dropped to match it | mpv does this |
+| One clock | The sound leads; pictures are held or dropped to match it. So the sound output's clock must be right | mpv does this, over AudioTrack (AAudio's clock is wrong on Samsung) |
 | A jump | Start at a key frame, decode up to the exact spot; fast taps add up and only the last jump counts | `jump_by`, one thread, the newest target wins |
-| Decoder after a jump | Must be told to forget what it had; chips that can't do that get a new decoder (Chromium and ExoPlayer do the same) | `go_to` |
-| Noticing a stall | New pictures against the sound, not only "is it playing" | `keep_moving`, `revive_picture`, `check_picture` |
+| Decoder after a jump | Must be told to forget what it had; chips that can't do that get a new decoder | mpv; `go_to_fresh` when nothing comes |
+| Noticing a stall | New pictures against real time, not the player's own clocks | `keep_moving`, `revive_picture`, `check_picture` |
 | Buffer | Start with little, continue with more after it ran dry, stop at a limit that fits the phone's memory | `memory()`, `cache-pause-wait` |
 | Size | What screen, chip and connection can carry; go down before it stalls | `yt::choose`, `keep_up` |
 | The window goes | Let go of the decoder and the surface, wait, come back at the same spot | `window_gone` / `window_back` |
@@ -245,7 +269,7 @@ multimedia app requirements, Chromium's `CodecNeedsFlushWorkaround`.
 
 - The library on the device is the truth; screens read that, never the network directly. The app opens and works offline.
 - Sources are separate add-ons or rule files, so one that breaks doesn't take the app along.
-- Ads: don't ask for them, and don't load trackers. Lumen opens no web pages, so there's nothing to filter afterwards.
+- Ads: don't ask for them, and don't load trackers. Lumen opens no web pages (except Google's sign-in), so there's nothing to filter afterwards.
 - Start playing with a few seconds in store, get the next one ready early, prefer formats the phone's chip decodes.
 - Long downloads: a notification with progress, only while needed. Android's "user-initiated data transfer" jobs are the
   successor of the current service (no 6-hour limit); worth doing if Ruy's phone moves to Android 15.
@@ -299,7 +323,6 @@ multimedia app requirements, Chromium's `CodecNeedsFlushWorkaround`.
 
 ## Next steps
 
-1. Ask Ruy to try: a movie (leave the app and come back), a YouTube video, a song.
-2. YouTube still refused: his choice between signing in on the phone (cookies file, needs JavaScript solving; some risk for
-   the account), yt-dlp for playback as well (against his rule, so only if he says so), or leaving it at 360p.
-3. Then the open points of the plan, "Get me ready for offline" first.
+1. Ask Ruy: does the picture go on after skipping, does signing in work, does YouTube play with it, is the connection free while
+   he watches. If YouTube still refuses: a screenshot of the error (it lists what each kind of client was told).
+2. Then the open points of the plan, "Get me ready for offline" first.

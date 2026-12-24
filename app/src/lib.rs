@@ -3,6 +3,7 @@
 
 slint::include_modules!();
 
+pub mod account;
 pub mod addlink;
 pub mod backup;
 pub mod detail;
@@ -103,6 +104,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     storage::wire(&ui);
     export::wire(&ui);
     addlink::wire(&ui);
+    account::wire(&ui);
     settings::wire(&ui);
     music::wire(&ui);
     read::wire(&ui);
@@ -116,7 +118,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
             Ok(_) => {
                 if reopened { toast(weak.clone(), "Something went wrong, so Lumen opened again. Sorry about that.".into()); }
                 let w = weak.clone();
-                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { music::refresh(&ui); settings::apply_look(&ui); player::set_decoding(settings::local()["decoding"].as_str().unwrap_or("")); backup::auto(); own::refresh(ui.as_weak()); news::start(&ui); } });
+                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { music::refresh(&ui); settings::apply_look(&ui); player::set_decoding(settings::local()["decoding"].as_str().unwrap_or("")); backup::auto(); own::refresh(ui.as_weak()); news::start(&ui); if ui.get_tab() == TAB_MUSIC { account::maybe_ask(&ui, "music"); } } });
                 watch::refresh(weak.clone())
             }
             Err(e) => toast(weak, format!("Lumen couldn't start: {e:#}")),
@@ -137,6 +139,10 @@ fn wire(ui: &AppWindow) {
     ui.on_back(move || {
         // Android's back gesture: close a sheet → leave the player → back to the first tab → (else) leave the app.
         let Some(ui) = weak.upgrade() else { return false };
+        let acc = ui.global::<AccountState>();
+        if acc.get_leaving() != "" { acc.set_leaving("".into()); return true; }
+        if acc.get_ask() != "" { acc.invoke_later(); return true; }
+        if acc.get_open() != "" { acc.set_open("".into()); return true; }
         let ps = ui.global::<PlayerState>();
         if ps.get_open() { player::back(&ui); return true; }
         if ui.global::<ExportState>().get_open() { ui.global::<ExportState>().set_open(false); return true; }
@@ -178,7 +184,7 @@ fn wire(ui: &AppWindow) {
     let weak = ui.as_weak();
     ui.on_tab_changed(move |t| {
         let Some(ui) = weak.upgrade() else { return };
-        match t { TAB_WATCH => watch::refresh(ui.as_weak()), TAB_YOUTUBE => youtube::show(&ui), TAB_MUSIC => music::refresh(&ui), TAB_READ => read::refresh(&ui), TAB_SETTINGS => settings::show(&ui), _ => {} }
+        match t { TAB_WATCH => watch::refresh(ui.as_weak()), TAB_YOUTUBE => { youtube::show(&ui); account::maybe_ask(&ui, "youtube"); } TAB_MUSIC => { music::refresh(&ui); account::maybe_ask(&ui, "music"); } TAB_READ => read::refresh(&ui), TAB_SETTINGS => settings::show(&ui), _ => {} }
     });
     let weak = ui.as_weak();
     ui.on_search(move || { if let Some(ui) = weak.upgrade() { discover::open(&ui); } });

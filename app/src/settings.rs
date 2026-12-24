@@ -176,6 +176,10 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             "Reading"
         }
         "accounts" => {
+            v.push(header("YouTube"));
+            let yt = engine().map(|e| lumen::ytaccount::list(&e.app)).unwrap_or_default();
+            let names: Vec<&str> = yt["accounts"].as_array().into_iter().flatten().filter_map(|a| a["name"].as_str()).collect();
+            v.push(action("yt-account", "YouTube and Music", &if names.is_empty() { "Not signed in".to_string() } else { format!("Signed in: {}", names.join(", ")) }, if names.is_empty() { "Sign in" } else { "Manage" }, false));
             for t in track.as_array().into_iter().flatten() {
                 let id = t["id"].as_str().unwrap_or("");
                 let name = t["name"].as_str().unwrap_or(id);
@@ -425,6 +429,7 @@ pub fn wire(ui: &AppWindow) {
                 });
             }
             "problem-copy" => { if let Some(p) = problem() { crate::jvm::set_clipboard(&p); crate::toast(w, "Copied. Paste it in the chat with Claude.".into()); } }
+            "yt-account" => crate::account::manage(&ui),
             "yt-test" => {
                 ui.global::<SettingsState>().set_busy(true);
                 crate::rt().spawn(async move {

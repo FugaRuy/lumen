@@ -158,6 +158,14 @@ fn sys_string(name: &str) -> Option<String> {
     }).ok().filter(|s| !s.trim().is_empty())
 }
 
+/// Opens Google's sign-in page for YouTube (SignIn.java). (Desktop preview: LUMEN_SIGNIN names a file with cookies.)
+pub fn sign_in() -> bool { if cfg!(target_os = "android") { sys("signIn", "(Landroid/app/Activity;)V", &[]).is_some() } else { std::env::var_os("LUMEN_SIGNIN").is_some() } }
+/// What came of it: YouTube's cookies, "" = closed without signing in; None = the page is still open.
+pub fn signed_in() -> Option<String> {
+    if !cfg!(target_os = "android") { let p = std::env::var("LUMEN_SIGNIN").ok()?; let s = std::fs::read_to_string(&p).ok()?; let _ = std::fs::remove_file(p); return Some(s.trim().to_string()); }
+    sys_string("signedIn").map(|s| if s == "!" { String::new() } else { s })
+}
+
 /// Text on the clipboard.
 pub fn clipboard() -> Option<String> { sys_string("clipboard") }
 /// A link another app shared to Lumen (read once).

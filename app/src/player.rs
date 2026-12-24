@@ -385,6 +385,7 @@ pub fn show_loading(ui: &AppWindow, title: &str, text: &str) -> u64 {
     ps.set_loading_slow(false);
     ps.set_error("".into());
     ps.set_elsewhere("".into());
+    ps.set_can_sign_in(false);
     ps.set_can_retry(false);
     ps.set_quality_label("".into());
     ps.set_title(title.into());
@@ -424,8 +425,16 @@ fn youtube_id(id: i64) -> Option<String> { crate::ENGINE.get()?.app.db.item(id).
 fn show_error(ui: &AppWindow, why: &str) {
     let ps = ui.global::<PlayerState>();
     ps.set_loading(false);
-    ps.set_error(format!("Can't play this: {why}").into());
+    let sign_in = lumen::yt::wants_sign_in(why);
+    ps.set_can_sign_in(sign_in);
+    ps.set_error(if sign_in { why.to_string() } else { format!("Can't play this: {why}") }.into());
     ps.set_elsewhere(youtube_id(LAST.load(Relaxed)).map(|v| format!("https://youtu.be/{v}")).unwrap_or_default().into());
+}
+
+/// After signing in: plays what was refused before.
+pub fn try_again(ui: &AppWindow) {
+    let ps = ui.global::<PlayerState>();
+    if ps.get_open() && ps.get_can_sign_in() && !ps.get_error().is_empty() { ps.invoke_retry(); }
 }
 
 /// `from`: go on at this second, for the same video in another size; `why` is shown while it loads.
@@ -447,6 +456,7 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
                 ps.set_error("".into());
                 ps.set_loading_slow(false);
                 ps.set_elsewhere("".into());
+    ps.set_can_sign_in(false);
                 ps.set_can_retry(true);
                 if from.is_none() { ps.set_position(0.0); ps.set_duration(0.0); }
                 ps.set_controls(true);
@@ -577,6 +587,8 @@ fn events_thread(ui: slint::Weak<AppWindow>, m: Arc<Mpv>) {
             }
             Event::PlaybackRestart => {
                 { let mut c = CHECK.lock(); c.dark_ticks = 0; c.shot = None; }
+                let s = |k: &str| m.get_string(k).unwrap_or_default();
+                eprintln!("player: playing at {:.1} s, picture by {}, sound through {}", m.get_f64("time-pos").unwrap_or(0.0), s("hwdec-current"), s("current-ao"));
                 let ui = ui.clone();
                 let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { ui.global::<PlayerState>().set_loading(false); } });
             }
@@ -1276,6 +1288,8 @@ fn touch(ui: &AppWindow, kind: &str, x: f32, y: f32) {
     });
     let _ = SharedString::new(); // (keeps the import used on all platforms)
     let w = ui.as_weak();
+    let w2 = ui.as_weak();
+    ps.on_sign_in(move || { if let Some(ui) = w2.upgrade() { ui.global::<crate::AccountState>().invoke_sign_in("youtube".into()); } });
     ps.on_open_elsewhere(|url| crate::jvm::open_url(&url));
     ps.on_retry(move || { let id = LAST.load(Relaxed); if id != 0 { open(w.clone(), id); } });
     let _ = ps.get_sheet_tracks().row_count();

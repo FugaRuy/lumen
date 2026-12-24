@@ -54,6 +54,8 @@ struct Player {
     start_at: f64,
     /// The turn in which a song was already looked up again after its link did not work.
     again: u64,
+    /// The current song waits for a YouTube sign-in.
+    after_sign_in: bool,
     /// The place last saved for a podcast or audiobook (item, 5-second step).
     saved: (i64, i64),
 }
@@ -504,7 +506,21 @@ fn load_current(ui: &AppWindow) {
             Err(e) => {
                 let why = e.to_string();
                 let why = why.split_once(' ').filter(|(n, _)| n.parse::<u16>().is_ok()).map(|x| x.1.to_string()).unwrap_or(why);
+                // An account would help: asks for it, and goes on with this song afterwards.
+                let sign_in = lumen::yt::wants_sign_in(&why);
+                let why = why.split('\n').next().unwrap_or("").to_string();
                 crate::toast(w.clone(), format!("Couldn't play “{}”: {why}", q.title));
+                if sign_in {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let Some(ui) = w.upgrade() else { return };
+                        if !is_turn() { return; }
+                        ui.global::<NowState>().set_loading(false);
+                        ui.global::<NowState>().set_playing(false);
+                        with(|p| p.after_sign_in = true);
+                        crate::account::ask_now(&ui, "music");
+                    });
+                    return;
+                }
                 if by_itself {
                     let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { if is_turn() { step(&ui, true, false); } } });
                     return;
@@ -836,6 +852,13 @@ fn open_yt(ui: &AppWindow, v: Value) {
         "song" | "video" => play_yt(ui, vec![v], 0, 0.0, true),
         _ => open_remote(ui, v["id"].as_str().unwrap_or("").to_string(), v["title"].as_str().unwrap_or("").to_string(), v["thumb"].as_str().unwrap_or("").to_string()),
     }
+}
+
+/// Another YouTube account, or none: its songs and shelves, and the song that waited for it.
+pub fn new_account(ui: &AppWindow) {
+    load_mine(ui, true);
+    if ui.global::<MusicState>().get_exploring() { load_home(ui); }
+    if with(|p| std::mem::take(&mut p.after_sign_in)) && lumen::yt::has_account(&match engine() { Some(e) => e.app.clone(), None => return }, true) { load_current(ui); }
 }
 
 /// Downloads a YouTube Music song (yt-dlp runs only now); an album or artist opens instead.

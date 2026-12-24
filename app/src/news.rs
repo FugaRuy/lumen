@@ -134,6 +134,7 @@ fn go(ui: &AppWindow, o: &Value, tapped: bool) {
         "manga" | "page" => { tab(crate::TAB_READ); crate::read::open_page(ui, to == "manga", id) }
         "show" => { tab(crate::TAB_WATCH); let s = |k: &str| o[k].as_str().unwrap_or("").to_string(); crate::discover::open_show(ui, s("type"), s("id"), s("name"), s("poster")) }
         "play" => if e.app.db.item(id).is_some() { tab(crate::TAB_WATCH); crate::player::open(ui.as_weak(), id) },
+        "sign-in" => if o["open"] == true { ui.global::<crate::AccountState>().invoke_sign_in("youtube".into()) } else { crate::account::ask_now(ui, "youtube") },
         "video" => { tab(crate::TAB_YOUTUBE); crate::youtube::play(ui, o["video"].clone()) }
         _ => {}
     }

@@ -197,6 +197,8 @@ component Player inherits Rectangle {
     callback retry();
     in property <bool> can-retry;
     in property <string> elsewhere;       // a link that opens it in another app (YouTube)
+    in property <bool> can-sign-in;       // signing in to YouTube would help
+    callback sign-in();
     callback open-elsewhere();
 
     // The picture is drawn underneath by mpv (whole window), so the player itself is see-through.
@@ -303,15 +305,20 @@ component Player inherits Rectangle {
                 Label { text: "Close"; color: root.can-retry ? Theme.on-secondary-container : Theme.on-primary; font-weight: Type.medium; }
                 TouchArea { clicked => { root.close(); } }
             }
-            if root.elsewhere != "": Rectangle {
+            if root.elsewhere != "" && !root.can-sign-in: Rectangle {
                 width: root.compact ? 96px : 128px; height: 48px; border-radius: 24px; background: Theme.secondary-container;
                 Label { text: root.compact ? "YouTube" : "YouTube app"; color: Theme.on-secondary-container; font-weight: Type.medium; }
                 TouchArea { clicked => { root.open-elsewhere(); } }
             }
             if root.can-retry: Rectangle {
-                width: root.elsewhere != "" ? 104px : 120px; height: 48px; border-radius: 24px; background: Theme.primary;
-                Label { text: "Try again"; color: Theme.on-primary; font-weight: Type.medium; }
+                width: root.elsewhere != "" ? 104px : 120px; height: 48px; border-radius: 24px; background: root.can-sign-in ? Theme.secondary-container : Theme.primary;
+                Label { text: "Try again"; color: root.can-sign-in ? Theme.on-secondary-container : Theme.on-primary; font-weight: Type.medium; }
                 TouchArea { clicked => { root.retry(); } }
+            }
+            if root.can-sign-in: Rectangle {
+                width: 104px; height: 48px; border-radius: 24px; background: Theme.primary;
+                Label { text: "Sign in"; color: Theme.on-primary; font-weight: Type.medium; }
+                TouchArea { clicked => { root.sign-in(); } }
             }
         }
     }
@@ -518,6 +525,8 @@ export global PlayerState {
     in-out property <bool> can-retry;
     callback retry();
     in-out property <string> elsewhere;
+    in-out property <bool> can-sign-in;
+    callback sign-in();
     callback open-elsewhere(string);
     in-out property <bool> has-next;
     in-out property <string> next-title;
@@ -585,6 +594,8 @@ export component PlayerScreen inherits Rectangle {
         can-retry: PlayerState.can-retry;
         retry => { PlayerState.retry(); }
         elsewhere: PlayerState.elsewhere;
+        can-sign-in: PlayerState.can-sign-in;
+        sign-in => { PlayerState.sign-in(); }
         open-elsewhere => { PlayerState.open-elsewhere(PlayerState.elsewhere); }
         has-next: PlayerState.has-next;
         next-title: PlayerState.next-title;

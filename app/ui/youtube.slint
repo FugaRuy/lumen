@@ -1,6 +1,7 @@
 // YouTube: home feed, subscriptions, history, search with suggestions, channels, playlists and
 // the watch page (small player on top, details and related videos below). No ads, ever.
 import { DownloadsButton } from "downloads.slint";
+import { AccountButton } from "account.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress } from "components.slint";
@@ -196,6 +197,7 @@ export component YouTubeTab inherits Rectangle {
             top-inset: root.top-inset;
             IconButton { icon: Icons.search; ink: Theme.on-surface; clicked => { YtState.search(); } }
             DownloadsButton { }
+            AccountButton { of: "youtube"; }
         }
         HorizontalLayout {
             padding-left: 16px;

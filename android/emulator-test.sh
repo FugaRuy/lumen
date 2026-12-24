@@ -22,6 +22,7 @@ ok() { echo "PASS: $*"; }
 timeout 300 adb install -r -g "$APK" || fail "install"
 timeout 30 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null
 timeout 30 adb logcat -c
+timeout 30 adb shell setprop debug.lumen.ask no   # (the question to sign in would be in the way; it's looked at further on)
 timeout 120 adb shell am start -n $PKG/.LumenActivity >/dev/null || fail "start"
 echo "screen: $(timeout 30 adb shell wm size | tail -1)"
 
@@ -191,6 +192,11 @@ shot 14-music-home
 timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while using YouTube"
 timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|AndroidRuntime" | head -10
 
+# YouTube's own player script, boiled down by QuickJS on the phone (needed for videos asked for with an account).
+for i in $(seq 1 30); do timeout 20 adb logcat -d -s Lumen:* | grep -q "player script" && break; sleep 3; done
+timeout 30 adb logcat -d -s Lumen:* | grep "player script" | tail -4
+if timeout 30 adb logcat -d -s Lumen:* | grep -q "player script .* is ready"; then ok "YouTube's player script can be read on the phone"; else echo "::warning::YouTube's player script wasn't read on the phone"; fi
+
 timeout 30 adb shell "ls -la /sdcard/Android/media/$PKG/Lumen/ /sdcard/Android/media/$PKG/Lumen/*/ 2>&1" | head -20
 
 # YouTube needs QuickJS for its challenges; GitHub's servers are often blocked by YouTube, so only a warning.
@@ -253,9 +259,6 @@ if command -v aria2c >/dev/null; then
   jump() { tap $((W / 2)) $((H / 5)) ; sleep 0.6 ; tap $((W / 2 + $(DP $1))) $((H / 2)) ; sleep 6 ; }
   sleep 4
   moving "before a jump" || echo "::warning::the movie wasn't moving before the jump"
-  timeout 30 adb shell setprop debug.lumen.jump plain
-  jump 91 ; if moving "after a plain jump"; then echo "a plain jump works on this phone"; else echo "a plain jump stops the picture on this phone too"; fi
-  timeout 30 adb shell "setprop debug.lumen.jump ''"
   jump 91 ; shot 21-movie-after-jump
   moving "after a jump" || fail "the picture stands still after jumping forward"
   jump -91 ; jump -91
@@ -273,16 +276,18 @@ print(next((i['id'] for i in l if 'holiday' in json.dumps(i)), ''))" 2>/dev/null
   timeout 60 adb shell "am start -W -n $PKG/.LumenActivity -a news --es news '{\"to\":\"play\",\"id\":$HID}'" >/dev/null ; sleep 12
   shot 24-chip
   moving "chip, before a jump" || echo "::warning::the chip's video wasn't moving before the jump"
-  timeout 30 adb shell setprop debug.lumen.jump plain
-  jump 91 ; if moving "chip, after a plain jump"; then echo "chip: a plain jump works on this phone"; else echo "chip: a plain jump stops the picture on this phone too"; fi
-  timeout 30 adb shell "setprop debug.lumen.jump ''"
   jump 91 ; shot 25-chip-after-jump
   moving "chip, after a jump" || fail "the picture stands still after jumping forward (video chip)"
   jump -91 ; jump -91
   moving "chip, after jumping back" || fail "the picture stands still after jumping back (video chip)"
   timeout 30 adb logcat -d -s Lumen:* | grep "player:" | tail -8
   timeout 30 adb shell cat $MPVLOG | grep -iE "hwdec|mediacodec|hardware|Failed|error" | cut -c1-200 | awk '!seen[substr($0,20)]++' | tail -50
-  if timeout 30 adb logcat -d -s Lumen:* | grep -q "fresh start for the video chip"; then ok "the picture goes on after jumping with the video chip"; else echo "::warning::the video chip wasn't used"; fi
+  # Not AAudio: its clock is wrong after a jump on Samsung phones, and the picture waits for it.
+  timeout 30 adb logcat -d -s Lumen:* | grep "sound through" | tail -4
+  if timeout 30 adb logcat -d -s Lumen:* | grep -q "sound through aaudio"; then fail "the sound goes through AAudio"; fi
+  if timeout 30 adb logcat -d -s Lumen:* | grep -q "sound through audiotrack"; then ok "the sound goes through AudioTrack"; else echo "::warning::which way the sound goes isn't known"; fi
+  timeout 30 adb logcat -d -s Lumen:* | grep -c "setting it going again" | sed 's/^/times the picture had to be set going again: /'
+  if timeout 30 adb logcat -d -s Lumen:* | grep -q "picture by mediacodec"; then ok "the picture goes on after jumping with the video chip"; else echo "::warning::the video chip wasn't used"; fi
   timeout 30 adb shell "setprop debug.lumen.mpvlog ''"
   timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
   timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
@@ -341,6 +346,16 @@ if [ -s /tmp/hash ] && command -v aria2c >/dev/null; then
   else warn "the movie didn't play a second time"; fi
   timeout 30 adb logcat -d -s Lumen:* | grep -iE "player:|video sound" | tail -6
 fi
+
+# Signing in to YouTube: the question, and Google's page in its own window (nobody signs in here).
+timeout 60 adb shell "am start -W -n $PKG/.LumenActivity -a news --es news '{\"to\":\"sign-in\"}'" >/dev/null ; sleep 4
+shot 26-sign-in-question
+timeout 60 adb shell "am start -W -n $PKG/.LumenActivity -a news --es news '{\"to\":\"sign-in\",\"open\":true}'" >/dev/null ; sleep 15
+shot 27-sign-in-page
+if timeout 30 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | grep -q "SignIn"; then ok "Google's sign-in page opens in its own window"; else warn "the sign-in window didn't open (see screenshot 27)"; fi
+timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 3
+if timeout 30 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | grep -q "LumenActivity"; then ok "Back closes it"; else timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 2; warn "Back didn't close the sign-in window at once"; fi
+shot 28-after-sign-in-page
 timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|JNI ERROR" | head -10
 echo "ALL GOOD"
 # The emulator can hang while shutting down (seen on GitHub's servers) — stop it hard ourselves.

@@ -9,7 +9,7 @@
 //!   (only the first 4 characters of a hash of the video id are sent).
 //! - YouTube Music: home shelves, albums / playlists, and radio ("up next") for any song.
 
-use crate::App;
+use crate::{ytaccount, ytjs, ytjs::Edition, App};
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
@@ -18,24 +18,35 @@ use std::time::{Duration, Instant};
 
 const WEB_VERSION: &str = "2.20251212.01.00";
 const REMIX_VERSION: &str = "1.20251208.03.00";
-const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+pub(crate) const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-// Clients that get direct stream links (no signature puzzle to solve), best first.
-struct PlayerClient { name: &'static str, id: &'static str, version: &'static str, ua: &'static str, extra: fn() -> Value }
+/// A kind of client to ask for a video as, best first. `js`: its links have a puzzle only YouTube's player script can
+/// solve (ytjs.rs), with that edition of the script. `account`: asked as the account you signed in with.
+struct PlayerClient { name: &'static str, shown: &'static str, id: &'static str, version: &'static str, ua: &'static str, extra: fn() -> Value, js: Option<Edition>, account: bool }
 const PLAYER_CLIENTS: &[PlayerClient] = &[
     PlayerClient {
-        name: "VISIONOS", id: "101", version: "1.02",
+        name: "TVHTML5", shown: "your account", id: "7", version: "5.20260707", js: Some(Edition::Tcl), account: true,
+        ua: "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+        extra: || json!({}),
+    },
+    PlayerClient {
+        name: "VISIONOS", shown: "headset", id: "101", version: "1.02", js: None, account: false,
         ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
         extra: || json!({ "deviceMake": "Apple", "deviceModel": "RealityDevice17,1", "osName": "visionOS", "osVersion": "26.5.23O471" }),
     },
+    PlayerClient {
+        name: "TVHTML5", shown: "TV", id: "7", version: "5.20260707", js: Some(Edition::Tv), account: false,
+        ua: "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+        extra: || json!({ "deviceMake": "Samsung", "deviceModel": "UKS9800", "osName": "Tizen", "osVersion": "2.4.0" }),
+    },
     // Its separate picture and sound links are often refused, but the small file with both in it (360p) isn't.
     PlayerClient {
-        name: "ANDROID", id: "3", version: "21.26.364",
+        name: "ANDROID", shown: "Android", id: "3", version: "21.26.364", js: None, account: false,
         ua: "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip",
         extra: || json!({ "androidSdkVersion": 30, "osName": "Android", "osVersion": "11" }),
     },
     PlayerClient {
-        name: "IOS", id: "5", version: "21.26.4",
+        name: "IOS", shown: "iPhone", id: "5", version: "21.26.4", js: None, account: false,
         ua: "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
         extra: || json!({ "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82" }),
     },
@@ -48,7 +59,7 @@ static SPONSOR: Mutex<Vec<(String, Instant, Value)>> = Mutex::new(Vec::new());
 // ------------------------------------------------------------------ requests
 
 /// YouTube itself, or a pretend one for tests (LUMEN_YT_API).
-fn api_base(real: &str) -> String { std::env::var("LUMEN_YT_API").unwrap_or_else(|_| real.into()) }
+pub(crate) fn api_base(real: &str) -> String { std::env::var("LUMEN_YT_API").unwrap_or_else(|_| real.into()) }
 
 fn context(client: &str, version: &str, extra: Value) -> Value {
     let mut c = json!({ "clientName": client, "clientVersion": version, "hl": "en", "gl": "US", "utcOffsetMinutes": 0 });
@@ -83,9 +94,10 @@ async fn visitor(app: &App) -> Option<String> {
     known_visitor(app)
 }
 
-/// Your YouTube cookies (if you signed in on the PC: Settings → YouTube sign-in), for a personal
-/// home feed and subscriptions. Only sent to YouTube.
-fn cookies(app: &App) -> Option<(String, String)> {
+/// Who's asking: the account you signed in with (for YouTube, or for YouTube Music), as headers, and its id here.
+/// On a PC that can also be a cookies file (Settings → YouTube sign-in). Only sent to YouTube.
+fn signed_in(app: &App, music: bool, origin: &str) -> Option<(Vec<(&'static str, String)>, Option<String>)> {
+    if let Some(a) = ytaccount::current(app, music) { return Some((a.headers(origin), Some(a.id))); }
     let s = app.settings();
     if s.yt_cookies != "file" || s.yt_cookies_file.is_empty() { return None; }
     let txt = std::fs::read_to_string(&s.yt_cookies_file).ok()?;
@@ -100,14 +112,38 @@ fn cookies(app: &App) -> Option<(String, String)> {
         jar.push(format!("{}={}", f[5], f[6]));
     }
     if jar.is_empty() || sapisid.is_empty() { return None; }
-    Some((jar.join("; "), sapisid))
+    Some((vec![("Cookie", jar.join("; ")), ("Authorization", sid_hash("SAPISIDHASH", &sapisid, origin)), ("X-Origin", origin.to_string()), ("X-Goog-AuthUser", "0".into())], None))
+}
+pub fn has_account(app: &App, music: bool) -> bool { signed_in(app, music, "https://www.youtube.com").is_some() }
+
+pub(crate) fn sid_hash(scheme: &str, id: &str, origin: &str) -> String {
+    use sha1::{Digest, Sha1};
+    let ts = now_secs();
+    let h = Sha1::digest(format!("{ts} {id} {origin}").as_bytes());
+    format!("{scheme} {ts}_{}", h.iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
 
-fn sapisid_hash(sapisid: &str, origin: &str) -> String {
-    use sha1::{Digest, Sha1};
-    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let h = Sha1::digest(format!("{ts} {sapisid} {origin}").as_bytes());
-    format!("SAPISIDHASH {ts}_{}", h.iter().map(|b| format!("{b:02x}")).collect::<String>())
+/// After signing in or out: what was refused or looked up before says nothing any more.
+pub fn other_account() {
+    *RESTING.lock() = [None; PLAYER_CLIENTS.len()];
+    STREAMS.lock().clear();
+}
+
+/// Someone's about to look for something to play: gets the player script ready (the first time per version, that takes a
+/// few seconds). Costs nothing when it's there.
+pub fn warm(app: &App, music: bool) { ytjs::prepare(app, if has_account(app, music) { Edition::Tcl } else { Edition::Tv }); }
+
+/// The name, handle and picture of an account that just signed in.
+pub(crate) async fn who(app: &App, a: &ytaccount::Account) -> Result<Value> {
+    let origin = "https://www.youtube.com";
+    let mut r = app.http.post(format!("{}/youtubei/v1/account/account_menu?prettyPrint=false", api_base(origin)))
+        .header("User-Agent", UA).header("Origin", origin).header("X-Youtube-Client-Name", "1").header("X-Youtube-Client-Version", WEB_VERSION)
+        .timeout(Duration::from_secs(15)).json(&json!({ "context": context("WEB", WEB_VERSION, json!({})), "deviceTheme": "DEVICE_THEME_SELECTED", "userInterfaceTheme": "USER_INTERFACE_THEME_DARK" }));
+    for (k, v) in a.headers(origin) { r = r.header(k, v); }
+    let v: Value = r.send().await?.json().await?;
+    let h = find(&v, "activeAccountHeaderRenderer").ok_or_else(|| anyhow!("YouTube didn't say who that is"))?;
+    let detail = [txt(&h["channelHandle"]), txt(&h["email"])].into_iter().find(|t| !t.is_empty()).unwrap_or_default();
+    Ok(json!({ "name": txt(&h["accountName"]), "detail": detail, "photo": best_thumb(&h["accountPhoto"]) }))
 }
 
 /// POST to InnerTube. `music` = music.youtube.com (WEB_REMIX), else www.youtube.com (WEB).
@@ -124,19 +160,23 @@ async fn call_q(app: &App, music: bool, endpoint: &str, query: &str, mut body: V
         .header("X-Youtube-Client-Name", cid)
         .header("X-Youtube-Client-Version", ver)
         .timeout(Duration::from_secs(15));
-    let signed_in = cookies(app);
+    let signed_in = signed_in(app, music, &origin);
     let known = known_visitor(app).filter(|_| signed_in.is_none());
     if let Some(id) = &known { body["context"]["client"]["visitorData"] = json!(id); }
     let mut r = r.json(&body);
     if let Some(id) = known { r = r.header("X-Goog-Visitor-Id", id); }
-    if let Some((jar, sapisid)) = signed_in {
-        r = r.header("Cookie", jar).header("Authorization", sapisid_hash(&sapisid, &origin)).header("X-Origin", &origin).header("X-Goog-AuthUser", "0");
-    }
+    let mut account = None;
+    if let Some((headers, id)) = signed_in { for (k, v) in headers { r = r.header(k, v); } account = id; }
     let resp = r.send().await.context("Couldn't reach YouTube")?;
     let status = resp.status();
     if !status.is_success() { bail!("YouTube answered {status}"); }
+    if let Some(id) = &account { ytaccount::keep(app, id, resp.headers()); }
     let v: Value = resp.json().await.context("YouTube sent something unexpected")?;
-    keep_visitor(app, &v);
+    match &account {
+        Some(id) if v["responseContext"]["mainAppWebResponseContext"]["loggedOut"] == true => ytaccount::ended(app, id),
+        Some(_) => {}
+        None => keep_visitor(app, &v),
+    }
     Ok(v)
 }
 
@@ -324,7 +364,7 @@ pub async fn home(app: &App, cont: Option<&str>) -> Result<Value> {
         }
         return Ok(page(&call(app, false, "browse", json!({ "continuation": c })).await?));
     }
-    if cookies(app).is_some() {
+    if has_account(app, false) {
         if let Ok(v) = call(app, false, "browse", json!({ "browseId": "FEwhat_to_watch" })).await {
             let p = page(&v);
             if p["items"].as_array().is_some_and(|a| a.len() > 3) { return Ok(p); }
@@ -371,7 +411,7 @@ async fn related_mix(app: &App, round: usize) -> Result<Value> {
 
 /// Channels you subscribed to in Lumen (and on YouTube, when signed in): newest videos first.
 pub async fn subscriptions(app: &App) -> Result<Value> {
-    if cookies(app).is_some() {
+    if has_account(app, false) {
         if let Ok(v) = call(app, false, "browse", json!({ "browseId": "FEsubscriptions" })).await {
             let p = page(&v);
             if p["items"].as_array().is_some_and(|a| !a.is_empty()) { return Ok(p); }
@@ -386,7 +426,7 @@ pub async fn subscriptions(app: &App) -> Result<Value> {
 
 /// The newest videos of the signed-in account's own subscriptions (None = not signed in).
 pub async fn account_subscriptions(app: &App) -> Option<Vec<Value>> {
-    cookies(app)?;
+    if !has_account(app, false) { return None; }
     page(&call(app, false, "browse", json!({ "browseId": "FEsubscriptions" })).await.ok()?)["items"].as_array().cloned()
 }
 
@@ -554,8 +594,11 @@ pub async fn stream(app: &App, id: &str, audio_only: bool) -> Result<Value> {
 
 async fn find_stream(app: &App, id: &str, audio_only: bool) -> Result<Value> {
     const NEXT_AFTER: Duration = Duration::from_millis(1500);
-    let mut order: std::collections::VecDeque<usize> = (0..PLAYER_CLIENTS.len()).filter(|n| !resting(*n)).collect();
-    if order.is_empty() { order = (0..PLAYER_CLIENTS.len()).collect(); }
+    // (sound only = music, or "Listen" on a video: the music account, if that's another one)
+    let account = has_account(app, audio_only);
+    let can = |n: usize| (!PLAYER_CLIENTS[n].account || account) && (PLAYER_CLIENTS[n].js.is_none() || ytjs::possible(app));
+    let mut order: std::collections::VecDeque<usize> = (0..PLAYER_CLIENTS.len()).filter(|n| can(*n) && !resting(*n)).collect();
+    if order.is_empty() { order = (0..PLAYER_CLIENTS.len()).filter(|n| can(*n)).collect(); }
     let mut running = tokio::task::JoinSet::new();
     let mut errors: Vec<(usize, String)> = vec![];
     // Links that only open after a while (YouTube makes them wait as long as its ad would take).
@@ -588,40 +631,48 @@ async fn find_stream(app: &App, id: &str, audio_only: bool) -> Result<Value> {
     for (at, n, v) in later {
         tokio::time::sleep_until(at.into()).await;
         for _ in 0..3 {
-            if opens(app, &v, PLAYER_CLIENTS[n].ua).await { return Ok(v); }
+            if opens(app, &v, PLAYER_CLIENTS[n].ua).await.is_ok() { return Ok(v); }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     }
-    if errors.iter().any(|e| is_robot(&e.1)) {
-        bail!("YouTube takes this internet connection for a robot and wants a sign-in. It often works again after switching between Wi-Fi and mobile data, or without a VPN.");
-    }
-    // The first kind's reason is the plainest (e.g. "Video unavailable").
     errors.sort_by_key(|e| e.0);
-    bail!("{}", errors.into_iter().map(|e| e.1).find(|e| !e.starts_with("link refused")).unwrap_or_else(|| "YouTube refused to hand over this video. Try again in a minute.".into()))
+    // For a screenshot: what each kind of client was told, short.
+    let told = errors.iter().map(|(n, e)| format!("{}: {}", PLAYER_CLIENTS[*n].shown, if is_robot(e) { "robot check" } else { e.trim_start_matches("link refused ") })).collect::<Vec<_>>().join(" · ");
+    eprintln!("  YouTube {id}: {told}");
+    let refused = errors.iter().any(|e| is_robot(&e.1) || e.1.starts_with("link refused"));
+    // The plainest reason, if it's about the video itself (e.g. "Video unavailable").
+    if let Some((_, e)) = errors.iter().find(|e| !e.1.starts_with("link refused") && !is_robot(&e.1) && !e.1.starts_with("(") && (!refused || PLAYER_CLIENTS[e.0].name == "VISIONOS")) { bail!("{e}"); }
+    if !account { bail!("YouTube wants to know who's watching on this internet connection. Sign in with your account to play it.\n({told})"); }
+    bail!("YouTube refused to hand this over, also with your account. Try again in a minute, or switch between Wi-Fi and mobile data.\n({told})")
 }
+
+/// Does this message mean that signing in would help?
+pub fn wants_sign_in(e: &str) -> bool { e.contains("Sign in with your account") }
 
 enum Answer { Works(Value), Later(Instant, Value) }
 
 /// Does the link really give the video or song? (Some clients' links are refused, or stop after the first bit.)
-async fn opens(app: &App, v: &Value, ua: &str) -> bool {
+/// Err = why not, short ("403", "no answer"…).
+async fn opens(app: &App, v: &Value, ua: &str) -> std::result::Result<(), String> {
     let live = v["live"] == true;
-    let Some(u) = (if live { v["video"].as_str() } else { v["audio"].as_str() }) else { return false };
+    let Some(u) = (if live { v["video"].as_str() } else { v["audio"].as_str() }) else { return Err("no link".into()) };
     let get = |from: u64, to: u64| app.http.get(u).header("User-Agent", ua).header("Range", format!("bytes={from}-{to}")).timeout(Duration::from_secs(6)).send();
     let start = async {
-        let Ok(mut r) = get(0, 16383).await else { return false };
-        if !r.status().is_success() { return false; }
+        let mut r = get(0, 16383).await.map_err(|_| "no answer".to_string())?;
+        if !r.status().is_success() { return Err(r.status().as_u16().to_string()); }
         let mut b = vec![];
         while b.len() < 1024 { match r.chunk().await { Ok(Some(c)) => b.extend_from_slice(&c), _ => break } }
-        if live { b.starts_with(b"#EXTM3U") } else { is_media(&b) }
+        if live && b.starts_with(b"#EXTM3U") || !live && is_media(&b) { Ok(()) } else { Err("not a video".into()) }
     };
     let middle = async {
         let len: u64 = param(u, "clen").and_then(|c| c.parse().ok()).unwrap_or(0);
-        if live || len < 1 << 20 { return true; }
-        let Ok(r) = get(len / 2, len / 2 + 1023).await else { return false };
-        r.status() == reqwest::StatusCode::PARTIAL_CONTENT && r.bytes().await.is_ok_and(|b| b.len() == 1024)
+        if live || len < 1 << 20 { return Ok(()); }
+        let r = get(len / 2, len / 2 + 1023).await.map_err(|_| "no answer".to_string())?;
+        if r.status() != reqwest::StatusCode::PARTIAL_CONTENT { return Err(format!("{} halfway", r.status().as_u16())); }
+        if r.bytes().await.is_ok_and(|b| b.len() == 1024) { Ok(()) } else { Err("stops halfway".into()) }
     };
     let (a, b) = tokio::join!(start, middle);
-    a && b
+    a.and(b)
 }
 
 /// The start of an MP4/M4A or a WebM.
@@ -632,7 +683,11 @@ async fn ask(app: &App, n: usize, id: &str, audio_only: bool) -> Result<Answer> 
     let c = &PLAYER_CLIENTS[n];
     let mut extra = (c.extra)();
     extra["userAgent"] = json!(c.ua);
-    let visitor = visitor(app).await;
+    let origin = "https://www.youtube.com";
+    let who = if c.account { Some(signed_in(app, audio_only, origin).ok_or_else(|| anyhow!("(not signed in)"))?) } else { None };
+    // The player script this kind of client needs to open its links.
+    let script = match c.js { Some(e) => Some(ytjs::player(app, e).await.map_err(|e| anyhow!("({e})"))?), None => None };
+    let visitor = if who.is_none() { visitor(app).await } else { None };
     if let Some(v) = &visitor { extra["visitorData"] = json!(v); }
     let body = json!({
         "context": context(c.name, c.version, extra),
@@ -641,19 +696,25 @@ async fn ask(app: &App, n: usize, id: &str, audio_only: bool) -> Result<Answer> 
         // ("fake buffering"). It's what uBlock Origin's filters do too.
         "playbackContext": { "contentPlaybackContext": { "html5Preference": "HTML5_PREF_WANTS", "isInlinePlaybackNoAd": true } },
     });
+    let mut body = body;
+    if let Some(p) = &script { body["playbackContext"]["contentPlaybackContext"]["signatureTimestamp"] = json!(p.sts); }
     let asked = Instant::now();
     let mut r = app.http.post(format!("{}/youtubei/v1/player?prettyPrint=false", api_base("https://www.youtube.com")))
         .header("User-Agent", c.ua).header("X-Youtube-Client-Name", c.id).header("X-Youtube-Client-Version", c.version)
         .header("Origin", "https://www.youtube.com").timeout(Duration::from_secs(10)).json(&body);
     if let Some(v) = &visitor { r = r.header("X-Goog-Visitor-Id", v); }
-    let r = r.send().await?;
-    if !r.status().is_success() { bail!("YouTube answered {}", r.status()); }
-    let v: Value = r.json().await?;
+    if let Some((headers, _)) = &who { for (k, v) in headers { r = r.header(*k, v); } }
+    let r = r.send().await.map_err(|e| anyhow!("(no answer: {})", e.without_url()))?;
+    if !r.status().is_success() { bail!("(YouTube answered {})", r.status().as_u16()); }
+    if let Some((_, Some(id))) = &who { ytaccount::keep(app, id, r.headers()); }
+    let mut v: Value = r.json().await?;
     let status = v["playabilityStatus"]["status"].as_str().unwrap_or("");
     if status != "OK" {
         let reason = txt(&v["playabilityStatus"]["reason"]);
         bail!("{}", if reason.is_empty() { format!("YouTube says {status}") } else { reason });
     }
+    if let Some(p) = &script { ytjs::unlock(app, p, &mut v).await.map_err(|e| anyhow!("link refused ({e})"))?; }
+    let v = v;
     let sd = &v["streamingData"];
     let details = &v["videoDetails"];
     let live = details["isLive"] == true || details["isLiveContent"] == true && sd["hlsManifestUrl"].is_string() && sd["adaptiveFormats"].as_array().is_none_or(|a| a.is_empty());
@@ -677,7 +738,7 @@ async fn ask(app: &App, n: usize, id: &str, audio_only: bool) -> Result<Answer> 
     // One file with picture and sound (360p).
     let whole = sd["formats"].as_array().into_iter().flatten().filter(|f| f["url"].is_string() && mime(f, "video/")).max_by_key(|f| (f["itag"] == 18, side(f)));
     let apart = live || audio.is_some() && (audio_only || !videos.is_empty());
-    if !apart && whole.is_none() { bail!("link refused: no direct links as {}", c.name); }
+    if !apart && whole.is_none() { bail!("link refused no links"); }
     if live && hls.is_none() { bail!("This live video can't be played yet"); }
     let out = json!({
         "id": id, "client": c.name, "ua": c.ua, "live": live,
@@ -695,12 +756,13 @@ async fn ask(app: &App, n: usize, id: &str, audio_only: bool) -> Result<Answer> 
         o["videos"] = json!([{ "h": side(f), "fps": f["fps"], "rate": rate(f), "url": f["url"] }]);
         o
     });
-    let (a, b) = tokio::join!(async { apart && opens(app, &out, c.ua).await }, async { match &small { Some(s) => opens(app, s, c.ua).await, None => false } });
-    if a { return Ok(Answer::Works(out)); }
-    if let (true, Some(s)) = (b, small) { return Ok(Answer::Works(s)); }
+    let none = || Err::<(), String>("no links".into());
+    let (a, b) = tokio::join!(async { if apart { opens(app, &out, c.ua).await } else { none() } }, async { match &small { Some(s) => opens(app, s, c.ua).await, None => none() } });
+    if a.is_ok() { return Ok(Answer::Works(out)); }
+    if let (Ok(()), Some(s)) = (&b, small) { return Ok(Answer::Works(s)); }
     let ad = if apart { ad_seconds(&v) } else { 0.0 };
     if ad > 0.0 && ad < 40.0 { return Ok(Answer::Later(asked + Duration::from_secs_f64(ad), out)); }
-    bail!("link refused as {}", c.name)
+    bail!("link refused {}", a.err().unwrap_or_default())
 }
 
 /// The size people know a video by: its short side (a tall video of 1080×1920 is "1080p" too).
@@ -813,13 +875,15 @@ fn ad_seconds(v: &Value) -> f64 {
 pub async fn test_play(app: &App, id: &str) -> Vec<Value> {
     let mut out = vec![];
     for (n, c) in PLAYER_CLIENTS.iter().enumerate() {
+        if c.account && !has_account(app, false) { out.push(json!({ "name": "Your account", "result": "not signed in", "secs": 0.0 })); continue; }
+        if c.js.is_some() && !ytjs::possible(app) { continue; }
         let t = Instant::now();
         let r = match ask(app, n, id, false).await {
             Ok(Answer::Works(v)) => format!("works, {}p{}", v["videos"][0]["h"], if v["whole"] == true { " (one small file)" } else { "" }),
             Ok(Answer::Later(at, _)) => format!("must wait {} s", at.saturating_duration_since(Instant::now()).as_secs()),
             Err(e) => e.to_string(),
         };
-        out.push(json!({ "name": c.name, "result": r, "secs": t.elapsed().as_secs_f64() }));
+        out.push(json!({ "name": format!("As {}", c.shown), "result": r, "secs": t.elapsed().as_secs_f64() }));
     }
     let t = Instant::now();
     let r = match app.http.get("https://sponsor.ajay.app/api/skipSegments/a1b2").timeout(Duration::from_secs(8)).send().await { Ok(r) => format!("answers ({})", r.status().as_u16()), Err(_) => "no answer".into() };
@@ -1229,8 +1293,8 @@ mod tests {
         assert_eq!(proxy_serve(&app, &no, Some("bytes=0-")).await.status(), StatusCode::BAD_GATEWAY);
         // A link counts as working when it gives a real file, from the start and from the middle.
         let link = |u: String| json!({ "audio": u, "live": false });
-        assert!(!opens(&app, &link(format!("http://127.0.0.1:{port}/v?clen={}", data.len())), "x").await, "not a video");
-        assert!(!opens(&app, &link(format!("http://127.0.0.1:{port}/gone?clen=5000")), "x").await);
+        assert_eq!(opens(&app, &link(format!("http://127.0.0.1:{port}/v?clen={}", data.len())), "x").await, Err("not a video".into()));
+        assert!(opens(&app, &link(format!("http://127.0.0.1:{port}/gone?clen=5000")), "x").await.is_err());
     }
 
     #[test]

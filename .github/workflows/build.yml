@@ -24,6 +24,8 @@ jobs:
   test:
     name: Tests (Linux)
     runs-on: ubuntu-latest
+    env:
+      LUMEN_NODE: node   # to run YouTube's player script with (src/ytjs.rs)
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2

@@ -203,6 +203,14 @@ public final class Sys {
         });
     }
 
+    /** Google's sign-in page for YouTube, in a window of its own. */
+    public static void signIn(Activity a) {
+        SignIn.begin();
+        a.runOnUiThread(() -> a.startActivity(new Intent(a, SignIn.class)));
+    }
+    /** What came of it, once ("" = still busy, "!" = closed, else YouTube's cookies). */
+    public static String signedIn(Activity a) { return SignIn.take(); }
+
     /** From LumenActivity: copies the chosen files into Lumen's cache (they may live in a cloud app). */
     static void onPicked(Activity a, Intent data) {
         java.util.ArrayList<Uri> uris = new java.util.ArrayList<>();

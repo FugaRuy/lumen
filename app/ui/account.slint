@@ -1,0 +1,171 @@
+// The YouTube account: the question to sign in (when you go to Music or YouTube), the round button at the top of those
+// two, and the sheet where you pick who's used for which.
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, Label, StateLayer, TextButton, FilledButton, Dialog, Switch } from "components.slint";
+
+export struct Acc {
+    id: string,
+    name: string,
+    detail: string,      // "@handle · YouTube and Music"
+    letter: string,
+    photo: image,
+    has-photo: bool,
+    chosen: bool,        // used on the tab the sheet was opened from
+    ended: bool,         // has to sign in again
+}
+
+export global AccountState {
+    in-out property <string> ask;        // "youtube" | "music": asking whether to sign in
+    in-out property <string> open;       // "youtube" | "music": the sheet
+    in-out property <[Acc]> accounts;
+    in-out property <bool> same: true;   // one account for both
+    in-out property <Acc> youtube;       // who's used now (id "" = nobody)
+    in-out property <Acc> music;
+    in-out property <bool> busy;         // signing in
+    in-out property <string> leaving;    // sign out of this one?
+    callback show(string);
+    callback sign-in(string);
+    callback later();
+    callback never();
+    callback choose(string);
+    callback set-same(bool);
+    callback sign-out(string);
+}
+
+component Face inherits Rectangle {
+    in property <Acc> acc;
+    in property <length> size: 40px;
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    clip: true;
+    background: Theme.primary-container;
+    if !root.acc.has-photo: Label { text: root.acc.letter; font-size: root.size * 0.45; font-weight: Type.medium; color: Theme.on-primary-container; }
+    if root.acc.has-photo: Image { source: root.acc.photo; width: 100%; height: 100%; image-fit: cover; }
+}
+
+/// Who you are here; at the top of Music and YouTube.
+export component AccountButton inherits Rectangle {
+    in property <string> of;     // "youtube" | "music"
+    property <Acc> me: root.of == "music" ? AccountState.music : AccountState.youtube;
+    width: 48px;
+    height: 48px;
+    StateLayer { border-radius: 24px; pressed: ta.pressed; tint: Theme.on-surface; }
+    if root.me.id == "": Image { source: Icons.account-circle; width: 24px; height: 24px; colorize: Theme.on-surface; }
+    if root.me.id != "": Face { acc: root.me; size: 28px; }
+    ta := TouchArea { clicked => { AccountState.show(root.of); } }
+}
+
+component Line inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <color> ink: Theme.on-surface;
+    in property <bool> chosen;
+    callback clicked;
+    height: 56px;
+    StateLayer { pressed: ta.pressed; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 16px;
+        Rectangle { width: 40px; Image { source: root.icon; width: 24px; height: 24px; colorize: root.ink; } }
+        Label { text: root.text; font-size: Type.body-large; color: root.ink; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        if root.chosen: Image { source: Icons.check; width: 24px; height: 24px; y: 16px; colorize: Theme.primary; }
+    }
+}
+
+export component AccountSheet inherits Rectangle {
+    in property <length> bottom-inset;
+    background: #00000088;
+    TouchArea { clicked => { AccountState.open = ""; } }
+    Rectangle {
+        y: parent.height - self.height;
+        height: col.preferred-height + root.bottom-inset;
+        border-radius: Theme.corner-xl;
+        background: Theme.surface-container-low;
+        TouchArea { }
+        col := VerticalLayout {
+            y: 0;
+            padding-bottom: 8px;
+            Rectangle { height: 22px; Rectangle { width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant.with-alpha(0.4); } }
+            HorizontalLayout { padding-left: 24px; padding-right: 24px; height: 40px; Label { text: AccountState.same ? "YouTube account" : AccountState.open == "music" ? "Account for Music" : "Account for YouTube"; font-size: Type.title-medium; overflow: elide; vertical-alignment: center; } }
+            for a in AccountState.accounts: Rectangle {
+                height: 72px;
+                StateLayer { pressed: ata.pressed; }
+                ata := TouchArea { clicked => { if a.ended { AccountState.sign-in(AccountState.open); } else { AccountState.choose(a.id); } } }
+                HorizontalLayout {
+                    padding-left: 24px;
+                    padding-right: 12px;
+                    spacing: 16px;
+                    Face { acc: a; y: 16px; }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Label { text: a.name; font-size: Type.body-large; overflow: elide; }
+                        Label { text: a.detail; font-size: Type.body-medium; color: a.ended ? Theme.error : Theme.on-surface-variant; overflow: elide; }
+                    }
+                    if a.chosen: Image { source: Icons.check; width: 24px; height: 24px; y: 24px; colorize: Theme.primary; }
+                    IconButton { icon: Icons.logout; y: 12px; clicked => { AccountState.leaving = a.id; } }
+                }
+            }
+            if AccountState.accounts.length > 0: Line { icon: Icons.person; text: "No account"; ink: Theme.on-surface-variant; chosen: AccountState.open == "music" ? AccountState.music.id == "" : AccountState.youtube.id == ""; clicked => { AccountState.choose(""); } }
+            Line { icon: Icons.add; text: AccountState.accounts.length > 0 ? "Add another account" : "Sign in"; ink: Theme.primary; clicked => { AccountState.sign-in(AccountState.open); } }
+            if AccountState.accounts.length > 0: Rectangle {
+                height: 64px;
+                HorizontalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    spacing: 16px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Label { text: "Same for YouTube and Music"; font-size: Type.body-large; }
+                        Label { text: "Off: each can have its own account"; font-size: Type.body-medium; color: Theme.on-surface-variant; }
+                    }
+                    Switch { y: 16px; checked: AccountState.same; toggled(on) => { AccountState.set-same(on); } }
+                }
+            }
+        }
+    }
+    if AccountState.leaving != "": Dialog {
+        title: "Sign out?";
+        body: "Lumen forgets this account. You can sign in again any time.";
+        confirm: "Sign out";
+        confirmed => { AccountState.sign-out(AccountState.leaving); AccountState.leaving = ""; }
+        dismissed => { AccountState.leaving = ""; }
+    }
+}
+
+export component SignInQuestion inherits Rectangle {
+    background: #00000099;
+    TouchArea { clicked => { AccountState.later(); } }
+    Rectangle {
+        width: min(parent.width - 48px, 560px);
+        height: col.preferred-height;
+        border-radius: Theme.corner-xl;
+        background: Theme.surface-container-high;
+        TouchArea { }
+        col := VerticalLayout {
+            padding: 24px;
+            padding-bottom: 16px;
+            spacing: 16px;
+            Label { text: "Sign in to YouTube"; font-size: Type.headline-small; wrap: word-wrap; }
+            Label {
+                text: "YouTube often refuses to play when it doesn't know who's watching. One sign-in counts for both YouTube and Music, and brings your own feed and music.";
+                font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap;
+            }
+            Label {
+                text: "You sign in on Google's own page; Lumen doesn't read your password. YouTube doesn't officially support other apps, so a second account is the careful choice.";
+                font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap;
+            }
+            FilledButton { text: "Sign in"; big: true; icon: Icons.account-circle; clicked => { AccountState.sign-in(AccountState.ask); } }
+            HorizontalLayout {
+                alignment: space-between;
+                TextButton { text: "Don't ask again"; ink: Theme.on-surface-variant; clicked => { AccountState.never(); } }
+                TextButton { text: "Not now"; clicked => { AccountState.later(); } }
+            }
+        }
+    }
+}
