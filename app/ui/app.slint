@@ -321,11 +321,12 @@ export component AppWindow inherits Window {
         x: 0; y: 0;
         width: parent.width;
         height: parent.height - (NowState.has && !NowState.full ? 68px + root.bottom : 0);
-        visible: !NowState.full;
+        // (from here to its manga, book or music, and back)
+        visible: !NowState.full && !FindState.open && !BookSearchState.open && !PageState.open && !ListState.open && !MusicPage.open;
         top-inset: root.top;
         bottom-inset: NowState.has ? 0 : root.bottom;
     }
-    if DetailState.open && NowState.has && !NowState.full && !PlayerState.open: Rectangle {
+    if DetailState.open && NowState.has && !NowState.full && !PlayerState.open && !FindState.open && !BookSearchState.open && !PageState.open && !ListState.open && !MusicPage.open: Rectangle {
         y: parent.height - self.height;
         height: 68px + root.bottom;
         background: Theme.surface-container;

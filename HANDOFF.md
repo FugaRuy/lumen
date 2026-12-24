@@ -352,6 +352,16 @@ Try here: `tests/ytmock.py` + `tests/covers.py` (pretend YouTube Music with made
 - The interface is so big now that building the preview needs more than 8 GB: add swap first
   (`fallocate -l 6G /swapf && chmod 600 /swapf && mkswap /swapf && swapon /swapf`).
 
+### 24 Dec, late night: the fourth group
+
+- **The phone's libmpv has no filters at all** (`--disable-filters`): anything with `af`/`vf` works on a computer and does nothing on
+  the phone. Night sound and reverb are done by Android itself: `Sound.java` (DynamicsProcessing, EnvironmentalReverb) on a sound
+  number that mpv is told to use (`audiotrack-session-id`, `player::own_sound`). Slowed/sped up is mpv's speed with
+  `audio-pitch-correction=no`. Not heard on a real phone yet.
+- **Pick for me**: `src/pick.rs` chooses the cards *and* the one it stops at (yours / like it / chance equally likely), `app/ui/pick.slint`
+  only shows the strip. **Same story**: `src/story.rs` (AniList, AnimeThemes, Wikidata, YouTube Music; kept 14 days).
+- **Editing songs**: `src/songs.rs`; the names before are kept (`song-was:{id}`), files are never changed, exports get the new names.
+
 ### The basics of a video player (Ruy asked to study them, 24 Dec; Lumen checked against them)
 
 | Basic | How it should be | Lumen |
@@ -457,7 +467,7 @@ Every item is tested in the preview (and on the test phone where it can be) befo
    and pictures (DeArrow) and dislikes as an estimate (16). (38, notes with a time in a video: "skip 38 i dont need that".)
 3. **Reading** (built 24 Dec, night; goes in the same APK as 2): contents, bookmarks and search in books (11); auto-scroll (25); hold a word for its meaning, mark sentences,
    notes (26); two pages side by side, white borders cut off (27); Kindle files (28).
-4. **Surprise and more:** a wheel that picks something to watch, read or play so he doesn't have to choose: some of what he likes,
+4. **Surprise and more** (built 24 Dec, 23:15): a wheel that picks something to watch, read or play so he doesn't have to choose: some of what he likes,
    some he might like, some totally random, also "I have 40 minutes" (19); an anime's page with its manga, novel and opening song,
    a film's with its book and soundtrack (6); slowed + reverb or sped up (7); title, artist and cover of a saved song (23).
 5. **Private and tools:** a separate place for private things with a lock, that keeps its own "continue watching / reading"
