@@ -121,6 +121,7 @@ pub fn router(app: App) -> Router {
         .route("/api/yt/playlist/{id}", get(yt_playlist))
         .route("/api/yt/open", post(yt_open))
         .route("/api/yt/sponsor/{id}", get(yt_sponsor))
+        .route("/api/yt/caption/{id}/{key}", get(yt_caption))
         .route("/api/ytm/home", get(ytm_home))
         .route("/api/ytm/browse/{id}", get(ytm_browse))
         .route("/api/ytm/radio/{id}", get(ytm_radio))
@@ -410,6 +411,7 @@ async fn yt_open(State(app): State<App>, Json(b): Json<Value>) -> R {
 }
 async fn yt_test(State(app): State<App>) -> R { Ok(Json(json!(crate::yt::test_play(&app, "jNQXAC9IVRw").await))) }
 async fn yt_sponsor(State(app): State<App>, Path(id): Path<String>) -> R { Ok(Json(crate::yt::sponsor_segments(&app, &id).await)) }
+async fn yt_caption(State(app): State<App>, Path((id, key)): Path<(String, String)>) -> R { Ok(Json(json!({ "path": crate::yt::caption(&app, &id, &key).await? }))) }
 async fn yt_proxy(State(app): State<App>, Path(token): Path<String>, headers: axum::http::HeaderMap) -> Response {
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).map(String::from);
     crate::yt::proxy_serve(&app, &token, range.as_deref()).await
@@ -453,7 +455,7 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
         let audio = st["audio"].as_str().map(|a| px(a, true));
         let video = if audio_only { None } else { crate::yt::choose(&app, &st, want, limit) };
         let sizes: Vec<Value> = st["videos"].as_array().into_iter().flatten().map(|v| json!({ "h": v["h"], "fps": v["fps"], "rate": v["rate"] })).collect();
-        extra = json!({ "audio_url": if audio_only || st["whole"] == true { Value::Null } else { json!(audio) }, "whole": st["whole"], "user_agent": st["ua"], "live": st["live"], "height": video.as_ref().map(|v| v["h"].clone()), "sizes": sizes });
+        extra = json!({ "audio_url": if audio_only || st["whole"] == true { Value::Null } else { json!(audio) }, "whole": st["whole"], "user_agent": st["ua"], "live": st["live"], "height": video.as_ref().map(|v| v["h"].clone()), "sizes": sizes, "captions": crate::yt::captions(&app, &st) });
         if audio_only { audio.unwrap_or_default() } else { video.as_ref().and_then(|v| v["url"].as_str()).or(st["video"].as_str()).map(|v| px(v, false)).or(audio).unwrap_or_default() }
     } else if let Some(input) = media::input_for(&app, &it) {
         if it.url.starts_with("torrent:") && it.status != "done" {

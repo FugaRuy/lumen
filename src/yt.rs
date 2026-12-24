@@ -747,6 +747,7 @@ async fn ask(app: &App, n: usize, id: &str, audio_only: bool) -> Result<Answer> 
         "title": details["title"], "channel": details["author"], "channel_id": details["channelId"],
         "duration": details["lengthSeconds"].as_str().and_then(|s| s.parse::<f64>().ok()),
         "thumb": format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),
+        "captions": captions_in(&v),
     });
     let small = whole.filter(|_| !live).map(|f| {
         let mut o = out.clone();
@@ -763,6 +764,67 @@ async fn ask(app: &App, n: usize, id: &str, audio_only: bool) -> Result<Answer> 
     let ad = if apart { ad_seconds(&v) } else { 0.0 };
     if ad > 0.0 && ad < 40.0 { return Ok(Answer::Later(asked + Duration::from_secs_f64(ad), out)); }
     bail!("link refused {}", a.err().unwrap_or_default())
+}
+
+/// The subtitles that come with a video: the maker's own first, then the ones YouTube made by listening.
+fn captions_in(v: &Value) -> Vec<Value> {
+    let mut l: Vec<Value> = v["captions"]["playerCaptionsTracklistRenderer"]["captionTracks"].as_array().into_iter().flatten().filter_map(|c| {
+        Some(json!({ "url": c["baseUrl"].as_str().filter(|u| !u.is_empty())?, "lang": c["languageCode"].as_str()?, "name": txt(&c["name"]), "auto": c["kind"] == "asr", "tr": c["isTranslatable"] != false }))
+    }).collect();
+    l.sort_by_key(|c| c["auto"] == true);
+    l
+}
+/// The same for the player: without the links.
+pub fn captions(app: &App, st: &Value) -> Value {
+    let base = |s: &str| s.split(['-', '_']).next().unwrap_or("").to_lowercase();
+    let have = st["captions"].as_array().cloned().unwrap_or_default();
+    let row = |n: usize, c: &Value, to: &str| json!({ "key": if to.is_empty() { n.to_string() } else { format!("{n}.{to}") }, "lang": if to.is_empty() { c["lang"].clone() } else { json!(to) }, "from": if to.is_empty() { Value::Null } else { c["lang"].clone() }, "name": c["name"], "auto": c["auto"] });
+    let mut out: Vec<Value> = have.iter().enumerate().map(|(n, c)| row(n, c, "")).collect();
+    // Your languages that aren't there: YouTube translates (from the maker's own, or else from what it heard).
+    let mut want: Vec<String> = app.settings().sub_langs.split(',').map(|l| base(l.trim().trim_end_matches(".*"))).filter(|l| l.len() == 2).collect();
+    want.push("en".into());
+    let mut done: Vec<String> = vec![];
+    for l in want {
+        if done.contains(&l) || have.iter().any(|c| base(c["lang"].as_str().unwrap_or("")) == l) { continue; }
+        if let Some((n, c)) = have.iter().enumerate().find(|c| c.1["tr"] == true) { out.push(row(n, c, &l)); }
+        done.push(l);
+    }
+    Value::Array(out)
+}
+/// Gets one of them (`key`: "0", or "0.en" for the first one translated into English) as a file for the player.
+pub async fn caption(app: &App, id: &str, key: &str) -> Result<std::path::PathBuf> {
+    if video_id(&format!("https://youtu.be/{id}")).as_deref() != Some(id) { bail!("Not a video"); }
+    let (n, to) = key.split_once('.').unwrap_or((key, ""));
+    let n: usize = n.parse().map_err(|_| anyhow!("Not a subtitle"))?;
+    if !to.chars().all(|c| c.is_ascii_alphabetic() || c == '-') { bail!("Not a language"); }
+    let st = match known_stream(id, false).or_else(|| known_stream(id, true)) { Some(s) => s, None => stream(app, id, false).await? };
+    let c = st["captions"].get(n).cloned().ok_or_else(|| anyhow!("This video doesn't have that subtitle any more"))?;
+    let dir = app.data.join("subs");
+    let file = dir.join(format!("yt-{id}-{}{}{}.vtt", c["lang"].as_str().unwrap_or("").replace(|x: char| !x.is_ascii_alphanumeric(), ""), if c["auto"] == true { "a" } else { "" }, if to.is_empty() { String::new() } else { format!("-{to}") }));
+    if file.metadata().is_ok_and(|m| m.len() > 20) { return Ok(file); }
+    let link = c["url"].as_str().unwrap_or("");
+    let link = if link.starts_with('/') { format!("https://www.youtube.com{link}") } else { link.to_string() };
+    let base = api_base("https://www.youtube.com");
+    let mut u = reqwest::Url::parse(&link)?;
+    if reqwest::Url::parse(&base).map(|b| (b.host_str().map(String::from), b.port()) != (u.host_str().map(String::from), u.port())).unwrap_or(true) { bail!("Not a YouTube link"); }
+    let keep: Vec<(String, String)> = u.query_pairs().filter(|(k, _)| k != "fmt" && k != "tlang").map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+    { let mut q = u.query_pairs_mut(); q.clear().extend_pairs(keep).append_pair("fmt", "vtt"); if !to.is_empty() { q.append_pair("tlang", to); } }
+    let mut said = String::new();
+    for wait in [0, 1500, 4000] {
+        tokio::time::sleep(Duration::from_millis(wait)).await;
+        let r = app.http.get(u.clone()).header("User-Agent", st["ua"].as_str().unwrap_or("")).timeout(Duration::from_secs(15)).send().await.map_err(|e| anyhow!("{}", e.without_url()))?;
+        let code = r.status().as_u16();
+        let body = r.text().await.unwrap_or_default();
+        if code == 200 && body.contains("-->") {
+            let text = if c["auto"] == true { crate::media::clean_youtube_vtt(&body) } else { body };
+            std::fs::create_dir_all(&dir)?;
+            std::fs::write(&file, text)?;
+            return Ok(file);
+        }
+        said = if code == 429 { "YouTube wants a pause. Try again in a few minutes".into() } else if code == 200 { "YouTube sent an empty subtitle".into() } else { format!("YouTube answered {code}") };
+        if code != 429 && code < 500 { break; }
+    }
+    bail!("{said}")
 }
 
 /// The size people know a video by: its short side (a tall video of 1080×1920 is "1080p" too).
@@ -1244,6 +1306,20 @@ fn _keep(_: Map<String, Value>) {}
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn subtitles() {
+        let d = std::env::temp_dir().join(format!("lumen-caps-{}", std::process::id()));
+        let app = crate::boot(d.clone(), 0).await.unwrap().0;
+        let v = serde_json::json!({ "captions": { "playerCaptionsTracklistRenderer": { "captionTracks": [
+            { "baseUrl": "https://www.youtube.com/api/timedtext?v=a&lang=ja&kind=asr", "languageCode": "ja", "kind": "asr", "name": { "simpleText": "Japanese (auto-generated)" }, "isTranslatable": true },
+            { "baseUrl": "https://www.youtube.com/api/timedtext?v=a&lang=fr", "languageCode": "fr", "name": { "runs": [{ "text": "French" }] }, "isTranslatable": true } ] } } });
+        let st = serde_json::json!({ "captions": super::captions_in(&v) });
+        let l = super::captions(&app, &st);
+        let l: Vec<(&str, &str, bool)> = l.as_array().unwrap().iter().map(|c| (c["key"].as_str().unwrap(), c["lang"].as_str().unwrap(), c["from"].is_string())).collect();
+        assert_eq!(l, vec![("0", "fr", false), ("1", "ja", false), ("0.en", "en", true)], "the maker's own first, English translated from it");
+        assert!(super::caption(&app, "../../etc/pa", "0").await.is_err());
+        let _ = std::fs::remove_dir_all(d);
+    }
     #[test]
     fn listening_to_a_video_is_not_music() {
         let app = crate::test_app();

@@ -20,12 +20,17 @@ struct Now {
     id: i64,
     start: f64,
     subs: Vec<String>,
+    /// YouTube's own subtitles (key, language, "" or the language it's translated from, made by listening).
+    caps: Vec<(String, String, String, bool)>,
+    /// The one of those that's on.
+    cap: String,
     next: Option<(i64, String)>,
     loaded: bool,
     /// SponsorBlock: (start, end, category) to skip, and which were skipped already.
     skip: Vec<(f64, f64, String)>,
     skipped: Vec<usize>,
     youtube: bool,
+    video: Option<String>,
     /// YouTube's sizes: (lines, pictures per second, bits per second), biggest first, and the one playing.
     sizes: Vec<(u64, u64, u64)>,
     size: u64,
@@ -132,6 +137,9 @@ pub fn setup(ui: &AppWindow) {
         ("sub-font-size", "44"),
         ("sub-border-size", "2.5"),
         ("sub-margin-y", "40"),
+        // In the picture and as big as fits it: the screen can be much taller (upright, or the small player on a page).
+        ("sub-use-margins", "no"),
+        ("sub-scale-with-window", "no"),
         ("msg-level", "all=warn"),
     ];
     let log = std::env::var("LUMEN_MPV_LOG").ok().or_else(|| crate::jvm::test_switch("debug.lumen.mpvlog")).unwrap_or_default();
@@ -501,11 +509,14 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
             id,
             start: from.or(src["start"].as_f64()).unwrap_or(0.0),
             subs: src["subs"].as_array().into_iter().flatten().filter_map(|x| x["path"].as_str().map(String::from)).collect(),
+            caps: src["captions"].as_array().into_iter().flatten().map(|c| { let g = |k: &str| c[k].as_str().unwrap_or("").to_string(); (g("key"), g("lang"), g("from"), c["auto"] == true) }).collect(),
+            cap: String::new(),
             next: next.clone(),
             loaded: false,
             skip: src["skip"].as_array().into_iter().flatten().filter_map(|x| Some((x["start"].as_f64()?, x["end"].as_f64()?, x["category"].as_str().unwrap_or("").to_string()))).collect(),
             skipped: vec![],
             youtube: src["youtube"].is_string(),
+            video: src["youtube"].as_str().map(String::from),
             sizes: src["sizes"].as_array().into_iter().flatten().map(|s| { let n = |k: &str| s[k].as_u64().unwrap_or(0); (n("h"), n("fps"), n("rate")) }).collect(),
             size: src["height"].as_u64().unwrap_or(0),
             torrent: s("url").split_once("/torrent/").and_then(|(_, r)| r.split('/').next()).map(String::from),
@@ -588,7 +599,10 @@ fn events_thread(ui: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                 let subs = NOW.lock().as_ref().map(|n| n.subs.clone()).unwrap_or_default();
                 for s in subs { m.command_async(&["sub-add", &s, "auto"]); }
                 let _ = m.set("start", "none");
-                if let Some(n) = NOW.lock().as_mut() { n.loaded = true; }
+                let caps = NOW.lock().as_mut().map(|n| { n.loaded = true; n.cap.clear(); n.caps.clone() }).unwrap_or_default();
+                // The language you last chose for YouTube stays on.
+                let want = crate::settings::local()["yt_subs"].as_str().unwrap_or("").to_string();
+                if !want.is_empty() { if let Some(c) = caps.iter().find(|c| lang_name(&c.1) == lang_name(&want)) { caption(ui.clone(), c.0.clone(), true); } }
             }
             Event::PlaybackRestart => {
                 { let mut c = CHECK.lock(); c.dark_ticks = 0; c.shot = None; }
@@ -863,6 +877,8 @@ pub fn layout(ui: &AppWindow) {
         let _ = m.set("video-margin-ratio-top", "0");
         let _ = m.set("video-margin-ratio-bottom", "0");
     }
+    // The picture is small when the phone is upright: its subtitles a bit bigger then.
+    let _ = m.set("sub-font-size", if h > w { "58" } else { "44" });
 }
 
 /// The library item playing now.
@@ -959,6 +975,13 @@ fn tracks(kind: &str) -> Vec<Track> {
         let none = !list.as_array().into_iter().flatten().any(|t| t["type"] == "sub" && t["selected"] == true);
         out.push(Track { id: 0, kind: "sub".into(), title: "Off".into(), detail: "".into(), selected: none });
     }
+    // YouTube's: gotten when you choose one.
+    let (caps, cap) = NOW.lock().as_ref().map(|n| (n.caps.clone(), n.cap.clone())).unwrap_or_default();
+    if kind == "sub" && !caps.is_empty() {
+        if !cap.is_empty() { if let Some(o) = out.first_mut() { o.selected = false; } }
+        out.extend(caps.iter().enumerate().map(|(i, c)| Track { id: i as i32, kind: "caption".into(), title: cap_title(c).into(), detail: cap_detail(c).into(), selected: cap == c.0 }));
+        return out;
+    }
     for t in list.as_array().into_iter().flatten().filter(|t| t["type"] == want) {
         let lang = t["lang"].as_str().unwrap_or("");
         let title = t["title"].as_str().unwrap_or("");
@@ -978,8 +1001,40 @@ fn tracks(kind: &str) -> Vec<Track> {
     out
 }
 
+/// Puts one of YouTube's subtitles on. `quiet`: by itself, so nothing is said when it doesn't work.
+fn caption(ui: slint::Weak<AppWindow>, key: String, quiet: bool) {
+    let (Some(engine), Some((id, vid))) = (crate::ENGINE.get().cloned(), NOW.lock().as_mut().and_then(|n| { n.cap = key.clone(); Some((n.id, n.video.clone()?)) })) else { return };
+    crate::rt().spawn(async move {
+        let r = engine.call("GET", &format!("/api/yt/caption/{vid}/{key}"), None).await;
+        // (another video or another choice in the meantime)
+        let Some(c) = NOW.lock().as_ref().filter(|n| n.id == id && n.cap == key).and_then(|n| n.caps.iter().find(|c| c.0 == key).cloned()) else { return };
+        match (r, mpv()) {
+            (Ok(v), Some(m)) => { let _ = m.command(&["sub-add", v["path"].as_str().unwrap_or(""), "select", &cap_title(&c), &c.1]); }
+            (Err(e), _) => {
+                if let Some(n) = NOW.lock().as_mut() { n.cap.clear(); }
+                if !quiet { crate::toast(ui, format!("No subtitles: {e}")); }
+            }
+            _ => {}
+        }
+    });
+}
+fn remember_caption(lang: &str) { let mut l = crate::settings::local(); l["yt_subs"] = lang.into(); crate::settings::save_local_pub(&l); }
+fn cap_title(c: &(String, String, String, bool)) -> String { let l = lang_name(&c.1); if l.is_empty() { "Subtitles".into() } else { l } }
+fn cap_detail(c: &(String, String, String, bool)) -> String {
+    if !c.2.is_empty() { format!("Translated by YouTube from {}", lang_name(&c.2)) } else if c.3 { "Made by YouTube from the sound".into() } else { "From the maker of the video".into() }
+}
+
 fn lang_name(code: &str) -> String {
-    match code.to_lowercase().as_str() {
+    let low = code.to_lowercase();
+    let known = match low.split(['-', '_']).next().unwrap_or("") {
+        "id" => "Indonesian", "vi" => "Vietnamese", "th" => "Thai", "uk" => "Ukrainian", "el" => "Greek", "ro" => "Romanian", "hu" => "Hungarian", "cs" => "Czech",
+        "da" => "Danish", "fi" => "Finnish", "no" | "nb" => "Norwegian", "he" | "iw" => "Hebrew", "fa" => "Persian", "ms" => "Malay", "fil" | "tl" => "Filipino",
+        "ca" => "Catalan", "hr" => "Croatian", "sr" => "Serbian", "sk" => "Slovak", "sl" => "Slovenian", "ta" => "Tamil", "te" => "Telugu", "bn" => "Bengali", "ur" => "Urdu", "la" => "Latin",
+        _ => "",
+    };
+    if !known.is_empty() { return known.into(); }
+    if let Some((l, place)) = low.split_once('-').filter(|x| x.0.len() == 2) { let n = lang_name(l); return if n == l { code.to_string() } else if ["orig", "us"].contains(&place) { n } else { format!("{n} ({})", place.to_uppercase()) }; }
+    match low.as_str() {
         "en" | "eng" => "English", "ja" | "jpn" => "Japanese", "nl" | "nld" | "dut" => "Dutch", "fr" | "fre" | "fra" => "French",
         "de" | "ger" | "deu" => "German", "es" | "spa" => "Spanish", "it" | "ita" => "Italian", "pt" | "por" => "Portuguese",
         "ru" | "rus" => "Russian", "zh" | "chi" | "zho" => "Chinese", "ko" | "kor" => "Korean", "ar" | "ara" => "Arabic",
@@ -1038,6 +1093,14 @@ fn wire(ui: &AppWindow) {
         let ps = ui.global::<PlayerState>();
         match t.kind.as_str() {
             "audio" => { let _ = m.set("aid", &t.id.to_string()); ps.set_sheet("".into()); }
+            "caption" => {
+                let Some(c) = NOW.lock().as_ref().and_then(|n| n.caps.get(t.id as usize).cloned()) else { return };
+                let _ = m.set("sid", "no");
+                remember_caption(&c.1);
+                caption(ui.as_weak(), c.0, false);
+                ps.set_sheet("".into());
+            }
+            "sub" if NOW.lock().as_mut().is_some_and(|n| { n.cap.clear(); !n.caps.is_empty() }) => { let _ = m.set("sid", "no"); remember_caption(""); ps.set_sheet("".into()); }
             "sub" => { let _ = m.set("sid", &if t.id == 0 { "no".into() } else { t.id.to_string() }); ps.set_sheet("".into()); }
             "quality" => {
                 PICKED.store(t.id as u64, Relaxed);
