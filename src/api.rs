@@ -1490,7 +1490,7 @@ async fn read_shelf(State(app): State<App>, Path(id): Path<i64>) -> R {
 }
 
 #[derive(Deserialize, Default)]
-struct ReadDlB { #[serde(default)] ids: Vec<i64>, #[serde(default)] source: Option<i64> }
+struct ReadDlB { #[serde(default)] now: bool, #[serde(default)] ids: Vec<i64>, #[serde(default)] source: Option<i64> }
 
 async fn read_download(State(app): State<App>, Json(b): Json<ReadDlB>) -> R {
     let mut ids = b.ids;
@@ -1502,7 +1502,9 @@ async fn read_download(State(app): State<App>, Json(b): Json<ReadDlB>) -> R {
         let Some(it) = app.db.item(*id) else { continue };
         // Chained web novels keep fetching the next chapter after the last one known.
         let chain = it.preset == "webnovel" && it.source_id.and_then(|s| app.db.source(s)).map_or(false, |s| s.kind == "crawl");
-        let preset = if chain { "webnovel-chain".to_string() } else { it.preset.clone() };
+        // (Opened to read: just this one.)
+        let preset = if chain && !b.now { "webnovel-chain".to_string() } else { it.preset.clone() };
+        if b.now && it.status != "done" { jobs::wanted_now(*id); }
         if jobs::enqueue_download(&app, *id, &preset).is_some() { queued += 1; }
     }
     Ok(Json(json!({ "queued": queued, "total": ids.len() })))

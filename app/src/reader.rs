@@ -42,6 +42,7 @@ pub fn open(ui: &AppWindow, item: i64) {
     let Some(it) = engine.app.db.item(item) else { return };
     let rs = ui.global::<ReaderState>();
     let gen = with(|o| { o.gen += 1; o.gen });
+    CURRENT.store(gen, std::sync::atomic::Ordering::Relaxed);
     let width_px = (ui.window().size().width.max(720)).min(1600);
     with(|o| { *o = Open { item, gen, width_px, manga: it.source_id.unwrap_or(0), ..Default::default() }; });
     rs.set_open(true);
@@ -66,7 +67,22 @@ pub fn open(ui: &AppWindow, item: i64) {
     crate::jvm::immersive(true);
     crate::jvm::keep_screen_on(true);
     let w = ui.as_weak();
+    let saved = it.section == "manga" || it.status == "done";
+    rs.set_waiting(if saved { "".into() } else { format!("Getting “{}”…", it.title).into() });
     crate::rt().spawn(async move {
+        // A book or a novel's chapter that isn't on the phone yet: it's saved first, and opens by itself.
+        if !saved {
+            if let Err(why) = fetch(&engine, item, gen).await {
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = w.upgrade() else { return };
+                    if with(|o| o.gen) != gen { return; }
+                    let rs = ui.global::<ReaderState>();
+                    let (words, check) = crate::check::split(&why);
+                    rs.set_loading(false); rs.set_waiting("".into()); rs.set_error(words.into()); rs.set_check(check.unwrap_or_default().into());
+                });
+                return;
+            }
+        }
         let r = if it.section == "manga" {
             engine.call("GET", &format!("/api/manga/chapter/{item}/pages"), None).await
         } else {
@@ -81,6 +97,7 @@ pub fn open(ui: &AppWindow, item: i64) {
             let Some(ui) = w.upgrade() else { return };
             if with(|o| o.gen) != gen { return; }
             let rs = ui.global::<ReaderState>();
+            rs.set_waiting("".into());
             let v = match r {
                 Ok(v) => v,
                 Err(e) => { rs.set_loading(false); let (words, check) = crate::check::split(&e.to_string()); rs.set_error(words.into()); rs.set_check(check.unwrap_or_default().into()); return; }
@@ -129,6 +146,25 @@ pub fn open(ui: &AppWindow, item: i64) {
             }
         });
     });
+}
+
+/// Which opening is the current one, for tasks that wait outside the window's thread.
+static CURRENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Saves one book or chapter on the phone and waits until it's there. Goes on in Downloads when you leave.
+async fn fetch(engine: &lumen::Embedded, item: i64, gen: u64) -> Result<(), String> {
+    engine.call("POST", "/api/read/download", Some(json!({ "ids": [item], "now": true }))).await.map_err(|e| e.to_string())?;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        if CURRENT.load(std::sync::atomic::Ordering::Relaxed) != gen { return Err(String::new()); }
+        match engine.app.db.item(item) {
+            Some(i) if i.status == "done" => return Ok(()),
+            Some(i) if i.status == "error" => return Err(if i.error.is_empty() { "It couldn't be downloaded".into() } else { i.error }),
+            Some(i) if i.status == "paused" => return Err("Its download is paused. Go on with it in Downloads".into()),
+            Some(_) => {}
+            None => return Err("It isn't in your library any more".into()),
+        }
+    }
 }
 
 /// Webtoon: scroll so page `p` is at the top.
@@ -236,7 +272,7 @@ fn load_chapter(ui: &AppWindow) {
             rs.set_blocks(ModelRc::from(Rc::new(VecModel::from(blocks.into_iter().map(|(k, t)| Block {
                 kind: k.into(), text: if t.is_empty() { SharedString::new() } else { t.into() }, image: Default::default(), has_image: false, ratio: 0.6,
             }).map(|mut b| { if b.kind == "img" { b.text = "".into(); } b }).collect::<Vec<_>>()))));
-            rs.set_where_label(format!("Chapter {} of {}", ch + 1, n).into());
+            rs.set_where_label(if n > 1 { format!("Chapter {} of {}", ch + 1, n) } else { String::new() }.into());
             // scroll to the saved place (or the top) once the text is laid out, then let go
             rs.set_restore_frac(restore as f32);
             let w3 = ui.as_weak();
@@ -388,7 +424,8 @@ pub fn wire(ui: &AppWindow) {
             }
         } else {
             let (ch, n) = with(|o| (o.chapter, o.spine.len()));
-            rs.set_where_label(format!("Chapter {} of {} · {}%", ch + 1, n, (frac * 100.0).round()).into());
+            let pc = (frac * 100.0).round();
+            rs.set_where_label(if n > 1 { format!("Chapter {} of {} · {pc}%", ch + 1, n) } else { format!("{pc}%") }.into());
             let pos = ch as f64 + (frac as f64).min(0.999);
             let changed = with(|o| { let d = (pos - o.last_saved).abs() > 0.02; if d { o.last_saved = pos; } d });
             if changed { save_progress(pos, n as f64, ch + 1 == n && frac > 0.98 && with(|o| o.next.is_none())); }
@@ -438,7 +475,8 @@ pub fn close(ui: &AppWindow) {
     rs.set_open(false);
     rs.set_pages(ModelRc::default());
     rs.set_blocks(ModelRc::default());
-    with(|o| { o.gen += 1; });
+    CURRENT.store(with(|o| { o.gen += 1; o.gen }), std::sync::atomic::Ordering::Relaxed);
+    rs.set_waiting("".into());
     crate::jvm::immersive(false);
     crate::jvm::keep_screen_on(false);
     crate::read::after_reading(ui);

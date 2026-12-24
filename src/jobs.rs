@@ -34,7 +34,12 @@ pub static METERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 pub fn held(app: &App) -> bool { METERED.load(Ordering::Relaxed) && app.settings.read().wifi_only }
 /// The stage of a download that was stopped because Wi-Fi went away.
 const WIFI: &str = "waiting for Wi-Fi";
-fn uses_data(j: &Job) -> bool { j.kind == "download" || j.kind == "gallery" }
+/// Books and chapters somebody opened to read before they were saved: those come first and don't wait for others or for
+/// Wi-Fi, like a video you start.
+static NOW: std::sync::LazyLock<Mutex<std::collections::HashSet<i64>>> = std::sync::LazyLock::new(Default::default);
+pub fn wanted_now(item: i64) { NOW.lock().insert(item); }
+fn is_now(j: &Job) -> bool { j.item_id.is_some_and(|i| NOW.lock().contains(&i)) }
+fn uses_data(j: &Job) -> bool { (j.kind == "download" || j.kind == "gallery") && !is_now(j) }
 
 #[derive(Default)]
 pub struct Jobs {
@@ -272,10 +277,12 @@ pub async fn dispatcher(app: App) {
         if held { app.jobs.hold_running(); }
         let start: Vec<u64> = {
             let mut l = app.jobs.lock();
-            let running = l.iter().filter(|j| j.status == "running").count();
             let mut ids = vec![];
+            for j in l.iter_mut().filter(|j| j.status == "queued" && is_now(j)) { j.status = "running".into(); ids.push(j.id); }
+            let running = l.iter().filter(|j| j.status == "running" && !is_now(j)).count();
+            let now = ids.len();
             for j in l.iter_mut().filter(|j| j.status == "queued" && !(held && uses_data(j))) {
-                if running + ids.len() >= limit {
+                if running + ids.len() - now >= limit {
                     break;
                 }
                 j.status = "running".into();
@@ -300,6 +307,7 @@ async fn run(app: App, id: u64) {
         _ => run_download(&app, &job, rx).await,
     };
     app.jobs.cancels.lock().remove(&id);
+    if let Some(i) = job.item_id { NOW.lock().remove(&i); }
     let paused = app.jobs.get(id).map_or(false, |j| j.status == "paused");
     if paused && app.jobs.get(id).is_some_and(|j| j.stage == WIFI) {
         if let Some(item) = job.item_id {

@@ -222,7 +222,8 @@ pub fn refresh(ui: &AppWindow) {
                 let shelves = home["shelves"].as_array().cloned().unwrap_or_default();
                 let cont = home["continue"].as_array().cloned().unwrap_or_default();
                 let cont_ids: Vec<i64> = cont.iter().filter_map(|i| i["id"].as_i64()).collect();
-                let recent: Vec<Value> = home["recent"].as_array().cloned().unwrap_or_default().into_iter().filter(|i| !cont_ids.contains(&i["id"].as_i64().unwrap_or(0))).take(20).collect();
+                let recent: Vec<Value> = home["recent"].as_array().cloned().unwrap_or_default().into_iter().filter(|i| !cont_ids.contains(&i["id"].as_i64().unwrap_or(0)))
+                    .take(if section == 2 { 0 } else { 20 }).collect(); // (a novel's chapters aren't titles: it's under "Your novels")
                 let item_card = |i: &Value| {
                     let d = i["duration"].as_f64().unwrap_or(0.0);
                     let p = i["position"].as_f64().unwrap_or(0.0);
@@ -325,11 +326,15 @@ fn load_page(ui: &AppWindow, full: bool) {
                 if let Some(site) = v["mihon_site"].as_str() { ps.set_warning(format!("From your Mihon backup. Lumen doesn't have its site, “{site}”, yet. Tap ⋮ → Move to another source: what you've read comes along.").into()); }
                 else if let Some(wn) = v["warning"].as_str() { let (words, check) = crate::check::split(wn); ps.set_warning(words.into()); ps.set_check(check.unwrap_or_default().into()); }
                 rows = v["chapters"].as_array().cloned().unwrap_or_default();
+                ps.set_unit("chapter".into());
             } else {
                 ps.set_title(v["source"]["title"].as_str().unwrap_or("").into());
                 let author = v["shelf"]["author"].as_str().unwrap_or("");
                 let n = v["items"].as_array().map(|a| a.len()).unwrap_or(0);
-                ps.set_sub(if author.is_empty() { format!("{n} items") } else { format!("{author} · {n} items") }.into());
+                let unit = match v["section"].as_str() { Some("novel") => "chapter", Some("audiobook") => "part", Some("manga") => "chapter", _ => "book" };
+                ps.set_unit(unit.into());
+                let n = format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+                ps.set_sub(if author.is_empty() { n } else { format!("{author} · {n}") }.into());
                 ps.set_summary(v["shelf"]["summary"].as_str().unwrap_or("").into());
                 ps.set_in_library(v["source"]["follow"] == true);
                 rows = v["items"].as_array().cloned().unwrap_or_default().into_iter().map(|mut i| { i["read"] = i["watched"].clone(); i }).collect();
@@ -403,20 +408,8 @@ pub fn after_reading(ui: &AppWindow) {
 fn open_item(ui: &AppWindow, id: i64) {
     let Some(engine) = engine() else { return };
     let Some(it) = engine.app.db.item(id) else { return };
-    let manga = it.section == "manga";
-    if it.status == "done" || manga {
-        if it.section == "audiobook" { crate::music::play_talk(ui, id); return; }
-        crate::reader::open(ui, id);
-        return;
-    }
-    // a book that isn't saved yet: download it, then it opens from Downloads or here
-    let w = ui.as_weak();
-    crate::rt().spawn(async move {
-        match engine.call("POST", "/api/read/download", Some(json!({ "ids": [id] }))).await {
-            Ok(_) => crate::toast(w, "Downloading — it opens when you tap it again once it's saved".into()),
-            Err(e) => crate::toast(w, format!("Couldn't download it: {}", crate::manga::plain(&e.to_string()))),
-        }
-    });
+    // (Not on the phone yet: an audiobook plays straight from the site; the reader gets a book or a chapter first.)
+    if it.section == "audiobook" { crate::music::play_talk(ui, id); } else { crate::reader::open(ui, id); }
 }
 
 // ---------------------------------------------------------------- browse a manga source

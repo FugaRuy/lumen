@@ -25,6 +25,7 @@ export global ReaderState {
     in-out property <string> title;       // series / book
     in-out property <string> chapter;     // chapter title
     in-out property <bool> loading;
+    in-out property <string> waiting;     // what's being fetched, while it isn't on the phone yet
     in-out property <string> error;
     in-out property <string> check;       // the site's page to open first ("are you a person?")
     callback try-again();
@@ -157,6 +158,13 @@ export component ReaderScreen inherits Rectangle {
     }
 
     if ReaderState.loading: LinearProgress { y: root.top-inset; width: root.width; }
+    if ReaderState.loading && ReaderState.waiting != "": Rectangle {
+        VerticalLayout {
+            alignment: center;
+            padding: 40px;
+            Label { text: ReaderState.waiting; color: root.fg.with-alpha(0.8); wrap: word-wrap; horizontal-alignment: center; }
+        }
+    }
     if ReaderState.error != "": Rectangle {
         VerticalLayout {
             alignment: center;

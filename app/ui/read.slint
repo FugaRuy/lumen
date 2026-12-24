@@ -60,6 +60,7 @@ export global PageState {
     in-out property <bool> loading;
     in-out property <string> title;
     in-out property <string> sub;
+    in-out property <string> unit: "chapter";   // what the list holds: chapter, part, book
     in-out property <string> summary;
     in-out property <string> warning;
     in-out property <string> check;             // the site wants to see a person first: its page
@@ -168,7 +169,7 @@ component Poster inherits Rectangle {
                 Image { source: Icons.download-done; width: 17px; height: 17px; colorize: #ffffff; }
             }
         }
-        Label { text: root.card.title; font-size: Type.body-medium; wrap: word-wrap; max-height: 36px; overflow: elide; }
+        Label { text: root.card.title; font-size: Type.body-medium; wrap: word-wrap; height: min(self.preferred-height, 35px); overflow: elide; }
         if root.card.sub != "": Label { text: root.card.sub; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
     }
 }
@@ -503,7 +504,7 @@ export component ReadPageScreen inherits Page {
             }
             if PageState.loading: LinearProgress { track: transparent; }
             ListHeader {
-                text: PageState.rows.length + (PageState.manga ? " chapter" : " item") + (PageState.rows.length == 1 ? "" : "s");
+                text: PageState.rows.length + " " + PageState.unit + (PageState.rows.length == 1 ? "" : "s");
                 TextButton { y: 4px; text: PageState.newest-first ? "Newest first" : "Oldest first"; clicked => { PageState.flip-order(); } }
             }
             for r[i] in PageState.rows: ThumbRow {
