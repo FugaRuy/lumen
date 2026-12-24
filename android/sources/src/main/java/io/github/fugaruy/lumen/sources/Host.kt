@@ -6,8 +6,6 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.text.InputType
-import android.widget.EditText
 import androidx.preference.CheckBoxPreference
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
@@ -262,19 +260,12 @@ class Host(context: Context, what: JSONObject, apk: ByteArray) {
         private fun secret(p: EditTextPreference): Boolean {
             val words = "${p.key} ${p.title}".lowercase()
             if (listOf("password", "passwd", "passphrase", "api key", "apikey", "api_key", "token", "secret").any { it in words }) return true
-            // (what the source does to the field is only readable inside that library)
-            return try {
-                val field = EditText(app)
+            // Many sources hide a password by changing its text field once it's on the screen. A box has no screen to put a
+            // field on, so whatever a source does to one counts as hiding it.
+            return quiet {
                 val get = EditTextPreference::class.java.getDeclaredMethod("getOnBindEditTextListener").apply { isAccessible = true }
-                quiet { (get.invoke(p) as? EditTextPreference.OnBindEditTextListener)?.onBindEditText(field) }
-                val v = field.inputType and InputType.TYPE_MASK_VARIATION
-                field.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT && (v == InputType.TYPE_TEXT_VARIATION_PASSWORD || v == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD) ||
-                    field.transformationMethod is android.text.method.PasswordTransformationMethod
-            } catch (t: Throwable) {
-                // Can't tell: then it's treated like one.
-                android.util.Log.w("Lumen", "box: a text field", t)
-                true
-            }
+                get.invoke(p) != null
+            } ?: true
         }
 
         fun list(): JSONArray = JSONArray(walk(screen).mapIndexed { i, p ->

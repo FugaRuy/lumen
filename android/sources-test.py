@@ -98,7 +98,7 @@ adb('shell', 'kill -9 ' + next(p for _, p, n in procs() if ':box' in n)); time.s
 check('after its box stopped, it goes on', len(t(op='browse', id=P, mode='popular', page=1)['items']) == 24)
 adb('shell', 'kill -9 ' + next(p for _, p, n in procs() if n.endswith(':sources'))); time.sleep(3)
 adb('shell', f'am startservice -n {PKG}/.sources.SourcesService'); time.sleep(3)
-s = {x['key']: x for x in t(op='prefs', id=P)['prefs']}; check('its settings are still there', s['quality']['value'] == 'h' and s['pass']['has'] and s['address']['value'] == 'http://10.0.2.2:9981', s)
+s = {x['key']: x for x in t(op='prefs', id=P)['prefs']}; check('its settings are still there', s["quality"]["value"] == "h" and s["pass"]["has"] and s["address"]["type"] == "text" and s['address']['value'] == 'http://10.0.2.2:9981', s)
 check('and the check you passed', len(t(op='browse', id=O, mode='popular', page=1).get('items', [])) == 12)
 t(op='forget', id=P, url='http://10.0.2.2:9981/old/'); a = ask(op='browse', path=paths['test'], code=3, id=O, mode='popular', page=1); check('until you make it forget', 'check' in a, a)
 a = ask(op='manga', path=paths['test'], code=3, id=P, url='/m/not-there', details=True, list=True); check('a plain message', '404' in a.get('error', ''), a)
