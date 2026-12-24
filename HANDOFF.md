@@ -313,6 +313,16 @@ Try here: `tests/ytmock.py` + `tests/covers.py` (pretend YouTube Music with made
 - The published APK is for arm64 only; the test phone uses the universal one from the same build.
 - The preview skips the first-start question with `LUMEN_NO_WELCOME=1`; `LUMEN_OFFLINE=file` and `LUMEN_SHAKE=file` pretend.
 
+### 24 Dec, late: the second group, on the branch `work`
+
+- **Subtitles on YouTube** (`yt::captions`, `yt::caption`): from the player's answer, English by YouTube's translation when there is
+  none. The language he chooses stays on (`yt_subs`). Not checked against the real YouTube yet.
+- **Skip intro, recap, ending** (`src/skip.rs`): chapters in the file first, then AniSkip (anime; MyAnimeList number from Kitsu),
+  SkipDB and TheIntroDB. The services' answers are written from their documentation, not tried for real. Settings → Playback:
+  With a button, By itself, Never.
+- **Chapters** as gaps in the bar, with a list. **Night sound** (`dynaudnorm`) and **"Subtitles too early or too late?"** under More.
+- Don't have the preview open while building: together they run out of memory.
+
 ### The basics of a video player (Ruy asked to study them, 24 Dec; Lumen checked against them)
 
 | Basic | How it should be | Lumen |
@@ -410,7 +420,9 @@ Every item is tested in the preview (and on the test phone where it can be) befo
    top, past searches (12); no internet: every tab shows what's on the phone by itself (30); big downloads only at night on
    Wi-Fi, watched episodes deleted after a week, both optional (35); a report file with what went wrong, the version and the
    screen, without sign-ins (39). Also: an APK for his kind of phone only (half the size).
-2. **YouTube and the video player:** subtitles while streaming, with YouTube's English translation (1); skip intro and ending
+   Published 24 Dec 19:48 (`fa9fc4c`); every check on the test phone passed, also a download at night with Lumen closed.
+2. **YouTube and the video player** (on the branch `work`: 1, 2, 9, 14 and 15 are built and looked at in the preview; 8, 13 and 16
+   still to do): subtitles while streaming, with YouTube's English translation (1); skip intro and ending
    (2; AniSkip, TheIntroDB, chapters in the file); comments, Watch later, play next, search by length and date (8); chapters on
    the bar (9); a picture while dragging (13); night sound (14); subtitles that run early or late put right (15); calmer titles
    and pictures (DeArrow) and dislikes as an estimate (16). (38, notes with a time in a video: "skip 38 i dont need that".)
