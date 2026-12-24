@@ -356,6 +356,7 @@ pub fn play_from(ui: &AppWindow, v: Value, at: Option<f64>) {
             yw.set_subs(d["subs"].as_str().unwrap_or("").into());
             yw.set_subscribed(d["subscribed"] == true);
             yw.set_description(d["description"].as_str().unwrap_or("").into());
+            crate::player::youtube_chapters(&ui, &id2, &d["chapters"]);
             yw.set_likes(d["likes"].as_str().unwrap_or("").into());
             with(|s| { for k in ["channel", "channel_id", "avatar", "subs"] { s.current[k] = d[k].clone(); } });
             let related: Vec<Value> = d["related"].as_array().cloned().unwrap_or_default().into_iter().filter(|x| x["kind"] != "short").collect();

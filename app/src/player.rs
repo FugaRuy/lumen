@@ -28,6 +28,12 @@ struct Now {
     loaded: bool,
     /// SponsorBlock: (start, end, category) to skip, and which were skipped already.
     skip: Vec<(f64, f64, String)>,
+    /// Intro, recap, ending: a button to skip them, or by itself.
+    parts: Vec<(f64, f64, String)>,
+    /// Chapters: where they start and what they're called.
+    chapters: Vec<(f64, String)>,
+    /// Settings → Playback → Skip intros and endings.
+    how: String,
     skipped: Vec<usize>,
     youtube: bool,
     video: Option<String>,
@@ -404,6 +410,10 @@ pub fn show_loading(ui: &AppWindow, title: &str, text: &str) -> u64 {
     ps.set_locked(false);
     ps.set_sheet("".into());
     ps.set_show_next_card(false);
+    ps.set_has_chapters(false);
+    ps.set_chapters(Default::default());
+    ps.set_chapter("".into());
+    ps.set_skip_label("".into());
     activity(ui);
     crate::jvm::immersive(true);
     AWAKE.store(true, Relaxed);
@@ -515,6 +525,9 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
             loaded: false,
             skip: src["skip"].as_array().into_iter().flatten().filter_map(|x| Some((x["start"].as_f64()?, x["end"].as_f64()?, x["category"].as_str().unwrap_or("").to_string()))).collect(),
             skipped: vec![],
+            parts: vec![],
+            chapters: vec![],
+            how: crate::settings::local()["skip_parts"].as_str().unwrap_or(SKIP[0].0).to_string(),
             youtube: src["youtube"].is_string(),
             video: src["youtube"].as_str().map(String::from),
             sizes: src["sizes"].as_array().into_iter().flatten().map(|s| { let n = |k: &str| s[k].as_u64().unwrap_or(0); (n("h"), n("fps"), n("rate")) }).collect(),
@@ -590,6 +603,55 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
 }
 
 /// Reads mpv's events (file loaded, ended, errors) on a thread of its own.
+/// The file is open: its own chapters, and where the intro and the ending are (asked for by the title's number).
+fn look_for_parts(ui: slint::Weak<AppWindow>, m: Arc<Mpv>) {
+    let Some((id, video)) = NOW.lock().as_ref().map(|n| (n.id, n.video.clone())) else { return };
+    if let Some(v) = video { let ch = { let p = PAGE.lock(); if p.0 == v { p.1.clone() } else { vec![] } }; chapters(&ui, id, ch); return; }
+    let list: serde_json::Value = m.get_string("chapter-list").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let dur = m.get_f64("duration").unwrap_or(0.0);
+    let ch: Vec<(f64, String)> = list.as_array().into_iter().flatten().filter_map(|c| Some((c["time"].as_f64()?, c["title"].as_str().unwrap_or("").to_string()))).collect();
+    let named = parts_in(&ch, dur);
+    if let Some(n) = NOW.lock().as_mut().filter(|n| n.id == id) { n.parts = named.clone(); }
+    chapters(&ui, id, ch);
+    if crate::settings::local()["skip_parts"] == SKIP[2].0 { return; }
+    let Some(engine) = crate::ENGINE.get().cloned() else { return };
+    crate::rt().spawn(async move {
+        let Ok(v) = engine.call("GET", &format!("/api/items/{id}/parts?dur={dur:.3}"), None).await else { return };
+        let mut l: Vec<(f64, f64, String)> = v.as_array().into_iter().flatten().filter_map(|p| Some((p["start"].as_f64()?, p["end"].as_f64()?, p["kind"].as_str()?.to_string()))).collect();
+        // (the file's own chapters know it best)
+        l.retain(|p| !named.iter().any(|x| x.2 == p.2));
+        if let Some(n) = NOW.lock().as_mut().filter(|n| n.id == id) { n.parts.extend(l); }
+    });
+}
+/// "Opening", "Intro", "ED"… among the names of the chapters.
+fn parts_in(ch: &[(f64, String)], dur: f64) -> Vec<(f64, f64, String)> {
+    ch.iter().enumerate().filter_map(|(i, (at, name))| {
+        let n = name.trim().to_lowercase();
+        let word = |w: &str| n.split(|c: char| !c.is_alphanumeric()).any(|x| x == w);
+        let kind = if ["opening", "intro", "op", "introduction"].iter().any(|w| word(w)) { "intro" } else if ["ending", "credits", "outro", "ed"].iter().any(|w| word(w)) { "ending" } else if word("recap") { "recap" } else if word("preview") { "preview" } else { return None };
+        let end = ch.get(i + 1).map(|c| c.0).unwrap_or(dur);
+        (end - at >= 10.0 && end - at <= 400.0).then(|| (*at, end, kind.to_string()))
+    }).collect()
+}
+/// Shows the chapters on the bar. One alone, or hundreds, say nothing.
+fn chapters(ui: &slint::Weak<AppWindow>, id: i64, ch: Vec<(f64, String)>) {
+    let ch = if (2..=100).contains(&ch.len()) { ch } else { vec![] };
+    let Some(()) = NOW.lock().as_mut().filter(|n| n.id == id).map(|n| n.chapters = ch.clone()) else { return };
+    let _ = ui.upgrade_in_event_loop(move |ui| { let ps = ui.global::<PlayerState>(); ps.set_has_chapters(!ch.is_empty()); ps.set_chapters(ModelRc::default()); });
+}
+/// The chapters of a YouTube video come with its page.
+pub fn youtube_chapters(ui: &AppWindow, video: &str, v: &serde_json::Value) {
+    let mut ch: Vec<(f64, String)> = v.as_array().into_iter().flatten().filter_map(|c| Some((c["start"].as_f64()?, c["title"].as_str().unwrap_or("").to_string()))).collect();
+    ch.dedup_by(|b, a| b.0 <= a.0);
+    *PAGE.lock() = (video.to_string(), ch.clone());
+    // (the page can be there before the video, or after it)
+    let id = NOW.lock().as_ref().filter(|n| n.video.as_deref() == Some(video)).map(|n| n.id);
+    if let Some(id) = id { chapters(&ui.as_weak(), id, ch); }
+}
+static PAGE: Mutex<(String, Vec<(f64, String)>)> = Mutex::new((String::new(), Vec::new()));
+pub const SKIP: [(&str, &str); 3] = [("button", "With a button"), ("auto", "By itself"), ("off", "Never")];
+fn skip_words(kind: &str) -> &'static str { match kind { "intro" => "Skip intro", "recap" => "Skip recap", "preview" => "Skip preview", _ => "Skip ending" } }
+
 fn events_thread(ui: slint::Weak<AppWindow>, m: Arc<Mpv>) {
     std::thread::Builder::new().name("mpv-events".into()).spawn(move || loop {
         let Some(ev) = m.next_event(1.0) else { continue };
@@ -599,6 +661,7 @@ fn events_thread(ui: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                 let subs = NOW.lock().as_ref().map(|n| n.subs.clone()).unwrap_or_default();
                 for s in subs { m.command_async(&["sub-add", &s, "auto"]); }
                 let _ = m.set("start", "none");
+                look_for_parts(ui.clone(), m.clone());
                 let caps = NOW.lock().as_mut().map(|n| { n.loaded = true; n.cap.clear(); n.caps.clone() }).unwrap_or_default();
                 // The language you last chose for YouTube stays on.
                 let want = crate::settings::local()["yt_subs"].as_str().unwrap_or("").to_string();
@@ -701,6 +764,31 @@ fn start_polling(ui: &AppWindow) {
                 ui.global::<crate::YtWatch>().set_skipped(n as i32);
             }
         }
+        // Where the chapters begin on the bar (the length has to be known for that).
+        if dur > 0.0 && ps.get_has_chapters() && ps.get_chapters().row_count() == 0 {
+            let at: Vec<f32> = NOW.lock().as_ref().map(|n| n.chapters.iter().skip(1).map(|c| (c.0 / dur) as f32).filter(|f| *f < 1.0).collect()).unwrap_or_default();
+            if at.is_empty() { ps.set_has_chapters(false); }
+            ps.set_chapters(ModelRc::from(Rc::new(VecModel::from(at))));
+        }
+        // The intro, a recap, the ending.
+        if loaded {
+            let (part, next, name) = NOW.lock().as_ref().map(|n| {
+                let i = n.parts.iter().position(|p| pos >= p.0 && pos < p.1 - 1.5);
+                let at = if ps.get_seek_preview() >= 0.0 { ps.get_seek_preview() as f64 } else { pos };
+                (i.map(|i| (i, n.parts[i].clone())), n.next.is_some(), n.chapters.iter().rev().find(|c| c.0 <= at + 0.05).map(|c| c.1.clone()).unwrap_or_default())
+            }).unwrap_or_default();
+            if ps.get_chapter() != name.as_str() { ps.set_chapter(name.into()); }
+            let how = NOW.lock().as_ref().map(|n| n.how.clone()).unwrap_or_default();
+            // The ending with a next episode: its own card says so (the last 30 s), and "By itself" goes on to it.
+            let last = |p: &(f64, f64, String)| p.2 == "ending" && next && dur - p.1 < 20.0;
+            let label = match &part { Some((_, p)) if how != "off" => if last(p) { "Next episode" } else { skip_words(&p.2) }, _ => "" };
+            if ps.get_skip_label() != label { ps.set_skip_label(label.into()); ps.set_skip_fresh(true); }
+            if let Some((_, p)) = &part { if pos > p.0 + 10.0 { ps.set_skip_fresh(false); } }
+            if let Some((i, p)) = part.filter(|_| how == "auto" && !paused) {
+                let new = NOW.lock().as_mut().is_some_and(|n| { let k = 10_000 + i; let new = !n.skipped.contains(&k); if new { n.skipped.push(k); } new });
+                if new && pos < p.0 + 3.0 { skip_part(&ui, &p, last(&p)); }
+            }
+        }
         if loaded && m.get_flag("eof-reached").unwrap_or(false) {
             let next = NOW.lock().as_ref().and_then(|n| n.next.clone());
             let youtube = NOW.lock().as_ref().is_some_and(|n| n.youtube);
@@ -715,6 +803,19 @@ fn start_polling(ui: &AppWindow) {
         }
     });
     POLL.with(|p| *p.borrow_mut() = Some(t));
+}
+
+fn skip_part(ui: &AppWindow, p: &(f64, f64, String), to_next: bool) {
+    let next = NOW.lock().as_ref().and_then(|n| n.next.clone());
+    if let (true, Some((n, _)), Some(m)) = (to_next, next, mpv()) {
+        let dur = m.get_f64("duration").unwrap_or(0.0);
+        save_progress(dur, dur);
+        open(ui.as_weak(), n);
+        return;
+    }
+    jumped();
+    jump_to(p.1);
+    flash(ui, match p.2.as_str() { "intro" => "Intro skipped", "recap" => "Recap skipped", "preview" => "Preview skipped", _ => "Ending skipped" }, "skip");
 }
 
 /// While a movie is loading: from how many people, and how fast.
@@ -904,6 +1005,10 @@ pub fn close(ui: &AppWindow) {
     ps.set_page(false);
     ps.set_can_shrink(false);
     ps.set_marks(Default::default());
+    ps.set_chapters(Default::default());
+    ps.set_has_chapters(false);
+    ps.set_chapter("".into());
+    ps.set_skip_label("".into());
     layout(ui);
     crate::youtube::closed();
     crate::jvm::immersive(false);
@@ -968,6 +1073,12 @@ fn tracks(kind: &str) -> Vec<Track> {
         ].iter().enumerate().map(|(i, (t, d))| Track { id: i as i32, kind: "more".into(), title: (*t).into(), detail: (*d).into(), selected: false }).collect();
     }
     if kind == "info" { return info(&m); }
+    if kind == "chapters" {
+        let pos = m.get_f64("time-pos").unwrap_or(0.0);
+        let l = NOW.lock().as_ref().map(|n| n.chapters.clone()).unwrap_or_default();
+        let now = l.iter().rposition(|c| c.0 <= pos + 0.05);
+        return l.iter().enumerate().map(|(i, c)| Track { id: i as i32, kind: "chapter".into(), title: if c.1.is_empty() { format!("Chapter {}", i + 1) } else { c.1.clone() }.into(), detail: if c.0 < 1.0 { "0:00".into() } else { crate::fmt_duration(c.0) }.into(), selected: now == Some(i) }).collect();
+    }
     let list: serde_json::Value = m.get_string("track-list").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let want = if kind == "sub" { "sub" } else { "audio" };
     let mut out: Vec<Track> = Vec::new();
@@ -1063,6 +1174,14 @@ fn wire(ui: &AppWindow) {
         activity(&ui);
     });
     let w = ui.as_weak();
+    ps.on_skip_part(move || {
+        let (Some(ui), Some(m)) = (w.upgrade(), mpv()) else { return };
+        let pos = m.get_f64("time-pos").unwrap_or(0.0);
+        let Some(p) = NOW.lock().as_ref().and_then(|n| n.parts.iter().find(|p| pos >= p.0 && pos < p.1).cloned()) else { return };
+        let to_next = ui.global::<PlayerState>().get_skip_label() == "Next episode";
+        skip_part(&ui, &p, to_next);
+    });
+    let w = ui.as_weak();
     ps.on_toggle_play(move || {
         if let Some(m) = mpv() { let _ = m.command(&["cycle", "pause"]); }
         if let Some(ui) = w.upgrade() { activity(&ui); }
@@ -1093,6 +1212,12 @@ fn wire(ui: &AppWindow) {
         let ps = ui.global::<PlayerState>();
         match t.kind.as_str() {
             "audio" => { let _ = m.set("aid", &t.id.to_string()); ps.set_sheet("".into()); }
+            "chapter" => {
+                let Some(at) = NOW.lock().as_ref().and_then(|n| n.chapters.get(t.id as usize).map(|c| c.0)) else { return };
+                jumped();
+                jump_to(at);
+                ps.set_sheet("".into());
+            }
             "caption" => {
                 let Some(c) = NOW.lock().as_ref().and_then(|n| n.caps.get(t.id as usize).cloned()) else { return };
                 let _ = m.set("sid", "no");

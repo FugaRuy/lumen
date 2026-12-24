@@ -189,6 +189,7 @@ pub fn router(app: App) -> Router {
         .merge(crate::ext::routes())
         .merge(crate::connect::routes())
         .merge(crate::probe::routes())
+        .merge(crate::skip::routes())
         .merge(crate::update::routes())
         .layer(axum::middleware::from_fn_with_state(app.clone(), auth::guard))
         .with_state(app)

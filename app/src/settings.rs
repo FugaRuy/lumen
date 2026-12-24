@@ -147,6 +147,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(switch("autoplay_next", "Play the next episode", "Starts the next one when an episode ends", b("autoplay_next")));
             v.push(number("watched_at", "Counts as watched at", "Percent of a video you've seen. You can also hold your finger on an episode to mark it.", n("watched_at"), 50, 98));
             let ahead: Vec<&str> = crate::player::AHEAD.iter().map(|d| d.0).collect();
+            v.push(choice("skip_parts", "Skip intros and endings", "Of series and anime, when others have noted where they are", crate::player::SKIP.iter().find(|x| Some(x.0) == l["skip_parts"].as_str()).unwrap_or(&crate::player::SKIP[0]).1, &crate::player::SKIP.map(|x| x.1)));
             v.push(choice("ahead", "Load movies and shows ahead", "Only this much is fetched past where you are, and what you've watched stays on the phone. More helps on a shaky connection, less saves data.", l["ahead"].as_str().unwrap_or(ahead[1]), &ahead));
             v.push(switch("cache_on_play", "Keep links you play", "Videos and podcasts from other sites are saved while they play, for offline next time. Not YouTube, movies or shows: those only with the download button.", b("cache_on_play")));
             let names: Vec<&str> = crate::player::DECODING.iter().map(|d| d.1).collect();
@@ -409,6 +410,11 @@ pub fn wire(ui: &AppWindow) {
                 if let Err(e) = engine.call("POST", &format!("/api/track/{svc}/keys"), Some(body)).await { crate::toast(w.clone(), format!("Couldn't save it: {e}")); }
                 reload(w);
             });
+            return;
+        }
+        if k == "skip_parts" {
+            let mut l = local(); l["skip_parts"] = json!(crate::player::SKIP.iter().find(|x| x.1 == val).unwrap_or(&crate::player::SKIP[0]).0); save_local(&l);
+            reload(w.clone());
             return;
         }
         if k == "ahead" {

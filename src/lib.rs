@@ -25,6 +25,7 @@ pub mod reader;
 pub mod books;
 pub mod collection;
 pub mod protect;
+pub mod skip;
 pub mod taste;
 pub mod torrent;
 pub mod track;
