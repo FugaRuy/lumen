@@ -117,6 +117,12 @@ pub fn wire(ui: &AppWindow) {
         soon(&w);
     });
     let w = ui.as_weak();
+    ds.on_torrent_rest(move |i| {
+        let Some((hash, _, _)) = TORRENTS.with(|t| t.borrow().get(i as usize).cloned()) else { return };
+        call(format!("/api/torrents/{hash}/rest"));
+        soon(&w);
+    });
+    let w = ui.as_weak();
     ds.on_torrent_remove(move |i, files| {
         let Some((hash, _, _)) = TORRENTS.with(|t| t.borrow().get(i as usize).cloned()) else { return };
         let Some(engine) = engine() else { return };
@@ -174,7 +180,7 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
     let ds = ui.global::<DownloadsState>();
     ds.set_any_running(active.iter().any(|j| j.status != "paused"));
     ds.set_any_paused(active.iter().any(|j| j.status == "paused"));
-    ds.set_count(active.iter().filter(|j| j.status != "paused").count() as i32);
+    let jobs = active.iter().filter(|j| j.status != "paused").count() as i32;   // (the torrents are added below)
     if let Some(m) = update_rows(ds.get_active(), active) { ds.set_active(m); }
     if let Some(m) = update_rows(ds.get_failed(), failed) { ds.set_failed(m); }
     if let Some(m) = update_rows(ds.get_finished(), finished) { ds.set_finished(m); }
@@ -197,7 +203,15 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                 let paused = state == "paused";
                 let err = t["error"].as_str().unwrap_or("");
                 let status = if no_vpn && !finished { "paused" } else if !err.is_empty() || state == "error" || state == "missing" { "error" } else if paused { "paused" } else if finished { "done" } else { "running" };
+                // A movie or episode that was only watched: what you've seen of it stays, the rest isn't fetched.
+                let (kept, of) = (t["kept"].as_u64().unwrap_or(0), t["kept_of"].as_u64().unwrap_or(0));
+                let status = if total == 0 && of > 0 && status != "error" { "kept" } else { status };
                 let line = match status {
+                    "kept" => {
+                        let speed = t["down_mbps"].as_f64().unwrap_or(0.0);
+                        let now = if state == "live" && speed >= 0.05 { format!("Watching, {speed:.1} MB/s · ") } else { String::new() };
+                        format!("{now}Only what you watched is here: {} of {}", size(kept), size(of))
+                    }
                     "error" => if err.is_empty() { "Not running".to_string() } else { err.to_string() },
                     "paused" if no_vpn => if total > 0 { format!("Waiting for your VPN · {} of {}", size(done), size(total)) } else { "Waiting for your VPN".to_string() },
                     "paused" if held && t["auto_paused"] == true => format!("Waiting for Wi-Fi · {} of {}", size(done), size(total)),
@@ -214,10 +228,11 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                 meta.push((t["hash"].as_str().unwrap_or("").to_string(), t["source_id"].as_i64(), paused));
                 Job {
                     id: i as i32, kind: "torrent".into(), title: t["name"].as_str().unwrap_or("Torrent").into(), line: line.into(),
-                    status: status.into(), pct: if total > 0 { done as f32 / total as f32 } else { -1.0 }, can_open: t["source_id"].is_i64(),
+                    status: status.into(), pct: if status == "kept" { kept as f32 / of as f32 } else if total > 0 { done as f32 / total as f32 } else { -1.0 }, can_open: t["source_id"].is_i64(),
                 }
             }).collect();
             TORRENTS.with(|t| *t.borrow_mut() = meta);
+            ds.set_count(jobs + rows.iter().filter(|r| r.status == "running").count() as i32);
             if let Some(m) = update_rows(ds.get_torrents(), rows) { ds.set_torrents(m); }
             if let Some(s) = storage {
                 let free = s["free"].as_u64().unwrap_or(0);

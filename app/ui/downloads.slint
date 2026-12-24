@@ -21,7 +21,7 @@ export global DownloadsState {
     in-out property <[Job]> active;
     in-out property <[Job]> failed;
     in-out property <[Job]> finished;
-    in-out property <[Job]> torrents;     // id = index; title, line, pct, status (running | paused | error | done)
+    in-out property <[Job]> torrents;     // id = index; title, line, pct, status (running | paused | error | done | kept)
     in-out property <string> storage-line;   // "21 GB free of 128 GB · Lumen uses 4.3 GB"
     in-out property <float> storage-used;    // 0..1 of the disk
     in-out property <bool> any-paused;
@@ -37,6 +37,7 @@ export global DownloadsState {
     callback retry-all();
     callback clear-finished();
     callback torrent-toggle(int);
+    callback torrent-rest(int);           // download the rest of something that was only watched
     callback torrent-remove(int, bool);   // index, also delete files
     callback add-link();
     callback open-storage();
@@ -58,6 +59,7 @@ component KindIcon inherits Rectangle {
               : root.kind == "music" ? Icons.music-note
               : root.kind == "gallery" || root.kind == "manga" ? Icons.auto-stories
               : root.kind == "export" ? Icons.folder
+              : root.status == "kept" ? Icons.play-arrow
               : root.kind == "torrent" ? Icons.download
               : Icons.smart-display;
     }
@@ -72,6 +74,7 @@ component JobRow inherits Rectangle {
     callback retry();
     callback remove();
     callback open();
+    callback rest();
     min-height: 80px;
     StateLayer { pressed: ta.pressed && root.job.can-open; }
     ta := TouchArea { enabled: root.job.can-open; clicked => { root.open(); } }
@@ -95,15 +98,16 @@ component JobRow inherits Rectangle {
                 max-height: 32px;
                 overflow: elide;
             }
-            if root.job.status == "running" || root.job.status == "queued" || root.job.status == "paused": LinearProgress {
+            if root.job.status == "running" || root.job.status == "queued" || root.job.status == "paused" || root.job.status == "kept": LinearProgress {
                 value: root.job.status == "queued" ? -1 : root.job.pct;
-                ink: root.job.status == "paused" ? Theme.outline : Theme.primary;
+                ink: root.job.status == "paused" || root.job.status == "kept" ? Theme.outline : Theme.primary;
             }
         }
         HorizontalLayout {
             alignment: end;
             if root.job.status == "running" || root.job.status == "queued": IconButton { icon: Icons.pause; y: (parent.height - self.height) / 2; clicked => { root.pause(); } }
             if root.job.status == "paused": IconButton { icon: Icons.play-arrow; y: (parent.height - self.height) / 2; clicked => { root.resume(); } }
+            if root.job.status == "kept": IconButton { icon: Icons.download; y: (parent.height - self.height) / 2; clicked => { root.rest(); } }
             if root.job.status == "error": IconButton { icon: Icons.refresh; y: (parent.height - self.height) / 2; clicked => { root.retry(); } }
             if !root.torrent && (root.job.status == "running" || root.job.status == "queued" || root.job.status == "paused"): IconButton { icon: Icons.close; y: (parent.height - self.height) / 2; clicked => { root.cancel(); } }
             if !root.torrent && (root.job.status == "error" || root.job.status == "done" || root.job.status == "cancelled"): IconButton { icon: Icons.close; y: (parent.height - self.height) / 2; clicked => { root.remove(); } }
@@ -202,6 +206,7 @@ export component DownloadsScreen inherits Rectangle {
                     resume => { DownloadsState.torrent-toggle(i); }
                     cancel => { root.remove-torrent = i; }
                     remove => { root.remove-torrent = i; }
+                    rest => { DownloadsState.torrent-rest(i); }
                     retry => { DownloadsState.torrent-toggle(i); }
                     open => { DownloadsState.open(t.id); }
                 }

@@ -346,6 +346,7 @@ impl Db {
             "ALTER TABLE items ADD COLUMN album TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE items ADD COLUMN track INTEGER",
             "ALTER TABLE sources ADD COLUMN section TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE torrents ADD COLUMN watch_only TEXT NOT NULL DEFAULT '[]'",
         ] {
             let _ = c.execute(sql, []);
         }
@@ -665,26 +666,33 @@ pub struct TorrentRow {
     pub source_id: Option<i64>,
     pub folder: String,
     pub files: Vec<i64>,
+    /// Those of them that are only watched: just the parts that were played are fetched (and kept).
+    pub watch_only: Vec<i64>,
     pub added_at: i64,
     pub auto_paused: bool,
 }
 
 impl Db {
-    pub fn add_torrent(&self, hash: &str, name: &str, source_id: i64, folder: &str, files: &[usize]) -> Result<()> {
+    pub fn add_torrent(&self, hash: &str, name: &str, source_id: i64, folder: &str, files: &[usize], watch_only: &[usize]) -> Result<()> {
         self.c().execute(
-            "INSERT INTO torrents(hash,name,source_id,folder,files,added_at) VALUES(?1,?2,?3,?4,?5,?6)
-             ON CONFLICT(hash) DO UPDATE SET files=excluded.files, folder=excluded.folder",
-            params![hash, name, source_id, folder, serde_json::to_string(files)?, now()],
+            "INSERT INTO torrents(hash,name,source_id,folder,files,added_at,watch_only) VALUES(?1,?2,?3,?4,?5,?6,?7)
+             ON CONFLICT(hash) DO UPDATE SET files=excluded.files, folder=excluded.folder, watch_only=excluded.watch_only",
+            params![hash, name, source_id, folder, serde_json::to_string(files)?, now(), serde_json::to_string(watch_only)?],
         )?;
         Ok(())
     }
 
+    pub fn set_watch_only(&self, hash: &str, files: &[i64]) {
+        let _ = self.c().execute("UPDATE torrents SET watch_only=?2 WHERE hash=?1", params![hash, serde_json::to_string(files).unwrap_or_default()]);
+    }
+
     pub fn torrents(&self) -> Vec<TorrentRow> {
         let c = self.c();
-        let Ok(mut st) = c.prepare("SELECT hash,name,source_id,folder,files,added_at,auto_paused FROM torrents ORDER BY added_at DESC") else { return vec![] };
+        let Ok(mut st) = c.prepare("SELECT hash,name,source_id,folder,files,added_at,auto_paused,watch_only FROM torrents ORDER BY added_at DESC") else { return vec![] };
         st.query_map([], |r| {
-            let f: String = r.get(4)?;
+            let (f, w): (String, String) = (r.get(4)?, r.get(7)?);
             Ok(TorrentRow {
+                watch_only: serde_json::from_str(&w).unwrap_or_default(),
                 hash: r.get(0)?, name: r.get(1)?, source_id: r.get(2)?, folder: r.get(3)?,
                 files: serde_json::from_str(&f).unwrap_or_default(), added_at: r.get(5)?, auto_paused: r.get::<_, i64>(6)? != 0,
             })

@@ -153,6 +153,8 @@ pub async fn start(app: App) {
                 upload_bps: NonZeroU32::new(s.ul_limit_kb.saturating_mul(1024)),
                 download_bps: NonZeroU32::new(s.dl_limit_kb.saturating_mul(1024)),
             },
+            watch_only: app.db.torrents().into_iter().filter(|t| !t.watch_only.is_empty())
+                .filter_map(|t| Some((parse_hash(&t.hash).ok()?, t.watch_only.iter().map(|f| *f as usize).collect()))).collect(),
             blocklist_url: Some(s.blocklist_url.trim().to_string()).filter(|b| !b.is_empty()),
             peer_limit: if s.peer_limit > 0 { Some(s.peer_limit as usize) } else if ultra { Some(400) } else if fast { Some(200) } else { None },
             ipv4_only: v4 || vpn_ip.is_some(),
@@ -189,12 +191,32 @@ pub fn current(app: &App) -> Option<Arc<Session>> {
     app.torrents.session.read().clone()
 }
 
-/// Torrents that are downloading now: name and how far (0..100).
+/// How far a torrent is: what you wanted to have (its downloads), and apart from that what stayed of what you watched.
+#[derive(Default, Debug)]
+struct Far { done: u64, total: u64, kept: u64, watched: u64 }
+impl Far {
+    /// Nothing (more) to download: what's left is only fetched while somebody watches it.
+    fn got_all(&self) -> bool { self.done >= self.total }
+}
+fn far(t: &crate::db::TorrentRow, h: &librqbit::ManagedTorrent, st: &librqbit::TorrentStats) -> Far {
+    if t.watch_only.is_empty() { return Far { done: st.progress_bytes, total: st.total_bytes.max(1), ..Default::default() }; }
+    let lens: Vec<u64> = h.with_metadata(|m| m.file_infos.iter().map(|f| f.len).collect()).unwrap_or_default();
+    let mut far = Far::default();
+    for f in &t.files {
+        let (len, have) = (lens.get(*f as usize).copied().unwrap_or(0), st.file_progress.get(*f as usize).copied().unwrap_or(0));
+        if t.watch_only.contains(f) { far.kept += have; far.watched += len; } else { far.done += have; far.total += len; }
+    }
+    far
+}
+
+/// Torrents that are downloading now: name and how far (0..100). (Not those you only watch.)
 pub fn downloading(app: &App) -> Vec<(String, f32)> {
     app.db.torrents().iter().filter_map(|t| {
-        let st = handle(app, &t.hash).ok()?.stats();
-        if st.finished || !matches!(st.state, TorrentStatsState::Live | TorrentStatsState::Initializing { paused: false }) { return None; }
-        Some((t.name.clone(), if st.total_bytes > 0 { (st.progress_bytes as f64 / st.total_bytes as f64 * 100.0) as f32 } else { 0.0 }))
+        let h = handle(app, &t.hash).ok()?;
+        let st = h.stats();
+        let far = far(t, &h, &st);
+        if st.finished || far.got_all() || !matches!(st.state, TorrentStatsState::Live | TorrentStatsState::Initializing { paused: false }) { return None; }
+        Some((t.name.clone(), (far.done as f64 / far.total.max(1) as f64 * 100.0) as f32))
     }).collect()
 }
 /// What a movie that's still loading is waiting for, in words. None = nothing to say.
@@ -220,7 +242,7 @@ pub fn waiting_for(app: &App, hash: &str) -> Option<(String, f64)> {
 
 /// Unfinished ones that were paused because there's no Wi-Fi or VPN.
 pub fn waiting(app: &App) -> bool {
-    app.db.torrents().iter().any(|t| t.auto_paused && handle(app, &t.hash).map_or(true, |h| !h.stats().finished))
+    app.db.torrents().iter().any(|t| t.auto_paused && handle(app, &t.hash).map_or(true, |h| { let st = h.stats(); !st.finished && !far(t, &h, &st).got_all() }))
 }
 pub fn seeding(app: &App) -> bool {
     app.db.torrents().iter().any(|t| handle(app, &t.hash).is_ok_and(|h| { let st = h.stats(); st.finished && matches!(st.state, TorrentStatsState::Live) }))
@@ -366,8 +388,9 @@ fn nice_title(path: &str) -> String {
     file.replace(['.', '_'], " ").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Start downloading the chosen files. Returns the library source id and the first playable item.
-pub async fn add(app: &App, hash: &str, wanted: Vec<usize>) -> Result<Value> {
+/// Start downloading the chosen files; `watch`: only what is played of them (see `watch_only`). Returns the library
+/// source id and the first playable item.
+pub async fn add(app: &App, hash: &str, wanted: Vec<usize>, watch: bool) -> Result<Value> {
     let (bytes, name, files, peers) = app.torrents.pending.lock().get(hash).cloned()
         .ok_or_else(|| anyhow!("Look the torrent up again first"))?;
     let sess = session(app)?;
@@ -383,10 +406,17 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>) -> Result<Value> {
             protect::log(app, "blocked", &format!("{}: skipped {} risky file(s)", name, before - chosen.len()));
         }
     }
-    // Adding more files to a torrent you already have keeps the earlier ones.
-    if let Some(t) = app.db.torrents().into_iter().find(|t| t.hash == hash) {
-        chosen.extend(t.files.iter().map(|f| *f as usize));
-    }
+    // Adding more files to a torrent you already have keeps the earlier ones, and what was a download stays one.
+    let had = app.db.torrents().into_iter().find(|t| t.hash == hash);
+    let (had_files, had_watched): (Vec<usize>, Vec<usize>) = had.map(|t| (t.files.iter().map(|f| *f as usize).collect(), t.watch_only.iter().map(|f| *f as usize).collect())).unwrap_or_default();
+    let mut watch_only: Vec<usize> = if watch {
+        had_watched.iter().copied().chain(chosen.iter().copied().filter(|f| !had_files.contains(f))).collect()
+    } else {
+        had_watched.iter().copied().filter(|f| !chosen.contains(f)).collect()
+    };
+    watch_only.sort();
+    watch_only.dedup();
+    chosen.extend(had_files);
     chosen.sort();
     chosen.dedup();
     if chosen.is_empty() {
@@ -400,6 +430,7 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>) -> Result<Value> {
         // Ask trackers for fresh peers more often on the faster profiles.
         force_tracker_interval: match profile.as_str() { "ultra" => Some(Duration::from_secs(60)), "fast" => Some(Duration::from_secs(120)), _ => None },
         only_files: Some(chosen.clone()),
+        watch_only: watch_only.iter().copied().collect(),
         output_folder: Some(folder.to_string_lossy().to_string()),
         overwrite: true,
         paused: blocked.is_some(),
@@ -410,6 +441,7 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>) -> Result<Value> {
     match sess.add_torrent(AddTorrent::TorrentFileBytes(bytes), Some(opts)).await? {
         AddTorrentResponse::Added(..) => {}
         AddTorrentResponse::AlreadyManaged(_, h) => {
+            h.set_watch_only(watch_only.iter().copied().collect());
             sess.update_only_files(&h, &chosen.iter().copied().collect()).await?;
         }
         AddTorrentResponse::ListOnly(_) => bail!("unexpected list-only response"),
@@ -422,7 +454,7 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>) -> Result<Value> {
         .collect();
     media.sort_by(|a, b| natural_key(&a.1).cmp(&natural_key(&b.1)));
     let mut first = None;
-    for (n, (idx, path, len)) in media.iter().enumerate() {
+    for (n, (idx, path, _)) in media.iter().enumerate() {
         let (season, episode) = episode_numbers(path);
         let e = Entry {
             url: format!("torrent:{hash}/{idx}"),
@@ -436,17 +468,33 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>) -> Result<Value> {
             audio: protect::AUDIO_EXT.contains(&protect::ext_of(path).as_str()),
         };
         let (id, _) = app.db.insert_item(src, &e)?;
-        let full = folder.join(path);
-        let done = std::fs::metadata(&full).map(|m| m.len() == *len).unwrap_or(false);
-        if !done {
+        if !watch_only.contains(idx) && app.db.item(id).is_some_and(|i| i.status != "done") {
             app.db.set_status(id, "downloading", Some("torrent"), "");
         }
         first.get_or_insert(id);
     }
-    app.db.add_torrent(hash, &name, src, &folder.to_string_lossy(), &chosen)?;
+    app.db.add_torrent(hash, &name, src, &folder.to_string_lossy(), &chosen, &watch_only)?;
+    // The player will be there in a moment.
+    if watch { app.torrents.watched.lock().entry(hash.to_string()).or_insert((0, std::time::Instant::now())).1 = std::time::Instant::now(); }
     app.torrents.pending.lock().remove(hash);
     protect::log(app, "info", &format!("Added torrent: {name} ({} file(s))", chosen.len()));
     Ok(json!({ "source": src, "first": first, "paused_by_killswitch": blocked }))
+}
+
+/// Download the rest of something you only watched so far: one file ("hash/3" → 3), or all of them. false = nothing to do.
+pub fn get_rest(app: &App, hash: &str, file: Option<i64>) -> bool {
+    let Some(t) = app.db.torrents().into_iter().find(|t| t.hash == hash) else { return false };
+    let (get, left): (Vec<i64>, Vec<i64>) = t.watch_only.iter().partition(|f| file.is_none() || file == Some(**f));
+    if get.is_empty() { return false; }
+    app.db.set_watch_only(hash, &left);
+    if let Ok(h) = handle(app, hash) { h.set_watch_only(left.iter().map(|f| *f as usize).collect()); }
+    for f in get {
+        if let Some(it) = app.db.item_by_url(&format!("torrent:{hash}/{f}")).and_then(|id| app.db.item(id)) {
+            if it.status != "done" { app.db.set_status(it.id, "downloading", Some("torrent"), ""); }
+        }
+    }
+    // (sync_loop wakes it if it was asleep)
+    true
 }
 
 /// Sort "Lecture 2" before "Lecture 10".
@@ -480,12 +528,18 @@ pub fn list(app: &App) -> Value {
         let h = sess.as_ref().and_then(|s| parse_hash(&t.hash).ok().and_then(|id| s.get(TorrentIdOrHash::Hash(id))));
         match h {
             Some(h) => {
-                let st = serde_json::to_value(h.stats()).unwrap_or(Value::Null);
+                let stats = h.stats();
+                let far = far(t, &h, &stats);
+                let st = serde_json::to_value(stats).unwrap_or(Value::Null);
                 v["state"] = st["state"].clone();
                 v["error"] = st["error"].clone();
-                v["finished"] = st["finished"].clone();
-                v["total"] = st["total_bytes"].clone();
-                v["done"] = st["progress_bytes"].clone();
+                v["finished"] = json!(st["finished"] == true || !t.watch_only.is_empty() && far.total > 0 && far.got_all());
+                v["total"] = json!(far.total);
+                v["done"] = json!(far.done);
+                // Files that are only watched: how much of them stayed on the device.
+                v["watched_files"] = json!(t.watch_only);
+                v["kept"] = json!(far.kept);
+                v["kept_of"] = json!(far.watched);
                 v["uploaded"] = st["uploaded_bytes"].clone();
                 v["down_mbps"] = st.pointer("/live/download_speed/mbps").cloned().unwrap_or(json!(0));
                 v["up_mbps"] = st.pointer("/live/upload_speed/mbps").cloned().unwrap_or(json!(0));
@@ -586,7 +640,9 @@ pub async fn sync_loop(app: App) {
         let no_wifi = crate::jobs::held(&app);
         for t in &rows {
             let Ok(h) = handle(&app, &t.hash) else { continue };
-            let blocked = blocked || (no_wifi && !is_watched(&app, &t.hash));
+            // Only watched, and nobody's watching now: nothing to do until the player comes back.
+            let idle = !t.watch_only.is_empty() && !is_watched(&app, &t.hash) && !matches!(h.stats().state, TorrentStatsState::Initializing { .. }) && far(t, &h, &h.stats()).got_all();
+            let blocked = blocked || idle || (no_wifi && !is_watched(&app, &t.hash));
             if blocked && !h.is_paused() {
                 let _ = sess.pause(&h).await;
                 app.db.set_auto_paused(&t.hash, true);

@@ -332,6 +332,15 @@ impl PieceTracker {
         Some(chunk)
     }
 
+    /// Leave a piece of `peer` for later, with the chunks that came in already. The caller holds the piece's lock (no
+    /// chunk of it is being written).
+    pub fn park(&mut self, piece: ValidPieceIndex, peer: PeerHandle) {
+        if self.inflight.get(&piece).is_some_and(|i| i.peer == peer) {
+            self.inflight.remove(&piece);
+            self.chunks.requeue_piece(piece);
+        }
+    }
+
     /// `peer` choked us: it won't answer what it was asked, so that can be asked again.
     pub fn forget_asked(&mut self, peer: PeerHandle) {
         for info in self.inflight.values_mut() {
@@ -1011,5 +1020,24 @@ mod tests {
         assert_eq!(lost, if n < 2 { 1 } else { 0 });
         let (_, chunk) = t.urgent_chunk([p].into_iter(), peer(9), |_| true).unwrap();
         assert_eq!(chunk, 0);
+    }
+
+    // Lumen: a piece nobody watches any more is left where it is, and goes on from there later.
+    #[test]
+    fn parked_pieces_keep_their_chunks() {
+        let mut t = PieceTracker::new(make_chunk_tracker(2, 6 * 16384));
+        let p = t.chunks().get_lengths().validate_piece_index(0).unwrap();
+        let (_, first) = t.urgent_chunk([p].into_iter(), peer(1), |_| true).unwrap();
+        assert!(t.claim_chunk(p, first as u32));
+        let data = vec![0u8; 16384];
+        let msg = Piece::from_data(p.get(), first as u32 * 16384, &data[..]);
+        assert!(matches!(t.mark_chunk_downloaded(&msg), Some(ChunkMarkingResult::NotCompleted)));
+        t.chunk_written(p, first as u32);
+        t.park(p, peer(2));
+        assert!(t.is_inflight(p), "only the one who has it may put it away");
+        t.park(p, peer(1));
+        assert!(!t.is_inflight(p));
+        let (_, next) = t.urgent_chunk([p].into_iter(), peer(2), |_| true).unwrap();
+        assert_ne!(next, first, "what came in already isn't asked for again");
     }
 }

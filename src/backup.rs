@@ -192,8 +192,8 @@ fn adapt(app: &App, path: &Path, same_platform: bool) -> Result<()> {
             Some(u) => tx.query_row("SELECT id FROM sources WHERE url=?1", params![u], |r| r.get(0)).optional()?,
             None => None,
         };
-        tx.execute("INSERT INTO torrents(hash,name,source_id,folder,files,added_at,auto_paused) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-            params![t.hash, t.name, src, t.folder, serde_json::to_string(&t.files)?, t.added_at, t.auto_paused as i64])?;
+        tx.execute("INSERT INTO torrents(hash,name,source_id,folder,files,added_at,auto_paused,watch_only) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![t.hash, t.name, src, t.folder, serde_json::to_string(&t.files)?, t.added_at, t.auto_paused as i64, serde_json::to_string(&t.watch_only)?])?;
     }
 
     let done: Vec<(i64, String, String, String, String)> = {

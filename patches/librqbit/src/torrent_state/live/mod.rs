@@ -118,6 +118,21 @@ use super::{
     utils::{TimedExistence, timeit},
 };
 
+/// Lumen: what may be fetched while somebody only watches a file of the torrent.
+struct Wanted {
+    /// The next stretch from each reading position.
+    window: HashSet<ValidPieceIndex>,
+    /// The files that are downloaded completely (small ones always are: subtitles and the like)...
+    files: FilePriorities,
+    /// ...and their pieces.
+    pieces: Vec<std::ops::Range<u32>>,
+}
+impl Wanted {
+    fn has(&self, p: ValidPieceIndex) -> bool {
+        self.window.contains(&p) || self.pieces.iter().any(|r| r.contains(&p.get()))
+    }
+}
+
 fn make_piece_bitfield(lengths: &Lengths) -> BF {
     BF::from_boxed_slice(vec![0; lengths.piece_bitfield_bytes()].into_boxed_slice())
 }
@@ -198,7 +213,7 @@ pub struct TorrentStateLive {
     peer_queue_tx: UnboundedSender<SocketAddr>,
 
     finished_notify: Notify,
-    new_pieces_notify: Notify,
+    pub(crate) new_pieces_notify: Notify,
 
     down_speed_estimator: SpeedEstimator,
     up_speed_estimator: SpeedEstimator,
@@ -213,7 +228,7 @@ pub struct TorrentStateLive {
         tokio::sync::mpsc::UnboundedSender<WriterRequest>,
         ChunkInfo,
     )>,
-    ratelimits: Limits,
+    pub(crate) ratelimits: Limits,
 }
 
 impl TorrentStateLive {
@@ -263,7 +278,10 @@ impl TorrentStateLive {
             tokio::sync::mpsc::UnboundedSender<WriterRequest>,
             ChunkInfo,
         )>();
-        let ratelimits = Limits::new(paused.shared.options.ratelimits);
+        let ratelimits = Limits::new(crate::limits::LimitsConfig {
+            upload_bps: paused.shared.upload_limit(),
+            ..paused.shared.options.ratelimits
+        });
 
         let state = Arc::new(TorrentStateLive {
             shared: paused.shared.clone(),
@@ -823,6 +841,29 @@ impl TorrentStateLive {
         Ok(())
     }
 
+    /// Lumen: None = everything that's selected may be fetched.
+    fn wanted(&self, file_priorities: &FilePriorities) -> Option<Wanted> {
+        let watch_only = self.shared.watch_only.read();
+        if watch_only.is_empty() {
+            return None;
+        }
+        let infos = &self.metadata.file_infos;
+        let files: FilePriorities = file_priorities
+            .iter()
+            .copied()
+            .filter(|id| {
+                infos
+                    .get(*id)
+                    .is_some_and(|f| !watch_only.contains(id) || f.len <= 2 << 20)
+            })
+            .collect();
+        Some(Wanted {
+            window: self.streams.iter_next_pieces(&self.lengths).collect(),
+            pieces: files.iter().map(|id| infos[*id].piece_range.clone()).collect(),
+            files,
+        })
+    }
+
     // If we have all selected pieces but not necessarily all pieces.
     pub(crate) fn is_finished(&self) -> bool {
         self.get_hns().map(|h| h.finished()).unwrap_or_default()
@@ -1145,6 +1186,10 @@ impl PeerConnectionHandler for &'_ PeerHandler {
         Ok(())
     }
 
+    fn is_idle(&self) -> bool {
+        !self.is_choked() && self.requested_inflight_count() == Some(0)
+    }
+
     fn on_uploaded_bytes(&self, bytes: u32) {
         self.counters
             .uploaded_bytes
@@ -1446,13 +1491,17 @@ impl PeerHandler {
                     ..
                 } = &mut **g;
                 let pieces = pieces.as_mut().ok_or(Error::ChunkTrackerEmpty)?;
+                let wanted = self.state.wanted(file_priorities);
                 let result = pieces.acquire_piece(AcquireRequest {
                     peer: self.addr,
                     peer_avg_time: self.counters.average_piece_download_time(),
                     priority_pieces: self.state.streams.iter_next_pieces(&self.state.lengths),
-                    file_priorities,
+                    file_priorities: wanted.as_ref().map_or(&*file_priorities, |w| &w.files),
                     file_infos: &self.state.metadata.file_infos,
-                    peer_has_piece: |p| bf.get(p.get() as usize).map(|v| *v) == Some(true),
+                    peer_has_piece: |p| {
+                        bf.get(p.get() as usize).map(|v| *v) == Some(true)
+                            && wanted.as_ref().is_none_or(|w| w.has(p))
+                    },
                     can_steal: |p| {
                         self.state.per_piece_locks[p.get_usize()]
                             .try_write()
@@ -1496,7 +1545,24 @@ impl PeerHandler {
             .peers
             .with_live_mut(self.addr, "next_chunk", |live| {
                 let mut g = self.state.lock_write("next_chunk");
-                let pieces = g.pieces.as_mut().ok_or(Error::ChunkTrackerEmpty)?;
+                let TorrentStateLocked {
+                    pieces,
+                    file_priorities,
+                    ..
+                } = &mut **g;
+                let pieces = pieces.as_mut().ok_or(Error::ChunkTrackerEmpty)?;
+                // Nobody watches this stretch any more (they jumped or stopped): leave the piece as far as it is.
+                if let Some(piece) = *mine
+                    && let Some(wanted) = self.state.wanted(file_priorities)
+                    && !wanted.has(piece)
+                    && self.state.per_piece_locks[piece.get_usize()]
+                        .try_write()
+                        .is_some()
+                {
+                    pieces.park(piece, self.addr);
+                    live.cancel_inflight_requests_for_piece(piece);
+                    *mine = None;
+                }
                 let bf = &live.bitfield;
                 let has = |p: ValidPieceIndex| bf.get(p.get() as usize).map(|v| *v) == Some(true);
                 let found = pieces.urgent_chunk(urgent.into_iter(), self.addr, has);

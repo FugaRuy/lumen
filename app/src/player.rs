@@ -94,6 +94,18 @@ pub fn set_decoding(how: &str) {
     c.verified = false; c.dark_ticks = 0; c.shot = None;
 }
 
+/// The ways to the phone's speaker, best one first. Not AAudio: on Samsung phones its clock is wrong after a jump or a
+/// pause. mpv times the pictures by the sound's clock, so the picture then waited for a moment that never came: it stood
+/// still while the sound went on (Galaxy S24+; also mpv-android's issue 1283).
+#[cfg(target_os = "android")]
+pub const SOUND: [&str; 2] = ["audiotrack,opensles,aaudio", "opensles,audiotrack"];
+#[cfg(not(target_os = "android"))]
+pub const SOUND: [&str; 2] = ["pulse,alsa,null", "alsa,pulse,null"];
+
+/// How far ahead a movie or show is fetched (Settings → Playback): ours, seconds.
+pub const AHEAD: [(&str, u32); 4] = [("30 seconds", 30), ("1 minute", 60), ("3 minutes", 180), ("10 minutes", 600)];
+fn ahead() -> u32 { let l = crate::settings::local(); AHEAD.iter().find(|a| Some(a.0) == l["ahead"].as_str()).unwrap_or(&AHEAD[1]).1 }
+
 /// Creates mpv and hooks the player into the window. Call once at start.
 pub fn setup(ui: &AppWindow) {
     let android = cfg!(target_os = "android");
@@ -101,7 +113,7 @@ pub fn setup(ui: &AppWindow) {
     let opts: Vec<(&str, &str)> = vec![
         ("vo", "libmpv"),
         ("hwdec", if android { DECODING[0].0 } else { "auto-copy-safe" }),
-        ("ao", if android { "aaudio,audiotrack,opensles" } else { "pulse,alsa,null" }),
+        ("ao", SOUND[0]),
         ("keep-open", "yes"),
         ("idle", "yes"),
         ("ytdl", "no"),
@@ -205,21 +217,17 @@ pub fn jump_to(t: f64) {
     let _ = go.lock().send(t);
 }
 
-/// A phone's video chip can stay silent after a jump: mpv tells it to forget what it had and go on, and on some (his
-/// Galaxy S24+) no picture comes out anymore while the sound goes on. So it gets a fresh start with every jump, the same
-/// as when a file is opened. mpv does that when the "hwdec" option changes, so it's written in another way that means the same.
 fn go_to(m: &Mpv, t: f64) {
-    let seek = format!("seek {t:.3} absolute+exact");
-    let chip = m.get_string("hwdec-current").is_some_and(|h| h.starts_with("mediacodec"));
-    if !chip || crate::jvm::test_switch("debug.lumen.jump").as_deref() == Some("plain") {
-        let _ = m.commands(&seek);
-        eprintln!("player: jumped to {t:.1} s ({})", m.get_string("hwdec-current").unwrap_or_default());
-        return;
-    }
+    let _ = m.commands(&format!("seek {t:.3} absolute+exact"));
+    eprintln!("player: jumped to {t:.1} s ({})", m.get_string("hwdec-current").unwrap_or_default());
+}
+
+/// A jump that also gives the video chip a fresh start, the same as when a file is opened: for when nothing comes out of
+/// it anymore. mpv does that when the "hwdec" option changes, so it's written in another way that means the same.
+fn go_to_fresh(m: &Mpv, t: f64) {
     let other = same_but_different(&m.get_string("hwdec").unwrap_or_default());
-    let began = Instant::now();
+    let seek = format!("seek {t:.3} absolute+exact");
     if m.commands(&format!("set hwdec {other}; {seek}")).is_err() { let _ = m.commands(&seek); }
-    eprintln!("player: jumped to {t:.1} s with a fresh start for the video chip ({} ms)", began.elapsed().as_millis());
 }
 
 /// "a,b" ↔ "a,b,b": the same to mpv, but a change.
@@ -229,42 +237,60 @@ fn same_but_different(list: &str) -> String {
     l.join(",")
 }
 
-struct Still { frames: u64, sound: f64, tries: u32, moving_since: Option<Instant> }
-static STILL: Mutex<Still> = Mutex::new(Still { frames: 0, sound: 0.0, tries: 0, moving_since: None });
+struct Still { frames: u64, at: Option<Instant>, still: Duration, tries: u32, moving_since: Option<Instant> }
+static STILL: Mutex<Still> = Mutex::new(Still { frames: 0, at: None, still: Duration::ZERO, tries: 0, moving_since: None });
 /// How often the picture was set going again (for "Video info").
 static HELPED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// The sound goes on but no new pictures come: gets the picture going again. First a fresh start for the video chip, then
-/// the picture off and on, then the whole file again, each at the place where the sound is.
-fn keep_moving(ui: &AppWindow, m: &Mpv, dur: f64) {
-    let Some(sound) = m.get_f64("audio-pts") else { return };
+/// It should be playing but no new pictures come: gets them going again, a bit more thoroughly each time. By the time
+/// that really passed, not by the player's own clocks: a wrong clock is one of the reasons a picture stands still.
+/// `playing`: not paused, loading or jumping.
+fn keep_moving(ui: &AppWindow, m: &Mpv, playing: bool, pos: f64, dur: f64) {
     let mut s = STILL.lock();
+    let passed = s.at.replace(Instant::now()).map(|t| t.elapsed()).unwrap_or_default().min(Duration::from_millis(500));
     let frames = crate::video::NEW.load(Relaxed);
     let new = frames != s.frames;
     s.frames = frames;
-    if new || (sound - s.sound).abs() > 5.0 || sound < s.sound {
-        s.sound = sound;
+    if new || !playing {
+        s.still = Duration::ZERO;
+        if !playing { s.moving_since = None; return; }
         let since = *s.moving_since.get_or_insert_with(Instant::now);
-        if new && since.elapsed() > Duration::from_secs(4) { s.tries = 0; }
+        if since.elapsed() > Duration::from_secs(5) { s.tries = 0; }
         return;
     }
+    s.still += passed;
     let fps = m.get_f64("container-fps").unwrap_or(0.0);
-    let wait = if fps > 0.0 { (3.0 / fps).max(1.2) } else { 3.0 };
+    let wait = if fps > 0.0 { (3.0 / fps).max(1.5) } else { 4.0 };
     // (a picture that ends a little before the sound does is normal)
-    if sound - s.sound < wait || dur > 0.0 && dur - sound < 4.0 || s.tries >= 3 || m.get_string("vid").is_none_or(|v| v == "no") { return; }
-    if crate::jvm::test_switch("debug.lumen.jump").as_deref() == Some("plain") { return; }
+    if s.still.as_secs_f64() < wait || dur > 0.0 && dur - pos < 6.0 || s.tries >= 3 || m.get_string("vid").is_none_or(|v| v == "no") { return; }
     s.tries += 1;
-    s.sound = sound;
+    let (tries, now) = (s.tries, pos + s.still.as_secs_f64() * m.get_f64("speed").unwrap_or(1.0));
+    s.still = Duration::ZERO;
     s.moving_since = None;
-    HELPED.fetch_add(1, Relaxed);
-    let (tries, vid) = (s.tries, m.get_string("vid").unwrap_or_default());
     drop(s);
-    eprintln!("player: the picture stood still at {sound:.1} s while the sound went on ({}): setting it going again (time {tries})", m.get_string("hwdec-current").unwrap_or_default());
+    HELPED.fetch_add(1, Relaxed);
+    eprintln!("player: no new picture for {wait:.1} s at {pos:.1} s ({}): setting it going again (time {tries}); {}", m.get_string("hwdec-current").unwrap_or_default(), clocks(m));
     match tries {
-        1 => jump_to(sound),
-        2 => { let _ = m.command_async(&["set", "vid", "no"]); let _ = m.command_async(&["set", "vid", &vid]); }
-        _ => { let id = NOW.lock().as_ref().map(|n| n.id); if let Some(id) = id { open_as(ui.as_weak(), id, Some(sound), ""); } }
+        // The sound's clock starts again too.
+        1 => { let _ = m.command_async(&["ao-reload"]); go_to_fresh(m, now); }
+        // Another way to the speaker (for as long as the app runs), and the picture off and on.
+        2 => {
+            let vid = m.get_string("vid").unwrap_or_default();
+            let _ = m.set("ao", SOUND[1]);
+            m.command_async(&["ao-reload"]);
+            m.command_async(&["set", "vid", "no"]);
+            m.command_async(&["set", "vid", &vid]);
+            jump_to(now);
+        }
+        _ => { let id = NOW.lock().as_ref().map(|n| n.id); if let Some(id) = id { open_as(ui.as_weak(), id, Some(now), ""); } }
     }
+}
+
+/// Where the picture and the sound are, by mpv's clocks.
+fn clocks(m: &Mpv) -> String {
+    let n = |k: &str| m.get_f64(k);
+    let at = |x: Option<f64>| x.map(|x| format!("{x:.1} s")).unwrap_or_else(|| "–".into());
+    format!("picture at {}, sound at {}, {:.2} s apart", at(n("time-pos")), at(n("audio-pts")), n("avsync").unwrap_or(0.0))
 }
 
 // ---------------------------------------------------------------- the window goes away and comes back
@@ -430,7 +456,7 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
                 activity(&ui);
                 crate::jvm::immersive(true);
                 AWAKE.store(true, Relaxed);
-    crate::jvm::keep_screen_on(true);
+                crate::jvm::keep_screen_on(true);
             }
         });
     }
@@ -497,6 +523,8 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
             if let Some(a) = src["audio_url"].as_str().filter(|a| !a.is_empty()) { let _ = m.command(&["change-list", "audio-files", "append", a]); }
             // Nothing for a minute is normal while people who share a movie are being found; the screen says how
             // it's going. (more than 2147 s is an error for ffmpeg)
+            // A movie or show: only the next stretch, not the whole film while you watch.
+            let _ = m.set("cache-secs", &if src["film"] == true || now.torrent.is_some() { ahead() } else { 3600 }.to_string());
             let _ = m.set("network-timeout", if now.torrent.is_some() { "1800" } else { "60" });
             let _ = m.set("user-agent", src["user_agent"].as_str().filter(|u| !u.is_empty()).unwrap_or("Mozilla/5.0 (Linux; Android 14) Lumen"));
             m.command_async(&["loadfile", &url, "replace"]);
@@ -603,7 +631,7 @@ fn start_polling(ui: &AppWindow) {
         if loaded { keep_manners(&ui, &m, paused, caching); }
         if loaded { revive_picture(&ui, &m); }
         if loaded && !paused && !caching && pos > 1.0 { check_picture(&m); }
-        if loaded && !paused && !caching && !AWAY.load(Relaxed) { keep_moving(&ui, &m, dur); }
+        keep_moving(&ui, &m, loaded && !paused && !caching && !AWAY.load(Relaxed), pos, dur);
         if paused { *HEALTH.lock() = None; } else { keep_up(&ui, &m, loaded, pos); }
         // Hide the controls 3 s after the last touch while playing (never while loading).
         if ps.get_controls() && !paused && !ps.get_loading() && ps.get_sheet().is_empty() {
@@ -875,6 +903,7 @@ fn info(m: &Mpv) -> Vec<Track> {
     rows.push(("Decoded by", match s("hwdec-current").as_str() { "" | "no" => "the processor".into(), h => format!("the video chip ({h})") }));
     rows.push(("Drawing", format!("{} drawn, {:.0} skipped, brightest {}{}", crate::video::DRAWS.load(Relaxed), n("frame-drop-count") + n("decoder-frame-drop-count"), crate::video::BRIGHTEST.load(Relaxed), if s("gpu-dumb-mode") == "yes" { ", simple mode" } else { "" }) + &match HELPED.load(Relaxed) { 0 => String::new(), n => format!(", set going again {n}×") }));
     rows.push(("Sound", if matches!(s("aid").as_str(), "no" | "") { "off".into() } else { format!("{} · {:.0} channels · {}", s("audio-codec-name"), n("audio-params/channel-count"), s("current-ao")) }));
+    rows.push(("Clocks", format!("{} · {} new pictures", clocks(m), crate::video::NEW.load(Relaxed))));
     rows.push(("Ready ahead", format!("{:.0} s", n("demuxer-cache-duration"))));
     rows.push(("Comes from", match &now {
         Some(x) if x.torrent.is_some() => crate::ENGINE.get().and_then(|e| lumen::torrent::waiting_for(&e.app, x.torrent.as_deref().unwrap_or(""))).map(|t| t.0).unwrap_or_else(|| "people who share it".into()),

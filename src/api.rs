@@ -144,6 +144,7 @@ pub fn router(app: App) -> Router {
         .route("/api/torrents/add", post(torrents_add))
         .route("/api/torrents/{hash}/pause", post(torrent_pause))
         .route("/api/torrents/{hash}/resume", post(torrent_resume))
+        .route("/api/torrents/{hash}/rest", post(torrent_rest))
         .route("/api/torrents/{hash}", axum::routing::delete(torrent_remove))
         .route("/api/net/ip", get(net_ip))
         .route("/api/scan/test", post(scan_test))
@@ -335,7 +336,7 @@ async fn play(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<PlayQ
     let src = stream_url(&app, id, &it.url, it.is_audio, q.refresh.unwrap_or(false)).await?;
     let s = app.settings();
     let mut caching = false;
-    if s.cache_on_play && !app.jobs.active_for(id) {
+    if s.cache_on_play && !watched_only(&it) && !app.jobs.active_for(id) {
         let preset = if !it.preset.is_empty() { it.preset.clone() }
             else if it.section == "music" { crate::music::preset_for(&s.music_format) }
             else if it.is_audio { "audio".into() } else { s.default_preset.clone() };
@@ -448,7 +449,7 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
         if it.status == "done" { app.db.clear_file(id); }
         let u = stream_url(&app, id, &it.url, it.is_audio, false).await?;
         let s = app.settings();
-        if s.cache_on_play && !app.jobs.active_for(id) {
+        if s.cache_on_play && !watched_only(&it) && !app.jobs.active_for(id) {
             let preset = if !it.preset.is_empty() { it.preset.clone() }
                 else if it.section == "music" { crate::music::preset_for(&s.music_format) }
                 else if it.is_audio { "audio".into() } else { s.default_preset.clone() };
@@ -464,7 +465,7 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
     let mut out = json!({
         "url": url, "start": start, "subs": subs, "audio": it.is_audio, "caching": caching,
         "title": it.title, "show": it.source_title, "season": it.season, "episode": it.episode,
-        "duration": dur, "next": next, "youtube": yt_id,
+        "duration": dur, "next": next, "youtube": yt_id, "film": watched_only(&it),
     });
     if let (Some(o), Some(e)) = (out.as_object_mut(), extra.as_object()) { for (k, v) in e { o.insert(k.clone(), v.clone()); } }
     Ok(Json(out))
@@ -483,6 +484,10 @@ async fn stream_url(app: &App, id: i64, url: &str, audio: bool, refresh: bool) -
     app.streams.lock().insert(id, (u.clone(), Instant::now()));
     Ok(u)
 }
+
+/// Movies and shows: "Keep what you stream" doesn't fetch the whole film next to the one that's playing; that would take
+/// the connection away from it. (From torrents, the parts that were played stay by themselves.)
+fn watched_only(it: &crate::db::Item) -> bool { it.meta_id.is_some() }
 
 fn prefetch_next(app: &App, id: i64) {
     let app = app.clone();
@@ -777,7 +782,7 @@ async fn torrents_inspect(State(app): State<App>, Json(b): Json<InspectB>) -> R 
 struct TAddB { hash: String, files: Vec<usize> }
 
 async fn torrents_add(State(app): State<App>, Json(b): Json<TAddB>) -> R {
-    Ok(Json(torrent::add(&app, &b.hash, b.files).await?))
+    Ok(Json(torrent::add(&app, &b.hash, b.files, false).await?))
 }
 
 async fn torrent_pause(State(app): State<App>, Path(hash): Path<String>) -> R {
@@ -788,6 +793,10 @@ async fn torrent_pause(State(app): State<App>, Path(hash): Path<String>) -> R {
 async fn torrent_resume(State(app): State<App>, Path(hash): Path<String>) -> R {
     torrent::set_paused(&app, &hash, false).await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+async fn torrent_rest(State(app): State<App>, Path(hash): Path<String>) -> R {
+    Ok(Json(json!({ "ok": torrent::get_rest(&app, &hash, None) })))
 }
 
 async fn torrent_remove(State(app): State<App>, Path(hash): Path<String>, Query(q): Query<DelQ>) -> R {

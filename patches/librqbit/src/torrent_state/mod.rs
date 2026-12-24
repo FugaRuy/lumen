@@ -195,11 +195,24 @@ pub struct ManagedTorrentShared {
     pub(crate) magnet_name: Option<String>,
 
     pub(crate) client_name_and_version: String,
+
+    /// Lumen: of these files only what is being streamed is fetched.
+    pub(crate) watch_only: RwLock<HashSet<usize>>,
 }
 
 impl ManagedTorrentShared {
     pub(crate) fn client_name_and_version(&self) -> &str {
         &self.client_name_and_version
+    }
+
+    /// Lumen: somebody who only watches shares back a little, so it doesn't get in the way of what's playing.
+    pub(crate) fn upload_limit(&self) -> Option<std::num::NonZeroU32> {
+        let set = self.options.ratelimits.upload_bps;
+        if self.watch_only.read().is_empty() {
+            return set;
+        }
+        let little = std::num::NonZeroU32::new(100 * 1024)?;
+        Some(set.map_or(little, |s| s.min(little)))
     }
 }
 
@@ -248,6 +261,15 @@ impl ManagedTorrent {
 
     pub fn info_hash(&self) -> Id20 {
         self.shared.info_hash
+    }
+
+    /// Lumen: of these (selected) files only fetch what is being streamed; the others are downloaded completely.
+    pub fn set_watch_only(&self, files: HashSet<usize>) {
+        *self.shared.watch_only.write() = files;
+        if let Some(live) = self.live() {
+            live.ratelimits.set_upload_bps(self.shared.upload_limit());
+            live.new_pieces_notify.notify_waiters();
+        }
     }
 
     pub fn only_files(&self) -> Option<Vec<usize>> {

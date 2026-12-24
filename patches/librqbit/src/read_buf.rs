@@ -156,7 +156,11 @@ impl ReadBuf {
         &mut self,
         conn: &mut BoxAsyncReadVectored,
         timeout: Duration,
+        // Lumen: may the peer be silent, because we didn't ask it for anything?
+        idle: impl Fn() -> bool,
     ) -> Result<Message<'_>> {
+        let since = std::time::Instant::now();
+        let mut owed = !idle();
         loop {
             let err = {
                 // A workaround for borrow-checker not understanding early returns.
@@ -198,7 +202,20 @@ impl ReadBuf {
                             conn.read_vectored(&mut self.unfilled_ioslices())
                                 .map_err(Error::Write),
                         )
-                        .await?;
+                        .await;
+                        let size = match size {
+                            Ok(size) => size,
+                            // Nothing came because nothing was asked for: keep the connection for when there is
+                            // (they say something every 2 minutes). If they were only asked just now, they get
+                            // the full time from here on.
+                            Err(Error::Timeout(_))
+                                if since.elapsed().as_secs() < 150
+                                    && !(std::mem::replace(&mut owed, !idle()) && owed) =>
+                            {
+                                continue;
+                            }
+                            Err(e) => return Err(e),
+                        };
                         if size == 0 {
                             return Err(Error::PeerDisconnected);
                         }
@@ -437,7 +454,7 @@ mod tests {
 
             for piece in 0..ITERATIONS {
                 let msg = rb
-                    .read_message(&mut reader, Duration::from_millis(1000))
+                    .read_message(&mut reader, Duration::from_millis(1000), || false)
                     .await
                     .unwrap();
                 let utdata = match msg {
@@ -529,7 +546,7 @@ mod tests {
         };
 
         pollster::block_on(async {
-            let msg = rb.read_message(&mut src, Duration::ZERO).await.unwrap();
+            let msg = rb.read_message(&mut src, Duration::ZERO, || false).await.unwrap();
             match msg {
                 Message::Piece(p) => {
                     assert_eq!(p.index, 42);
@@ -539,7 +556,7 @@ mod tests {
                 _ => unreachable!(),
             }
             assert!(matches!(
-                rb.read_message(&mut src, Duration::ZERO)
+                rb.read_message(&mut src, Duration::ZERO, || false)
                     .await
                     .expect_err("expected error"),
                 crate::Error::PeerDisconnected,

@@ -74,10 +74,9 @@ fn engine() -> Option<Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
 fn with<R>(f: impl FnOnce(&mut Player) -> R) -> R { let mut g = P.lock(); f(g.get_or_insert_with(Player::default)) }
 fn audio() -> Option<Arc<Mpv>> {
     if let Some(m) = AUDIO.get() { return Some(m.clone()); }
-    let android = cfg!(target_os = "android");
     let opts = [
         ("vo", "null"), ("vid", "no"), ("video", "no"),
-        ("ao", if android { "aaudio,audiotrack,opensles" } else { "pulse,alsa,null" }),
+        ("ao", crate::player::SOUND[0]),
         ("idle", "yes"), ("keep-open", "no"), ("ytdl", "no"), ("gapless-audio", "weak"),
         ("cache", "yes"), ("demuxer-max-bytes", "50MiB"), ("audio-display", "no"),
         ("input-default-bindings", "no"), ("msg-level", "all=warn"),

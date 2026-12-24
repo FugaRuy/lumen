@@ -429,7 +429,7 @@ async fn take_inner(app: &App, st: &Value, title: &str, download: bool) -> Resul
                 if f["kind"] == "subtitle" { if let Some(i) = f["idx"].as_u64() { pick.push(i as usize); } }
             }
             let hash = info["hash"].as_str().unwrap_or("").to_string();
-            let r = torrent::add(app, &hash, pick).await?;
+            let r = torrent::add(app, &hash, pick, !download).await?;
             if let Some(w) = r["paused_by_killswitch"].as_str() { bail!("{w}"); }
             // Play exactly the file the addon pointed at (not just the first one in the torrent).
             let item = app.db.item_id_by_url(&format!("torrent:{hash}/{want}")).map(Value::from).unwrap_or(r["first"].clone());

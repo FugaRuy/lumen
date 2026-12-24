@@ -26,9 +26,11 @@ fn state(e: &lumen::Embedded, item: i64, jobs: &[lumen::jobs::Job], torrents: &m
 fn state_of(e: &lumen::Embedded, it: &lumen::db::Item, jobs: &[lumen::jobs::Job], torrents: &mut Option<Value>) -> (&'static str, f32) {
     if it.status == "done" { return ("done", 1.0); }
     if let Some(s) = job_state(jobs, it.id) { return s; }
-    if let Some(hash) = it.url.strip_prefix("torrent:").and_then(|r| r.split('/').next()) {
+    if let Some((hash, file)) = it.url.strip_prefix("torrent:").and_then(|r| r.split_once('/')) {
         let list = torrents.get_or_insert_with(|| lumen::torrent::list(&e.app));
         if let Some(t) = list.as_array().into_iter().flatten().find(|t| t["hash"] == hash) {
+            // Only watched so far: the button still offers the whole download.
+            if t["watched_files"].as_array().into_iter().flatten().any(|f| f.as_i64().is_some_and(|f| Some(f) == file.parse().ok())) { return ("remote", 0.0); }
             let (done, total) = (t["done"].as_f64().unwrap_or(0.0), t["total"].as_f64().unwrap_or(0.0));
             let p = if total > 0.0 { (done / total) as f32 } else { 0.0 };
             if t["finished"] == true { return ("downloading", 1.0); }   // its file is being checked, a second or two

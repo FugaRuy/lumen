@@ -264,6 +264,13 @@ impl ChunkTracker {
         self.have.as_slice()[id.get() as usize]
     }
 
+    /// Lumen: back in the queue, keeping the chunks that are there already.
+    pub fn requeue_piece(&mut self, index: ValidPieceIndex) {
+        if !self.is_piece_have(index) {
+            self.queue_pieces.set(index.get() as usize, true);
+        }
+    }
+
     pub fn mark_piece_broken_if_not_have(&mut self, index: ValidPieceIndex) {
         if self
             .have

@@ -351,11 +351,19 @@ pub fn job_file(app: &App, job: &Job) -> Option<PathBuf> {
 
 // ======================= storage =======================
 
+/// What a file really takes: a half-watched movie's file is as long as the movie, but mostly empty.
+fn taken(m: &std::fs::Metadata) -> u64 {
+    #[cfg(unix)]
+    { use std::os::unix::fs::MetadataExt; (m.blocks() * 512).min(m.len()) }
+    #[cfg(not(unix))]
+    m.len()
+}
+
 fn dir_size(p: &Path) -> u64 {
     let Ok(rd) = std::fs::read_dir(p) else { return 0 };
     rd.flatten().map(|e| match e.file_type() {
         Ok(t) if t.is_dir() => dir_size(&e.path()),
-        Ok(t) if t.is_file() => e.metadata().map(|m| m.len()).unwrap_or(0),
+        Ok(t) if t.is_file() => e.metadata().map(|m| taken(&m)).unwrap_or(0),
         _ => 0,
     }).sum()
 }

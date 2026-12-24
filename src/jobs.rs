@@ -230,7 +230,9 @@ pub fn enqueue_download(app: &App, item_id: i64, preset: &str) -> Option<u64> {
     }
     let it = app.db.item(item_id)?;
     if it.url.starts_with("torrent:") {
-        return None; // handled by the torrent engine
+        // The torrent engine does it itself: the rest of something you only watched so far.
+        let (hash, file) = it.url["torrent:".len()..].split_once('/')?;
+        return crate::torrent::get_rest(app, hash, file.parse().ok()).then_some(0);
     }
     if it.status == "done" && Path::new(&it.file).exists() {
         return None;

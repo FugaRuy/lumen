@@ -319,6 +319,15 @@ impl ManagedTorrent {
         })
     }
 
+    /// There's something else to fetch now.
+    fn wake_requesters(&self) {
+        self.with_state(|s| {
+            if let crate::ManagedTorrentState::Live(l) = s {
+                l.new_pieces_notify.notify_waiters();
+            }
+        });
+    }
+
     fn streams(&self) -> anyhow::Result<Arc<TorrentStreams>> {
         self.with_state(|s| match s {
             crate::ManagedTorrentState::Paused(p) => Ok(p.streams.clone()),
@@ -390,6 +399,7 @@ impl ManagedTorrent {
             },
         );
 
+        s.torrent.wake_requesters();
         debug!(stream_id = s.stream_id, file_id, "started stream");
 
         Ok(s)
@@ -406,6 +416,11 @@ impl FileStream {
     }
 
     fn set_position(&mut self, new_pos: u64) {
+        let piece = |pos: u64| {
+            (self.file_torrent_abs_offset + pos)
+                / self.metadata.lengths().default_piece_length() as u64
+        };
+        let moved = piece(new_pos) != piece(self.position);
         self.position = new_pos;
         self.streams
             .streams
@@ -413,6 +428,10 @@ impl FileStream {
             .unwrap()
             .value_mut()
             .position = new_pos;
+        // The peers may be waiting for something to do.
+        if moved {
+            self.torrent.wake_requesters();
+        }
     }
 
     pub fn len(&self) -> u64 {

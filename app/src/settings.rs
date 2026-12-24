@@ -85,7 +85,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
     if at.starts_with("manga-") { let t = crate::manga::rows(at, extra, ic, &mut v); return (t, v); }
     let title = match at {
         "" => {
-            v.push(page("playback", ic.get_play_arrow(), "Playback", &format!("Next episode {} · keep what you stream {}", onoff(b("autoplay_next")), onoff(b("cache_on_play")))));
+            v.push(page("playback", ic.get_play_arrow(), "Playback", &format!("Next episode {} · movies load {} ahead", onoff(b("autoplay_next")), l["ahead"].as_str().unwrap_or(crate::player::AHEAD[1].0))));
             v.push(page("addons", ic.get_extension(), "Sources (add-ons)", &if streams_from.is_empty() { "None yet — tap to add Torrentio".to_string() } else { streams_from.join(", ") }));
             v.push(page("sources", ic.get_hd(), "Stream quality", &format!("{} · dual audio {}", label(QUALITY, &quality), onoff(b("prefer_dual")))));
             v.push(page("subtitles", ic.get_subtitles(), "Subtitles", &format!("{} · find online {}", if st("sub_langs").is_empty() { "en".to_string() } else { st("sub_langs") }, onoff(b("auto_subs")))));
@@ -105,7 +105,9 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
         }
         "playback" => {
             v.push(switch("autoplay_next", "Play the next episode", "Starts the next one when an episode ends", b("autoplay_next")));
-            v.push(switch("cache_on_play", "Keep what you stream", "Saves a copy while you watch, so it plays offline next time", b("cache_on_play")));
+            let ahead: Vec<&str> = crate::player::AHEAD.iter().map(|d| d.0).collect();
+            v.push(choice("ahead", "Load movies and shows ahead", "Only this much is fetched past where you are, and what you've watched stays on the phone. More helps on a shaky connection, less saves data.", l["ahead"].as_str().unwrap_or(ahead[1]), &ahead));
+            v.push(switch("cache_on_play", "Keep links you play", "Videos and podcasts from other sites are saved while they play, for offline next time. Not YouTube, movies or shows: those only with the download button.", b("cache_on_play")));
             let names: Vec<&str> = crate::player::DECODING.iter().map(|d| d.1).collect();
             v.push(choice("decoding", "Video decoding", "If videos stutter or the phone gets hot, try Direct: less work for the phone. No picture? Go back to Standard.", l["decoding"].as_str().unwrap_or(names[0]), &names));
             "Playback"
@@ -316,6 +318,11 @@ pub fn wire(ui: &AppWindow) {
                 if let Err(e) = engine.call("POST", &format!("/api/track/{svc}/keys"), Some(body)).await { crate::toast(w.clone(), format!("Couldn't save it: {e}")); }
                 reload(w);
             });
+            return;
+        }
+        if k == "ahead" {
+            let mut l = local(); l["ahead"] = json!(val); save_local(&l);
+            reload(w.clone());
             return;
         }
         if k == "decoding" {

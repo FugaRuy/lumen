@@ -45,6 +45,10 @@ pub trait PeerConnectionHandler {
     async fn on_received_message(&self, msg: Message<'_>) -> anyhow::Result<()>;
     fn should_transmit_have(&self, id: ValidPieceIndex) -> bool;
     fn on_uploaded_bytes(&self, bytes: u32);
+    /// Lumen: ready to send us something, but there's nothing we asked for: silence is normal then.
+    fn is_idle(&self) -> bool {
+        false
+    }
     fn read_chunk(&self, chunk: &ChunkInfo, buf: &mut [u8]) -> anyhow::Result<()>;
     fn update_my_extended_handshake(
         &self,
@@ -477,7 +481,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
 
         let reader = async move {
             loop {
-                let message = read_buf.read_message(&mut read, rwtimeout).await?;
+                let message = read_buf.read_message(&mut read, rwtimeout, || self.handler.is_idle()).await?;
                 trace!("received: {:?}", &message);
 
                 tokio::task::yield_now().await;

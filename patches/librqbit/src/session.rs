@@ -264,6 +264,10 @@ pub struct AddTorrentOptions {
     /// be enabled in order to resume/seed the torrent.
     #[serde(default)]
     pub overwrite: bool,
+    /// Lumen: of these files only what is being streamed is fetched (a bit ahead of each reading position).
+    /// Can be changed later with `ManagedTorrent::set_watch_only`.
+    #[serde(skip)]
+    pub watch_only: HashSet<usize>,
     /// Only list the files in the torrent without starting it.
     #[serde(default)]
     pub list_only: bool,
@@ -440,6 +444,8 @@ pub struct SessionOptions {
     /// Turn on to dump session contents into a file periodically, so that on next start
     /// all remembered torrents will continue where they left off.
     pub persistence: Option<SessionPersistenceConfig>,
+    /// Lumen: `AddTorrentOptions::watch_only` for the restored torrents.
+    pub watch_only: HashMap<Id20, HashSet<usize>>,
 
     /// The peer ID to use. If not specified, a random one will be generated.
     pub peer_id: Option<Id20>,
@@ -514,6 +520,7 @@ impl Default for SessionOptions {
             disable_local_service_discovery: false,
             ipv4_only: false,
             client_name_and_version: None,
+            watch_only: HashMap::new(),
         }
     }
 }
@@ -581,6 +588,7 @@ impl Session {
                 .peer_id
                 .unwrap_or_else(|| generate_azereus_style(*b"rQ", crate_version!()));
             let token = opts.cancellation_token.take().unwrap_or_default();
+            let mut watch_only = std::mem::take(&mut opts.watch_only);
 
             #[cfg(feature = "disable-upload")]
             if opts.disable_upload {
@@ -901,8 +909,10 @@ impl Session {
                                 Some(st) => {
                                     let (id, st) = st?;
                                     let span = add_torrent_span(st.info_hash());
+                                    let hash = *st.info_hash();
                                     let (add_torrent, mut opts) = st.into_add_torrent()?;
                                     opts.preferred_id = Some(id);
+                                    opts.watch_only = watch_only.remove(&hash).unwrap_or_default();
                                     let fut = session.add_torrent(add_torrent, Some(opts));
                                     let fut = fut.instrument(span);
                                     futs.push(fut);
@@ -1389,6 +1399,7 @@ impl Session {
                 session: Arc::downgrade(self),
                 magnet_name: name,
                 client_name_and_version: self.client_name_and_version.clone(),
+                watch_only: RwLock::new(opts.watch_only.clone()),
             });
 
             let initializing = Arc::new(TorrentStateInitializing::new(
