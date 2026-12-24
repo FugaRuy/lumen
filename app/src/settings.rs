@@ -57,6 +57,8 @@ pub fn text(key: &str, title: &str, sub: &str, value: &str) -> SetRow { SetRow {
 pub fn action(key: &str, title: &str, sub: &str, button: &str, danger: bool) -> SetRow { SetRow { action: button.into(), danger, ..r(key, "action", title, sub) } }
 /// A line of text.
 pub fn note(text: &str) -> SetRow { r("", "note", text, "") }
+/// A wide coloured button.
+pub fn big(key: &str, title: &str, sub: &str) -> SetRow { r(key, "big", title, sub) }
 pub fn info(title: &str, sub: &str) -> SetRow { r("", "info", title, sub) }
 
 // Labels for the engine's values.
@@ -133,13 +135,14 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(tiles("Downloads and storage", vec![
                 page("downloads", ic.get_download_fill(), "Downloads", &format!("{} at once, {}", n("concurrency") as i64, if b("wifi_only") { "only on Wi-Fi" } else { "also on mobile data" })),
                 page("storage", ic.get_storage_fill(), "Storage", &if kept == 0 { "Nothing downloaded".to_string() } else { format!("{} used by Lumen", crate::downloads::size(kept)) }),
-                page("backup", ic.get_cloud_upload_fill(), "Backup", &l["last_backup"].as_i64().map(|t| format!("Last: {}", crate::backup::date(t))).unwrap_or("No backup yet".into())),
+                page("backup", ic.get_cloud_upload_fill(), "Backup", &if crate::space::inside() { "In the normal Lumen".to_string() } else { l["last_backup"].as_i64().map(|t| format!("Last: {}", crate::backup::date(t))).unwrap_or("No backup yet".into()) }),
             ]));
             v.push(tiles("App", vec![
                 page("look", ic.get_palette_fill(), "Colours", match (l["colours"] == "one", l["oled"] == true) { (false, false) => "One per tab", (false, true) => "One per tab, pure black", (true, false) => "Orange everywhere", (true, true) => "Orange, pure black" }),
                 page("notify", ic.get_notifications_fill(), "Notifications", &if !crate::jvm::notify_allowed() { "Off in Android's settings".to_string() } else if alerts.is_empty() { "All off".to_string() } else { format!("{}{}", alerts[..1].to_uppercase(), &alerts[1..]) }),
                 page("advanced", ic.get_tune_fill(), "Advanced", "Torrents, speed limits, yt-dlp"),
             ]));
+            crate::space::row(ic, &mut v);
             v.push(r("about", "foot", &format!("About Lumen {}", info_v["version"].as_str().unwrap_or("")), ""));
             "Settings"
         }
@@ -263,6 +266,8 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
         "notify" => { crate::news::rows(s, number("check_hours", "How often", "Every this many hours. Manga has its own under Settings → Manga.", n("check_hours"), 1, 168), ic, &mut v); "Notifications" }
         "news" => { crate::news::list(ic, &mut v); "What's new" }
         "update" => { crate::welcome::update_rows(&mut v); "New version" }
+        "private" => { crate::space::rows(&mut v); "Private space" }
+        "backup" if crate::space::inside() => { v.push(info("This space goes along by itself", "In the backup you make in the normal Lumen, locked with your code. Files you downloaded don't.")); "Backup" }
         "backup" => {
             v.push(action("backup-now", "Back up now", &format!("Saved in Downloads → Lumen on this phone{}", l["last_backup"].as_i64().map(|t| format!(". Last one: {}", crate::backup::date(t))).unwrap_or_default()), "Back up", false));
             v.push(switch("auto_backup", "Every day by itself", "Replaces the last automatic one", l["auto_backup"] != false));
@@ -368,6 +373,7 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ss.on_set_switch(move |k, on| {
         let Some(ui) = w.upgrade() else { return };
+        if crate::space::set(&k, on) { load(&ui); return; }
         if k == "oled" {
             let mut l = local(); l["oled"] = json!(on); save_local(&l);
             ui.global::<crate::Theme>().set_oled(on);
@@ -472,7 +478,7 @@ pub fn wire(ui: &AppWindow) {
         let Some(engine) = engine() else { return };
         let k = k.to_string();
         let w = w.clone();
-        if !k.starts_with("page:") && crate::stores::act(&ui, &k) { return; }
+        if !k.starts_with("page:") && (crate::space::act(&ui, &k) || crate::stores::act(&ui, &k)) { return; }
         if k.starts_with("page:") {
             let p = k.trim_start_matches("page:").to_string();
             if p == "storage" { crate::storage::open(&ui); return; }

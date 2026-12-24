@@ -425,6 +425,8 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ps.on_save_cats(move |new| { if let Some(ui) = w.upgrade() { save_cats(&ui, new.to_string()); } });
     let w = ui.as_weak();
+    ui.global::<crate::PageState>().on_to_private(move || { if let Some(ui) = w.upgrade() { let ps = ui.global::<crate::PageState>(); crate::space::move_ask(&ui, vec![ps.get_id() as i64], &ps.get_title()); } });
+    let w = ui.as_weak();
     ps.on_move_source(move || { if let Some(ui) = w.upgrade() { find(&ui, true); } });
 }
 

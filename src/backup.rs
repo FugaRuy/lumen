@@ -61,11 +61,18 @@ fn scrub(c: &Connection) -> Result<()> {
 
 /// Makes a backup in Lumen's temporary folder; the caller moves it where the user can find it.
 pub fn create(app: &App) -> Result<Made> {
-    let dir = app.data.join("tmp").join("backup");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir)?;
+    if crate::space::is_private(&app.data) { bail!("The private space goes along in the backup you make in the normal Lumen"); }
+    let private = crate::space::pack(&app.data).context("couldn't copy the private space")?;
+    make(&app.data, &app.db.conn(), &app.data.join("tmp").join("backup"), private)
+}
+/// The same of a library that isn't running (the private space).
+pub(crate) fn zip_of(data: &Path, tmp: &Path) -> Result<Made> { make(data, &Connection::open(data.join("library.db"))?, tmp, None) }
+
+fn make(data: &Path, db: &Connection, dir: &Path, private: Option<(Vec<u8>, Vec<u8>)>) -> Result<Made> {
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir)?;
     let snap = dir.join("library.db");
-    app.db.conn().execute("VACUUM INTO ?1", params![snap.to_string_lossy()]).context("couldn't copy the library")?;
+    db.execute("VACUUM INTO ?1", params![snap.to_string_lossy()]).context("couldn't copy the library")?;
     let (items, sources) = {
         let c = Connection::open(&snap)?;
         scrub(&c)?;
@@ -81,9 +88,15 @@ pub fn create(app: &App) -> Result<Made> {
     }))?)?;
     z.start_file("library.db", opt)?;
     std::io::copy(&mut File::open(&snap)?, &mut z)?;
-    if let Ok(b) = std::fs::read(app.data.join(APP_SETTINGS)) {
+    if let Ok(b) = std::fs::read(data.join(APP_SETTINGS)) {
         z.start_file(APP_SETTINGS, opt)?;
         z.write_all(&b)?;
+    }
+    if let Some((head, all)) = private {
+        z.start_file(crate::space::HEAD, opt)?;
+        z.write_all(&head)?;
+        z.start_file(crate::space::PACKED, opt.compression_method(zip::CompressionMethod::Stored))?;
+        z.write_all(&all)?;
     }
     z.finish()?.sync_all()?;
     let _ = std::fs::remove_file(&snap);
@@ -121,9 +134,10 @@ fn check(path: &Path) -> Result<()> {
 }
 
 /// Checks a backup and prepares it. Nothing changes until Lumen starts again.
-pub fn stage(app: &App, file: &Path) -> Result<()> {
+pub fn stage(app: &App, file: &Path) -> Result<()> { stage_into(&app.data, &app.db, &app.settings(), file) }
+pub(crate) fn stage_into(data: &Path, db: &Db, cur: &Settings, file: &Path) -> Result<()> {
     let (mut z, m) = open_zip(file)?;
-    let dir = app.data.join("restore");
+    let dir = data.join("restore");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
     let r = (|| -> Result<()> {
@@ -135,12 +149,13 @@ pub fn stage(app: &App, file: &Path) -> Result<()> {
             if n > MAX_DB { bail!("This backup is too big to be a Lumen library"); }
         }
         check(&to)?;
-        adapt(app, &to, m["platform"].as_str() == Some(std::env::consts::OS))?;
+        adapt(db, cur, &to, m["platform"].as_str() == Some(std::env::consts::OS))?;
         if let Ok(e) = z.by_name(APP_SETTINGS) {
             let mut b = vec![];
             e.take(1 << 20).read_to_end(&mut b)?;
             if serde_json::from_slice::<Value>(&b).is_ok_and(|v| v.is_object()) { std::fs::write(dir.join(APP_SETTINGS), b)?; }
         }
+        for f in [crate::space::HEAD, crate::space::PACKED] { if let Ok(e) = z.by_name(f) { std::io::copy(&mut e.take(MAX_DB), &mut File::create(dir.join(f))?)?; } }
         std::fs::write(dir.join("ready"), b"1")?;
         Ok(())
     })();
@@ -150,9 +165,9 @@ pub fn stage(app: &App, file: &Path) -> Result<()> {
 
 /// Fits a restored library to this device: its own folders and sign-ins stay, and downloads whose
 /// files aren't here any more go back to "not downloaded" (remembered, to download again).
-fn adapt(app: &App, path: &Path, same_platform: bool) -> Result<()> {
+fn adapt(db: &Db, cur: &Settings, path: &Path, same_platform: bool) -> Result<()> {
     let d = Db::open(path)?; // also brings a library from an older Lumen up to date
-    let (mut s, cur) = (d.settings(), app.settings());
+    let mut s = d.settings();
     let old_media = s.media_dir.clone();
     s.media_dir = cur.media_dir.clone();
     s.torrent_dir = cur.torrent_dir.clone();
@@ -167,19 +182,19 @@ fn adapt(app: &App, path: &Path, same_platform: bool) -> Result<()> {
     d.save_settings(&s)?;
 
     let keep: Vec<(String, String)> = {
-        let c = app.db.conn();
+        let c = db.conn();
         let mut q = c.prepare("SELECT key,value FROM settings WHERE key LIKE 'kv:track:%'")?;
         let v = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
         v
     };
     let devices: Vec<(String, String, i64, i64)> = {
-        let c = app.db.conn();
+        let c = db.conn();
         let mut q = c.prepare("SELECT token_hash,name,created,last_seen FROM devices")?;
         let v = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
         v
     };
-    let source_urls: std::collections::HashMap<i64, String> = app.db.sources()?.into_iter().map(|s| (s.id, s.url)).collect();
-    let torrents = app.db.torrents();
+    let source_urls: std::collections::HashMap<i64, String> = db.sources()?.into_iter().map(|s| (s.id, s.url)).collect();
+    let torrents = db.torrents();
 
     let mut c = d.conn();
     let tx = c.transaction()?;
@@ -275,8 +290,9 @@ pub fn apply_pending(data: &Path) {
         let _ = std::fs::rename(data.join(APP_SETTINGS), data.join("before-restore.json"));
         let _ = std::fs::rename(dir.join(APP_SETTINGS), data.join(APP_SETTINGS));
     }
+    crate::space::arrive(data, &dir);
     let _ = std::fs::remove_dir_all(&dir);
-    if !undo { let _ = std::fs::write(data.join("welcome-back"), b"1"); } // (the app shows what's back)
+    if !undo && !crate::space::is_private(data) { let _ = std::fs::write(data.join("welcome-back"), b"1"); } // (the app shows what's back)
     println!("  Library restored from a backup");
 }
 

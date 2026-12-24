@@ -319,7 +319,10 @@ pub fn save_to_downloads(path: &Path, folder: &str, name: &str) -> anyhow::Resul
 
 /// Closes Lumen and opens it again (Desktop preview: just closes).
 pub fn restart() {
-    if cfg!(target_os = "android") { sys("restart", "(Landroid/app/Activity;)V", &[]); } else { std::process::exit(0); }
+    if cfg!(target_os = "android") { sys("restart", "(Landroid/app/Activity;)V", &[]); return; }
+    #[cfg(unix)]
+    if let Ok(me) = std::env::current_exe() { use std::os::unix::process::CommandExt; eprintln!("{}", std::process::Command::new(me).args(std::env::args_os().skip(1)).exec()); }
+    std::process::exit(0);
 }
 
 /// Opens a page in the phone's browser.
@@ -374,6 +377,17 @@ pub fn sound_night(who: i32, on: bool) -> bool { sound("soundNight", "(Landroid/
 /// A big room around the sound: 0 (off) to 100.
 pub fn sound_room(who: i32, level: i32) -> bool { sound("soundRoom", "(Landroid/app/Activity;II)F", &[JValue::Int(who), JValue::Int(level)]) > 0 }
 /// Android's share sheet with some words.
+/// Android's share sheet with a file in Downloads/Lumen ("Clips/x.mp4").
+pub fn share_saved(file: &str) -> bool { if !cfg!(target_os = "android") { return false; } sys_text("shareSaved", file); true }
+pub fn finger_works() -> bool { if !cfg!(target_os = "android") { return std::env::var("LUMEN_FINGER").is_ok(); } sys("fingerWorks", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).is_some_and(|f| f > 0.5) }
+/// Asks for a fingerprint; `finger_answer` says how it went, None = still waiting.
+pub fn finger_ask() { sys("fingerAsk", "(Landroid/app/Activity;)V", &[]); }
+pub fn finger_answer() -> Option<bool> {
+    if !cfg!(target_os = "android") { return Some(std::env::var("LUMEN_FINGER").is_ok_and(|v| v == "yes")); }
+    match sys("fingerAnswer", "(Landroid/app/Activity;)F", &[])?.f().ok()? as i32 { 1 => Some(true), 2 => Some(false), _ => None }
+}
+/// No picture of Lumen in the list of recent apps.
+pub fn hide_recents(on: bool) { sys("hideRecents", "(Landroid/app/Activity;I)V", &[JValue::Int(on as i32)]); }
 pub fn share_text(text: &str) -> bool { if !cfg!(target_os = "android") { return false; } sys_text("shareText", text); true }
 /// Android's share sheet with these files. They're saved in Downloads/Lumen/Reports first.
 pub fn share_files(files: &[&Path]) -> bool {
@@ -453,6 +467,8 @@ fn app_class<'a>(env: &mut jni::JNIEnv<'a>, act: &JObject, name: &str) -> jni::e
 /// What's playing, for the notification, lock screen and headphone buttons (Playback.java).
 pub fn media_update(title: &str, artist: &str, album: &str, art: &str, playing: bool, pos_ms: i64, dur_ms: i64) {
     if !cfg!(target_os = "android") { return; }
+    // (what plays in the private space is nobody's business on the lock screen)
+    let (title, artist, album, art) = if crate::space::inside() { ("Lumen", "", "", "") } else { (title, artist, album, art) };
     let r = with_activity(|env, act| {
         let cls = app_class(env, act, "Playback")?;
         let (t, a, al, ap) = (env.new_string(title)?, env.new_string(artist)?, env.new_string(album)?, env.new_string(art)?);

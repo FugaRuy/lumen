@@ -40,6 +40,12 @@ fn eta_text(eta: &str) -> String {
     if secs < 60 { format!("{secs} s left") } else if secs < 3600 { format!("{} min left", secs.div_ceil(60)) } else { format!("{} h {} min left", secs / 3600, (secs % 3600) / 60) }
 }
 
+/// "Downloads/Lumen/Clips/x.mp4" → "Downloads/Lumen/Clips" (older ones have no name in it).
+fn folder_of(out: &str) -> &str { match out.rsplit_once('/') { Some((d, n)) if n.contains('.') => d, _ => out } }
+
+/// What went wrong, without yt-dlp's advice for people who use yt-dlp.
+fn said(e: &str) -> String { e.lines().next().unwrap_or("").split("; please report this issue").next().unwrap_or("").trim_start_matches("[youtube] ").trim().to_string() }
+
 fn job_row(j: &lumen::jobs::Job, engine: &lumen::Embedded) -> Job {
     let pct = j.progress / 100.0;
     let wait = if j.status == "queued" { lumen::jobs::waits_for(&engine.app, j) } else { String::new() };
@@ -53,13 +59,13 @@ fn job_row(j: &lumen::jobs::Job, engine: &lumen::Embedded) -> Job {
             if !j.eta.is_empty() { p.push(eta_text(&j.eta)); }
             p.join(" · ")
         }
-        "error" => if j.error.is_empty() { "Failed".into() } else { j.error.lines().next().unwrap_or("").to_string() },
+        "error" => if j.error.is_empty() { "Failed".into() } else { said(&j.error) },
         "cancelled" => "Cancelled".into(),
-        _ if j.kind == "export" => format!("Saved in {}", j.out.replace('/', " → ")),
+        _ if j.kind == "export" => format!("Saved in {}", folder_of(&j.out).replace('/', " → ")),
         _ => "Finished".into(),
     };
     let can_open = j.status == "done" && j.item_id.is_some();
-    Job { id: j.id as i32, kind: kind_of(j, engine).into(), title: j.title.as_str().into(), line: line.into(), status: j.status.as_str().into(), pct, can_open, waits: !wait.is_empty() }
+    Job { id: j.id as i32, kind: kind_of(j, engine).into(), title: j.title.as_str().into(), line: line.into(), status: j.status.as_str().into(), pct, can_open, can_share: j.status == "done" && j.kind == "export" && folder_of(&j.out) != j.out, waits: !wait.is_empty() }
 }
 
 /// Updates a model's rows in place when the count matches (so lists don't jump);
@@ -111,6 +117,8 @@ pub fn wire(ui: &AppWindow) {
         let item = engine.app.jobs.snapshot().into_iter().find(|j| j.id == id as u64).and_then(|j| j.item_id);
         if let Some(item) = item { crate::open_item(&ui, item); }
     });
+    let w = ui.as_weak();
+    ds.on_share(move |id| { if let (Some(ui), Some(j)) = (w.upgrade(), engine().and_then(|e| e.app.jobs.get(id as u64))) { crate::clip::share(&ui, &j.out); } });
     let w = ui.as_weak();
     ds.on_torrent_toggle(move |i| {
         let Some((hash, _, paused)) = TORRENTS.with(|t| t.borrow().get(i as usize).cloned()) else { return };
@@ -228,7 +236,7 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                 meta.push((t["hash"].as_str().unwrap_or("").to_string(), t["source_id"].as_i64(), paused));
                 Job {
                     id: i as i32, kind: "torrent".into(), title: t["name"].as_str().unwrap_or("Torrent").into(), line: line.into(),
-                    status: status.into(), pct: if status == "kept" { kept as f32 / of as f32 } else if total > 0 { done as f32 / total as f32 } else { -1.0 }, can_open: t["source_id"].is_i64(), waits,
+                    status: status.into(), pct: if status == "kept" { kept as f32 / of as f32 } else if total > 0 { done as f32 / total as f32 } else { -1.0 }, can_open: t["source_id"].is_i64(), can_share: false, waits,
                 }
             }).collect();
             TORRENTS.with(|t| *t.borrow_mut() = meta);

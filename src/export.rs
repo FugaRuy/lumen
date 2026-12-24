@@ -184,6 +184,7 @@ fn sidecar_subs(it: &Item) -> Vec<(PathBuf, String)> {
 pub async fn run(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<()> {
     let id: i64 = job.url.strip_prefix("item:").and_then(|x| x.parse().ok()).ok_or_else(|| anyhow!("missing item"))?;
     let it = app.db.item(id).ok_or_else(|| anyhow!("It was removed from your library"))?;
+    if let Some(w) = crate::clips::Want::parse(&job.preset) { return crate::clips::run(app, job, &it, w, cancel).await; }
     if it.status != "done" || !Path::new(&it.file).is_file() { bail!("The downloaded file is gone — download it again first"); }
     let p = profile(&job.preset).ok_or_else(|| anyhow!("Unknown export format"))?;
     let dest = out_path(app, &it, p);
@@ -214,6 +215,7 @@ pub async fn run(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<
     // with_cover: include the cover picture. from_wav: sound comes from an unpacked WAV (the safe way).
     let attempt = |with_cover: bool, from_wav: bool| {
         let mut c = cmd(&media::tool(app, "ffmpeg"));
+        crate::tools::calmly(&mut c);
         c.args(["-hide_banner", "-nostats", "-loglevel", "error", "-y", "-progress", "pipe:1"]);
         if p.audio {
             // (a picture and names you gave it yourself go along)
@@ -332,9 +334,10 @@ async fn verify(app: &App, file: &Path, src: &Value, p: &Profile) -> Result<()> 
     Ok(())
 }
 
-async fn finish(app: &App, jid: u64, dest: &Path, extras: Vec<PathBuf>) -> Result<()> {
+pub(crate) async fn finish(app: &App, jid: u64, dest: &Path, extras: Vec<PathBuf>) -> Result<()> {
     let size = std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
-    let shown = hand_over(app, jid, dest, extras).await?.unwrap_or_else(|| dest.to_string_lossy().to_string());
+    let name = dest.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let shown = hand_over(app, jid, dest, extras).await?.map(|d| format!("{d}/{name}")).unwrap_or_else(|| dest.to_string_lossy().to_string());
     app.jobs.update(jid, |j| { j.out = shown.clone(); j.stage = format!("saved · {}", crate::export::human(size)); });
     Ok(())
 }

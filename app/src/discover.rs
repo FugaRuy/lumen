@@ -477,6 +477,7 @@ fn refresh_labels(ui: &AppWindow) {
     ds.set_getting(if going.is_empty() { "".into() } else { format!("{:.0} %", going.iter().sum::<f32>() / going.len() as f32 * 100.0).into() });
     ds.set_all_offline(all_done);
     ds.set_any_offline(!downloaded(None).is_empty());
+    ds.set_can_move(crate::detail::with_title(|t| !t.have.is_empty()).unwrap_or(false));
 }
 
 /// The episode to continue with: one you started, else the first you haven't watched (aired ones first).

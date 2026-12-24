@@ -61,7 +61,7 @@ pub fn now(ui: &AppWindow) {
 /// Once a day, quietly, when that's turned on. A failure shows on the Backup page's date, and it tries again next time.
 pub fn auto() {
     let l = crate::settings::local();
-    if l["auto_backup"] == false || lumen::db::now() - l["last_auto_backup"].as_i64().unwrap_or(0) < DAY { return; }
+    if crate::space::inside() || l["auto_backup"] == false || lumen::db::now() - l["last_auto_backup"].as_i64().unwrap_or(0) < DAY { return; }
     let Some(e) = crate::ENGINE.get() else { return };
     // Nothing worth keeping yet (a fresh install must not replace a good backup with an empty one).
     if e.app.db.sources().map(|s| s.is_empty()).unwrap_or(true) { return; }

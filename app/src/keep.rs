@@ -16,7 +16,7 @@ pub fn tick() {
     match lumen::jobs::working(&e.app) {
         Some((pct, text)) => {
             s.idle_since = None;
-            let what = format!("{pct}|{text}");
+            let what = format!("{pct}|{}", if crate::space::inside() { "Downloading".into() } else { text });
             // The notification doesn't need to change more often than every 3 seconds.
             if what == s.what || s.at.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) || s.refused.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) { return; }
             if crate::jvm::working(&what) { s.what = what; s.at = Some(Instant::now()); s.refused = None; } else { s.refused = Some(Instant::now()); }

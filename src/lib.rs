@@ -25,6 +25,8 @@ pub mod mihon;
 pub mod reader;
 pub mod reading;
 pub mod books;
+pub mod clips;
+pub mod space;
 pub mod collection;
 pub mod pick;
 pub mod protect;

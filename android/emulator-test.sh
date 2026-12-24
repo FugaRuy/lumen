@@ -418,6 +418,22 @@ if [ -s "${TEST_SOURCE:-}" ]; then
   timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while reading from a source"
   ok "sources made for Mihon and PDFs"
 fi
+# The private space: made with a code, its own library, locked after a minute away, and out again.
+key() { case $1 in ok) r=0; c=1;; 0) r=0; c=0;; *) r=$(( (9 - $1) / 3 + 1 )); c=$(( ($1 - 1) % 3 - 1 ));; esac ; tap $(( W / 2 + $(DP $((c * 96))) )) $(( H - $(DP 132) - $(DP $((r * 86))) )) ; sleep 0.3 ; }
+code() { for k in 2 5 8 0 ok; do key $k; done ; }
+where() { for _ in $(seq 1 40); do timeout 20 adb forward tcp:8686 tcp:8686 >/dev/null; curl -s -m 5 $B/api/info | python3 -c 'import json,sys; print(json.load(sys.stdin)["media_dir"])' 2>/dev/null && return; sleep 2; done ; }
+go '{"to":"private"}' ; sleep 3 ; shot 45-private ; code ; sleep 2 ; shot 45-private-again ; code ; sleep 12
+IN=$(where) ; sleep 6 ; shot 46-inside ; echo "inside: $IN"
+case "$IN" in */lumen-private/media) ok "the private space opens with its own library";; *) timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E | tail -30; warn "the private space didn't open ($IN)";; esac
+if [[ "$IN" == *private* ]]; then
+  timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 66
+  timeout 60 adb shell am start -n $PKG/.LumenActivity >/dev/null ; sleep 3 ; shot 47-locked ; key 1 ; key 1 ; key 1 ; key 1 ; key ok ; sleep 4 ; shot 47-wrong-code
+  code ; sleep 4 ; shot 48-unlocked
+  go '{"to":"settings","page":"private"}' ; sleep 3 ; shot 49-private-settings ; tap $(DP 341) $(DP 150) ; sleep 12
+  OUT=$(where) ; echo "outside: $OUT"
+  case "$OUT" in *private*|"") warn "leaving the private space didn't work ($OUT)";; *) ok "and out again";; esac
+  sleep 5 ; shot 49-outside
+fi
 timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|JNI ERROR" | head -10
 timeout 30 adb shell wm size reset ; timeout 30 adb shell wm density reset
 if timeout 30 adb shell dumpsys window | grep mCurrentFocus | grep -q "$PKG"; then ok "every tab looked at with the room of an S24+"; else warn "Lumen wasn't in front when its tabs were looked at (see screenshots 33 to 36)"; fi

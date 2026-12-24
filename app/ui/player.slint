@@ -3,6 +3,7 @@
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { IconButton, Label, StateLayer } from "components.slint";
+import { ClipState, ClipPanel } from "clip.slint";
 
 export struct Track {
     id: int,
@@ -751,6 +752,19 @@ export component PlayerScreen inherits Rectangle {
     if PlayerState.page: Rectangle { y: 0; height: root.top-inset; background: #000000; }
     @children
     if PlayerState.sync: SyncPanel { width: min(root.width, 560px); x: (root.width - self.width) / 2; y: root.height - self.height; bottom-inset: root.bottom-inset; }
+    // "Make a clip": under the picture, or beside it when the phone is sideways
+    if ClipState.open: ClipPanel {
+        beside: root.width > root.height;
+        width: self.beside ? min(400px, root.width * 0.48) + root.side-inset : min(root.width, 560px);
+        height: self.beside ? root.height : min(self.wants, root.height - root.top-inset);
+        x: self.beside ? root.width - self.width : (root.width - self.width) / 2;
+        y: root.height - self.height;
+        side-inset: root.side-inset; bottom-inset: root.bottom-inset;
+        position: PlayerState.position;
+        changed wants => { ClipState.high = self.height; }
+        changed width => { ClipState.wide = self.width; }
+        init => { ClipState.high = self.height; ClipState.wide = self.width; }
+    }
     // track sheets over the whole screen on a watch page
     if PlayerState.page && PlayerState.sheet != "": TrackSheet {
         title: PlayerState.sheet == "audio" ? "Audio" : PlayerState.sheet == "sub" ? "Subtitles" : PlayerState.sheet == "speed" ? "Playback speed" : PlayerState.sheet == "quality" ? "Quality" : PlayerState.sheet == "info" ? "Video info" : PlayerState.sheet == "chapters" ? "Chapters" : "More";

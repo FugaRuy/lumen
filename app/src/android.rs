@@ -15,7 +15,7 @@ fn android_main(app: AndroidApp) {
     let _ = crate::smooth::APP.set(app.clone());
     slint::android::init_with_event_listener(app.clone(), |e| {
         use slint::android::android_activity::{MainEvent, PollEvent};
-        if matches!(e, PollEvent::Main(MainEvent::InputAvailable)) { crate::smooth::moving(); }
+        match e { PollEvent::Main(MainEvent::InputAvailable) => crate::smooth::moving(), PollEvent::Main(MainEvent::Stop) => crate::space::left(), PollEvent::Main(MainEvent::Start) => crate::space::returned(), _ => {} }
     }).expect("Slint Android backend");
     let files = app.internal_data_path().unwrap_or_else(|| "/data/local/tmp/lumen".into());
     // Sources made for Mihon: started when one is needed.

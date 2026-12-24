@@ -4,7 +4,7 @@
 import { DownloadsButton } from "downloads.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, MediaCard, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, WordTabs, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader, Page, Tops, Scroller, Past, PastList, Net } from "components.slint";
+import { Card, MediaCard, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, WordTabs, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader, Page, Tops, Scroller, Past, PastList, Net, SpaceState } from "components.slint";
 
 export struct Row {
     id: int,            // item / manga / source id, or result index
@@ -79,6 +79,7 @@ export global PageState {
     callback toggle-cat(int);
     callback save-cats(string);                 // with a new category's name, or ""
     callback move-source();
+    callback to-private();
     callback export(int);                       // a row, or -1 for everything downloaded
     callback back();
     callback resume();
@@ -580,11 +581,11 @@ export component ReadPageScreen inherits Page {
                 y: 0;
                 padding-top: 16px;
                 padding-bottom: 8px;
-                for o in [{ key: "refresh", label: "Look for new chapters", icon: Icons.refresh }, { key: "cats", label: "Categories", icon: Icons.label }, { key: "move", label: "Move to another source", icon: Icons.swap-horiz }]: Rectangle {
-                    visible: PageState.manga || o.key == "refresh";
+                for o in [{ key: "refresh", label: "Look for new chapters", icon: Icons.refresh }, { key: "cats", label: "Categories", icon: Icons.label }, { key: "move", label: "Move to another source", icon: Icons.swap-horiz }, { key: "private", label: SpaceState.inside ? "Move to the normal Lumen" : "Move to my private space", icon: SpaceState.inside ? Icons.lock-open : Icons.lock }]: Rectangle {
+                    visible: o.key == "private" ? SpaceState.exists : PageState.manga || o.key == "refresh";
                     height: self.visible ? 56px : 0px;
                     StateLayer { pressed: mta.pressed; }
-                    mta := TouchArea { clicked => { root.more-menu = false; if o.key == "refresh" { PageState.refresh(); } else if o.key == "cats" { root.new-cat = ""; PageState.choose-cats(); } else { PageState.move-source(); } } }
+                    mta := TouchArea { clicked => { root.more-menu = false; if o.key == "refresh" { PageState.refresh(); } else if o.key == "cats" { root.new-cat = ""; PageState.choose-cats(); } else if o.key == "private" { PageState.to-private(); } else { PageState.move-source(); } } }
                     HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: o.icon; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: o.label; font-size: Type.body-large; vertical-alignment: center; } }
                 }
             }

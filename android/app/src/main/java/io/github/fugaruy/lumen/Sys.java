@@ -258,11 +258,63 @@ public final class Sys {
     public static float soundNight(Activity a, int who, int on) { return Sound.night(a, who, on != 0) ? 1 : 0; }
     public static float soundRoom(Activity a, int who, int level) { return Sound.room(a, who, level) ? 1 : 0; }
 
+    // ---------------- the private space ----------------
+
+    private static volatile int finger;
+    /** Is there a fingerprint reader with a finger in it? (Only what Android calls strong: no face from a camera.) */
+    public static float fingerWorks(Activity a) {
+        if (Build.VERSION.SDK_INT < 30) return 0;
+        android.hardware.biometrics.BiometricManager m = a.getSystemService(android.hardware.biometrics.BiometricManager.class);
+        return m != null && m.canAuthenticate(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG) == android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS ? 1 : 0;
+    }
+    public static void fingerAsk(Activity a) {
+        finger = 0;
+        if (Build.VERSION.SDK_INT < 30) { finger = 2; return; }
+        a.runOnUiThread(() -> {
+            try {
+                new android.hardware.biometrics.BiometricPrompt.Builder(a).setTitle("Private space")
+                    .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                    .setNegativeButton("Use the code", a.getMainExecutor(), (d, w) -> finger = 2).build()
+                    .authenticate(new android.os.CancellationSignal(), a.getMainExecutor(), new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                        @Override public void onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt.AuthenticationResult r) { finger = 1; }
+                        @Override public void onAuthenticationError(int code, CharSequence why) { finger = 2; }
+                    });
+            } catch (Exception e) { finger = 2; }
+        });
+    }
+    /** 0 = still waiting, 1 = it's you, 2 = no. */
+    public static float fingerAnswer(Activity a) { int f = finger; finger = 0; return f; }
+    /** The list of recent apps shows no picture of Lumen. */
+    public static void hideRecents(Activity a, int on) { if (Build.VERSION.SDK_INT >= 33) a.runOnUiThread(() -> a.setRecentsScreenshotEnabled(on == 0)); }
+
     /** Android's share sheet with some words (notes from a book). */
     public static void shareText(Activity a, String text) {
         a.runOnUiThread(() -> {
             try { a.startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null)); } catch (Exception ignored) { }
         });
+    }
+
+    /** Android's share sheet with a file Lumen put in Downloads/Lumen ("Clips/x.mp4"). */
+    public static void shareSaved(Activity a, String file) {
+        if (Build.VERSION.SDK_INT < 29) return;
+        new Thread(() -> {
+            int cut = file.lastIndexOf('/');
+            String folder = Environment.DIRECTORY_DOWNLOADS + "/Lumen/" + (cut < 0 ? "" : file.substring(0, cut + 1)), name = file.substring(cut + 1);
+            Uri all = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), u = null;
+            String mime = null;
+            try (Cursor c = a.getContentResolver().query(all, new String[]{MediaStore.MediaColumns._ID, MediaStore.MediaColumns.MIME_TYPE},
+                    MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + "=?", new String[]{name, folder}, null)) {
+                if (c != null && c.moveToFirst()) { u = ContentUris.withAppendedId(all, c.getLong(0)); mime = c.getString(1); }
+            } catch (Exception ignored) { }
+            final Uri found = u;
+            final String type = mime == null ? "*/*" : mime;
+            a.runOnUiThread(() -> {
+                if (found == null) { android.widget.Toast.makeText(a, "That file isn't in Downloads any more", android.widget.Toast.LENGTH_LONG).show(); return; }
+                Intent i = new Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, found).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                i.setClipData(ClipData.newRawUri("", found));
+                try { a.startActivity(Intent.createChooser(i, null)); } catch (Exception ignored) { }
+            });
+        }, "share").start();
     }
 
     /** Saves the files in Downloads/Lumen/Reports and shows Android's share sheet with them. */

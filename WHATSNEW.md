@@ -1,5 +1,8 @@
 What's new in Lumen, for the screen after an update and for the download page. One line each, newest version only.
 
+- Private space: a second Lumen behind a code or your fingerprint, with its own library, history, searches and downloads. Settings → Private space. It locks after a minute away and goes along in your backup, locked. The lock on a title's page moves it there
+- Make a clip: ⋮ in the player → a piece of any video as a video, a GIF or only the sound, no bigger than 10, 25 or 50 MB if you want, with a button to share it
+- Fit in so many MB: tap the ✓ of a downloaded video → Fit in so many MB
 - Scrolling: Lumen now uses your phone's full 120 Hz and has much less to draw. Still not smooth? Shake your phone: the report now says how fast the screen draws
 - A new icon
 - YouTube: subtitles, translated to English when there are none

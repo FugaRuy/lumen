@@ -1,0 +1,76 @@
+// The private space: its code, asked before anything else shows.
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, Label, StateLayer, Choice, TextButton, Page, SpaceState } from "components.slint";
+
+component Key inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> strong;
+    in property <bool> plain;
+    in property <length> size: 72px;
+    callback clicked();
+    width: root.size; height: root.size;
+    border-radius: root.size / 2;
+    background: root.strong ? Theme.primary : root.plain ? transparent : Theme.on-surface.with-alpha(0.08);
+    StateLayer { border-radius: root.border-radius; pressed: kta.pressed; }
+    if root.icon.width > 0: Image { source: root.icon; width: 28px; height: 28px; colorize: root.strong ? Theme.on-primary : Theme.on-surface; }
+    if root.icon.width == 0: Label { text: root.text; font-family: Theme.display; font-size: 28px; font-weight: Type.medium; horizontal-alignment: center; }
+    kta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component SpaceScreen inherits Page {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    TouchArea { }
+    property <bool> wide: root.width > root.height;
+    property <length> key: root.wide ? min(72px, (root.height - root.top-inset - root.bottom-inset - 60px) / 4) : 72px;
+
+    if SpaceState.can-close: IconButton { x: 4px; y: root.top-inset + 8px; icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { SpaceState.close(); } }
+
+    head := VerticalLayout {
+        x: 24px;
+        width: root.wide ? root.width / 2 - 24px : root.width - 48px;
+        y: root.wide ? max(root.top-inset + 8px, (root.height - self.preferred-height) / 2) : root.top-inset + 56px;
+        height: self.preferred-height;
+        spacing: 10px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle { width: 64px; height: 64px; border-radius: 32px; background: Theme.primary-container; Image { source: Icons.lock-fill; width: 32px; height: 32px; colorize: Theme.on-primary-container; } }
+        }
+        Label { text: SpaceState.title; font-family: Theme.display; font-size: 24px; font-weight: Type.bold; horizontal-alignment: center; wrap: word-wrap; }
+        if SpaceState.text != "": Label { text: SpaceState.text; font-size: Type.body-medium; color: Theme.on-surface-variant; horizontal-alignment: center; wrap: word-wrap; }
+        if SpaceState.step == "make": HorizontalLayout {
+            spacing: 8px; padding-top: 4px;
+            Choice { text: "With my sources"; on: SpaceState.along; clicked => { SpaceState.along = true; } }
+            Choice { text: "Start empty"; on: !SpaceState.along; clicked => { SpaceState.along = false; } }
+        }
+        Rectangle {
+            height: 34px;
+            HorizontalLayout {
+                alignment: center; spacing: 14px;
+                for i in max(4, SpaceState.dots): Rectangle { width: 14px; height: 14px; y: 10px; border-radius: 7px; background: i < SpaceState.dots ? Theme.primary : Theme.on-surface.with-alpha(0.18); }
+            }
+        }
+        // (always there, so nothing moves when it says something)
+        Label { height: 40px; text: SpaceState.busy ? "One moment…" : SpaceState.note; font-size: Type.body-medium; color: SpaceState.busy ? Theme.on-surface-variant : Theme.error; horizontal-alignment: center; vertical-alignment: top; wrap: word-wrap; }
+    }
+    pad := VerticalLayout {
+        width: root.key * 3 + 48px;
+        height: root.key * 4 + 42px;
+        x: root.wide ? root.width * 0.75 - self.width / 2 : (root.width - self.width) / 2;
+        y: root.wide ? root.top-inset + (root.height - root.top-inset - root.bottom-inset - self.height) / 2 : root.height - root.bottom-inset - 60px - self.height;
+        spacing: 14px;
+        for r in [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]]: HorizontalLayout {
+            spacing: 24px;
+            for k in r: Key { size: root.key; text: k; clicked => { SpaceState.digit(k); } }
+        }
+        HorizontalLayout {
+            spacing: 24px;
+            Key { size: root.key; plain: true; icon: SpaceState.dots == 0 && SpaceState.finger ? Icons.fingerprint : Icons.backspace; clicked => { if SpaceState.dots == 0 && SpaceState.finger { SpaceState.ask-finger(); } else { SpaceState.less(); } } }
+            Key { size: root.key; text: "0"; clicked => { SpaceState.digit("0"); } }
+            Key { size: root.key; strong: SpaceState.dots >= 4; plain: SpaceState.dots < 4; icon: Icons.check; clicked => { SpaceState.done(); } }
+        }
+    }
+    if SpaceState.inside && !SpaceState.can-close: TextButton { x: (root.width - self.width) / 2; y: root.height - root.bottom-inset - 48px; text: "Go to the normal Lumen"; clicked => { SpaceState.leave(); } }
+}

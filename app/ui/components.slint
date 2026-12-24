@@ -47,8 +47,9 @@ export component Glow inherits Rectangle {
     height: 380px;
     // (in the colour itself: see-through as a whole would cost a second screen of drawing for every picture)
     property <float> k: root.strength * (Theme.oled ? 0.45 : 1);
-    Image { source: Art.glow; colorize: Theme.glow.with-alpha(root.k); image-fit: fill; x: -0.45 * parent.width; y: -240px; width: parent.width * 1.35; height: 560px; }
-    Image { source: Art.glow; colorize: Theme.glow2.with-alpha(root.k); image-fit: fill; x: 0.25 * parent.width; y: -250px; width: parent.width * 1.2; height: 480px; }
+    // (coloured with nothing, a picture is drawn in its own white)
+    Image { visible: root.k > 0; source: Art.glow; colorize: Theme.glow.with-alpha(root.k); image-fit: fill; x: -0.45 * parent.width; y: -240px; width: parent.width * 1.35; height: 560px; }
+    Image { visible: root.k > 0; source: Art.glow; colorize: Theme.glow2.with-alpha(root.k); image-fit: fill; x: 0.25 * parent.width; y: -250px; width: parent.width * 1.2; height: 480px; }
 }
 
 /// A full-screen page.
@@ -143,6 +144,30 @@ export component NetLine inherits Rectangle {
 }
 
 /// Where the page of a tab is: at its top (pulling down then loads it again), and "go to the top" (a second tap on the tab).
+/// The private space: are you in it, is there one, and its code (space.slint).
+export global SpaceState {
+    in-out property <bool> inside;
+    in-out property <bool> exists;
+    in-out property <bool> open;
+    in-out property <bool> covered;       // you left Lumen a moment ago
+    in-out property <string> step;        // code | make | make-again | change | change-again
+    in-out property <string> title;
+    in-out property <string> text;
+    in-out property <string> note;
+    in-out property <int> dots;
+    in-out property <bool> along: true;
+    in-out property <bool> finger;
+    in-out property <bool> can-close: true;
+    in-out property <bool> busy;
+    callback digit(string);
+    callback less();
+    callback done();
+    callback ask-finger();
+    callback close();
+    callback leave();
+    callback enter();
+}
+
 export global Tops {
     in-out property <bool> at: true;
     in-out property <int> up;       // one more: everything that scrolls goes to its top
@@ -310,6 +335,12 @@ export component TopBar inherits Rectangle {
             overflow: elide;
             horizontal-stretch: 1;
         }
+        // In the private space every tab says so; a tap goes out.
+        if SpaceState.inside && !root.back: Rectangle {
+            width: 48px;
+            Rectangle { width: 36px; height: 36px; border-radius: 18px; background: Theme.primary-container; StateLayer { border-radius: 18px; pressed: lta.pressed; } Image { source: Icons.lock-fill; width: 20px; height: 20px; colorize: Theme.on-primary-container; } }
+            lta := TouchArea { clicked => { SpaceState.enter(); } }
+        }
         @children
     }
 }
@@ -367,8 +398,13 @@ export component NavBar inherits Rectangle {
                     horizontal-alignment: center;
                 }
             }
+            property <bool> held;
+            // Held: the private space, when it isn't in Settings (or is).
+            Timer { interval: 550ms; running: nta.pressed && i == 4 && SpaceState.exists; triggered => { held = true; SpaceState.enter(); } }
             nta := TouchArea {
+                pointer-event(e) => { if e.kind == PointerEventKind.down { held = false; } }
                 clicked => {
+                    if held { return; }
                     if root.current == i { root.reselected(i); } else { root.current = i; }
                 }
             }

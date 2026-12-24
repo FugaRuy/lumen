@@ -366,6 +366,17 @@ expected. TheIntroDB refuses GitHub's machines (403), and YouTube asked for a pa
   only shows the strip. **Same story**: `src/story.rs` (AniList, AnimeThemes, Wikidata, YouTube Music; kept 14 days).
 - **Editing songs**: `src/songs.rs`; the names before are kept (`song-was:{id}`), files are never changed, exports get the new names.
 
+### 25 Dec, night: the fifth group (clips, fit in MB, the private space)
+
+- **Clips** (`src/clips.rs`, `app/src/clip.rs`, `app/ui/clip.slint`): `POST /api/clip {id, from, to, kind: mp4|gif|mp3, mb, title}` → an export job (`preset` = `clip:{…}`), saved in Downloads/Lumen/Clips. `from = to = 0` is the whole video ("Fit in so many MB" in the export sheet). With a size: `plan` works out bitrate and lines, two passes, and once or twice more with less when it's still too big. The input is the file, the torrent address, or YouTube's own streams through `yt::proxied` (no yt-dlp). Conversions run at a low priority (`tools::calmly`). In the player the piece plays over and over (`ab-loop-a/b`) and the picture makes room for the panel (`video-margin-ratio-*`, works without filters). Export jobs' `out` now ends with the file's name, so Downloads can share it (`Sys.shareSaved`).
+- **The private space** (`src/space.rs`, `app/src/space.rs`, `app/ui/space.slint`): a second data folder `files/lumen-private` next to `files/lumen`, with its own database, media folder, everything. Only one engine runs at a time: the right code writes `files/lumen/open-private` and restarts Lumen; `space::pick` uses that mark up, so **every other start is the normal library**. `lock.json`: a random key, sealed with the code (PBKDF2 600,000 rounds, AES-256-GCM); the key itself is there too, for backups without asking the code. So the code guards the app's door and the backup, not the phone's storage (Android does that). Never say it's encrypted on the phone.
+  - New space = `VACUUM INTO` of the library, emptied except settings and (if wanted) sources; from `app-settings.json` only the keys in `HOW` go along (the first version took the search history with it).
+  - Backups: `create` puts it in as `private.json` + `private.bin` (sealed). After restoring it waits as `private.bin` in the space's folder until the code is given once (`unpack`).
+  - Moving titles: `carry` copies rows and files to the other side in one transaction, `forget` takes away what else mentions them, then the normal removal. **What removal would delete must have been copied**: a download saved outside the media folder counts too (that lost a test file once; it's in the test).
+  - In it: no notifications, "Lumen" instead of titles on the lock screen, no picture in recent apps (`hideRecents`), no automatic backup, no question to sign in, covered the moment Lumen leaves the screen and the code again after 60 s (`left`/`returned`, from Stop/Start in android.rs).
+- Same story: AniList's staff has to be asked by relevance and picked by role (it called an assistant the author); MyAnimeList (Jikan) fills in when AnimeThemes doesn't answer.
+- The white haze at the top of title pages: a picture coloured with something fully see-through is drawn in its own colours. `Glow` hides itself at strength 0.
+
 ### The basics of a video player (Ruy asked to study them, 24 Dec; Lumen checked against them)
 
 | Basic | How it should be | Lumen |
@@ -474,7 +485,7 @@ Every item is tested in the preview (and on the test phone where it can be) befo
 4. **Surprise and more** (built 24 Dec, 23:15): a wheel that picks something to watch, read or play so he doesn't have to choose: some of what he likes,
    some he might like, some totally random, also "I have 40 minutes" (19); an anime's page with its manga, novel and opening song,
    a film's with its book and soundtrack (6); slowed + reverb or sped up (7); title, artist and cover of a saved song (23).
-5. **Private and tools:** a separate place for private things with a lock, that keeps its own "continue watching / reading"
+5. **Private and tools** (built 25 Dec, night): a separate place for private things with a lock, that keeps its own "continue watching / reading"
    (34); clip maker (36); "make it fit" in so many MB (37).
 6. **The two big ones:** English subtitles written by the phone for videos that have none (40), manga pages translated (43).
 

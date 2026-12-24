@@ -16,6 +16,8 @@ pub mod backup;
 pub mod detail;
 pub mod discover;
 pub mod downloads;
+pub mod clip;
+pub mod space;
 pub mod export;
 pub mod get;
 pub mod keep;
@@ -120,6 +122,7 @@ fn note_problems(data: &std::path::Path) {
 
 /// Builds the window, wires it to the engine and runs until the app is closed.
 pub fn run(data: PathBuf) -> anyhow::Result<()> {
+    let data = space::pick(data);
     note_problems(&data);
     jvm::draw_pdfs();
     let ui = AppWindow::new()?;
@@ -140,6 +143,8 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     downloads::wire(&ui);
     storage::wire(&ui);
     export::wire(&ui);
+    clip::wire(&ui);
+    space::wire(&ui);
     addlink::wire(&ui);
     connect::wire(&ui);
     stores::wire(&ui);
@@ -168,7 +173,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
             Ok(_) => {
                 if reopened { toast(weak.clone(), "Something went wrong, so Lumen opened again. Sorry about that.".into()); }
                 let w = weak.clone();
-                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { music::refresh(&ui); settings::apply_look(&ui); past::load(&ui); net::show(&ui); welcome::start(&ui); player::set_decoding(settings::local()["decoding"].as_str().unwrap_or("")); backup::auto(); own::refresh(ui.as_weak()); news::start(&ui); if ui.get_tab() == TAB_MUSIC { account::maybe_ask(&ui, "music"); } } });
+                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { music::refresh(&ui); settings::apply_look(&ui); space::start(&ui); past::load(&ui); net::show(&ui); welcome::start(&ui); player::set_decoding(settings::local()["decoding"].as_str().unwrap_or("")); backup::auto(); own::refresh(ui.as_weak()); news::start(&ui); if ui.get_tab() == TAB_MUSIC { account::maybe_ask(&ui, "music"); } } });
                 watch::refresh(weak.clone())
             }
             Err(e) => toast(weak, format!("Lumen couldn't start: {e:#}")),
@@ -189,6 +194,7 @@ fn wire(ui: &AppWindow) {
     ui.on_back(move || {
         // Android's back gesture: close a sheet → leave the player → back to the first tab → (else) leave the app.
         let Some(ui) = weak.upgrade() else { return false };
+        if let Some(done) = space::back(&ui) { return done; }
         if ui.global::<MenuState>().get_open() { menu::close(&ui); return true; }
         if ui.global::<ReportState>().get_open() { ui.global::<ReportState>().invoke_close(); return true; }
         if ui.global::<WelcomeState>().get_open() { return ui.global::<WelcomeState>().get_back() && { ui.global::<WelcomeState>().invoke_done(); true }; }

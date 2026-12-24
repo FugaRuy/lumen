@@ -8,6 +8,7 @@ pub static OPEN: AtomicBool = AtomicBool::new(false);
 
 /// Tells the phone when to wake Lumen up, when that changed (asked every two seconds).
 pub fn plan() {
+    if crate::space::inside() { return; }
     static SAID: AtomicI32 = AtomicI32::new(-2);
     let Some(e) = crate::ENGINE.get() else { return };
     let h = lumen::jobs::night_plans(&e.app).map(|h| h as i32).unwrap_or(-1);

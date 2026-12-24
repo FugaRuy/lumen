@@ -87,7 +87,8 @@ thread_local! {
 
 const SPEEDS: [f64; 8] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
 
-fn mpv() -> Option<Arc<Mpv>> { MPV.get().cloned() }
+pub fn mpv() -> Option<Arc<Mpv>> { MPV.get().cloned() }
+pub fn playing_id() -> Option<i64> { NOW.lock().as_ref().map(|n| n.id) }
 fn jumped() { *JUMPED.lock() = Some(Instant::now()); }
 /// The last item that was opened (for "Try again").
 static LAST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
@@ -423,6 +424,7 @@ pub fn show_loading(ui: &AppWindow, title: &str, text: &str) -> u64 {
     ps.set_chapter("".into());
     ps.set_skip_label("".into());
     ps.set_sync(false);
+    crate::clip::shut(ui, false);
     activity(ui);
     crate::jvm::immersive(true);
     AWAKE.store(true, Relaxed);
@@ -764,7 +766,9 @@ fn start_polling(ui: &AppWindow) {
             }
         }
         // SponsorBlock: jump over sponsors, self-promotion, reminders to subscribe…
-        if loaded && !paused {
+        crate::clip::room(&ui);
+        let clipping = ui.global::<crate::ClipState>().get_open();
+        if loaded && !paused && !clipping {
             let hit = NOW.lock().as_mut().and_then(|n| {
                 let i = n.skip.iter().position(|s| pos >= s.0 && pos < s.1 - 0.5 && s.1 - s.0 > 1.0)?;
                 if n.skipped.contains(&i) && pos > n.skip[i].0 + 1.5 { return None; }
@@ -807,7 +811,7 @@ fn start_polling(ui: &AppWindow) {
             let label = match &part { Some((_, p)) if how != "off" => if last(p) { "Next episode" } else { skip_words(&p.2) }, _ => "" };
             if ps.get_skip_label() != label { ps.set_skip_label(label.into()); ps.set_skip_fresh(true); }
             if let Some((_, p)) = &part { if pos > p.0 + 10.0 { ps.set_skip_fresh(false); } }
-            if let Some((i, p)) = part.filter(|_| how == "auto" && !paused) {
+            if let Some((i, p)) = part.filter(|_| how == "auto" && !paused && !clipping) {
                 let new = NOW.lock().as_mut().is_some_and(|n| { let k = 10_000 + i; let new = !n.skipped.contains(&k); if new { n.skipped.push(k); } new });
                 if new && pos < p.0 + 3.0 { skip_part(&ui, &p, last(&p)); }
             }
@@ -971,6 +975,7 @@ pub fn back(ui: &AppWindow) {
     if !ps.get_sheet().is_empty() { ps.set_sheet("".into()); return; }
     if ps.get_page() && ui.global::<crate::YtWatch>().get_comments_open() { ui.global::<crate::YtWatch>().set_comments_open(false); return; }
     if ps.get_sync() { ps.set_sync(false); return; }
+    if ui.global::<crate::ClipState>().get_open() { crate::clip::shut(ui, true); return; }
     if ps.get_can_shrink() && !ps.get_page() { shrink(ui); return; }
     close(ui);
 }
@@ -1036,6 +1041,7 @@ pub fn close(ui: &AppWindow) {
     ps.set_chapter("".into());
     ps.set_skip_label("".into());
     ps.set_sync(false);
+    crate::clip::shut(ui, false);
     layout(ui);
     crate::youtube::closed();
     crate::jvm::immersive(false);
@@ -1093,11 +1099,12 @@ fn tracks(kind: &str) -> Vec<Track> {
     }
     if kind == "more" {
         return [
-            ("Subtitles bigger", ""), ("Subtitles smaller", ""),
-            ("Subtitles too early or too late?", "Put them right with two taps"), ("Night sound", "Quiet voices louder, loud bangs softer"),
-            ("Sound later (+0.1 s)", ""), ("Sound earlier (−0.1 s)", ""),
-            ("Video info", "What's playing and how it's doing"),
-        ].iter().enumerate().map(|(i, (t, d))| Track { id: i as i32, kind: "more".into(), title: (*t).into(), detail: (*d).into(), selected: i == 3 && night_sound() }).collect();
+            (7, "Make a clip", "A piece of this as a video, a GIF or sound"),
+            (0, "Subtitles bigger", ""), (1, "Subtitles smaller", ""),
+            (2, "Subtitles too early or too late?", "Put them right with two taps"), (3, "Night sound", "Quiet voices louder, loud bangs softer"),
+            (4, "Sound later (+0.1 s)", ""), (5, "Sound earlier (−0.1 s)", ""),
+            (6, "Video info", "What's playing and how it's doing"),
+        ].iter().map(|(i, t, d)| Track { id: *i, kind: "more".into(), title: (*t).into(), detail: (*d).into(), selected: *i == 3 && night_sound() }).collect();
     }
     if kind == "info" { return info(&m); }
     if kind == "chapters" {
@@ -1325,6 +1332,7 @@ fn wire(ui: &AppWindow) {
                 ps.set_sheet_tracks(ModelRc::from(Rc::new(VecModel::from(tracks("info")))));
                 ps.set_sheet("info".into());
             }
+            "more" if t.id == 7 => { ps.set_sheet("".into()); crate::clip::open(&ui); }
             "more" if t.id == 2 => {
                 ps.set_sheet("".into());
                 HEARD.with(|h| h.set(None));

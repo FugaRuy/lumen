@@ -110,6 +110,7 @@ pub fn manage(ui: &AppWindow) { refresh(ui); open(ui, "youtube"); }
 pub fn maybe_ask(ui: &AppWindow, of: &str) {
     refresh(ui);
     warm(of);
+    if crate::space::inside() { return; }
     let s = ui.global::<AccountState>();
     let me = if of == "music" { s.get_music() } else { s.get_youtube() };
     if !me.id.is_empty() || ASKED.with(|a| a.get()) || WAITING.with(|w| w.borrow().is_some()) || crate::settings::local()["yt_no_ask"] == true { return; }

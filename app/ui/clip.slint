@@ -1,0 +1,133 @@
+// "Make a clip": which piece of the video, as what, and how big it may be. The piece plays over and over meanwhile.
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, Label, StateLayer, Choice, FilledButton } from "components.slint";
+
+export global ClipState {
+    in-out property <bool> open;
+    /// Seconds. The strip shows from w0 to w1.
+    in-out property <float> from;
+    in-out property <float> to;
+    in-out property <float> w0;
+    in-out property <float> w1: 1;
+    in-out property <string> from-text;
+    in-out property <string> to-text;
+    in-out property <string> long;
+    in-out property <string> kind: "mp4";
+    in-out property <int> mb;
+    in-out property <string> hint;
+    in-out property <bool> can: true;
+    /// What the panel takes from the picture.
+    in-out property <length> wide;
+    in-out property <length> high;
+    /// 0 = the start, 1 = the end, 2 = the whole piece; where to (seconds); true when the finger goes up.
+    callback drag(int, float, bool);
+    callback nudge(int, float);
+    callback choose(string, int);
+    callback make();
+    callback shut();
+}
+
+component Nudge inherits Rectangle {
+    in property <string> name;
+    in property <string> at;
+    callback by(float);
+    horizontal-stretch: 1;
+    height: 48px;
+    border-radius: 24px;
+    background: Theme.on-surface.with-alpha(0.07);
+    HorizontalLayout {
+        IconButton { icon: Icons.remove; clicked => { root.by(-0.5); } }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Label { text: root.name; font-size: Type.label-small; color: Theme.on-surface-variant; horizontal-alignment: center; }
+            Label { text: root.at; font-size: Type.title-medium; font-weight: Type.medium; horizontal-alignment: center; }
+        }
+        IconButton { icon: Icons.add; clicked => { root.by(0.5); } }
+    }
+}
+
+component Strip inherits Rectangle {
+    in property <float> position;
+    height: 52px;
+    pure function x-of(t: float) -> length { return 10px + (self.width - 20px) * clamp((t - ClipState.w0) / max(0.1, ClipState.w1 - ClipState.w0), 0, 1); }
+    pure function t-of(x: length) -> float { return ClipState.w0 + clamp((x - 10px) / (self.width - 20px), 0, 1) * (ClipState.w1 - ClipState.w0); }
+    property <length> a: root.x-of(ClipState.from);
+    property <length> b: root.x-of(ClipState.to);
+    property <int> grab: -1;
+    property <float> off;
+    Rectangle { x: 0; width: parent.width; height: 40px; y: 6px; border-radius: 20px; background: Theme.on-surface.with-alpha(0.09); }
+    Rectangle { x: root.a - 10px; width: root.b - root.a + 20px; height: 40px; y: 6px; border-radius: 20px; background: Theme.primary-container; }
+    if root.position > ClipState.from && root.position < ClipState.to: Rectangle { x: root.x-of(root.position) - 1px; y: 12px; width: 2px; height: 28px; border-radius: 1px; background: Theme.on-primary-container; }
+    for h in 2: Rectangle {
+        x: (h == 0 ? root.a : root.b) - self.width / 2;
+        width: root.grab == h ? 24px : 20px;
+        height: 52px;
+        border-radius: self.width / 2;
+        background: Theme.primary;
+        animate width { duration: Theme.short; }
+        Rectangle { width: 2px; height: 16px; border-radius: 1px; background: Theme.on-primary; }
+    }
+    TouchArea {
+        // (a finger is wider than a handle; the one that's nearest gets it)
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.grab = abs((self.mouse-x - root.a) / 1px) < 30 || abs((self.mouse-x - root.b) / 1px) < 30 || self.mouse-x < root.a || self.mouse-x > root.b ? (abs((self.mouse-x - root.a) / 1px) <= abs((self.mouse-x - root.b) / 1px) ? 0 : 1) : 2;
+                root.off = root.t-of(self.mouse-x) - (root.grab == 1 ? ClipState.to : ClipState.from);
+            }
+            if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) && root.grab >= 0 {
+                ClipState.drag(root.grab, root.t-of(self.mouse-x) - root.off, true);
+                root.grab = -1;
+            }
+        }
+        moved => { if root.grab >= 0 { ClipState.drag(root.grab, root.t-of(self.mouse-x) - root.off, false); } }
+    }
+}
+
+export component ClipPanel inherits Rectangle {
+    in property <length> bottom-inset;
+    in property <length> side-inset;
+    in property <bool> beside;          // sideways: next to the picture instead of under it
+    in property <float> position;
+    out property <length> wants: cp.preferred-height;
+    background: Theme.surface-container-high;
+    border-top-left-radius: Theme.corner-xl;
+    border-top-right-radius: root.beside ? 0 : Theme.corner-xl;
+    border-bottom-left-radius: root.beside ? Theme.corner-xl : 0;
+    clip: true;
+    TouchArea { }
+    Flickable {
+        content-height: cp.preferred-height;
+        interactive: cp.preferred-height > root.height;
+        cp := VerticalLayout {
+            y: 0;
+            padding: 20px; padding-top: 8px; padding-right: 20px + (root.beside ? root.side-inset : 0px); padding-bottom: root.beside ? 12px : root.bottom-inset + 14px;
+            spacing: 10px;
+            HorizontalLayout {
+                height: 44px;
+                Label { text: "Make a clip"; font-family: Theme.display; font-size: 20px; font-weight: Type.bold; vertical-alignment: center; }
+                Label { text: "  " + ClipState.long; font-size: Type.body-medium; color: Theme.on-surface-variant; vertical-alignment: center; horizontal-stretch: 1; }
+                IconButton { icon: Icons.close; clicked => { ClipState.shut(); } }
+            }
+            Strip { position: root.position; }
+            HorizontalLayout {
+                spacing: 10px;
+                Nudge { name: "Start"; at: ClipState.from-text; by(d) => { ClipState.nudge(0, d); } }
+                Nudge { name: "End"; at: ClipState.to-text; by(d) => { ClipState.nudge(1, d); } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Choice { text: "Video"; on: ClipState.kind == "mp4"; clicked => { ClipState.choose("mp4", ClipState.mb); } }
+                Choice { text: "GIF"; on: ClipState.kind == "gif"; clicked => { ClipState.choose("gif", ClipState.mb); } }
+                Choice { text: "Only sound"; on: ClipState.kind == "mp3"; clicked => { ClipState.choose("mp3", ClipState.mb); } }
+            }
+            if ClipState.kind == "mp4": HorizontalLayout {
+                spacing: 8px;
+                for m in [0, 10, 25, 50]: Choice { text: m == 0 ? "Any size" : m + " MB"; on: ClipState.mb == m; clicked => { ClipState.choose("mp4", m); } }
+            }
+            Label { text: ClipState.hint; font-size: Type.body-medium; color: ClipState.can ? Theme.on-surface-variant : Theme.error; wrap: word-wrap; }
+            FilledButton { height: 48px; text: "Make it"; icon: Icons.content-cut; opacity: ClipState.can ? 1 : 0.4; clicked => { if ClipState.can { ClipState.make(); } } }
+        }
+    }
+}

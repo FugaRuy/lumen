@@ -12,6 +12,7 @@ export struct Job {
     status: string,    // queued | running | paused | error | done | cancelled
     pct: float,        // 0..1, < 0 = unknown
     can-open: bool,
+    can-share: bool,   // a file in Downloads/Lumen
     waits: bool,       // for Wi-Fi or for the night: there's a button to start it now
 }
 
@@ -31,6 +32,7 @@ export global DownloadsState {
     callback resume(int);
     callback cancel(int);
     callback retry(int);
+    callback share(int);
     callback remove(int);
     callback open(int);
     callback pause-all();
@@ -76,6 +78,7 @@ component JobRow inherits Rectangle {
     callback remove();
     callback open();
     callback rest();
+    callback share();
     min-height: 80px;
     StateLayer { pressed: ta.pressed && root.job.can-open; }
     ta := TouchArea { enabled: root.job.can-open; clicked => { root.open(); } }
@@ -110,6 +113,7 @@ component JobRow inherits Rectangle {
             if !root.job.waits && (root.job.status == "running" || root.job.status == "queued"): IconButton { icon: Icons.pause; y: (parent.height - self.height) / 2; clicked => { root.pause(); } }
             if root.job.status == "paused" && !root.job.waits: IconButton { icon: Icons.play-arrow; y: (parent.height - self.height) / 2; clicked => { root.resume(); } }
             if root.job.status == "kept": IconButton { icon: Icons.download; y: (parent.height - self.height) / 2; clicked => { root.rest(); } }
+            if root.job.can-share: IconButton { icon: Icons.share; ink: Theme.primary; y: (parent.height - self.height) / 2; clicked => { root.share(); } }
             if root.job.status == "error": IconButton { icon: Icons.refresh; y: (parent.height - self.height) / 2; clicked => { root.retry(); } }
             if !root.torrent && (root.job.status == "running" || root.job.status == "queued" || root.job.status == "paused"): IconButton { icon: Icons.close; y: (parent.height - self.height) / 2; clicked => { root.cancel(); } }
             if !root.torrent && (root.job.status == "error" || root.job.status == "done" || root.job.status == "cancelled"): IconButton { icon: Icons.close; y: (parent.height - self.height) / 2; clicked => { root.remove(); } }
@@ -229,6 +233,7 @@ export component DownloadsScreen inherits Page {
                 }
                 for j in DownloadsState.finished: JobRow {
                     job: j;
+                    share => { DownloadsState.share(j.id); }
                     remove => { DownloadsState.remove(j.id); }
                     open => { DownloadsState.open(j.id); }
                 }

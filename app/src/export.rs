@@ -18,9 +18,12 @@ const VIDEO: &[(&str, &str, &str)] = &[
     ("original", "Original file", "Exactly as downloaded, subtitles next to it. The quickest."),
     ("phone", "MP4 for any device", "Up to 1080p, subtitles inside. Converting can take a while."),
     ("phone-small", "Small MP4 (720p)", "About a third of the size. Converting can take a while."),
+    ("fit", "Fit in so many MB", "For Discord, an e-mail… You choose the size."),
     ("windows", "MKV with everything", "Every audio track and subtitle, for PC and TV."),
     ("mp3", "Sound only (MP3)", "For listening without the picture."),
 ];
+/// "Fit in so many MB".
+const SIZES: &[(&str, &str, &str)] = &[("8", "8 MB", ""), ("10", "10 MB", "Discord"), ("16", "16 MB", ""), ("25", "25 MB", "Most e-mail"), ("50", "50 MB", ""), ("100", "100 MB", ""), ("200", "200 MB", ""), ("500", "500 MB", ""), ("1000", "1 GB", "")];
 const AUDIO: &[(&str, &str, &str)] = &[
     ("original", "Original file", "Exactly as downloaded. The quickest."),
     ("mp3", "MP3 (320 kbps)", "Works on everything, with cover and tags."),
@@ -45,13 +48,29 @@ pub fn open(ui: &AppWindow, items: Vec<Item>, title: &str) {
         else if items.iter().all(|i| matches!(lumen::reader::kind_of(std::path::Path::new(&i.file)), "html" | "text")) { v.push(("epub", "EPUB (e-book)", one)); }
         v.push(("original", "Original files", "Exactly as downloaded"));
         v
-    } else if items.iter().all(lumen::export::is_audio_item) { AUDIO.to_vec() } else { VIDEO.to_vec() };
+    } else if items.iter().all(lumen::export::is_audio_item) { AUDIO.to_vec() } else { VIDEO.iter().filter(|k| k.0 != "fit" || n == 1).copied().collect() };
     let es = ui.global::<ExportState>();
     es.set_title(title.into());
     es.set_sub(format!("{}Goes to Downloads → Lumen", if n == 1 { String::new() } else { format!("{n} downloaded files · ") }).into());
     es.set_kinds(ModelRc::from(Rc::new(VecModel::from(kinds.into_iter().map(|(k, a, b)| ExportKind { key: k.into(), name: a.into(), hint: b.into() }).collect::<Vec<_>>()))));
     es.set_open(true);
     WHAT.with(|w| *w.borrow_mut() = items);
+}
+
+/// Which size: the ones this video can be made into, and how sharp it will be.
+fn sizes(ui: &AppWindow) {
+    let Some(i) = WHAT.with(|w| w.borrow().first().cloned()) else { return };
+    let (now, long) = (std::fs::metadata(&i.file).map(|m| m.len() as f64 / 1e6).unwrap_or(0.0), i.duration.unwrap_or(0.0).max(1.0));
+    let kinds: Vec<ExportKind> = SIZES.iter().filter_map(|(k, name, what)| {
+        let mb: f64 = k.parse().ok()?;
+        if now > 0.0 && mb >= now { return None; }
+        let (_, _, h) = lumen::clips::plan(mb, long, 0, true)?;
+        Some(ExportKind { key: format!("fit:{k}").into(), name: (*name).into(), hint: format!("{}About {h}p{}", if what.is_empty() { String::new() } else { format!("{what} · ") }, if h <= 240 { ", so quite blurry" } else { "" }).into() })
+    }).collect();
+    let es = ui.global::<ExportState>();
+    es.set_sub(if kinds.is_empty() { "It's too long for a small file. A clip of the best part does fit: ⋮ in the player → Make a clip.".into() } else { format!("It's {} now. Converting can take a while.", crate::downloads::size((now * 1e6) as u64)).into() });
+    es.set_kinds(ModelRc::from(Rc::new(VecModel::from(kinds))));
+    es.set_open(true);
 }
 
 pub fn open_ids(ui: &AppWindow, ids: &[i64], title: &str) {
@@ -71,6 +90,12 @@ pub fn wire(ui: &AppWindow) {
     let _ = lumen::export::SAVE.set(|file, folder, name| crate::jvm::save_to_downloads(file, folder, name));
     let w = ui.as_weak();
     ui.global::<ExportState>().on_pick(move |kind| {
+        if kind == "fit" { if let Some(ui) = w.upgrade() { sizes(&ui); } return; }
+        if let Some(mb) = kind.strip_prefix("fit:") {
+            let Some(i) = WHAT.with(|x| x.borrow_mut().pop()) else { return };
+            crate::clip::start(w.clone(), json!({ "id": i.id, "mb": mb.parse::<f64>().unwrap_or(10.0) }), "video");
+            return;
+        }
         let items = WHAT.with(|x| std::mem::take(&mut *x.borrow_mut()));
         let Some(engine) = crate::ENGINE.get().cloned() else { return };
         let (w, kind) = (w.clone(), kind.to_string());

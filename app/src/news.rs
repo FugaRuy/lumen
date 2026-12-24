@@ -10,13 +10,14 @@ fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().clo
 
 /// Once, when the engine is ready.
 pub fn start(ui: &AppWindow) {
-    let _ = lumen::news::SHOW.set(Box::new(|n| crate::jvm::show_news(&n)));
+    if !crate::space::inside() { let _ = lumen::news::SHOW.set(Box::new(|n| crate::jvm::show_news(&n))); }
     schedule();
     bell(ui);
 }
 
 /// How often Android wakes Lumen up while it's closed. Also after a change in the settings.
 pub fn schedule() {
+    if crate::space::inside() { return; } // (that's about the normal library)
     let Some(e) = engine() else { return };
     let s = e.app.settings();
     let any = s.notify_shows || s.notify_podcasts || s.notify_videos || s.notify_chapters;
@@ -133,6 +134,10 @@ fn go(ui: &AppWindow, o: &Value, tapped: bool) {
         "add-source" => { tab(crate::TAB_READ); crate::connect::open(ui, ""); }
         "play" => if e.app.db.item(id).is_some() { tab(crate::TAB_WATCH); crate::player::open(ui.as_weak(), id) },
         "sign-in" => if o["open"] == true { ui.global::<crate::AccountState>().invoke_sign_in("youtube".into()) } else { crate::account::ask_now(ui, "youtube") },
+        "private" => crate::space::open(ui), // (as if you tapped it in Settings: it asks for the code)
+        // (the preview has no other apps to go to)
+        "away" if !cfg!(target_os = "android") => crate::space::left(),
+        "back" if !cfg!(target_os = "android") => crate::space::returned(),
         "video" => { tab(crate::TAB_YOUTUBE); crate::youtube::play(ui, o["video"].clone()) }
         _ => {}
     }

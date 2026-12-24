@@ -159,6 +159,15 @@ pub fn cmd(program: &Path) -> Command {
     c
 }
 
+/// For work that takes a while next to something else (making a clip while a video plays): the rest of the phone goes first.
+pub fn calmly(c: &mut Command) {
+    #[cfg(unix)]
+    // SAFETY: only a system call, between fork and exec.
+    unsafe { c.pre_exec(|| { libc::setpriority(libc::PRIO_PROCESS as _, 0, 12); Ok(()) }); }
+    #[cfg(not(unix))]
+    let _ = c;
+}
+
 /// Stop a tool *and everything it started*. yt-dlp and gallery-dl are packed programs that run
 /// as a launcher plus a worker; stopping only the launcher would leave the worker downloading.
 pub async fn kill_tree(child: &mut tokio::process::Child) {

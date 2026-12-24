@@ -1,5 +1,5 @@
 // Lumen — the Android app's window: four tabs over a Material 3 navigation bar, edge to edge.
-import { Dialog, AppKeys, Art, Glow, TabInk, Hero, HeroCard, Tops, Scroller, Pull, Past, Net, NetLine, TextButton, Touch } from "components.slint";
+import { SpaceState, Dialog, AppKeys, Art, Glow, TabInk, Hero, HeroCard, Tops, Scroller, Pull, Past, Net, NetLine, TextButton, Touch } from "components.slint";
 import { MenuState, MenuRow, MenuSheet } from "menu.slint";
 import { ReportState, ReportScreen } from "report.slint";
 import { WelcomeState, WelcomeScreen, BackRow } from "welcome.slint";
@@ -7,6 +7,8 @@ import { TestState, TestRow, TestStep, TesterScreen } from "tester.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Card, Shelf, NavDest, NavBar, TopBar, IconButton, ShelfRow, EmptyState, Label, StateLayer } from "components.slint";
+import { ClipState } from "clip.slint";
+import { SpaceScreen } from "space.slint";
 import { PlayerScreen, PlayerState, Track } from "player.slint";
 import { DetailScreen, DetailState, Episode, SrcItem, StoryCard } from "detail.slint";
 import { SearchScreen, SearchState } from "search.slint";
@@ -25,7 +27,7 @@ import { ListenScreen } from "listen.slint";
 import { ConnectState, ConnectScreen, StoreState, StoreScreen, StoreItem, FilterState, FilterSheet, FilterRow, CatalogState, CatalogScreen, CatRow } from "sources.slint";
 import { MusicTab, MusicState, MusicPage, MusicPageScreen, Tile, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ListScreen, MusicSearchScreen, MiniPlayer, FullPlayer, SongSheet, SongEdit, SongEditScreen } from "music.slint";
 
-export { StoryCard, PickState, PickCard, SongEdit, ReportState, WelcomeState, BackRow, MenuState, MenuRow, Touch, TestState, TestRow, TestStep, Tops, Past, Net, ConnectState, StoreState, StoreItem, FilterState, FilterRow, CatalogState, CatRow, Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block, Spot, TocRow, HitRow, Meaning, YtState, YtPage, YtWatch, Vid, Comment, AppKeys, Icons }
+export { SpaceState, ClipState, StoryCard, PickState, PickCard, SongEdit, ReportState, WelcomeState, BackRow, MenuState, MenuRow, Touch, TestState, TestRow, TestStep, Tops, Past, Net, ConnectState, StoreState, StoreItem, FilterState, FilterRow, CatalogState, CatRow, Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block, Spot, TocRow, HitRow, Meaning, YtState, YtPage, YtWatch, Vid, Comment, AppKeys, Icons }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;
@@ -421,4 +423,7 @@ export component AppWindow inherits Window {
             tba := TouchArea { clicked => { root.toast-do(); } }
         }
     }
+
+    // The private space's code: over everything, also over messages that say what you were doing.
+    if SpaceState.open: SpaceScreen { width: parent.width; height: parent.height; top-inset: root.top; bottom-inset: root.bottom; }
 }

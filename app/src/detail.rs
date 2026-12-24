@@ -92,6 +92,7 @@ pub fn open(ui: &AppWindow, source: i64) {
     ds.set_all_offline(!items.is_empty() && offline == items.len());
     ds.set_getting("".into());
     ds.set_any_offline(offline > 0);
+    ds.set_can_move(true);
     ds.set_loading(false);
     ds.set_titles(false);
     ds.set_sheet(false);
@@ -212,6 +213,7 @@ fn update(ui: &AppWindow) {
         if ds.get_can_mark() { ds.set_marked(!p.items.is_empty() && p.items.iter().all(|i| i.watched)); }
     });
     ds.set_all_offline(all_done);
+    ds.set_can_move(true);
     ds.set_any_offline(PAGE.with(|p| p.borrow().as_ref().is_some_and(|p| p.items.iter().any(|i| i.status == "done"))));
 }
 
@@ -225,8 +227,16 @@ pub fn open_title(ui: &AppWindow, title: crate::discover::Title) {
     crate::story::load(ui, format!("/api/story/{}/{}", crate::discover::enc(&title.typ), crate::discover::enc(&title.id)));
     PAGE.with(|p| *p.borrow_mut() = Some(Page { source: 0, items: vec![], seasons: vec![], title: Some(title), _timer: timer, looking: false }));
     ui.global::<DetailState>().set_can_remove(false);
+    ui.global::<DetailState>().set_can_move(false);
     ui.global::<DetailState>().set_removing(false);
     ui.global::<DetailState>().set_open(true);
+}
+
+/// What the open page is about went to the other library.
+pub fn left_library(ui: &AppWindow) {
+    PAGE.with(|p| *p.borrow_mut() = None);
+    ui.global::<DetailState>().set_open(false);
+    ui.global::<crate::PageState>().set_open(false);
 }
 
 /// The page on screen was only opened to look at (a podcast from a search).
@@ -396,6 +406,15 @@ pub fn wire(ui: &AppWindow) {
             }
             crate::watch::refresh(w);
         });
+    });
+    let w = ui.as_weak();
+    ds.on_to_private(move || {
+        let (Some(ui), Some(engine)) = (w.upgrade(), crate::ENGINE.get()) else { return };
+        let name = ui.global::<DetailState>().get_title();
+        // A title from an add-on: what's in the library of it (played, followed or downloaded).
+        let sources = if is_title() { with_title(|t| { let mut v: Vec<i64> = t.have.values().filter_map(|h| h["id"].as_i64()).filter_map(|i| engine.app.db.item(i)).filter_map(|i| i.source_id).collect(); v.sort(); v.dedup(); v }).unwrap_or_default() }
+            else { PAGE.with(|p| p.borrow().as_ref().map(|p| vec![p.source]).unwrap_or_default()) };
+        crate::space::move_ask(&ui, sources, &name);
     });
     let w = ui.as_weak();
     ds.on_export(move |id| {
