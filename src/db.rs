@@ -60,6 +60,9 @@ pub struct Settings {
     pub subtitles: bool,
     pub sub_langs: String,
     pub sponsorblock: bool,
+    /// Titles and pictures without the shouting (DeArrow), and an estimate of the dislikes (Return YouTube Dislike).
+    pub calm_titles: bool,
+    pub show_dislikes: bool,
     pub sb_categories: String,
     pub embed_meta: bool,
     pub concurrency: u32,
@@ -162,6 +165,8 @@ impl Default for Settings {
             subtitles: true,
             sub_langs: "en.*,en".into(),
             sponsorblock: true,
+            calm_titles: true,
+            show_dislikes: true,
             sb_categories: "sponsor,selfpromo,interaction".into(),
             embed_meta: true,
             concurrency: 2,

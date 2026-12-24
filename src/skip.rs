@@ -92,6 +92,21 @@ pub async fn parts(app: &App, id: i64, dur: f64) -> Vec<Part> {
     found
 }
 
+/// What the services really answer (the live check in the build).
+#[cfg(test)]
+pub async fn live(app: &App) {
+    for (name, url) in [
+        ("skipdb", "https://api.skipdb.tv/api/segments?imdb_id=tt0903747&season=1&episode=1&duration=3480"),
+        ("theintrodb", "https://api.theintrodb.org/v2/media?imdb_id=tt0903747&season=1&episode=1"),
+        ("aniskip", "https://api.aniskip.com/v2/skip-times/40028/1?types[]=op&types[]=ed&types[]=mixed-op&types[]=mixed-ed&types[]=recap&episodeLength=0"),
+    ] {
+        let said = match app.http.get(url).header("User-Agent", "Lumen").timeout(Duration::from_secs(8)).send().await { Ok(r) => { let s = r.status().as_u16(); (s, r.text().await.unwrap_or_default()) } Err(e) => (0, e.to_string()) };
+        let v: Value = serde_json::from_str(&said.1).unwrap_or(Value::Null);
+        println!("YT-LIVE {name}: {} {:?} from {}", said.0, if name == "aniskip" { aniskip(&v, 0.0) } else { segments(&v, 0.0) }, said.1.chars().take(260).collect::<String>().replace('\n', " "));
+    }
+    println!("YT-LIVE kitsu to mal: {:?} (40028 is right)", mal_id(app, "kitsu:42422").await);
+}
+
 pub fn routes() -> Router<App> {
     Router::new().route("/api/items/{id}/parts", get(|State(app): State<App>, Path(id): Path<i64>, Query(q): Query<HashMap<String, String>>| async move {
         let v: R = Ok(Json(json!(parts(&app, id, q.get("dur").and_then(|d| d.parse().ok()).unwrap_or(0.0)).await))); v

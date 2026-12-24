@@ -147,7 +147,7 @@ pub(crate) async fn who(app: &App, a: &ytaccount::Account) -> Result<Value> {
 }
 
 /// POST to InnerTube. `music` = music.youtube.com (WEB_REMIX), else www.youtube.com (WEB).
-async fn call(app: &App, music: bool, endpoint: &str, body: Value) -> Result<Value> { call_q(app, music, endpoint, "", body).await }
+pub(crate) async fn call(app: &App, music: bool, endpoint: &str, body: Value) -> Result<Value> { call_q(app, music, endpoint, "", body).await }
 
 /// The same, with extra query parameters (YouTube Music's next pages use "ctoken").
 async fn call_q(app: &App, music: bool, endpoint: &str, query: &str, mut body: Value) -> Result<Value> {
@@ -199,14 +199,14 @@ fn best_thumb(v: &Value) -> String {
 }
 
 /// First value under `key` anywhere inside `v`.
-fn find<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
+pub(crate) fn find<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
     match v {
         Value::Object(m) => { if let Some(x) = m.get(key) { return Some(x); } m.values().find_map(|x| find(x, key)) }
         Value::Array(a) => a.iter().find_map(|x| find(x, key)),
         _ => None,
     }
 }
-fn find_all<'a>(v: &'a Value, key: &str, out: &mut Vec<&'a Value>) {
+pub(crate) fn find_all<'a>(v: &'a Value, key: &str, out: &mut Vec<&'a Value>) {
     match v {
         Value::Object(m) => { for (k, x) in m { if k == key { out.push(x); } else { find_all(x, key, out); } } }
         Value::Array(a) => { for x in a { find_all(x, key, out); } }
@@ -335,11 +335,28 @@ fn page(v: &Value) -> Value {
 
 // ------------------------------------------------------------------ YouTube
 
-pub async fn search(app: &App, q: &str, filter: &str, cont: Option<&str>) -> Result<Value> {
+/// What kind of result, in which order, how recent and how long, the way YouTube writes it down.
+fn search_params(kind: &str, sort: &str, date: &str, long: &str) -> String {
+    use base64::Engine;
+    let one = |f: u8, v: u8| if v > 0 { vec![f << 3, v] } else { vec![] };
+    let inner: Vec<u8> = [
+        one(1, match date { "today" => 2, "week" => 3, "month" => 4, "year" => 5, _ => 0 }),
+        one(2, match kind { "videos" => 1, "channels" => 2, "playlists" => 3, "shorts" => 9, _ => 0 }),
+        one(3, match long { "short" => 1, "long" => 2, "middle" => 3, _ => 0 }),
+    ].concat();
+    let mut out = one(1, match sort { "new" => 2, "views" => 3, _ => 0 });
+    if !inner.is_empty() { out.extend([0x12, inner.len() as u8]); out.extend(inner); }
+    base64::engine::general_purpose::STANDARD.encode(out)
+}
+
+/// `how`: (order, how recent, how long).
+pub async fn search(app: &App, q: &str, filter: &str, how: (&str, &str, &str), cont: Option<&str>) -> Result<Value> {
     let body = match cont {
         Some(c) => json!({ "continuation": c }),
         None => {
-            let params = match filter { "videos" => "EgIQAQ==", "channels" => "EgIQAg==", "playlists" => "EgIQAw==", "shorts" => "EgIQCQ==", _ => "" };
+            // Recent or long is about videos.
+            let kind = if filter.is_empty() && (!how.1.is_empty() || !how.2.is_empty()) { "videos" } else { filter };
+            let params = if matches!(kind, "" | "videos" | "shorts") { search_params(kind, how.0, how.1, how.2) } else { search_params(kind, "", "", "") };
             if params.is_empty() { json!({ "query": q }) } else { json!({ "query": q, "params": params }) }
         }
     };
@@ -388,7 +405,7 @@ async fn related_mix(app: &App, round: usize) -> Result<Value> {
     if lists.iter().all(|l| l.is_empty()) && round == 0 {
         // nothing watched yet: popular music, gaming, news and so on
         let qs = ["trending today", "new music videos", "gaming highlights", "documentary", "podcast clips"];
-        for r in futures::future::join_all(qs.iter().map(|q| search(app, q, "videos", None))).await.into_iter().flatten() {
+        for r in futures::future::join_all(qs.iter().map(|q| search(app, q, "videos", Default::default(), None))).await.into_iter().flatten() {
             lists.push(r["items"].as_array().cloned().unwrap_or_default().into_iter().take(8).collect());
         }
     }
@@ -504,7 +521,7 @@ pub async fn watch_next(app: &App, id: &str) -> Result<Value> {
     Ok(json!({
         "id": id, "title": txt(&p["title"]), "views": views, "date": txt(&p["dateText"]), "relative_date": txt(&p["relativeDateText"]), "likes": likes,
         "channel": channel, "channel_id": channel_id, "avatar": best_thumb(&owner["thumbnail"]), "subs": txt(&owner["subscriberCountText"]),
-        "description": desc, "related": related, "next": next_token(&secondary), "chapters": chapters,
+        "description": desc, "related": related, "next": next_token(&secondary), "chapters": chapters, "comments": crate::ytmore::comments_token(&v),
     }))
 }
 
@@ -748,6 +765,7 @@ async fn ask(app: &App, n: usize, id: &str, audio_only: bool) -> Result<Answer> 
         "duration": details["lengthSeconds"].as_str().and_then(|s| s.parse::<f64>().ok()),
         "thumb": format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),
         "captions": captions_in(&v),
+        "sheets": crate::ytmore::sheets(&v, details["lengthSeconds"].as_str().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0)),
     });
     let small = whole.filter(|_| !live).map(|f| {
         let mut o = out.clone();
@@ -1306,6 +1324,14 @@ fn _keep(_: Map<String, Value>) {}
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn search_filters() {
+        assert_eq!(super::search_params("videos", "", "", ""), "EgIQAQ==");
+        assert_eq!(super::search_params("channels", "", "", ""), "EgIQAg==");
+        assert_eq!(super::search_params("", "", "", ""), "");
+        // newest first, this week, over 20 minutes, videos: the same as on youtube.com
+        assert_eq!(super::search_params("videos", "new", "week", "long"), "CAISBggDEAEYAg==");
+    }
     #[tokio::test]
     async fn subtitles() {
         let d = std::env::temp_dir().join(format!("lumen-caps-{}", std::process::id()));
@@ -1527,11 +1553,26 @@ mod tests {
                 Err(e) => println!("YT-LIVE as TV {id}: FAIL {e:#}"),
             }
         }
-        let s = search(&app, "lofi hip hop", "videos", None).await;
+        let s = search(&app, "lofi hip hop", "videos", Default::default(), None).await;
         report("search", &s, &|v| format!("{} items, first {:?}, next {}", n(v), v["items"][0]["title"], v["next"].is_string()));
-        if let Ok(v) = &s { if let Some(t) = v["next"].as_str() { let m = search(&app, "lofi hip hop", "videos", Some(t)).await; report("search page 2", &m, &|v| format!("{} items", n(v))); } }
+        if let Ok(v) = &s { if let Some(t) = v["next"].as_str() { let m = search(&app, "lofi hip hop", "videos", Default::default(), Some(t)).await; report("search page 2", &m, &|v| format!("{} items", n(v))); } }
         let w = watch_next(&app, "dQw4w9WgXcQ").await;
         report("watch page", &w, &|v| format!("title {:?} channel {:?} views {:?} related {}", v["title"], v["channel"], v["views"], v["related"].as_array().map(|a| a.len()).unwrap_or(0)));
+        // comments, search in an order, subtitles (also translated), the small pictures, and the lists made by viewers
+        let ct = w.as_ref().ok().and_then(|v| v["comments"].as_str().map(String::from));
+        match ct { None => println!("YT-LIVE comments: FAIL no way to ask"), Some(t) => {
+            let c = crate::ytmore::comments(&app, &t).await;
+            report("comments", &c, &|v| format!("{} of {:?}, first {:?} by {:?}, {} answers, next {}, newest {}", n(v), v["count"], v["items"][0]["text"].as_str().map(|t| t.chars().take(40).collect::<String>()), v["items"][0]["by"], v["items"][0]["answers"], v["next"].is_string(), v["newest"].is_string()));
+            if let Some(m) = c.ok().and_then(|v| v["items"].as_array()?.iter().find_map(|x| x["more"].as_str().map(String::from))) { report("answers", &crate::ytmore::comments(&app, &m).await, &|v| format!("{} answers", n(v))); }
+        } }
+        report("search new, this week, long", &search(&app, "lofi hip hop", "videos", ("new", "week", "long"), None).await, &|v| format!("{} items: {}", n(v), v["items"].as_array().into_iter().flatten().take(5).map(|x| format!("{} {}", x["published"], x["duration"])).collect::<Vec<_>>().join(", ")));
+        if let Ok(st) = stream(&app, "dQw4w9WgXcQ", false).await {
+            let l = captions(&app, &st);
+            println!("YT-LIVE subtitles: {} of them; sheets {}", l.as_array().map_or(0, |a| a.len()), st["sheets"].to_string().chars().take(160).collect::<String>());
+            for k in ["0", "0.nl"] { match caption(&app, "dQw4w9WgXcQ", k).await { Ok(p) => println!("YT-LIVE subtitle {k}: OK {} bytes", std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)), Err(e) => println!("YT-LIVE subtitle {k}: FAIL {e:#}") } }
+        }
+        println!("YT-LIVE calm: {} dislikes {:?}", crate::ytmore::calm(&app, "dQw4w9WgXcQ", "Rick Astley - Never Gonna Give You Up").await, crate::ytmore::dislikes(&app, "dQw4w9WgXcQ").await);
+        crate::skip::live(&app).await;
         let c = channel(&app, "UCuAXFkgsw1L7xaCfnd5JJOw", "videos", None).await;
         report("channel", &c, &|v| format!("{:?} {} items subs {:?}", v["title"], n(v), v["subs"]));
         let f = channel_feed(&app, "UCuAXFkgsw1L7xaCfnd5JJOw").await.map(|l| json!({ "items": l }));

@@ -402,6 +402,9 @@ multimedia app requirements, Chromium's `CodecNeedsFlushWorkaround`.
 
 ## Known problems and open work
 
+- **He reported (24 Dec, 19:58): "scrolling through the app is slugging and doesnt feel responsive and llightning fast. it also seems
+  that it doesnt work well with my 120 hz display, fix it after you're done".** Goes in the next APK, after the YouTube part.
+
 - Not confirmed on his phone: night downloads, shaking, sharing a report, PDFs, music home, gestures and brightness, adding Torrentio, a real VPN.
 - GitHub's machines get YouTube's robot check in the emulator, so real playback only shows on his phone.
 - `LUMEN_VERSION_CODE` is probably always 1 (the checkout on GitHub has no history).

@@ -33,6 +33,7 @@ pub mod tools;
 pub mod ytdlp;
 pub mod yt;
 pub mod ytaccount;
+pub mod ytmore;
 pub mod ytjs;
 
 use parking_lot::{Mutex, RwLock};

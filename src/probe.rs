@@ -122,7 +122,7 @@ type Out = Result<Option<(&'static str, String)>>;
 
 async fn youtube(app: &App, log: &mut Log) -> Out {
     log.step("Search", async {
-        let v = crate::yt::search(app, "big buck bunny", "", None).await?;
+        let v = crate::yt::search(app, "big buck bunny", "", Default::default(), None).await?;
         let n = v["items"].as_array().or(v.as_array()).map_or(0, |a| a.len());
         if n == 0 { bail!("YouTube found nothing") }
         Ok(((), plural(n, "result", "results")))

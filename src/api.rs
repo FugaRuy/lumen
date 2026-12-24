@@ -190,6 +190,7 @@ pub fn router(app: App) -> Router {
         .merge(crate::connect::routes())
         .merge(crate::probe::routes())
         .merge(crate::skip::routes())
+        .merge(crate::ytmore::routes())
         .merge(crate::update::routes())
         .layer(axum::middleware::from_fn_with_state(app.clone(), auth::guard))
         .with_state(app)
@@ -221,7 +222,7 @@ async fn save_settings(State(app): State<App>, Extension(Local(local)): Extensio
         let keep = cur.clone();
         s = Settings {
             default_preset: s.default_preset, subtitles: s.subtitles, sub_langs: s.sub_langs,
-            sponsorblock: s.sponsorblock, sb_categories: s.sb_categories, embed_meta: s.embed_meta,
+            sponsorblock: s.sponsorblock, calm_titles: s.calm_titles, show_dislikes: s.show_dislikes, sb_categories: s.sb_categories, embed_meta: s.embed_meta,
             concurrency: s.concurrency, cache_on_play: s.cache_on_play, wifi_only: s.wifi_only, check_hours: s.check_hours, follow_download: s.follow_download,
             notify_shows: s.notify_shows, notify_podcasts: s.notify_podcasts, notify_videos: s.notify_videos, notify_chapters: s.notify_chapters, notify_closed: s.notify_closed,
             autoplay_next: s.autoplay_next, seed_mode: s.seed_mode, seed_ratio: s.seed_ratio,
@@ -390,13 +391,14 @@ async fn news_check(State(app): State<App>) -> R {
 }
 async fn yt_history(State(app): State<App>) -> R { Ok(Json(json!({ "items": crate::yt::history(&app, 300), "next": null }))) }
 async fn yt_search(State(app): State<App>, q: Q) -> R {
-    Ok(Json(crate::yt::search(&app, qs(&q, "q").unwrap_or(""), qs(&q, "filter").unwrap_or(""), qs(&q, "next")).await?))
+    Ok(Json(crate::yt::search(&app, qs(&q, "q").unwrap_or(""), qs(&q, "filter").unwrap_or(""), (qs(&q, "sort").unwrap_or(""), qs(&q, "date").unwrap_or(""), qs(&q, "long").unwrap_or("")), qs(&q, "next")).await?))
 }
 async fn yt_suggest(State(app): State<App>, q: Q) -> R { Ok(Json(json!(crate::yt::suggestions(&app, qs(&q, "q").unwrap_or("")).await.unwrap_or_default()))) }
 async fn yt_video(State(app): State<App>, Path(id): Path<String>) -> R {
     let mut v = crate::yt::watch_next(&app, &id).await?;
     let cid = v["channel_id"].as_str().unwrap_or("").to_string();
     v["subscribed"] = json!(crate::yt::is_subscribed(&app, &cid));
+    v["later"] = json!(crate::ytmore::later(&app).iter().any(|x| x["id"] == json!(id)));
     v["downloaded"] = json!(app.db.item_by_url(&format!("https://www.youtube.com/watch?v={id}")).and_then(|i| app.db.item(i)).is_some_and(|i| i.status == "done"));
     Ok(Json(v))
 }
@@ -456,7 +458,7 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
         let audio = st["audio"].as_str().map(|a| px(a, true));
         let video = if audio_only { None } else { crate::yt::choose(&app, &st, want, limit) };
         let sizes: Vec<Value> = st["videos"].as_array().into_iter().flatten().map(|v| json!({ "h": v["h"], "fps": v["fps"], "rate": v["rate"] })).collect();
-        extra = json!({ "audio_url": if audio_only || st["whole"] == true { Value::Null } else { json!(audio) }, "whole": st["whole"], "user_agent": st["ua"], "live": st["live"], "height": video.as_ref().map(|v| v["h"].clone()), "sizes": sizes, "captions": crate::yt::captions(&app, &st) });
+        extra = json!({ "audio_url": if audio_only || st["whole"] == true { Value::Null } else { json!(audio) }, "whole": st["whole"], "user_agent": st["ua"], "live": st["live"], "height": video.as_ref().map(|v| v["h"].clone()), "sizes": sizes, "captions": crate::yt::captions(&app, &st), "sheets": st["sheets"] });
         if audio_only { audio.unwrap_or_default() } else { video.as_ref().and_then(|v| v["url"].as_str()).or(st["video"].as_str()).map(|v| px(v, false)).or(audio).unwrap_or_default() }
     } else if let Some(input) = media::input_for(&app, &it) {
         if it.url.starts_with("torrent:") && it.status != "done" {
