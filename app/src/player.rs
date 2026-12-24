@@ -7,7 +7,7 @@ use crate::{AppWindow, PlayerState, Track};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use parking_lot::Mutex;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -29,6 +29,8 @@ struct Now {
     /// YouTube's sizes: (lines, pictures per second, bits per second), biggest first, and the one playing.
     sizes: Vec<(u64, u64, u64)>,
     size: u64,
+    /// A movie that's coming in while you watch: its torrent.
+    torrent: Option<String>,
 }
 /// The size picked in the player, for this and the next videos (0 = by itself).
 static PICKED: AtomicU64 = AtomicU64::new(0);
@@ -134,6 +136,61 @@ pub fn setup(ui: &AppWindow) {
     crate::video::install(ui, m.clone());
     events_thread(ui.as_weak(), m);
     wire(ui);
+}
+
+// ---------------------------------------------------------------- the window goes away and comes back
+//
+// Android takes the app's window away whenever you go to another app or switch the screen off. mpv's renderer goes
+// with it, and mpv then switches the picture off for the file that's playing (the sound would go on).
+
+static AWAY: AtomicBool = AtomicBool::new(false);
+/// It was playing when you left, so it goes on when you're back.
+static WAS_PLAYING: AtomicBool = AtomicBool::new(false);
+/// When the picture was last switched on again, and how often for this file.
+static REVIVED: Mutex<Option<(Instant, u32)>> = Mutex::new(None);
+
+pub fn window_gone() {
+    if AWAY.swap(true, Relaxed) { return; }
+    let Some(m) = mpv().filter(|_| NOW.lock().is_some()) else { return };
+    // (async: mpv may be waiting for the very thread that's taking the window down)
+    WAS_PLAYING.store(!m.get_flag("pause").unwrap_or(false), Relaxed);
+    m.command_async(&["set", "pause", "yes"]);
+    let (pos, dur) = (m.get_f64("time-pos").unwrap_or(0.0), m.get_f64("duration").unwrap_or(0.0));
+    if NOW.lock().as_ref().is_some_and(|n| n.loaded) { save_progress(pos, dur); }
+}
+
+pub fn window_back(ui: &AppWindow) {
+    if !AWAY.swap(false, Relaxed) { return; }
+    if NOW.lock().is_none() { return; }
+    *REVIVED.lock() = None;
+    *HEALTH.lock() = None;
+    let w = ui.as_weak();
+    // Once the new window has been drawn: the picture first, then the movie goes on.
+    slint::Timer::single_shot(Duration::from_millis(200), move || {
+        let (Some(ui), Some(m)) = (w.upgrade(), mpv()) else { return };
+        revive_picture(&ui, &m);
+        if WAS_PLAYING.swap(false, Relaxed) { m.command_async(&["set", "pause", "no"]); }
+        activity(&ui);
+    });
+}
+
+/// Switches the picture on (again) if this file has one and it's off. Doing that a few times didn't help: opens the
+/// file again where it was, which always does.
+fn revive_picture(ui: &AppWindow, m: &Mpv) {
+    if AWAY.load(Relaxed) || !NOW.lock().as_ref().is_some_and(|n| n.loaded) || m.get_string("vid").is_none_or(|v| v != "no") { return; }
+    let list: serde_json::Value = m.get_string("track-list").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let Some(id) = list.as_array().into_iter().flatten().find(|t| t["type"] == "video" && t["albumart"] != true).and_then(|t| t["id"].as_i64()) else { return };
+    let times = {
+        let mut r = REVIVED.lock();
+        let times = match &*r { Some((at, _)) if at.elapsed() < Duration::from_secs(3) => return, Some((_, n)) => n + 1, None => 1 };
+        *r = Some((Instant::now(), times));
+        times
+    };
+    eprintln!("player: the picture was off, switching it on (time {times})");
+    if times <= 2 { m.command_async(&["set", "vid", &id.to_string()]); return; }
+    if times > 4 { return; }
+    let (id, pos) = (NOW.lock().as_ref().map(|n| n.id), m.get_f64("time-pos"));
+    if let Some(id) = id { open_as(ui.as_weak(), id, pos, ""); }
 }
 
 /// Counts what was asked to play. Anything that got ready for an older one (you tapped something else meanwhile, or
@@ -255,6 +312,7 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
             youtube: src["youtube"].is_string(),
             sizes: src["sizes"].as_array().into_iter().flatten().map(|s| { let n = |k: &str| s[k].as_u64().unwrap_or(0); (n("h"), n("fps"), n("rate")) }).collect(),
             size: src["height"].as_u64().unwrap_or(0),
+            torrent: s("url").split_once("/torrent/").and_then(|(_, r)| r.split('/').next()).map(String::from),
         };
         *HEALTH.lock() = None;
         *NOW.lock() = Some(now.clone());
@@ -268,13 +326,19 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
         if !is_turn(turn) { return; }
         if let Some(m) = mpv() {
             let _ = m.set("start", &if now.start > 0.0 { format!("{}", now.start) } else { "none".into() });
-            let _ = m.set("pause", "no");
+            // You left while it was being looked up: it waits for you.
+            let away = AWAY.load(Relaxed);
+            if away { WAS_PLAYING.store(true, Relaxed); }
+            let _ = m.set("pause", if away { "yes" } else { "no" });
             let _ = m.set("speed", "1");
             // the phone's volume is the volume (swipes change it too); the player itself stays at full
             if cfg!(target_os = "android") { let _ = m.set("volume", "100"); }
             // YouTube sends picture and sound as two streams
             let _ = m.command(&["change-list", "audio-files", "clr", ""]);
             if let Some(a) = src["audio_url"].as_str().filter(|a| !a.is_empty()) { let _ = m.command(&["change-list", "audio-files", "append", a]); }
+            // Nothing for a minute is normal while people who share a movie are being found; the screen says how
+            // it's going. (more than 2147 s is an error for ffmpeg)
+            let _ = m.set("network-timeout", if now.torrent.is_some() { "1800" } else { "60" });
             let _ = m.set("user-agent", src["user_agent"].as_str().filter(|u| !u.is_empty()).unwrap_or("Mozilla/5.0 (Linux; Android 14) Lumen"));
             m.command_async(&["loadfile", &url, "replace"]);
         }
@@ -334,7 +398,7 @@ fn events_thread(ui: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                 if reason == 4 {
                     let msg = error.unwrap_or_else(|| "this video couldn't be played".into());
                     let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = ui.upgrade() { let ps = ui.global::<PlayerState>(); ps.set_loading(false); ps.set_error(format!("Can't play this: {msg}").into()); }
+                        if let Some(ui) = ui.upgrade() { let ps = ui.global::<PlayerState>(); ps.set_loading(false); ps.set_error(format!("Can't play this: {}", plainly(&msg)).into()); }
                     });
                 }
             }
@@ -367,7 +431,9 @@ fn start_polling(ui: &AppWindow) {
         ps.set_paused(paused);
         ps.set_buffered(m.get_f64("demuxer-cache-duration").unwrap_or(0.0) as f32);
         ps.set_loading(!loaded || caching);
+        if ps.get_loading() { say_progress(&ps); }
         ps.set_show_next_card(dur > 60.0 && dur - pos < 30.0);
+        if loaded { revive_picture(&ui, &m); }
         if loaded && !paused && !caching && pos > 1.0 { check_picture(&m); }
         if paused { *HEALTH.lock() = None; } else { keep_up(&ui, &m, loaded, pos); }
         // Hide the controls 3 s after the last touch while playing (never while loading).
@@ -421,6 +487,26 @@ fn start_polling(ui: &AppWindow) {
         }
     });
     POLL.with(|p| *p.borrow_mut() = Some(t));
+}
+
+/// While a movie is loading: from how many people, and how fast.
+fn say_progress(ps: &PlayerState) {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    { let mut l = LAST.lock(); if l.is_some_and(|t| t.elapsed() < Duration::from_millis(900)) { return; } *l = Some(Instant::now()); }
+    let Some(hash) = NOW.lock().as_ref().and_then(|n| n.torrent.clone()) else { return };
+    let Some(e) = crate::ENGINE.get() else { return };
+    if let Some(t) = lumen::torrent::waiting_for(&e.app, &hash) { ps.set_loading_text(t.into()); }
+}
+
+/// mpv's words for what went wrong, in ours.
+pub fn plainly(msg: &str) -> String {
+    let m = msg.trim_start_matches("mpv: ");
+    match m {
+        "loading failed" => "it couldn't be opened. The connection may have been lost.".into(),
+        "unrecognized file format" => "what came in isn't a video or a song.".into(),
+        "no audio or video data played" => "there's no picture or sound in it.".into(),
+        _ => m.to_string(),
+    }
 }
 
 /// How much video to keep in memory: a phone with little memory would close other apps (or Lumen) for it.
@@ -477,7 +563,7 @@ fn keep_up(ui: &AppWindow, m: &Mpv, loaded: bool, pos: f64) {
 fn check_picture(m: &Mpv) {
     let mut c = CHECK.lock();
     if c.verified { return; }
-    if m.get_string("vid").map_or(true, |v| v == "no") { c.verified = true; return; } // sound only
+    if m.get_string("vid").is_none_or(|v| v == "no") { return; } // sound only
     if crate::video::BRIGHTEST.load(Relaxed) > 12 { c.verified = true; return; }
     c.dark_ticks += 1;
     // Directly decoded pictures can't be looked at here. Nothing to see for 8 seconds: back to the usual way.

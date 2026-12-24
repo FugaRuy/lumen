@@ -335,6 +335,13 @@ impl LivePeerState {
         }
     }
 
+    /// The peer choked us, which drops what we asked. (Some of it may still be on its way.)
+    pub fn forget_requests(&mut self) {
+        self.late_cancelled_request_tolerance += self.inflight_requests.len() as u32;
+        self.inflight_requests.clear();
+        self.request_slots_changed.notify_waiters();
+    }
+
     pub fn cancel_inflight_requests_for_piece(&mut self, piece: ValidPieceIndex) {
         let tx = &self.tx;
         let late_cancelled_request_tolerance = &mut self.late_cancelled_request_tolerance;

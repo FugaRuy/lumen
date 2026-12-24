@@ -459,7 +459,7 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
     let subs: Vec<Value> = if it.status == "done" {
         media::sidecars(&it).into_iter().filter(|(p, _)| p.exists()).map(|(p, lang)| json!({ "path": p, "lang": lang })).collect()
     } else { vec![] };
-    let next = if it.section == "yt" { None } else { app.db.next_item(id) }.map(|n| json!({ "id": n.id, "title": n.title, "season": n.season, "episode": n.episode }));
+    let next = if it.section == "yt" || it.meta_type.as_deref() == Some("movie") { None } else { app.db.next_item(id) }.map(|n| json!({ "id": n.id, "title": n.title, "season": n.season, "episode": n.episode }));
     let mut out = json!({
         "url": url, "start": start, "subs": subs, "audio": it.is_audio, "caching": caching,
         "title": it.title, "show": it.source_title, "season": it.season, "episode": it.episode,

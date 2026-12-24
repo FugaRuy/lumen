@@ -276,16 +276,16 @@ export component AppWindow inherits Window {
         x: 16px;
         width: parent.width - 32px;
         y: parent.height - root.bottom - 64px - 8px - self.height;
-        height: 48px;
+        height: max(48px, tl.preferred-height + 28px);
         border-radius: Theme.corner-xs;
         background: #f7e2d3;
-        Label {
+        tl := Label {
             x: 16px;
             width: parent.width - 32px;
             text: root.toast;
             color: #362a20;
             vertical-alignment: center;
-            overflow: elide;
+            wrap: word-wrap;
         }
     }
 }

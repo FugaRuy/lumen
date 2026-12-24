@@ -101,6 +101,23 @@ impl TorrentStreams {
         Interleave { all: all.into() }
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.streams.is_empty()
+    }
+
+    /// The pieces the player waits for right now: about 16 MB from each reading position, at least two pieces.
+    pub(crate) fn urgent_pieces(&self, lengths: &Lengths) -> Vec<ValidPieceIndex> {
+        let n = ((16 << 20) / lengths.default_piece_length() as usize).clamp(2, 32);
+        let first: Vec<Vec<_>> = self
+            .streams
+            .iter()
+            .map(|s| s.queue(lengths).take(n).collect())
+            .collect();
+        (0..n)
+            .flat_map(|n| first.iter().filter_map(move |f| f.get(n).copied()))
+            .collect()
+    }
+
     pub(crate) fn wake_streams_on_piece_completed(
         &self,
         piece_id: ValidPieceIndex,

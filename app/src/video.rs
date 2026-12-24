@@ -126,6 +126,20 @@ impl Surface {
     }
 }
 
+fn renderer(ui: &AppWindow, mpv: &Mpv, get_proc_address: &dyn Fn(&std::ffi::CStr) -> *const std::ffi::c_void) -> Option<Renderer> {
+    match Renderer::new(mpv, get_proc_address) {
+        Ok(mut r) => {
+            let w = ui.as_weak();
+            r.on_update(move || {
+                let w = w.clone();
+                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { ui.window().request_redraw(); } });
+            });
+            Some(r)
+        }
+        Err(e) => { eprintln!("video renderer: {e:#}"); None }
+    }
+}
+
 /// Hooks the player's picture into the window's rendering. Call once, after the window exists.
 pub fn install(ui: &AppWindow, mpv: Arc<Mpv>) {
     let surface: Rc<RefCell<Option<Surface>>> = Rc::new(RefCell::new(None));
@@ -137,23 +151,23 @@ pub fn install(ui: &AppWindow, mpv: Arc<Mpv>) {
                 if let GraphicsAPI::NativeOpenGL { get_proc_address } = api {
                     let gl = unsafe { glow::Context::from_loader_function_cstr(|s| get_proc_address(s)) };
                     // mpv's renderer must exist before a file loads, so it is made as soon as GL is ready.
-                    let renderer = match Renderer::new(&mpv, *get_proc_address) {
-                        Ok(mut r) => {
-                            let w = ui.as_weak();
-                            r.on_update(move || {
-                                let w = w.clone();
-                                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { ui.window().request_redraw(); } });
-                            });
-                            Some(r)
-                        }
-                        Err(e) => { eprintln!("video renderer: {e:#}"); None }
-                    };
+                    let renderer = renderer(&ui, &mpv, *get_proc_address);
                     *surface.borrow_mut() = Some(Surface { gl, renderer, size: (0, 0) });
+                    crate::player::window_back(&ui);
                 }
             }
             RenderingState::BeforeRendering => {
                 let mut s = surface.borrow_mut();
                 let Some(s) = s.as_mut() else { return };
+                // Testing: as if Android took the window away while this file exists (the preview's window never goes).
+                #[cfg(not(target_os = "android"))]
+                if let (Ok(f), GraphicsAPI::NativeOpenGL { get_proc_address }) = (std::env::var("LUMEN_NO_WINDOW"), api) {
+                    match (std::path::Path::new(&f).exists(), s.renderer.is_some()) {
+                        (true, true) => { crate::player::window_gone(); s.renderer = None; }
+                        (false, false) => { s.renderer = renderer(&ui, &mpv, *get_proc_address); crate::player::window_back(&ui); }
+                        _ => {}
+                    }
+                }
                 let ps = ui.global::<PlayerState>();
                 if !ps.get_open() { return; }
                 if s.renderer.is_none() { return; }
@@ -163,6 +177,8 @@ pub fn install(ui: &AppWindow, mpv: Arc<Mpv>) {
             }
             RenderingState::AfterRendering => {}
             RenderingState::RenderingTeardown => {
+                // First: mpv turns the picture off for good when its renderer goes.
+                crate::player::window_gone();
                 if let Some(mut s) = surface.borrow_mut().take() { unsafe { s.free() }; }
             }
             _ => {}

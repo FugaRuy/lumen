@@ -25,7 +25,8 @@ pub struct Torrents {
     starting: tokio::sync::Mutex<()>,
     pub start_error: Mutex<Option<String>>,
     /// .torrent data from "inspect", kept until the user confirms which files to download.
-    pending: Mutex<HashMap<String, (bytes::Bytes, String, Vec<(usize, String, u64)>)>>,
+    /// Looked-up torrents: details, name, files, and the people who were sharing it a moment ago.
+    pending: Mutex<HashMap<String, (bytes::Bytes, String, Vec<(usize, String, u64)>, Vec<SocketAddr>)>>,
     /// True while the kill switch is holding torrents back (VPN down).
     pub blocked: AtomicBool,
     /// Torrents being played: how many readers, and when the last one was there.
@@ -196,6 +197,26 @@ pub fn downloading(app: &App) -> Vec<(String, f32)> {
         Some((t.name.clone(), if st.total_bytes > 0 { (st.progress_bytes as f64 / st.total_bytes as f64 * 100.0) as f32 } else { 0.0 }))
     }).collect()
 }
+/// What a movie that's still loading is waiting for, in words. None = nothing to say.
+pub fn waiting_for(app: &App, hash: &str) -> Option<String> {
+    if app.torrents.blocked.load(Ordering::Relaxed) { return Some("Waiting for your VPN…".into()); }
+    let st = handle(app, hash).ok()?.stats();
+    if matches!(st.state, TorrentStatsState::Initializing { .. }) {
+        let p = if st.total_bytes > 0 { st.progress_bytes * 100 / st.total_bytes } else { 0 };
+        return Some(if p > 0 { format!("Checking the file… {p} %") } else { "Getting ready…".into() });
+    }
+    let live = st.live?;
+    let peers = &live.snapshot.peer_stats;
+    // (mbps here is megabytes per second)
+    let speed = live.download_speed.mbps;
+    Some(match peers.live {
+        0 if peers.seen == 0 => "Looking for people who share this…".into(),
+        0 => format!("Found {} people, connecting…", peers.seen),
+        n if speed < 0.05 => format!("Connected to {n}, waiting for the first part…"),
+        n => format!("Loading from {n} people · {speed:.1} MB/s"),
+    })
+}
+
 /// Unfinished ones that were paused because there's no Wi-Fi or VPN.
 pub fn waiting(app: &App) -> bool {
     app.db.torrents().iter().any(|t| t.auto_paused && handle(app, &t.hash).map_or(true, |h| !h.stats().finished))
@@ -251,11 +272,11 @@ pub async fn inspect(app: &App, magnet_or_url: Option<String>, file_b64: Option<
     };
     // A torrent that's already in your list (e.g. another episode from the same season pack)
     // is read from its stored details instead.
-    let (info_hash, name_opt, raw_files, torrent_bytes, peers_seen) = match res {
-        AddTorrentResponse::ListOnly(r) => (r.info_hash, r.info.name().map(|n| n.to_string()), file_list(&r.info), r.torrent_bytes.clone(), r.seen_peers.len()),
+    let (info_hash, name_opt, raw_files, torrent_bytes, peers) = match res {
+        AddTorrentResponse::ListOnly(r) => (r.info_hash, r.info.name().map(|n| n.to_string()), file_list(&r.info), r.torrent_bytes.clone(), r.seen_peers),
         AddTorrentResponse::AlreadyManaged(_, h) => {
             let (n, fl, b) = h.with_metadata(|m| (m.info.name().map(|x| x.to_string()), file_list(&m.info), m.torrent_bytes.clone()))?;
-            (h.info_hash(), n, fl, b, 0)
+            (h.info_hash(), n, fl, b, vec![])
         }
         AddTorrentResponse::Added(..) => bail!("unexpected response"),
     };
@@ -286,7 +307,8 @@ pub async fn inspect(app: &App, magnet_or_url: Option<String>, file_b64: Option<
     let warnings = protect::torrent_warnings(&name, &classified);
     let hash = info_hash.as_string();
     let already = app.db.torrents().iter().any(|t| t.hash == hash);
-    app.torrents.pending.lock().insert(hash.clone(), (torrent_bytes, name.clone(), plain));
+    let peers_seen = peers.len();
+    app.torrents.pending.lock().insert(hash.clone(), (torrent_bytes, name.clone(), plain, peers));
     Ok(json!({
         "hash": hash, "name": name, "files": files, "warnings": warnings, "already": already,
         "total": classified.iter().map(|f| f.1).sum::<u64>(), "peers_seen": peers_seen,
@@ -338,7 +360,7 @@ fn nice_title(path: &str) -> String {
 
 /// Start downloading the chosen files. Returns the library source id and the first playable item.
 pub async fn add(app: &App, hash: &str, wanted: Vec<usize>) -> Result<Value> {
-    let (bytes, name, files) = app.torrents.pending.lock().get(hash).cloned()
+    let (bytes, name, files, peers) = app.torrents.pending.lock().get(hash).cloned()
         .ok_or_else(|| anyhow!("Look the torrent up again first"))?;
     let sess = session(app)?;
     let s = app.settings();
@@ -373,6 +395,8 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>) -> Result<Value> {
         output_folder: Some(folder.to_string_lossy().to_string()),
         overwrite: true,
         paused: blocked.is_some(),
+        // No need to go and find them all over again.
+        initial_peers: Some(peers).filter(|p| !p.is_empty()),
         ..Default::default()
     };
     match sess.add_torrent(AddTorrent::TorrentFileBytes(bytes), Some(opts)).await? {

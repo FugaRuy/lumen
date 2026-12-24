@@ -662,7 +662,7 @@ fn events(w: slint::Weak<AppWindow>, m: Arc<Mpv>) {
             }
             Some(Event::EndFile { reason: 4, error }) => {
                 let w = w.clone();
-                crate::toast(w, format!("Couldn't play this song{}", error.map(|e| format!(": {e}")).unwrap_or_default()));
+                crate::toast(w, format!("Couldn't play this song{}", error.map(|e| format!(": {}", crate::player::plainly(&e))).unwrap_or_default()));
             }
             Some(Event::FileLoaded) => {
                 let _ = m.set("start", "none");

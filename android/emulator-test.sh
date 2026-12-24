@@ -195,8 +195,9 @@ fi
 
 # A movie from a torrent source, with a secure (https) tracker among its trackers: that closed the whole app once.
 if command -v aria2c >/dev/null; then
-  mkdir -p /tmp/seed; ffmpeg -loglevel error -y -f lavfi -i testsrc=size=1280x720:rate=24 -f lavfi -i sine -t 60 -c:v libx264 -preset ultrafast -b:v 4M -c:a aac "/tmp/seed/Test movie.mp4"
-  python3 tests/torrent_mock.py "/tmp/seed/Test movie.mp4" /tmp/movie.torrent 10.0.2.2 6881 </dev/null >/tmp/hash 2>/dev/null & TOR1=$!
+  # Like most movies: 10-bit HEVC in an MKV.
+  mkdir -p /tmp/seed; ffmpeg -loglevel error -y -f lavfi -i testsrc=size=1280x720:rate=24 -f lavfi -i sine -t 90 -c:v libx265 -x265-params log-level=error -preset ultrafast -pix_fmt yuv420p10le -b:v 3M -c:a aac "/tmp/seed/Test movie.mkv" || fail "make the test movie"
+  python3 tests/torrent_mock.py "/tmp/seed/Test movie.mkv" /tmp/movie.torrent 10.0.2.2 6881 </dev/null >/tmp/hash 2>/dev/null & TOR1=$!
   sleep 3
   aria2c -d /tmp/seed --listen-port=6881 --enable-dht=false --seed-ratio=0 --check-integrity=true --disable-ipv6=true /tmp/movie.torrent </dev/null >/dev/null 2>&1 & TOR2=$!
   trap 'kill $WWW $TOR1 $TOR2 2>/dev/null || true' EXIT
@@ -213,6 +214,26 @@ if command -v aria2c >/dev/null; then
     *) sleep 8; timeout 60 adb pull "$U" /tmp/part.mp4 >/dev/null ;;   # the engine hands out the file itself once it's complete
   esac
   if [ "$(stat -c %s /tmp/part.mp4 2>/dev/null || echo 0)" -gt 2000000 ]; then ok "a movie from a torrent source streams"; else echo "::warning::the torrent movie didn't stream ($U)"; timeout 30 adb logcat -d -s Lumen:* | tail -30; fi
+
+  # The movie in the player, then to another app and back: there must be a picture both times (it stayed black once).
+  # How bright the middle of a screenshot is (0 to 255; 16 = black).
+  bright() { ffmpeg -loglevel error -i "$SHOTS/$1.png" -vf "crop=iw:iw*9/16:0:(ih-iw*9/16)/2,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-" -f null - 2>/dev/null | sed -n 's/.*YAVG=\([0-9]*\).*/\1/p' | head -1; }
+  picture() { b=$(bright "$1"); echo "brightness of $1: ${b:-?}"; [ "${b:-0}" -gt 40 ]; }
+  timeout 30 adb shell am force-stop $PKG ; timeout 30 adb logcat -c
+  timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 10
+  tap $(DP 120) $(DP 200) ; sleep 12
+  shot 18-movie
+  picture 18-movie || fail "no picture in a 10-bit HEVC movie"
+  timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 6
+  timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 5
+  shot 19-movie-after-home
+  picture 19-movie-after-home || fail "no picture after going to another app and back"
+  tap $((W / 2)) $((H / 3)) ; sleep 1
+  shot 20-movie-controls
+  timeout 30 adb logcat -d -s Lumen:* | grep -iE "player|mpv" | tail -12
+  ok "the movie has a picture, also after going to another app and back"
+  timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
+  timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 fi
 
 # The window is closed (Back on Watch) while the app keeps running for downloads, then opened again: same process.

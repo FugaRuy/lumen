@@ -210,6 +210,18 @@ impl ChunkTracker {
         &mut *self.have
     }
 
+    /// Wanted, and nobody is downloading it.
+    pub fn is_piece_queued(&self, index: ValidPieceIndex) -> bool {
+        self.queue_pieces[index.get() as usize]
+    }
+
+    pub fn is_chunk_downloaded(&self, index: ValidPieceIndex, chunk: usize) -> bool {
+        self.chunk_status
+            .get(self.lengths.chunk_range(index))
+            .and_then(|r| r.get(chunk).map(|b| *b))
+            .unwrap_or_default()
+    }
+
     pub fn reserve_needed_piece(&mut self, index: ValidPieceIndex) {
         self.queue_pieces.set(index.get() as usize, false)
     }
