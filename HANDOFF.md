@@ -256,6 +256,13 @@ He found the theme boring and colourless and the Music tab "a boring library". D
 - Pictures from Google come in the size they're shown (`images::sharp`); lists gave 120 dots, on QHD that was a blur.
 - Not confirmed: the account's playlists, albums and shelves with a real account (only against a pretend YouTube Music).
 
+- Publishing failed once: GitHub's token may not make a release for a commit whose workflow files differ from the newest ones
+  (a change to `build.yml` was pushed while the build ran). The old release was already deleted, so there was no download for
+  an hour. Now the old APK stays until the new one is up, and `publish.yml` (Actions → Publish an APK → run number) publishes
+  a finished build. Don't push workflow changes while a build runs.
+- Seen on the test phone (Android 14): all tabs on its small screen, Music Home with the room of an S24+. The other tabs at
+  1440 x 3120 only in the preview on the computer (the test pressed Back once too often; fixed for the next build).
+
 Try here: `tests/ytmock.py` + `tests/covers.py` (pretend YouTube Music with made-up covers), `tests/catmock.py` (pretend add-on with catalogs).
 
 ### The basics of a video player (Ruy asked to study them, 24 Dec; Lumen checked against them)

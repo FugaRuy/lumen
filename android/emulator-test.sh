@@ -382,9 +382,12 @@ tap $((W / 10)) $NAVY ; sleep 6
 shot 30-s24-music
 tap $(DP 56) $(DP 308) ; sleep 14
 shot 31-s24-playing
+# Back closes the question to sign in (YouTube refuses GitHub's machines). When it isn't there, Back leaves the app: open it again.
+again() { timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1 ; timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 3 ; }
+again
 tap $(DP 150) $((H - $(DP 98))) ; sleep 4
 shot 32-s24-player
-timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 2
+again
 YP=$(DP 118)
 tap $(DP 130) $YP ; sleep 4 ; shot 33-s24-songs
 tap $(DP 232) $YP ; sleep 6 ; shot 34-s24-playlists
@@ -393,7 +396,7 @@ for t in 3:youtube 5:watch 7:read 9:settings; do tap $((W * ${t%%:*} / 10)) $NAV
 timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed on the big screen"
 timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|JNI ERROR" | head -10
 timeout 30 adb shell wm size reset ; timeout 30 adb shell wm density reset
-ok "every tab looked at with the room of an S24+"
+if timeout 30 adb shell dumpsys window | grep mCurrentFocus | grep -q "$PKG"; then ok "every tab looked at with the room of an S24+"; else warn "Lumen wasn't in front when its tabs were looked at (see screenshots 33 to 36)"; fi
 echo "ALL GOOD"
 # The emulator can hang while shutting down (seen on GitHub's servers) — stop it hard ourselves.
 kill $WWW ${TOR1:-} ${TOR2:-} 2>/dev/null || true
