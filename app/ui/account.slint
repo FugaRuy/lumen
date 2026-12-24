@@ -90,7 +90,7 @@ export component AccountSheet inherits Rectangle {
             y: 0;
             padding-bottom: 8px;
             Rectangle { height: 22px; Rectangle { width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant.with-alpha(0.4); } }
-            HorizontalLayout { padding-left: 24px; padding-right: 24px; height: 40px; Label { text: AccountState.same ? "YouTube account" : AccountState.open == "music" ? "Account for Music" : "Account for YouTube"; font-size: Type.title-medium; overflow: elide; vertical-alignment: center; } }
+            HorizontalLayout { padding-left: 24px; padding-right: 24px; height: 40px; Label { text: AccountState.same ? "YouTube account" : AccountState.open == "music" ? "Account for Music" : "Account for YouTube"; font-family: Theme.display; font-weight: Type.bold; font-size: 20px; overflow: elide; vertical-alignment: center; } }
             for a in AccountState.accounts: Rectangle {
                 height: 72px;
                 StateLayer { pressed: ata.pressed; }
@@ -151,7 +151,7 @@ export component SignInQuestion inherits Rectangle {
             padding: 24px;
             padding-bottom: 16px;
             spacing: 16px;
-            Label { text: "Sign in to YouTube"; font-size: Type.headline-small; wrap: word-wrap; }
+            Label { text: "Sign in to YouTube"; font-family: Theme.display; font-weight: Type.bold; font-size: Type.headline-small; wrap: word-wrap; }
             Label {
                 text: "YouTube often refuses to play when it doesn't know who's watching. One sign-in counts for both YouTube and Music, and brings your own feed and music.";
                 font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap;

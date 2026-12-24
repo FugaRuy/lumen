@@ -1,4 +1,4 @@
-//! Settings → Your own files: folders of videos and music on the phone (they stay where they are),
+//! Settings → My files: folders of videos and music on the phone (they stay where they are),
 //! and books, novels, comics and audiobooks chosen from anywhere (copied in).
 
 use crate::settings::{action, header, info, local, save_local_pub};

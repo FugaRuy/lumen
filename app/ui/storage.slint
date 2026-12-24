@@ -2,7 +2,7 @@
 // ever deleted — never files you brought in yourself.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, Label, TopBar, ListHeader, ListRow, TextButton, LinearProgress, Dialog, StateLayer } from "components.slint";
+import { IconButton, Label, TopBar, ListHeader, ListRow, TextButton, LinearProgress, Dialog, StateLayer, Page } from "components.slint";
 
 export struct StoreRow {
     key: string,        // what the action acts on (cleanup id / item id)
@@ -28,10 +28,9 @@ export global StorageState {
     callback remove-file(string);    // item id
 }
 
-export component StorageScreen inherits Rectangle {
+export component StorageScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
-    background: Theme.surface;
     property <StoreRow> confirm;
     property <bool> confirm-item;
     property <bool> asking;

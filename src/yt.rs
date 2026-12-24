@@ -1120,7 +1120,16 @@ pub async fn music_browse(app: &App, id: &str) -> Result<Value> {
     let v = call(app, true, "browse", json!({ "browseId": bid })).await?;
     let header = find(&v, "musicResponsiveHeaderRenderer").or_else(|| find(&v, "musicDetailHeaderRenderer")).or_else(|| find(&v, "musicImmersiveHeaderRenderer")).or_else(|| find(&v, "musicVisualHeaderRenderer")).cloned().unwrap_or(Value::Null);
     let thumb = best_thumb(find(&header["thumbnail"], "thumbnail").or_else(|| find(&header, "thumbnail")).unwrap_or(&Value::Null));
-    let songs: Vec<Value> = music_items(&v).into_iter().filter(|x| x["kind"] == "song").collect();
+    let mut songs: Vec<Value> = music_items(&v).into_iter().filter(|x| x["kind"] == "song").collect();
+    // A long playlist comes in parts of 100.
+    let mut next = more_songs(&v);
+    while let (Some(token), true) = (&next, songs.len() < 1000) {
+        let Ok(v) = call(app, true, "browse", json!({ "continuation": token })).await else { break };
+        let l: Vec<Value> = music_items(&v).into_iter().filter(|x| x["kind"] == "song" && !songs.iter().any(|s| s["id"] == x["id"])).collect();
+        if l.is_empty() { break; }
+        songs.extend(l);
+        next = token_in(&v);
+    }
     let mut shelves = vec![];
     let mut cs = vec![];
     find_all(&v, "musicCarouselShelfRenderer", &mut cs);
@@ -1129,6 +1138,64 @@ pub async fn music_browse(app: &App, id: &str) -> Result<Value> {
     let songs: Vec<Value> = songs.into_iter().map(|mut s| { if s["thumb"].as_str().unwrap_or("").is_empty() { s["thumb"] = json!(thumb); } s }).collect();
     let subtitle = [txt(&header["straplineTextOne"]), txt(&header["subtitle"])].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
     Ok(json!({ "id": id, "title": txt(&header["title"]), "subtitle": subtitle, "thumb": thumb, "songs": songs, "shelves": shelves }))
+}
+
+fn token_in(v: &Value) -> Option<String> { find(v, "continuationCommand").and_then(|c| c["token"].as_str()).map(String::from) }
+/// Where the rest of a playlist's songs are (not the suggestions under it).
+fn more_songs(v: &Value) -> Option<String> { find(v, "musicPlaylistShelfRenderer").and_then(token_in) }
+
+/// Moods and genres: {"title", "params", "group"}.
+pub async fn music_moods(app: &App) -> Result<Vec<Value>> {
+    let v = call(app, true, "browse", json!({ "browseId": "FEmusic_moods_and_genres" })).await?;
+    let mut gs = vec![];
+    find_all(&v, "gridRenderer", &mut gs);
+    let mut out = vec![];
+    for (n, g) in gs.into_iter().enumerate() {
+        let mut bs = vec![];
+        find_all(&g["items"], "musicNavigationButtonRenderer", &mut bs);
+        for b in bs {
+            let (title, params) = (txt(&b["buttonText"]), find(&b["clickCommand"], "params").and_then(|p| p.as_str()).unwrap_or(""));
+            // On top is "For you", the same ones again.
+            if !title.is_empty() && !params.is_empty() && !out.iter().any(|x: &Value| x["title"] == title.as_str()) { out.push(json!({ "title": title, "params": params, "group": n })); }
+        }
+    }
+    Ok(out)
+}
+
+/// The playlists of a mood or genre.
+pub async fn music_mood(app: &App, params: &str) -> Result<Value> {
+    let v = call(app, true, "browse", json!({ "browseId": "FEmusic_moods_and_genres_category", "params": params })).await?;
+    let mut shelves = vec![];
+    music_shelves(&v, &mut shelves);
+    if shelves.is_empty() { let l = music_items(&v); if !l.is_empty() { shelves.push(json!({ "title": "Playlists", "items": l })); } }
+    Ok(json!({ "shelves": shelves }))
+}
+
+/// What the signed-in account keeps on YouTube Music, and the shelves YouTube Music makes for it.
+pub async fn music_account(app: &App) -> Result<Value> {
+    if !has_account(app, true) { return Ok(json!({ "signed_in": false })); }
+    // The lists come 25 at a time.
+    let list = |id: &'static str| async move {
+        let Ok(mut v) = call(app, true, "browse", json!({ "browseId": id })).await else { return vec![] };
+        let mut all = music_items(&v);
+        for _ in 0..7 {
+            let Some(t) = find(&v, "nextContinuationData").and_then(|c| c["continuation"].as_str()).map(String::from) else { break };
+            let Ok(n) = call_q(app, true, "browse", &format!("&ctoken={t}&continuation={t}&type=next"), json!({})).await else { break };
+            let l: Vec<Value> = music_items(&n).into_iter().filter(|x| !all.iter().any(|a| a["id"] == x["id"])).collect();
+            if l.is_empty() { break; }
+            all.extend(l);
+            v = n;
+        }
+        all
+    };
+    let (playlists, albums, artists, home) = tokio::join!(
+        list("FEmusic_liked_playlists"), list("FEmusic_liked_albums"), list("FEmusic_library_corpus_track_artists"),
+        call(app, true, "browse", json!({ "browseId": "FEmusic_home" })),
+    );
+    let mut shelves = vec![];
+    if let Ok(h) = home { music_shelves(&h, &mut shelves); }
+    let kind = |l: Vec<Value>, k: &str| l.into_iter().filter(|x| x["kind"] == k).collect::<Vec<_>>();
+    Ok(json!({ "signed_in": true, "playlists": kind(playlists, "playlist"), "albums": kind(albums, "album"), "artists": kind(artists, "artist"), "shelves": shelves }))
 }
 
 /// "Up next" for a song: YouTube Music's radio mix, so music keeps playing like in the app.
@@ -1316,6 +1383,18 @@ mod tests {
             Err(e) => println!("YT-LIVE {name}: FAIL {e:#}"),
         };
         let n = |v: &Value| v["items"].as_array().map(|a| a.len()).unwrap_or(0);
+        // Music: moods, one mood's playlists, a long playlist, an artist's albums.
+        let moods = music_moods(&app).await;
+        println!("YT-LIVE music moods: {}", match &moods { Ok(l) => format!("OK {} ({})", l.len(), l.iter().take(40).map(|m| format!("{}:{}", m["group"], m["title"].as_str().unwrap_or(""))).collect::<Vec<_>>().join(", ")), Err(e) => format!("FAIL {e:#}") });
+        if let Some(m) = moods.ok().and_then(|l| l.into_iter().find(|m| m["title"] == "Chill").or(None)) {
+            let r = music_mood(&app, m["params"].as_str().unwrap_or("")).await;
+            report("music mood", &r, &|v| v["shelves"].as_array().into_iter().flatten().map(|s| format!("{} ({})", s["title"].as_str().unwrap_or(""), s["items"].as_array().map(|a| a.len()).unwrap_or(0))).collect::<Vec<_>>().join(", "));
+            if let Some(id) = r.ok().and_then(|v| v["shelves"][0]["items"][0]["id"].as_str().map(String::from)) { report("music mood playlist", &music_browse(&app, &id).await, &|v| format!("{} songs in {}", v["songs"].as_array().map(|a| a.len()).unwrap_or(0), v["title"])); }
+        }
+        crate::taste::change(&app, "like", "Daft Punk");
+        let a = crate::collection::artists(&app).await;
+        println!("YT-LIVE music artists: {}", json!(a).to_string().chars().take(300).collect::<String>());
+        report("music albums", &crate::collection::albums(&app, true).await.map(|l| json!(l)), &|v| v.as_array().into_iter().flatten().take(8).map(|x| format!("{} [{}]", x["title"].as_str().unwrap_or(""), x["artist"].as_str().unwrap_or(""))).collect::<Vec<_>>().join(", "));
         // The clients whose links have a puzzle, with YouTube's script of today: is each edition there, does it still have
         // both functions, and do the links open? (The account's edition can only be tried without its links here.)
         for e in [Edition::Tv, Edition::Tcl] {

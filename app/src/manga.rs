@@ -1,4 +1,4 @@
-//! Manga extras: the sources and categories pages in Settings → Reading, Mihon backups, search in
+//! Manga extras: the sources and categories pages in Settings → Manga, Mihon backups, search in
 //! every source at once, and moving a series to another source.
 
 use crate::images::{self, Slot};
@@ -344,7 +344,7 @@ fn search(ui: &AppWindow) {
             fs.set_busy(false);
             let empty = fs.get_results().row_count() == 0;
             fs.set_note(match (empty, failed.is_empty()) {
-                (true, _) if none => if moving { "You have no other source to move it to. Add one in Settings → Reading → Manga sources.".into() } else { "No sources yet. Add one in Settings → Reading → Manga sources.".into() },
+                (true, _) if none => if moving { "You have no other source to move it to. Add one in Settings → Manga → Manga sources.".into() } else { "No sources yet. Add one in Settings → Manga → Manga sources.".into() },
                 (true, true) => format!("Nothing found for “{q}”"),
                 (true, false) => format!("Nothing found. No answer from {}.", failed.join(", ")),
                 (false, false) => format!("No answer from {}", failed.join(", ")),

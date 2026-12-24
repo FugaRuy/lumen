@@ -254,6 +254,7 @@ pub fn open_page(ui: &AppWindow, manga: bool, id: i64) {
     ps.set_id(id as i32);
     ps.set_rows(ModelRc::default());
     ps.set_has_cover(false);
+    crate::look::page(ui, "book", None);
     ps.set_title("".into());
     ps.set_sub("".into());
     ps.set_summary("".into());
@@ -330,7 +331,7 @@ fn load_page(ui: &AppWindow, full: bool) {
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = w.upgrade() else { return };
                     let ps = ui.global::<PageState>();
-                    if ps.get_id() as i64 == id { ps.set_cover(img.to_image()); ps.set_has_cover(true); }
+                    if ps.get_id() as i64 == id { ps.set_cover(img.to_image()); ps.set_has_cover(true); crate::look::page(&ui, "book", Some(&img)); }
                 });
             }
         }

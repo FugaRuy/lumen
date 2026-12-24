@@ -20,6 +20,27 @@ impl Pixels {
         let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&self.rgba, self.w, self.h);
         slint::Image::from_rgba8(buf)
     }
+    /// Cut out as a circle, for the label of a record.
+    pub fn round(&self) -> Pixels {
+        let mut v = self.rgba.to_vec();
+        let (cx, cy) = (self.w as f32 / 2.0, self.h as f32 / 2.0);
+        let r = cx.min(cy) - 0.5;
+        for (i, p) in v.chunks_exact_mut(4).enumerate() {
+            let (x, y) = ((i as u32 % self.w) as f32 + 0.5 - cx, (i as u32 / self.w) as f32 + 0.5 - cy);
+            p[3] = (p[3] as f32 * (r - x.hypot(y) + 0.5).clamp(0.0, 1.0)) as u8;
+        }
+        Pixels { w: self.w, h: self.h, rgba: Arc::new(v) }
+    }
+    /// Only its colours, softly flowing into each other: small, the screen makes it big.
+    pub fn blurred(&self) -> Pixels {
+        let Some(img) = RgbaImage::from_raw(self.w, self.h, self.rgba.to_vec()) else { return self.clone() };
+        let small = image::imageops::resize(&img, 24, 24, FilterType::Triangle);
+        let soft = image::imageops::blur(&small, 2.4);
+        let mut out = image::imageops::resize(&soft, 144, 144, FilterType::CatmullRom);
+        // Mixing colours makes mud: they get their strength back, and none is so light that the text on it can't be read.
+        for p in out.pixels_mut() { let c = crate::look::lively(p[0], p[1], p[2]); (p[0], p[1], p[2]) = (c[0], c[1], c[2]); }
+        Pixels { w: 144, h: 144, rgba: Arc::new(out.into_raw()) }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -59,11 +80,34 @@ static CACHE: std::sync::LazyLock<Mutex<Cache>> = std::sync::LazyLock::new(Defau
 /// 1/64 of the phone's memory: 64 MB with 4 GB, at most 128 MB.
 fn cache_max() -> usize { static M: OnceLock<usize> = OnceLock::new(); *M.get_or_init(|| ((crate::memory_kb() * 1024 / 64) as usize).clamp(24 << 20, 128 << 20)) }
 
+/// Google's pictures say in their address how big they come ("=w120-h120-l90-rj", "=s88-c"), and lists give small ones. This
+/// asks for one that's sharp at `px`, in a few fixed steps so the same file serves several places.
+pub fn sharp(url: &str, px: u32) -> String {
+    // YouTube's own: without the size after it, it's the whole 1280 × 720.
+    if px > 1100 && url.contains("ytimg.com/") { if let Some((u, _)) = url.split_once('?').filter(|(u, _)| u.ends_with("/hq720.jpg")) { return u.to_string(); } }
+    if !url.contains("googleusercontent.com/") && !url.contains("ggpht.com/") { return url.to_string(); }
+    let Some((base, how)) = url.rsplit_once('=').filter(|(_, h)| !h.contains('/')) else { return url.to_string() };
+    let step = [120, 226, 360, 544, 720, 1080].into_iter().find(|s| *s >= px).unwrap_or(1080);
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let parts: Vec<String> = how.split('-').enumerate().map(|(i, p)| match p.split_at(p.len().min(1)) {
+        ("w" | "h", n) if number(n) => format!("{}{step}", &p[..1]),
+        ("s", n) if i == 0 && number(n) => format!("s{step}"),
+        _ => p.to_string(),
+    }).collect();
+    format!("{base}={}", parts.join("-"))
+}
+/// The picture's bytes, sharp enough for `px`.
+pub async fn bytes(engine: &lumen::Embedded, path: &str, px: u32) -> anyhow::Result<Vec<u8>> {
+    let big = sharp(path, px);
+    if big != path { if let Ok(b) = engine.bytes(&big).await { return Ok(b.to_vec()); } }
+    Ok(engine.bytes(path).await?.to_vec())
+}
+
 /// Fetches `path` from the engine (e.g. "/api/cover/i/12") and prepares it for a w×h pixel slot.
 pub async fn load(engine: &lumen::Embedded, path: &str, w: u32, h: u32, slot: Slot) -> Option<Pixels> {
     let key = (path.to_string(), w, h);
     if let Some(p) = CACHE.lock().get(&key) { return Some(p); }
-    let bytes = match engine.bytes(path).await { Ok(b) => b, Err(e) => { if !e.to_string().starts_with("404") { eprintln!("cover {path}: {e:#}"); } return None; } };
+    let bytes = match bytes(engine, path, w.max(h)).await { Ok(b) => b, Err(e) => { if !e.to_string().starts_with("404") { eprintln!("cover {path}: {e:#}"); } return None; } };
     let p = tokio::task::spawn_blocking(move || prepare(&bytes, w, h, slot)).await.ok()??;
     CACHE.lock().put(key, p.clone(), cache_max());
     Some(p)
@@ -112,6 +156,16 @@ mod tests {
         let px = |x: u32, y: u32| { let i = ((y * p.w + x) * 4) as usize; [p.rgba[i], p.rgba[i + 1], p.rgba[i + 2]] };
         assert!(px(2, 90)[0] < 120);
         assert_eq!(px(160, 90), [200, 100, 50]);
+    }
+
+    #[test]
+    fn asks_for_sharp_pictures() {
+        assert_eq!(sharp("https://lh3.googleusercontent.com/abc=w120-h120-l90-rj", 188), "https://lh3.googleusercontent.com/abc=w226-h226-l90-rj");
+        assert_eq!(sharp("https://yt3.ggpht.com/abc=s88-c-k-c0x00ffffff-no-rj", 400), "https://yt3.ggpht.com/abc=s544-c-k-c0x00ffffff-no-rj");
+        assert_eq!(sharp("https://lh3.googleusercontent.com/abc=w60-h60", 3000), "https://lh3.googleusercontent.com/abc=w1080-h1080");
+        assert_eq!(sharp("https://i.ytimg.com/vi/x/hq720.jpg?sqp=abc&rs=d", 1320), "https://i.ytimg.com/vi/x/hq720.jpg");
+        assert!(sharp("https://i.ytimg.com/vi/x/hq720.jpg?sqp=abc&rs=d", 990).ends_with("rs=d"), "not needed on that screen");
+        for same in ["https://i.ytimg.com/vi/x/hqdefault.jpg?sqp=w120", "/api/cover/i/4", "https://lh3.googleusercontent.com/abc"] { assert_eq!(sharp(same, 500), same); }
     }
 
     #[test]

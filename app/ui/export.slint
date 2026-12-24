@@ -36,7 +36,7 @@ export component ExportSheet inherits Rectangle {
                     padding-right: 16px;
                     padding-bottom: 8px;
                     spacing: 2px;
-                    Label { text: ExportState.title; font-size: Type.title-medium; font-weight: Type.medium; wrap: word-wrap; overflow: elide; max-height: 48px; }
+                    Label { text: ExportState.title; font-family: Theme.display; font-weight: Type.bold; font-size: 20px; wrap: word-wrap; overflow: elide; max-height: 48px; }
                     Label { text: ExportState.sub; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; }
                 }
                 for k in ExportState.kinds: ListRow {

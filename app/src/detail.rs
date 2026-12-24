@@ -84,7 +84,7 @@ pub fn open(ui: &AppWindow, source: i64) {
     ds.set_has_backdrop(false);
     ds.set_seasons(ModelRc::from(Rc::new(VecModel::from(seasons.iter().map(|s| SharedString::from(season_name(*s))).collect::<Vec<_>>()))));
     ds.set_removing(false);
-    ds.set_can_remove(!src.url.starts_with("local:")); // your own folders: Settings → Your own files
+    ds.set_can_remove(!src.url.starts_with("local:")); // your own folders: Settings → My files
     ds.set_can_follow(src.kind != "movie");
     ds.set_follow(src.follow);
     ds.set_all_offline(!items.is_empty() && offline == items.len());
@@ -100,6 +100,7 @@ pub fn open(ui: &AppWindow, source: i64) {
     let start_season = resume.and_then(|r| seasons.iter().position(|s| *s == r.season)).unwrap_or(0);
     ds.set_season(start_season as i32);
     ds.set_resume_label(resume_label(&items).into());
+    crate::look::page(ui, "title", None);
     ds.set_open(true);
 
     let timer = slint::Timer::default();
@@ -115,11 +116,11 @@ pub fn open(ui: &AppWindow, source: i64) {
     crate::rt().spawn(async move {
         let path = format!("/api/cover/s/{source}");
         let poster = images::load(&e2, &path, (120.0 * scale) as u32, (180.0 * scale) as u32, Slot::Shaped).await;
-        let back = images::load(&e2, &path, (412.0 * scale / 2.0) as u32, (220.0 * scale / 2.0) as u32, Slot::Square).await;
+        let back = images::load(&e2, &path, (412.0 * scale).min(1440.0) as u32, (220.0 * scale).min(769.0) as u32, Slot::Square).await;
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = w.upgrade() {
                 let ds = ui.global::<DetailState>();
-                if let Some(p) = poster { ds.set_cover(p.to_image()); ds.set_has_cover(true); }
+                if let Some(p) = poster { ds.set_cover(p.to_image()); ds.set_has_cover(true); crate::look::page(&ui, "title", Some(&p)); }
                 if let Some(b) = back { ds.set_backdrop(b.to_image()); ds.set_has_backdrop(true); }
             }
         });

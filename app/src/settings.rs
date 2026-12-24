@@ -1,7 +1,7 @@
 //! Settings screen: playback, downloads, music, reading, torrents, add-ons, tracking, appearance, about.
 //! Rows are built here from the engine's settings; changes are saved straight away.
 
-use crate::{AppWindow, SetRow, SettingsState};
+use crate::{AppWindow, SetRow, SetTile, SettingsState};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -35,10 +35,11 @@ pub fn engine_flag(key: &str) -> bool {
 pub fn apply_look(ui: &AppWindow) {
     let l = local();
     ui.global::<crate::Theme>().set_oled(l["oled"] == true);
+    crate::look::again(ui);
 }
 
 fn r(key: &str, kind: &str, title: &str, sub: &str) -> SetRow {
-    SetRow { key: key.into(), kind: kind.into(), title: title.into(), sub: sub.into(), on: false, value: "".into(), options: ModelRc::default(), min: 0, max: 0, action: "".into(), danger: false, icon: Default::default() }
+    SetRow { key: key.into(), kind: kind.into(), title: title.into(), sub: sub.into(), on: false, value: "".into(), options: ModelRc::default(), min: 0, max: 0, action: "".into(), danger: false, icon: Default::default(), tab: 4, tiles: ModelRc::default() }
 }
 pub fn header(t: &str) -> SetRow { r("", "header", t, "") }
 pub fn switch(key: &str, title: &str, sub: &str, on: bool) -> SetRow { SetRow { on, ..r(key, "switch", title, sub) } }
@@ -62,7 +63,17 @@ fn label<'a>(table: &'a [(&str, &'a str)], v: &str) -> &'a str { table.iter().fi
 fn labels(table: &[(&str, &str)]) -> Vec<String> { table.iter().map(|x| x.1.to_string()).collect() }
 fn value_of(table: &[(&str, &str)], l: &str) -> Option<String> { table.iter().find(|x| x.1 == l).map(|x| x.0.to_string()) }
 
-pub fn page(key: &str, icon: slint::Image, title: &str, sub: &str) -> SetRow { SetRow { icon, ..r(key, "page", title, sub) } }
+pub fn page(key: &str, icon: slint::Image, title: &str, sub: &str) -> SetRow {
+    // The icon has the colour of the tab it's about.
+    let tab = match key { "music" => crate::TAB_MUSIC, "youtube" => crate::TAB_YOUTUBE, "playback" | "addons" | "sources" | "subtitles" => crate::TAB_WATCH, "reading" => crate::TAB_READ, k if k.starts_with("manga") => crate::TAB_READ, _ => crate::TAB_SETTINGS };
+    SetRow { icon, tab, ..r(key, "page", title, sub) }
+}
+
+/// A group of icons in a row; the last ones of a group that isn't full leave room.
+fn tiles(title: &str, l: Vec<SetRow>) -> SetRow {
+    let l: Vec<SetTile> = l.into_iter().map(|p| SetTile { key: p.key, title: p.title, sub: p.sub, icon: p.icon, tab: p.tab, on: p.on }).collect();
+    SetRow { tiles: ModelRc::from(Rc::new(VecModel::from(l))), ..r("", "tiles", title, "") }
+}
 
 pub use page as page_row;
 
@@ -78,29 +89,46 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
     let l = local();
     // The PC saves "1080p", this app "1080": the same choice.
     let quality = st("pref_quality").trim_end_matches('p').to_string();
-    let onoff = |x: bool| if x { "on" } else { "off" };
     let mut v = vec![];
     let addon_list: Vec<Value> = addons.as_array().cloned().unwrap_or_default();
     let streams_from: Vec<String> = addon_list.iter().filter(|a| a["resources"].as_array().is_some_and(|r| r.iter().any(|y| y == "stream"))).filter_map(|a| a["name"].as_str().map(String::from)).collect();
     if at.starts_with("manga-") { let t = crate::manga::rows(at, extra, ic, &mut v); return (t, v); }
     let title = match at {
         "" => {
-            v.push(page("playback", ic.get_play_arrow(), "Playback", &format!("Next episode {} · movies load {} ahead", onoff(b("autoplay_next")), l["ahead"].as_str().unwrap_or(crate::player::AHEAD[1].0))));
-            v.push(page("addons", ic.get_extension(), "Sources (add-ons)", &if streams_from.is_empty() { "None yet — tap to add Torrentio".to_string() } else { streams_from.join(", ") }));
-            v.push(page("sources", ic.get_hd(), "Stream quality", &format!("{} · dual audio {}", label(QUALITY, &quality), onoff(b("prefer_dual")))));
-            v.push(page("subtitles", ic.get_subtitles(), "Subtitles", &format!("{} · find online {}", if st("sub_langs").is_empty() { "en".to_string() } else { st("sub_langs") }, onoff(b("auto_subs")))));
-            v.push(page("downloads", ic.get_download(), "Downloads", &format!("{} at once{}", n("concurrency") as i64, if b("wifi_only") { " · only on Wi-Fi" } else { "" })));
-            v.push(page("own", ic.get_folder(), "Your own files", "Videos, music and books already on this phone"));
-            v.push(page("notify", ic.get_notifications(), "Notifications", "New episodes, videos and chapters"));
-            v.push(page("youtube", ic.get_smart_display(), "YouTube", &format!("Skip sponsors {}", onoff(b("sponsorblock")))));
-            v.push(page("music", ic.get_music_note(), "Music", label(MUSIC, &st("music_format"))));
-            v.push(page("reading", ic.get_menu_book(), "Reading", "Manga updates and downloads"));
+            // Rows of three, by what they're for, each with what it's set to now. The colour says which tab it's about.
+            let on = |k: &str| if b(k) { "on" } else { "off" };
+            let langs = st("sub_langs").split(',').map(|l| l.trim().trim_end_matches(".*").to_uppercase()).filter(|l| !l.is_empty()).fold(Vec::<String>::new(), |mut v, l| { if !v.contains(&l) { v.push(l); } v }).join(", ");
+            let kept = engine().map(|e| e.app.db.storage_bytes()).unwrap_or(0);
+            let sites = engine().and_then(|e| e.app.db.conn().query_row("SELECT COUNT(*) FROM msources", [], |r| r.get::<_, i64>(0)).ok()).unwrap_or(0);
             let connected: Vec<String> = track.as_array().into_iter().flatten().filter(|t| t["connected"] == true).filter_map(|t| t["name"].as_str().map(String::from)).collect();
-            v.push(page("accounts", ic.get_sync(), "Accounts & sync", &if connected.is_empty() { "Trakt, AniList, MyAnimeList".to_string() } else { format!("Connected: {}", connected.join(", ")) }));
-            v.push(page("backup", ic.get_cloud_upload(), "Backup", &l["last_backup"].as_i64().map(|t| format!("Last one: {}", crate::backup::date(t))).unwrap_or("Keep your library safe".into())));
-            v.push(page("look", ic.get_palette(), "Appearance", if l["oled"] == true { "Pure black" } else { "Dark" }));
-            v.push(page("advanced", ic.get_tune(), "Advanced", "Torrents, speed limits, tools"));
-            v.push(page("about", ic.get_info(), "About", &format!("Lumen {}", info_v["version"].as_str().unwrap_or(""))));
+            let alerts: Vec<&str> = [("notify_shows", "shows"), ("notify_podcasts", "podcasts"), ("notify_videos", "videos"), ("notify_chapters", "manga")].iter().filter(|k| b(k.0)).map(|k| k.1).collect();
+            let alerts = alerts.join(", ");
+            v.push(tiles("Movies and shows", vec![
+                page("playback", ic.get_play_arrow_fill(), "Playback", &format!("Autoplay {}, loads {} ahead", on("autoplay_next"), l["ahead"].as_str().unwrap_or(crate::player::AHEAD[1].0).replace("minutes", "min").replace("minute", "min"))),
+                page("sources", ic.get_hd_fill(), "Quality", &format!("{}, dual audio {}", label(QUALITY, &quality), on("prefer_dual"))),
+                page("subtitles", ic.get_subtitles_fill(), "Subtitles", &format!("{}, online search {}", if langs.is_empty() { "EN" } else { &langs }, on("auto_subs"))),
+            ]));
+            v.push(tiles("YouTube, music, manga", vec![
+                page("youtube", ic.get_smart_display_fill(), "YouTube", if b("sponsorblock") { "Skips sponsors" } else { "Plays sponsors too" }),
+                page("music", ic.get_music_note_fill(), "Music", &format!("Downloads as {}", label(MUSIC, &st("music_format")).split(' ').next().unwrap_or(""))),
+                page("reading", ic.get_menu_book_fill(), "Manga", &match sites { 0 => "No sites added yet".to_string(), 1 => "1 site".to_string(), n => format!("{n} sites") }),
+            ]));
+            v.push(tiles("Sources and accounts", vec![
+                page("addons", ic.get_extension_fill(), "Add-ons", &if streams_from.is_empty() { "None. Add Torrentio".to_string() } else { streams_from.join(", ") }),
+                page("own", ic.get_folder_fill(), "My files", "Add videos, songs and books"),
+                page("accounts", ic.get_sync_fill(), "Accounts", &if connected.is_empty() { "Trakt, AniList, MyAnimeList".to_string() } else { format!("{} connected", connected.join(", ")) }),
+            ]));
+            v.push(tiles("Downloads and storage", vec![
+                page("downloads", ic.get_download_fill(), "Downloads", &format!("{} at once, {}", n("concurrency") as i64, if b("wifi_only") { "only on Wi-Fi" } else { "also on mobile data" })),
+                page("storage", ic.get_storage_fill(), "Storage", &if kept == 0 { "Nothing downloaded".to_string() } else { format!("{} used by Lumen", crate::downloads::size(kept)) }),
+                page("backup", ic.get_cloud_upload_fill(), "Backup", &l["last_backup"].as_i64().map(|t| format!("Last: {}", crate::backup::date(t))).unwrap_or("No backup yet".into())),
+            ]));
+            v.push(tiles("App", vec![
+                page("look", ic.get_palette_fill(), "Colours", match (l["colours"] == "one", l["oled"] == true) { (false, false) => "One per tab", (false, true) => "One per tab, pure black", (true, false) => "Orange everywhere", (true, true) => "Orange, pure black" }),
+                page("notify", ic.get_notifications_fill(), "Notifications", &if !crate::jvm::notify_allowed() { "Off in Android's settings".to_string() } else if alerts.is_empty() { "All off".to_string() } else { format!("{}{}", alerts[..1].to_uppercase(), &alerts[1..]) }),
+                page("advanced", ic.get_tune_fill(), "Advanced", "Torrents, speed limits, yt-dlp"),
+            ]));
+            v.push(r("about", "foot", &format!("About Lumen {}", info_v["version"].as_str().unwrap_or("")), ""));
             "Settings"
         }
         "playback" => {
@@ -119,7 +147,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(number("max_size_gb", "Largest file", "In GB — bigger ones are ranked last (0 = no limit)", n("max_size_gb"), 0, 200));
             v.push(switch("prefer_dual", "Prefer dual audio", "Ranks streams with two languages higher", b("prefer_dual")));
             v.push(switch("prefer_dub", "Prefer dubbed anime", "", b("prefer_dub")));
-            "Stream quality"
+            "Quality"
         }
         "addons" => {
             v.push(header("Add a source"));
@@ -135,7 +163,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
                 let sub = if res.is_empty() { String::new() } else { format!("Gives {}", res.join(", ")) };
                 v.push(action(&format!("addon-remove:{}", a["id"]), a["name"].as_str().unwrap_or("Add-on"), &sub, "Remove", true));
             }
-            "Sources (add-ons)"
+            "Add-ons"
         }
         "subtitles" => {
             v.push(text("sub_langs", "Languages", "In order, e.g. en,de", &st("sub_langs")));
@@ -150,7 +178,6 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(choice("default_preset", "Video quality", "For YouTube and other sites", cur, &names.iter().map(String::as_str).collect::<Vec<_>>()));
             v.push(switch("wifi_only", "Only on Wi-Fi", "Downloads wait while you're on mobile data. Watching and listening still work.", b("wifi_only")));
             v.push(number("concurrency", "Downloads at once", "", n("concurrency"), 1, 8));
-            v.push(page("storage", ic.get_storage(), "Storage", "What's taking space, export to a folder"));
             "Downloads"
         }
         "youtube" => {
@@ -173,7 +200,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(switch("manga_auto_dl", "Download new chapters", "Of manga in your library", b("manga_auto_dl")));
             v.push(number("manga_ahead", "Download ahead while reading", "Chapters (0 = off)", n("manga_ahead"), 0, 20));
             v.push(switch("manga_skip_completed", "Skip finished series when checking", "", b("manga_skip_completed")));
-            "Reading"
+            "Manga"
         }
         "accounts" => {
             v.push(header("YouTube"));
@@ -201,10 +228,10 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
                 v.push(header(""));
                 v.push(action("track-sync", "Sync now", "Sends what you've watched and read", "Sync", false));
             }
-            "Accounts & sync"
+            "Accounts"
         }
-        "own" => { crate::own::rows(&mut v); "Your own files" }
-        "notify" => { crate::news::rows(s, number("check_hours", "How often", "Every this many hours. Manga has its own under Reading.", n("check_hours"), 1, 168), ic, &mut v); "Notifications" }
+        "own" => { crate::own::rows(&mut v); "My files" }
+        "notify" => { crate::news::rows(s, number("check_hours", "How often", "Every this many hours. Manga has its own under Settings → Manga.", n("check_hours"), 1, 168), ic, &mut v); "Notifications" }
         "news" => { crate::news::list(ic, &mut v); "What's new" }
         "backup" => {
             v.push(action("backup-now", "Back up now", &format!("Saved in Downloads → Lumen on this phone{}", l["last_backup"].as_i64().map(|t| format!(". Last one: {}", crate::backup::date(t))).unwrap_or_default()), "Back up", false));
@@ -221,13 +248,19 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             "Backup"
         }
         "look" => {
+            v.push(header("Colours"));
+            v.push(switch("tab_colours", "A colour for each tab", "Violet for music, red for YouTube, gold for films, green for reading, blue for settings. Off: Lumen's orange everywhere.", l["colours"] != "one"));
+            v.push(switch("cover_colours", "Colours from covers", "A song, album, film or book gives its page the colours of its picture", l["cover_colours"] != false));
+            v.push(header("Background"));
             v.push(switch("oled", "Pure black", "Black background — saves battery on OLED screens", l["oled"] == true));
-            "Appearance"
+            "Colours"
         }
         "advanced" => {
-            v.push(page("torrents", ic.get_swap_horiz(), "Torrents", &format!("{} · risky files {}", label(SEED, &st("seed_mode")), if b("block_risky") { "skipped" } else { "allowed" })));
-            v.push(page("network", ic.get_speed(), "Speed limits", "Downloads and uploads"));
-            v.push(page("tools", ic.get_update(), "Tools", &info_v["tools"]["ytdlp"].as_str().map(|x| format!("yt-dlp {x}")).unwrap_or_else(|| "Update yt-dlp".into())));
+            v.push(tiles("", vec![
+                page("torrents", ic.get_swap_horiz_fill(), "Torrents", if b("killswitch") { "Only with a VPN" } else { "Work without a VPN" }),
+                page("network", ic.get_speed_fill(), "Speed limits", &if n("dl_limit_kb") > 0.0 { format!("{} KB/s down", n("dl_limit_kb") as i64) } else { "No limit".to_string() }),
+                page("tools", ic.get_update_fill(), "yt-dlp", &info_v["tools"]["ytdlp"].as_str().map(|x| format!("Version {x}")).unwrap_or_else(|| "Update it here".into())),
+            ]));
             "Advanced"
         }
         "torrents" => {
@@ -262,7 +295,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(info("yt-dlp", tools["ytdlp"].as_str().unwrap_or("?")));
             v.push(info("ffmpeg", tools["ffmpeg"].as_str().unwrap_or("?").split_whitespace().next().unwrap_or("?")));
             v.push(action("ytdlp-update", "Update yt-dlp", "Gets the newest version (fixes sites that stopped working)", "Update", false));
-            "Tools"
+            "yt-dlp"
         }
         "about" => {
             let build = crate::jvm::app_version();
@@ -294,6 +327,14 @@ pub fn wire(ui: &AppWindow) {
         if k == "oled" {
             let mut l = local(); l["oled"] = json!(on); save_local(&l);
             ui.global::<crate::Theme>().set_oled(on);
+            load(&ui);
+            return;
+        }
+        if k == "tab_colours" || k == "cover_colours" {
+            let mut l = local();
+            if k == "tab_colours" { l["colours"] = json!(if on { "tabs" } else { "one" }); } else { l["cover_colours"] = json!(on); }
+            save_local(&l);
+            crate::look::again(&ui);
             load(&ui);
             return;
         }

@@ -22,6 +22,43 @@ export struct Shelf {
     cards: [Card],
 }
 
+/// A tab's own colours in the bottom bar.
+export struct TabInk {
+    pill: color,
+    ink: color,
+    bright: color,
+}
+
+/// Pictures Lumen draws itself (src/look.rs).
+export global Art {
+    in property <image> glow;    // a soft round light, to be coloured
+    in property <image> disc;    // a record, without its label
+    in property <image> sheen;   // the light on it, which stays put while the record turns
+    in property <image> wave;    // a wavy line, 900 × 12, one wave every 24
+    in property <[TabInk]> inks; // the colours of the five tabs
+}
+
+/// The coloured light at the top of a page.
+export component Glow inherits Rectangle {
+    in property <float> strength: 1;
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 380px;
+    opacity: root.strength * (Theme.oled ? 0.45 : 1);
+    Image { source: Art.glow; colorize: Theme.glow; image-fit: fill; x: -0.45 * parent.width; y: -240px; width: parent.width * 1.35; height: 560px; }
+    Image { source: Art.glow; colorize: Theme.glow2; image-fit: fill; x: 0.25 * parent.width; y: -250px; width: parent.width * 1.2; height: 480px; }
+}
+
+/// A full-screen page.
+export component Page inherits Rectangle {
+    in property <float> light: 0.75;
+    background: Theme.surface;
+    clip: true;
+    Glow { strength: root.light; }
+    @children
+}
+
 /// Pressed / hover feedback over any surface.
 export component StateLayer inherits Rectangle {
     in property <bool> pressed;
@@ -68,17 +105,104 @@ export component Label inherits Text {
     font-size: Type.body-medium;
 }
 
+export struct Word { n: int, text: string }
+
+/// The parts of a tab, as big words over its light. The one you're in has a line under it (in Music a sound wave).
+export component WordTabs inherits Rectangle {
+    in property <[Word]> words;
+    in property <int> current;
+    in property <length> size: 21px;
+    in property <bool> wave;
+    in property <length> wave-x;
+    callback picked(int);
+    height: 52px;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: root.words.length < 4 ? 12px : 0px;
+        alignment: root.words.length < 4 ? start : space-between;
+        for p in root.words: Rectangle {
+            property <bool> on: root.current == p.n;
+            width: w.preferred-width + 16px;
+            w := Label { y: 6px; text: p.text; font-family: Theme.display; font-weight: Type.bold; font-size: root.size; color: parent.on ? Theme.on-surface : Theme.on-surface-variant.with-alpha(pta.pressed ? 1 : 0.85); }
+            Rectangle {
+                y: 34px;
+                height: 12px;
+                width: parent.on ? w.preferred-width : 0px;
+                clip: true;
+                animate width { duration: Theme.medium; easing: cubic-bezier(0.2, 0, 0, 1); }
+                if root.wave: Image { source: Art.wave; x: root.wave-x; y: 0; width: 900px; height: 12px; colorize: Theme.primary; }
+                if !root.wave: Rectangle { y: 2px; height: 4px; border-radius: 2px; background: Theme.primary; }
+            }
+            pta := TouchArea { clicked => { root.picked(p.n); } }
+        }
+    }
+}
+
+/// The one thing you most likely came for: a wide picture with its name, and a button to go on.
+export struct HeroCard {
+    label: string,       // "Continue watching"
+    title: string,
+    sub: string,
+    progress: float,
+    image: image,
+    has-image: bool,
+}
+export component Hero inherits Rectangle {
+    in property <HeroCard> card;
+    in property <image> placeholder: Icons.movie;
+    callback clicked;
+    height: self.width * 0.64;
+    border-radius: 28px;
+    clip: true;
+    background: @linear-gradient(130deg, Theme.vivid 0%, Theme.vivid2 100%);
+    if root.card.has-image: Image { source: root.card.image; width: parent.width; height: parent.height; image-fit: cover; }
+    if !root.card.has-image: Image { source: root.placeholder; width: 72px; height: 72px; y: parent.height * 0.18; colorize: Theme.on-vivid.with-alpha(0.35); }
+    // Dark at the bottom, where the words are.
+    Rectangle { background: @linear-gradient(0deg, Theme.tinted.with-alpha(0.96) 0%, Theme.tinted.with-alpha(0.78) 34%, Theme.tinted.with-alpha(0) 74%); }
+    StateLayer { border-radius: 28px; pressed: ta.pressed; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        y: parent.height - self.height;
+        height: self.preferred-height;
+        padding: 20px;
+        padding-bottom: 22px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: end;
+            horizontal-stretch: 1;
+            spacing: 3px;
+            Label { text: root.card.label; font-size: 13px; font-weight: Type.medium; color: Theme.primary; }
+            Label { text: root.card.title; font-family: Theme.display; font-weight: Type.bold; font-size: 25px; wrap: word-wrap; overflow: elide; max-height: 62px; }
+            if root.card.sub != "": Label { text: root.card.sub; font-size: 13px; color: Theme.on-surface-variant; overflow: elide; }
+        }
+        VerticalLayout {
+            alignment: end;
+            Rectangle {
+                width: 60px; height: 60px; border-radius: 30px;
+                background: Theme.primary;
+                Image { source: Icons.play-arrow-fill; width: 34px; height: 34px; colorize: Theme.on-primary; }
+            }
+        }
+    }
+    if root.card.progress > 0: Rectangle {
+        y: parent.height - 5px; height: 5px; background: #ffffff30;
+        Rectangle { x: 0; width: parent.width * min(1, root.card.progress); background: Theme.primary; }
+    }
+}
+
 /// Small top app bar: 64 dp, sits below the status bar (top inset).
 export component TopBar inherits Rectangle {
     in property <string> title;
     in property <length> top-inset;
     in property <bool> back: false;
-    in property <color> bar-color: Theme.surface;
+    in property <color> bar-color: transparent;
     callback back-clicked;
     height: 64px + top-inset;
     background: bar-color;
     HorizontalLayout {
-        padding-top: root.top-inset;
+        padding-top: root.top-inset + 8px;
+        padding-bottom: 8px;
         padding-left: root.back ? 4px : Theme.margin;
         padding-right: 4px;
         spacing: 0px;
@@ -90,7 +214,9 @@ export component TopBar inherits Rectangle {
         }
         Label {
             text: root.title;
-            font-size: Type.title-large;
+            font-family: Theme.display;
+            font-weight: Type.bold;
+            font-size: root.back ? Type.title-large : Type.headline;
             vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: 1;
@@ -108,6 +234,7 @@ export struct NavDest {
 /// Material 3 navigation bar: 64 dp + gesture inset, pill 56×32, 24 dp icons, Label Medium.
 export component NavBar inherits Rectangle {
     in property <[NavDest]> items;
+    in property <[TabInk]> inks;
     in-out property <int> current;
     in property <length> bottom-inset;
     callback reselected(int);
@@ -127,7 +254,7 @@ export component NavBar inherits Rectangle {
                         width: active ? 56px : 32px;
                         height: 32px;
                         border-radius: 16px;
-                        background: active ? Theme.secondary-container : transparent;
+                        background: active ? root.inks[i].pill : root.inks[i].pill.with-alpha(0);
                         animate width, background { duration: Theme.medium; easing: cubic-bezier(0.2, 0, 0, 1); }
                         StateLayer {
                             width: 56px;
@@ -140,14 +267,14 @@ export component NavBar inherits Rectangle {
                         source: active ? item.icon-active : item.icon;
                         width: 24px;
                         height: 24px;
-                        colorize: active ? Theme.on-secondary-container : Theme.on-surface-variant;
+                        colorize: active ? root.inks[i].ink : root.inks[i].bright.with-alpha(0.8);
                     }
                 }
                 Label {
                     text: item.label;
                     font-size: Type.label-medium;
                     font-weight: active ? 700 : Type.medium;
-                    color: active ? Theme.on-surface : Theme.on-surface-variant;
+                    color: active ? root.inks[i].bright : Theme.on-surface-variant;
                     horizontal-alignment: center;
                 }
             }
@@ -165,7 +292,7 @@ component Picture inherits Rectangle {
     in property <Card> card;
     in property <image> placeholder;
     in property <bool> pressed;
-    border-radius: Theme.corner-m;
+    border-radius: Theme.corner-l;
     clip: true;
     background: Theme.surface-container-high;
     if !card.has-image: Image {
@@ -282,8 +409,9 @@ export component SectionHeader inherits Rectangle {
         padding-right: 4px;
         Label {
             text: root.title;
-            font-size: Type.title-medium;
-            font-weight: Type.medium;
+            font-family: Theme.display;
+            font-size: 20px;
+            font-weight: Type.bold;
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;
@@ -343,10 +471,16 @@ export component EmptyState inherits VerticalLayout {
     padding: 32px;
     HorizontalLayout {
         alignment: center;
-        Image { source: root.icon; width: 48px; height: 48px; colorize: Theme.on-surface-variant; }
+        Rectangle {
+            width: 96px; height: 96px; border-radius: 48px;
+            background: @linear-gradient(145deg, Theme.primary-container 0%, Theme.tertiary-container 100%);
+            Image { source: root.icon; width: 44px; height: 44px; colorize: Theme.on-primary-container; }
+        }
     }
     Label {
         text: root.title;
+        font-family: Theme.display;
+        font-weight: Type.bold;
         font-size: Type.title-large;
         horizontal-alignment: center;
         wrap: word-wrap;
@@ -375,7 +509,7 @@ export component GetButton inherits Rectangle {
         width: root.size;
         height: root.size;
         border-radius: self.width / 2;
-        background: root.status == "done" ? Theme.primary.with-alpha(0.18) : root.status == "error" ? Theme.error.with-alpha(0.18) : root.busy ? Theme.surface-container-highest : Theme.secondary-container;
+        background: root.status == "done" ? Theme.primary.with-alpha(0.18) : root.status == "error" ? Theme.error.with-alpha(0.18) : root.busy ? Theme.surface-container-highest : Theme.on-surface.with-alpha(0.08);
         StateLayer { border-radius: parent.border-radius; pressed: ta.pressed; tint: Theme.on-secondary-container; }
         if root.busy: Path {
             width: parent.width; height: parent.height;
@@ -388,7 +522,7 @@ export component GetButton inherits Rectangle {
         if !root.busy: Image {
             source: root.status == "done" ? Icons.download-done : root.status == "error" ? Icons.refresh : Icons.download;
             width: root.size * 0.6; height: self.width;
-            colorize: root.status == "done" ? Theme.primary : root.status == "error" ? Theme.error : Theme.on-secondary-container;
+            colorize: root.status == "error" ? Theme.error : Theme.primary;
         }
     }
     ta := TouchArea { clicked => { root.clicked(); } }
@@ -424,15 +558,22 @@ export component FilledButton inherits Rectangle {
 export component Chip inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
+    in property <image> icon;
+    in property <bool> has-icon: false;
     callback clicked;
-    height: 32px;
-    width: t.preferred-width + 32px;
-    border-radius: Theme.corner-s;
-    background: selected ? Theme.secondary-container : transparent;
-    border-width: selected ? 0 : 1px;
-    border-color: Theme.outline-variant;
-    StateLayer { border-radius: parent.border-radius; pressed: ta.pressed; }
-    t := Label { text: root.text; font-size: Type.label-large; font-weight: Type.medium; color: root.selected ? Theme.on-secondary-container : Theme.on-surface-variant; }
+    height: 36px;
+    width: row.preferred-width;
+    border-radius: 18px;
+    background: selected ? Theme.primary : Theme.on-surface.with-alpha(0.09);
+    animate background { duration: Theme.short; }
+    StateLayer { border-radius: parent.border-radius; pressed: ta.pressed; tint: root.selected ? Theme.on-primary : Theme.on-surface; }
+    row := HorizontalLayout {
+        padding-left: root.has-icon ? 12px : 16px;
+        padding-right: 16px;
+        spacing: 6px;
+        if root.has-icon: Image { source: root.icon; width: 18px; height: 18px; y: (parent.height - self.height) / 2; colorize: root.selected ? Theme.on-primary : Theme.on-surface-variant; }
+        Label { text: root.text; font-size: Type.label-large; font-weight: Type.medium; vertical-alignment: center; color: root.selected ? Theme.on-primary : Theme.on-surface-variant; }
+    }
     ta := TouchArea { clicked => { root.clicked(); } }
 }
 
@@ -622,7 +763,7 @@ export component ListRow inherits Rectangle {
 export component ListHeader inherits Rectangle {
     in property <string> text;
     height: 48px;
-    Label { x: 16px; text: root.text; font-size: Type.title-small; font-weight: Type.medium; color: Theme.primary; }
+    Label { x: 16px; text: root.text; font-family: Theme.display; font-size: 18px; font-weight: Type.bold; color: Theme.primary; }
     HorizontalLayout { alignment: end; padding-right: 8px; @children }
 }
 
@@ -648,7 +789,7 @@ export component Dialog inherits Rectangle {
         col := VerticalLayout {
             padding: 24px;
             spacing: 16px;
-            Label { text: root.title; font-size: Type.headline-small; wrap: word-wrap; }
+            Label { text: root.title; font-family: Theme.display; font-weight: Type.bold; font-size: Type.headline-small; wrap: word-wrap; }
             if root.body != "": Label { text: root.body; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; }
             @children
             HorizontalLayout {

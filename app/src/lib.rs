@@ -14,8 +14,10 @@ pub mod get;
 pub mod keep;
 pub mod settings;
 pub mod storage;
+pub mod tunes;
 pub mod images;
 pub mod jvm;
+pub mod look;
 pub mod manga;
 pub mod music;
 pub mod news;
@@ -94,7 +96,10 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     note_problems(&data);
     let ui = AppWindow::new()?;
     *WINDOW.lock() = Some(ui.as_weak());
+    // The preview on a computer: a phone's status and gesture bars.
+    if std::env::var("LUMEN_BARS").is_ok() { ui.set_fake_top(36.0); ui.set_fake_bottom(24.0); }
     wire(&ui);
+    look::start(&ui);
     jvm::give_ffmpeg_java_vm();
     player::setup(&ui);
     if let Some(c) = jvm::codecs() { eprintln!("video chip: {c}"); lumen::yt::device::set_codecs(&c); }
@@ -184,8 +189,15 @@ fn wire(ui: &AppWindow) {
     let weak = ui.as_weak();
     ui.on_tab_changed(move |t| {
         let Some(ui) = weak.upgrade() else { return };
+        look::refresh(&ui, true);
         match t { TAB_WATCH => watch::refresh(ui.as_weak()), TAB_YOUTUBE => { youtube::show(&ui); account::maybe_ask(&ui, "youtube"); } TAB_MUSIC => { music::refresh(&ui); account::maybe_ask(&ui, "music"); } TAB_READ => read::refresh(&ui), TAB_SETTINGS => settings::show(&ui), _ => {} }
     });
+    let weak = ui.as_weak();
+    ui.on_open_hero(move || { if let Some(ui) = weak.upgrade() { watch::open_hero(&ui); } });
+    let weak = ui.as_weak();
+    ui.on_open_popular(move |c| { if let Some(ui) = weak.upgrade() { discover::open_popular(&ui, c.id as usize); } });
+    let weak = ui.as_weak();
+    ui.on_look_changed(move || { if let Some(ui) = weak.upgrade() { look::refresh(&ui, true); } });
     let weak = ui.as_weak();
     ui.on_search(move || { if let Some(ui) = weak.upgrade() { discover::open(&ui); } });
     let weak = ui.as_weak();

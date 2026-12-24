@@ -126,6 +126,12 @@ pub fn router(app: App) -> Router {
         .route("/api/ytm/recent", get(ytm_recent))
         .route("/api/ytm/foryou", get(ytm_foryou))
         .route("/api/ytm/taste", post(ytm_taste))
+        .route("/api/ytm/artists", get(ytm_artists))
+        .route("/api/ytm/albums", get(ytm_albums))
+        .route("/api/ytm/moods", get(ytm_moods))
+        .route("/api/ytm/mood", get(ytm_mood))
+        .route("/api/ytm/account", get(ytm_account))
+        .route("/api/music/like", post(music_like))
         .route("/api/music", get(music_home))
         .route("/api/music/search", get(music_search))
         .route("/api/music/add", post(music_add))
@@ -408,6 +414,11 @@ async fn ytm_browse(State(app): State<App>, Path(id): Path<String>) -> R { Ok(Js
 async fn ytm_radio(State(app): State<App>, Path(id): Path<String>) -> R { Ok(Json(json!(crate::yt::music_radio(&app, &id).await?))) }
 async fn ytm_foryou(State(app): State<App>, q: Q) -> R { Ok(Json(crate::taste::for_you(&app, qs(&q, "fresh").is_some()).await?)) }
 async fn ytm_taste(State(app): State<App>, Json(b): Json<Value>) -> R { Ok(Json(crate::taste::change(&app, b["what"].as_str().unwrap_or(""), b["value"].as_str().unwrap_or("")))) }
+async fn ytm_artists(State(app): State<App>) -> R { Ok(Json(json!(crate::collection::artists(&app).await))) }
+async fn ytm_albums(State(app): State<App>, q: Q) -> R { Ok(Json(json!(crate::collection::albums(&app, qs(&q, "fresh").is_some()).await?))) }
+async fn ytm_moods(State(app): State<App>) -> R { Ok(Json(json!(crate::collection::moods(&app).await?))) }
+async fn ytm_mood(State(app): State<App>, q: Q) -> R { Ok(Json(crate::yt::music_mood(&app, qs(&q, "params").unwrap_or("")).await?)) }
+async fn ytm_account(State(app): State<App>) -> R { Ok(Json(crate::yt::music_account(&app).await?)) }
 async fn ytm_recent(State(app): State<App>) -> R { Ok(Json(json!(crate::yt::music_recent(&app, 30)))) }
 async fn ytm_search(State(app): State<App>, q: Q) -> R { Ok(Json(json!(crate::yt::music_search(&app, qs(&q, "q").unwrap_or(""), qs(&q, "filter").unwrap_or("songs")).await?))) }
 
@@ -1216,7 +1227,7 @@ async fn music_home(State(app): State<App>, Query(q): Query<HashMap<String, Stri
     Ok(Json(json!({
         "albums": app.db.music_sources(),
         "playlists": app.db.playlists(),
-        "songs": app.db.music_items(&query, 500),
+        "songs": app.db.music_items(&query, 3000),
         "format": app.settings().music_format,
     })))
 }
@@ -1261,6 +1272,13 @@ async fn music_download(State(app): State<App>, Json(b): Json<MusicDlB>) -> R {
     }
     let queued = ids.iter().filter(|id| jobs::enqueue_download(&app, **id, &preset).is_some()).count();
     Ok(Json(json!({ "queued": queued, "total": ids.len() })))
+}
+
+/// {"item": id, "on": bool} puts a song in Liked songs or takes it out; without "on" it only says whether it's there.
+async fn music_like(State(app): State<App>, Json(b): Json<Value>) -> R {
+    let item = b["item"].as_i64().ok_or_else(|| anyhow::anyhow!("Which song?"))?;
+    if let Some(on) = b["on"].as_bool() { app.db.like(item, on)?; }
+    Ok(Json(json!({ "liked": app.db.is_liked(item), "playlist": app.db.liked_playlist() })))
 }
 
 async fn music_forget(State(app): State<App>, Path(id): Path<i64>) -> R {

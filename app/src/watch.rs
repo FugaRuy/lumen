@@ -1,7 +1,7 @@
 //! Watch tab: Continue watching, shows, movies, recently added, channels & podcasts.
 
 use crate::images::{self, Slot};
-use crate::{AppWindow, Card, Shelf};
+use crate::{AppWindow, Card, HeroCard, Shelf};
 use lumen::db::{Item, ItemQuery, Source};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
@@ -129,6 +129,37 @@ fn to_card(c: &CardData) -> Card {
     }
 }
 
+thread_local! {
+    /// What the big card opens: something you're in the middle of. (None: it's from the catalogs, or there is none.)
+    static HERO: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+}
+
+/// The big card at the top is what you watched last; it isn't in the row under it again.
+fn split_hero(mut shelves: Vec<ShelfData>) -> (Option<CardData>, Vec<ShelfData>) {
+    let mut hero = None;
+    if let Some(s) = shelves.first_mut().filter(|s| s.key == "continue" && !s.cards.is_empty()) {
+        hero = Some(s.cards.remove(0));
+        if s.cards.is_empty() { shelves.remove(0); }
+    }
+    (hero, shelves)
+}
+fn show_hero(ui: &AppWindow, c: Option<&CardData>) {
+    let was = HERO.replace(c.map(|c| c.id));
+    let Some(c) = c else { if was.is_some() { ui.set_has_watch_hero(false); } return };
+    let left = ui.get_watch_hero();
+    let same = was == Some(c.id) && ui.get_has_watch_hero();
+    ui.set_watch_hero(HeroCard {
+        label: "Continue watching".into(), title: c.title.as_str().into(), sub: c.sub.as_str().into(), progress: c.progress,
+        image: if same { left.image } else { Default::default() }, has_image: same && left.has_image,
+    });
+    ui.set_has_watch_hero(true);
+}
+/// The big card's size in pixels.
+pub fn hero_px(ui: &AppWindow) -> (u32, u32) { let w = (ui.window().size().width as f32 - 32.0 * ui.window().scale_factor()).clamp(320.0, 1400.0); (w as u32, (w * 0.64) as u32) }
+/// Nothing half watched: the big card may show something from the catalogs.
+pub fn hero_free() -> bool { HERO.get().is_none() }
+pub fn open_hero(ui: &AppWindow) { match HERO.get() { Some(id) => crate::open_item(ui, id), None => crate::discover::open_hero(ui) } }
+
 /// Puts the shelves on screen (UI thread).
 pub fn apply(ui: &AppWindow, shelves: &[ShelfData]) {
     let model: Vec<Shelf> = shelves.iter().map(|s| Shelf {
@@ -161,15 +192,29 @@ pub fn set_picture(ui: &AppWindow, shelf: usize, card: usize, px: &images::Pixel
 pub fn refresh(ui: slint::Weak<AppWindow>) {
     let Some(engine) = crate::ENGINE.get().cloned() else { return };
     crate::rt().spawn(async move {
-        let shelves = fetch(&engine);
+        let (hero, shelves) = split_hero(fetch(&engine));
         let data = shelves.clone();
+        let hero2 = hero.clone();
         let w = ui.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
         let _ = slint::invoke_from_event_loop(move || {
-            if let Some(ui) = w.upgrade() { apply(&ui, &data); let _ = tx.send(ui.window().scale_factor()); }
+            if let Some(ui) = w.upgrade() { apply(&ui, &data); show_hero(&ui, hero2.as_ref()); crate::discover::popular(&ui); let _ = tx.send((ui.window().scale_factor(), hero_px(&ui))); }
         });
-        let scale = rx.await.unwrap_or(2.625);
+        let (scale, big) = rx.await.unwrap_or((2.625, (990, 634)));
         let mut tasks = Vec::new();
+        if let Some(h) = hero.filter(|h| !h.cover.is_empty()) {
+            let (engine, ui) = (engine.clone(), ui.clone());
+            tasks.push(tokio::spawn(async move {
+                let Some(px) = images::load(&engine, &h.cover, big.0, big.1, Slot::Shaped).await else { return };
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = ui.upgrade() else { return };
+                    if HERO.get() != Some(h.id) { return; }
+                    let mut c = ui.get_watch_hero();
+                    (c.image, c.has_image) = (px.to_image(), true);
+                    ui.set_watch_hero(c);
+                });
+            }));
+        }
         for (si, s) in shelves.iter().enumerate() {
             let (w, h, slot) = slot_px(s.kind, scale);
             for (ci, c) in s.cards.iter().enumerate() {

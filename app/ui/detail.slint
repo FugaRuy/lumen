@@ -1,7 +1,7 @@
 // A show, movie, channel or podcast: cover, Play/Continue, Download all, follow, seasons, episodes.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, GetButton, Label, StateLayer, FilledButton, Chip, OutlinedButton, LinearProgress, Dialog } from "components.slint";
+import { IconButton, GetButton, Label, StateLayer, FilledButton, Chip, OutlinedButton, LinearProgress, Dialog, Page } from "components.slint";
 
 export struct Episode {
     id: int,
@@ -115,7 +115,7 @@ component SourceRow inherits Rectangle {
 /// Filter chips, the list, and what to say while loading or when there's nothing.
 component SourceList inherits VerticalLayout {
     if DetailState.src-filters.length > 1: Flickable {
-        height: 56px;
+        height: 52px;
         content-width: fchips.preferred-width;
         fchips := HorizontalLayout {
             padding-left: Theme.margin;
@@ -179,7 +179,7 @@ component EpisodeRow inherits Rectangle {
         Rectangle {
             width: 114px;
             height: 64px;
-            border-radius: Theme.corner-s;
+            border-radius: 12px;
             clip: true;
             background: Theme.surface-container-high;
             if !root.ep.has-image: Image { source: Icons.smart-display; width: 24px; height: 24px; colorize: Theme.on-surface-variant; }
@@ -212,10 +212,10 @@ component EpisodeRow inherits Rectangle {
     }
 }
 
-export component DetailScreen inherits Rectangle {
+export component DetailScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
-    background: Theme.surface;
+    light: 0;   // the title's own picture is at the top
     property <length> header: 220px + root.top-inset;
     TouchArea { } // nothing under this page reacts
 
@@ -243,7 +243,7 @@ export component DetailScreen inherits Rectangle {
                     Rectangle {
                         width: 120px;
                         height: 180px;
-                        border-radius: Theme.corner-m;
+                        border-radius: 18px;
                         clip: true;
                         background: Theme.surface-container-high;
                         drop-shadow-blur: 16px;
@@ -255,7 +255,7 @@ export component DetailScreen inherits Rectangle {
                         alignment: end;
                         padding-bottom: 8px;
                         spacing: 4px;
-                        Label { text: DetailState.title; font-size: Type.headline-small; wrap: word-wrap; overflow: elide; max-height: 96px; }
+                        Label { text: DetailState.title; font-family: Theme.display; font-weight: Type.bold; font-size: 26px; wrap: word-wrap; overflow: elide; max-height: 96px; }
                         Label { text: DetailState.sub; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; }
                     }
                 }
@@ -302,14 +302,14 @@ export component DetailScreen inherits Rectangle {
                     padding-right: Theme.margin;
                     padding-top: 24px;
                     padding-bottom: 4px;
-                    Label { text: "Sources"; font-size: Type.title-medium; font-weight: Type.medium; horizontal-stretch: 1; }
+                    Label { text: "Sources"; font-family: Theme.display; font-weight: Type.bold; font-size: 21px; horizontal-stretch: 1; }
                     if DetailState.src-total > 0: Label { text: DetailState.src-total + " found"; font-size: Type.body-medium; color: Theme.on-surface-variant; vertical-alignment: center; }
                 }
                 SourceList { }
             }
             // Seasons
             if DetailState.seasons.length > 1: Flickable {
-                height: 56px;
+                height: 60px;
                 content-width: chips.preferred-width;
                 chips := HorizontalLayout {
                     padding-left: Theme.margin;
@@ -391,7 +391,7 @@ export component DetailScreen inherits Rectangle {
                     VerticalLayout {
                         alignment: center;
                         horizontal-stretch: 1;
-                        Label { text: DetailState.src-for; font-size: Type.title-medium; font-weight: Type.medium; wrap: word-wrap; overflow: elide; max-height: 48px; }
+                        Label { text: DetailState.src-for; font-family: Theme.display; font-weight: Type.bold; font-size: 20px; wrap: word-wrap; overflow: elide; max-height: 48px; }
                         Label { text: DetailState.src-total > 0 ? DetailState.src-total + " sources" : "Sources"; font-size: Type.body-medium; color: Theme.on-surface-variant; }
                     }
                     IconButton { icon: Icons.close; clicked => { DetailState.close-sheet(); } }

@@ -1,7 +1,7 @@
 // "See all": one shelf as a full-screen grid (2 columns for posters on a phone, more on wider screens).
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, MediaCard, IconButton, Label, EmptyState } from "components.slint";
+import { Card, MediaCard, IconButton, Label, EmptyState, Page } from "components.slint";
 
 export global GridState {
     in-out property <bool> open;
@@ -12,10 +12,9 @@ export global GridState {
     callback open-card(Card);
 }
 
-export component GridScreen inherits Rectangle {
+export component GridScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
-    background: Theme.surface;
     // Column count from the width: posters ≥ 104 dp wide, video cards ≥ 160 dp.
     property <length> min-w: GridState.kind == "video" ? 160px : 104px;
     property <int> cols: max(2, floor((self.width - 2 * Theme.margin + 12px) / (root.min-w + 12px)));
@@ -37,6 +36,8 @@ export component GridScreen inherits Rectangle {
                 IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; y: (64px - self.height) / 2; clicked => { GridState.back(); } }
                 Label {
                     text: GridState.title;
+                    font-family: Theme.display;
+                    font-weight: Type.bold;
                     font-size: Type.title-large;
                     vertical-alignment: center;
                     overflow: elide;

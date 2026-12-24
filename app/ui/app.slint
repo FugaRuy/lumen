@@ -1,5 +1,5 @@
 // Lumen — the Android app's window: four tabs over a Material 3 navigation bar, edge to edge.
-import { AppKeys } from "components.slint";
+import { AppKeys, Art, Glow, TabInk, Hero, HeroCard } from "components.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Card, Shelf, NavDest, NavBar, TopBar, IconButton, ShelfRow, EmptyState, Label } from "components.slint";
@@ -11,20 +11,25 @@ import { DownloadsScreen, DownloadsButton, DownloadsState, Job } from "downloads
 import { StorageScreen, StorageState, StoreRow } from "storage.slint";
 import { ExportSheet, ExportState, ExportKind } from "export.slint";
 import { AddScreen, AddState, Pick } from "addlink.slint";
-import { SettingsScreen, SettingsState, SetRow } from "settings.slint";
+import { SettingsScreen, SettingsState, SetRow, SetTile, SetTile } from "settings.slint";
 import { ReadTab, ReadState, PageState, BrowseState, BookSearchState, FindState, FindScreen, Row, ReadPageScreen, BrowseScreen, BookSearchScreen } from "read.slint";
 import { ReaderScreen, ReaderState, PageImg, Block } from "reader.slint";
 import { YouTubeTab, YtState, YtPage, YtWatch, Vid, YtPageScreen, YtWatchPanel } from "youtube.slint";
 import { AccountState, Acc, AccountSheet, SignInQuestion } from "account.slint";
-import { MusicTab, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ListScreen, MusicSearchScreen, MiniPlayer, FullPlayer, SongSheet } from "music.slint";
+import { MusicTab, MusicState, MusicPage, MusicPageScreen, Tile, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ListScreen, MusicSearchScreen, MiniPlayer, FullPlayer, SongSheet } from "music.slint";
 
-export { AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block , YtState, YtPage, YtWatch, Vid , AppKeys, Icons }
+export { Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block , YtState, YtPage, YtWatch, Vid , AppKeys, Icons }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;
+    in property <[Shelf]> popular;       // from the add-ons' catalogs
+    in property <HeroCard> hero;
+    in property <bool> has-hero;
     in property <bool> loading;
     in property <length> top-inset;
     callback open(Card);
+    callback open-popular(Card);
+    callback open-hero();
     callback see-all(string);
     callback search();
     callback news-list();
@@ -42,22 +47,30 @@ component WatchTab inherits Rectangle {
             IconButton { icon: Icons.search; ink: Theme.on-surface; clicked => { root.search(); } }
             DownloadsButton { }
         }
-        if root.shelves.length == 0 && !root.loading: EmptyState {
+        if root.shelves.length == 0 && root.popular.length == 0 && !root.has-hero && !root.loading: EmptyState {
             vertical-stretch: 1;
-            icon: Icons.smart-display;
+            icon: Icons.movie;
             title: "Nothing to watch yet";
             body: "Search for a movie or show, or add a YouTube channel, playlist or podcast.";
         }
-        if root.shelves.length > 0: Flickable {
+        if root.shelves.length > 0 || root.popular.length > 0 || root.has-hero: Flickable {
             vertical-stretch: 1;
             content-height: col.preferred-height;
             col := VerticalLayout {
-                padding-bottom: 16px;
+                width: root.width;
+                padding-top: 4px;
+                padding-bottom: 24px;
                 spacing: 8px;
+                if root.has-hero: HorizontalLayout { padding-left: 16px; padding-right: 16px; padding-bottom: 4px; Hero { card: root.hero; clicked => { root.open-hero(); } } }
                 for s in root.shelves: ShelfRow {
                     shelf: s;
                     open(c) => { root.open(c); }
                     see-all(k) => { root.see-all(k); }
+                }
+                for s in root.popular: ShelfRow {
+                    shelf: s;
+                    more: false;
+                    open(c) => { root.open-popular(c); }
                 }
             }
         }
@@ -68,12 +81,17 @@ export component AppWindow inherits Window {
     title: "Lumen";
     background: PlayerState.open || ReaderState.open ? #000000 : Theme.surface;
     default-font-family: Theme.font;
-    preferred-width: 412px;
-    preferred-height: 915px;
+    preferred-width: 384px;
+    preferred-height: 832px;
 
     in-out property <int> tab: 0;
     in property <[Shelf]> watch-shelves;
     in property <bool> watch-loading: true;
+    in property <[Shelf]> watch-popular;
+    in property <HeroCard> watch-hero;
+    in property <bool> has-watch-hero;
+    callback open-popular(Card);
+    callback open-hero();
     in property <string> toast;
 
     callback open-card(Card);
@@ -84,6 +102,11 @@ export component AppWindow inherits Window {
     callback news-list();
     callback tab-reselected(int);
     callback tab-changed(int);
+    /// The colours of the tabs in the bottom bar, and what is on top of them (src/look.rs gives it its colours).
+    in property <[TabInk]> tab-inks;
+    out property <string> place: NowState.full ? "song" : ReaderState.open || PageState.open ? "book" : DetailState.open ? "title" : ListState.open ? "list" : MusicPage.open ? "page" : "";
+    callback look-changed();
+    changed place => { root.look-changed(); }
     changed tab => { root.tab-changed(self.tab); }
     callback back() -> bool;
 
@@ -112,11 +135,17 @@ export component AppWindow inherits Window {
     property <length> bottom: root.fake-bottom >= 0 ? root.fake-bottom : self.safe-area-insets.bottom;
 
     // While the player is open nothing else is drawn: the video is underneath it.
+    if !PlayerState.open: Glow { }
     if !PlayerState.open: VerticalLayout {
         Rectangle {
             vertical-stretch: 1;
             if root.tab == 2: WatchTab {
                 shelves: root.watch-shelves;
+                popular: root.watch-popular;
+                hero: root.watch-hero;
+                has-hero: root.has-watch-hero;
+                open-popular(c) => { root.open-popular(c); }
+                open-hero => { root.open-hero(); }
                 loading: root.watch-loading;
                 top-inset: root.top;
                 open(c) => { root.open-card(c); }
@@ -134,6 +163,7 @@ export component AppWindow inherits Window {
         NavBar {
             current <=> root.tab;
             bottom-inset: root.bottom;
+            inks: root.tab-inks;
             reselected(i) => { root.tab-reselected(i); }
             items: [
                 // (the order Ruy asked for; app/src/lib.rs has the numbers)
@@ -214,35 +244,41 @@ export component AppWindow inherits Window {
     }
     if MusicSearchState.open: MusicSearchScreen {
         x: 0; y: 0;
-        width: parent.width; height: parent.height - (NowState.has && !NowState.full ? 64px + root.bottom : 0);
+        width: parent.width; height: parent.height - (NowState.has && !NowState.full ? 68px + root.bottom : 0);
+        top-inset: root.top; bottom-inset: NowState.has ? 0 : root.bottom;
+        visible: !PlayerState.open && !ListState.open && !MusicPage.open && !NowState.full;
+    }
+    if MusicPage.open: MusicPageScreen {
+        x: 0; y: 0;
+        width: parent.width; height: parent.height - (NowState.has && !NowState.full ? 68px + root.bottom : 0);
         top-inset: root.top; bottom-inset: NowState.has ? 0 : root.bottom;
         visible: !PlayerState.open && !ListState.open && !NowState.full;
     }
     if ListState.open: ListScreen {
         x: 0; y: 0;
-        width: parent.width; height: parent.height - (NowState.has && !NowState.full ? 64px + root.bottom : 0);
+        width: parent.width; height: parent.height - (NowState.has && !NowState.full ? 68px + root.bottom : 0);
         top-inset: root.top; bottom-inset: 0;
         visible: !PlayerState.open && !NowState.full;
     }
-    if (ListState.open || MusicSearchState.open) && NowState.has && !NowState.full && !PlayerState.open: Rectangle {
+    if (ListState.open || MusicPage.open || MusicSearchState.open) && NowState.has && !NowState.full && !PlayerState.open: Rectangle {
         y: parent.height - self.height;
-        height: 64px + root.bottom;
+        height: 68px + root.bottom;
         background: Theme.surface-container;
-        MiniPlayer { y: 0; }
+        MiniPlayer { y: 2px; }
     }
     if DetailState.open && !PlayerState.open: DetailScreen {
         x: 0; y: 0;
         width: parent.width;
-        height: parent.height - (NowState.has && !NowState.full ? 64px + root.bottom : 0);
+        height: parent.height - (NowState.has && !NowState.full ? 68px + root.bottom : 0);
         visible: !NowState.full;
         top-inset: root.top;
         bottom-inset: NowState.has ? 0 : root.bottom;
     }
     if DetailState.open && NowState.has && !NowState.full && !PlayerState.open: Rectangle {
         y: parent.height - self.height;
-        height: 64px + root.bottom;
+        height: 68px + root.bottom;
         background: Theme.surface-container;
-        MiniPlayer { y: 0; }
+        MiniPlayer { y: 2px; }
     }
     if NowState.full && !PlayerState.open: FullPlayer {
         width: parent.width; height: parent.height;
@@ -284,13 +320,13 @@ export component AppWindow inherits Window {
         width: parent.width - 32px;
         y: parent.height - root.bottom - 64px - 8px - self.height;
         height: max(48px, tl.preferred-height + 28px);
-        border-radius: Theme.corner-xs;
-        background: #f7e2d3;
+        border-radius: Theme.corner-l;
+        background: Theme.inverse-surface;
         tl := Label {
             x: 16px;
             width: parent.width - 32px;
             text: root.toast;
-            color: #362a20;
+            color: Theme.inverse-on-surface;
             vertical-alignment: center;
             wrap: word-wrap;
         }

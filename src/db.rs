@@ -878,10 +878,33 @@ impl Db {
         st.query_map([], |r| Ok(serde_json::json!({ "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "tracks": r.get::<_, i64>(2)?, "thumb": r.get::<_, Option<String>>(3)?.unwrap_or_default(), "first_id": r.get::<_, Option<i64>>(4)? })))
             .map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
     }
+    /// The first four different pictures in a playlist.
+    pub fn playlist_covers(&self, id: i64) -> Vec<String> {
+        let c = self.c();
+        let Ok(mut st) = c.prepare("SELECT i.thumb FROM playlist_items x JOIN items i ON i.id=x.item_id WHERE x.playlist_id=?1 AND i.thumb!='' GROUP BY i.thumb ORDER BY MIN(x.pos) LIMIT 4") else { return vec![] };
+        st.query_map(params![id], |r| r.get(0)).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
     pub fn playlist_create(&self, name: &str) -> Result<i64> {
         let c = self.c();
         c.execute("INSERT INTO playlists(name,created) VALUES(?1,?2)", params![name.trim(), now()])?;
         Ok(c.last_insert_rowid())
+    }
+    /// Liked songs is a playlist like any other (so it's in backups and can be downloaded whole), known by its number.
+    pub fn liked_playlist(&self) -> Option<i64> {
+        let id: i64 = self.kv("liked_songs")?.parse().ok()?;
+        self.c().query_row("SELECT id FROM playlists WHERE id=?1", params![id], |r| r.get(0)).optional().ok().flatten()
+    }
+    pub fn like(&self, item: i64, on: bool) -> Result<()> {
+        match (self.liked_playlist(), on) {
+            (Some(p), true) => { self.playlist_add(p, &[item]); }
+            (Some(p), false) => self.playlist_remove(p, item),
+            (None, true) => { let p = self.playlist_create("Liked songs")?; self.set_kv("liked_songs", &p.to_string()); self.playlist_add(p, &[item]); }
+            (None, false) => {}
+        }
+        Ok(())
+    }
+    pub fn is_liked(&self, item: i64) -> bool {
+        self.liked_playlist().is_some_and(|p| self.c().query_row("SELECT 1 FROM playlist_items WHERE playlist_id=?1 AND item_id=?2", params![p, item], |_| Ok(())).optional().ok().flatten().is_some())
     }
     pub fn playlist_rename(&self, id: i64, name: &str) {
         let _ = self.c().execute("UPDATE playlists SET name=?2 WHERE id=?1", params![id, name.trim()]);

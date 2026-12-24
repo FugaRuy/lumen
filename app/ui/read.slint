@@ -4,7 +4,7 @@
 import { DownloadsButton } from "downloads.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, MediaCard, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader } from "components.slint";
+import { Card, MediaCard, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, WordTabs, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader, Page } from "components.slint";
 
 export struct Row {
     id: int,            // item / manga / source id, or result index
@@ -132,7 +132,7 @@ component Poster inherits Rectangle {
         spacing: 4px;
         Rectangle {
             height: self.width * 1.45;
-            border-radius: Theme.corner-s;
+            border-radius: 14px;
             clip: true;
             background: Theme.surface-container-highest;
             if root.card.has-image: Image { source: root.card.image; width: parent.width; height: parent.height; image-fit: cover; }
@@ -190,8 +190,8 @@ export component ThumbRow inherits Rectangle {
         padding-bottom: 6px;
         spacing: root.show-thumb ? 16px : 4px;
         if root.show-thumb: Rectangle {
-            width: 40px; height: 56px; y: (parent.height - 56px) / 2;
-            border-radius: Theme.corner-xs;
+            width: 42px; height: 58px; y: (parent.height - 58px) / 2;
+            border-radius: 9px;
             clip: true;
             background: Theme.surface-container-highest;
             if root.r.has-image: Image { source: root.r.image; width: parent.width; height: parent.height; image-fit: cover; }
@@ -227,39 +227,33 @@ export component ReadTab inherits Rectangle {
             IconButton { icon: Icons.search; ink: Theme.on-surface; clicked => { ReadState.search(); } }
             DownloadsButton { }
         }
-        Flickable {
-            height: 48px;
-            content-width: chips.preferred-width + 32px;
-            chips := HorizontalLayout {
-                x: 16px;
-                spacing: 8px;
-                Chip { y: 4px; text: "Manga & comics"; selected: ReadState.section == 0; clicked => { ReadState.section = 0; ReadState.refresh(); } }
-                Chip { y: 4px; text: "Books"; selected: ReadState.section == 1; clicked => { ReadState.section = 1; ReadState.refresh(); } }
-                Chip { y: 4px; text: "Novels"; selected: ReadState.section == 2; clicked => { ReadState.section = 2; ReadState.refresh(); } }
-                Chip { y: 4px; text: "Audiobooks"; selected: ReadState.section == 3; clicked => { ReadState.section = 3; ReadState.refresh(); } }
-            }
+        WordTabs {
+            words: [{ n: 0, text: "Manga" }, { n: 1, text: "Books" }, { n: 2, text: "Novels" }, { n: 3, text: "Audiobooks" }];
+            size: 20px;
+            current: ReadState.section;
+            picked(n) => { ReadState.section = n; ReadState.refresh(); }
         }
-        // Manga: Library · Updates · History · Browse (a tab row)
+        // Manga: Library · Updates · History · Browse
         if ReadState.section == 0: HorizontalLayout {
-            height: 48px;
-            for t[i] in ["Library", "Updates", "History", "Browse"]: Rectangle {
-                horizontal-stretch: 1;
-                StateLayer { pressed: tta.pressed; }
-                tta := TouchArea { clicked => { ReadState.manga-view = i; ReadState.refresh(); } }
-                Label { text: t; font-size: Type.title-small; font-weight: Type.medium; color: ReadState.manga-view == i ? Theme.primary : Theme.on-surface-variant; }
-                if ReadState.manga-view == i: Rectangle { y: parent.height - 3px; height: 3px; width: 48px; border-radius: 2px; background: Theme.primary; }
-            }
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 4px;
+            padding-bottom: 8px;
+            spacing: 8px;
+            alignment: start;
+            for t[i] in ["Library", "Updates", "History", "Browse"]: Chip { text: t; selected: ReadState.manga-view == i; clicked => { ReadState.manga-view = i; ReadState.refresh(); } }
         }
-        if ReadState.section == 0: Rectangle { height: 1px; background: Theme.outline-variant; }
-        if ReadState.loading || ReadState.updating: LinearProgress { }
+        Rectangle { height: 4px; if ReadState.loading || ReadState.updating: LinearProgress { track: transparent; } }
 
         // ---- Manga library
         if ReadState.section == 0 && ReadState.manga-view == 0 && ReadState.cats.length > 1: Flickable {
             height: 48px;
             width: root.width;
-            content-width: cr.preferred-width + 32px;
+            content-width: cr.preferred-width;
             cr := HorizontalLayout {
-                x: 16px;
+                padding-left: 16px;
+                padding-right: 16px;
+                alignment: start;
                 spacing: 8px;
                 for c[i] in ReadState.cats: Chip { y: 8px; text: c; selected: ReadState.cat == i; clicked => { ReadState.pick-cat(i); } }
             }
@@ -339,9 +333,11 @@ export component ReadTab inherits Rectangle {
                 if ReadState.continue-items.length > 0: Flickable {
                     width: root.width;
                     height: 230px;
-                    content-width: crow.preferred-width + 32px;
+                    content-width: crow.preferred-width;
                     crow := HorizontalLayout {
-                        x: 16px;
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        alignment: start;
                         spacing: 12px;
                         for c in ReadState.continue-items: Poster { width: 112px; card: c; clicked => { ReadState.open-item(c.id); } }
                     }
@@ -350,9 +346,11 @@ export component ReadTab inherits Rectangle {
                 if ReadState.recent.length > 0: Flickable {
                     width: root.width;
                     height: 230px;
-                    content-width: rrow.preferred-width + 32px;
+                    content-width: rrow.preferred-width;
                     rrow := HorizontalLayout {
-                        x: 16px;
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        alignment: start;
                         spacing: 12px;
                         for c in ReadState.recent: Poster { width: 112px; card: c; clicked => { ReadState.open-item(c.id); } }
                     }
@@ -371,10 +369,9 @@ export component ReadTab inherits Rectangle {
 }
 
 /// A manga, book series, novel or audiobook: cover, info, Start/Continue, chapters.
-export component ReadPageScreen inherits Rectangle {
+export component ReadPageScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
-    background: Theme.surface;
     property <int> menu-row: -1;
     property <bool> dl-menu;
     property <bool> more-menu;
@@ -400,7 +397,7 @@ export component ReadPageScreen inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     spacing: 6px;
-                    Label { text: PageState.title; font-size: Type.title-large; wrap: word-wrap; }
+                    Label { text: PageState.title; font-family: Theme.display; font-weight: Type.bold; font-size: 24px; wrap: word-wrap; }
                     Label { text: PageState.sub; color: Theme.on-surface-variant; wrap: word-wrap; }
                 }
             }
@@ -423,7 +420,7 @@ export component ReadPageScreen inherits Rectangle {
                 padding-bottom: 8px;
                 Label { text: PageState.summary; color: Theme.on-surface-variant; wrap: word-wrap; max-height: 100px; overflow: elide; }
             }
-            if PageState.loading: LinearProgress { }
+            if PageState.loading: LinearProgress { track: transparent; }
             ListHeader {
                 text: PageState.rows.length + (PageState.manga ? " chapter" : " item") + (PageState.rows.length == 1 ? "" : "s");
                 TextButton { y: 4px; text: PageState.newest-first ? "Newest first" : "Oldest first"; clicked => { PageState.flip-order(); } }
@@ -552,10 +549,9 @@ export component ReadPageScreen inherits Rectangle {
 }
 
 /// One manga source: Popular / Latest / Search, results as posters, more pages as you scroll.
-export component BrowseScreen inherits Rectangle {
+export component BrowseScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
-    background: Theme.surface;
     TouchArea { }
     FocusScope {
         key-pressed(e) => {
@@ -584,7 +580,7 @@ export component BrowseScreen inherits Rectangle {
             if BrowseState.has-latest: Chip { text: "Latest"; selected: BrowseState.mode == 1; clicked => { BrowseState.set-mode(1); } }
             if BrowseState.mode == 2: Chip { text: "Search"; selected: true; }
         }
-        if BrowseState.busy: LinearProgress { }
+        if BrowseState.busy: LinearProgress { track: transparent; }
         if BrowseState.results.length == 0 && !BrowseState.busy: EmptyState {
             vertical-stretch: 1;
             icon: Icons.explore;
@@ -604,10 +600,9 @@ export component BrowseScreen inherits Rectangle {
 }
 
 /// Free books (Project Gutenberg, Open Library), audiobooks (LibriVox) and your catalogs.
-export component BookSearchScreen inherits Rectangle {
+export component BookSearchScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
-    background: Theme.surface;
     TouchArea { }
     FocusScope {
         key-pressed(e) => {
@@ -628,7 +623,7 @@ export component BookSearchScreen inherits Rectangle {
             }
         }
         HorizontalLayout { padding-left: 16px; height: 32px; Label { text: BookSearchState.hint; font-size: Type.body-small; color: Theme.on-surface-variant; vertical-alignment: center; } }
-        if BookSearchState.busy: LinearProgress { }
+        if BookSearchState.busy: LinearProgress { track: transparent; }
         if BookSearchState.results.length == 0 && !BookSearchState.busy: EmptyState {
             vertical-stretch: 1;
             icon: Icons.menu-book;
@@ -673,10 +668,9 @@ export component BookSearchScreen inherits Rectangle {
     }
 }
 
-export component FindScreen inherits Rectangle {
+export component FindScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
-    background: Theme.surface;
     TouchArea { }
     FocusScope {
         key-pressed(e) => {
@@ -697,7 +691,7 @@ export component FindScreen inherits Rectangle {
                 init => { if !FindState.moving { self.focus-input(); } }
             }
         }
-        if FindState.busy: LinearProgress { }
+        if FindState.busy: LinearProgress { track: transparent; }
         if FindState.results.length == 0 && !FindState.busy: EmptyState {
             vertical-stretch: 1;
             icon: Icons.search;

@@ -1,7 +1,7 @@
 // Search & Discover: a Material search bar; popular catalogs while empty, results as you type.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, Shelf, ShelfRow, IconButton, Label, EmptyState } from "components.slint";
+import { Card, Shelf, ShelfRow, IconButton, Label, EmptyState, Page } from "components.slint";
 
 export global SearchState {
     in-out property <bool> open;
@@ -15,10 +15,9 @@ export global SearchState {
     callback back();
 }
 
-export component SearchScreen inherits Rectangle {
+export component SearchScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
-    background: Theme.surface;
     forward-focus: input;
     init => { input.focus(); }
 

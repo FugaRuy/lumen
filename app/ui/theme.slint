@@ -1,34 +1,46 @@
-// Material 3 tokens for Lumen (see android/DESIGN.md). Screens use these, never raw values.
+// Material 3 roles for Lumen (see android/DESIGN.md). Screens use these, never raw values.
+// The colours come from src/look.rs: one set for each tab, and one from the cover on a page about one thing.
 
 import "fonts/Roboto-Regular.ttf";
 import "fonts/Roboto-Medium.ttf";
+import "fonts/Gabarito-Bold.ttf";
 
 export global Theme {
-    // Colour roles — dark scheme seeded from Lumen orange #F0A35E (tonal spot)
-    out property <color> primary: #f2bc8f;
-    out property <color> on-primary: #5c3816;
-    out property <color> primary-container: #714a26;
-    out property <color> on-primary-container: #ffddc3;
-    out property <color> secondary: #e3c0a5;
-    out property <color> secondary-container: #4d3723;
-    out property <color> on-secondary-container: #dbb99e;
-    out property <color> tertiary: #fffadc;
+    in-out property <color> primary: #e09cf3;
+    in-out property <color> on-primary: #2f1236;
+    in-out property <color> primary-container: #6f2c81;
+    in-out property <color> on-primary-container: #fbe5ff;
+    in-out property <color> secondary: #d9bbe2;
+    in-out property <color> secondary-container: #492654;
+    in-out property <color> on-secondary-container: #f5dcfd;
+    in-out property <color> tertiary: #f79cc0;            // the hue next to the main one
+    in-out property <color> tertiary-container: #76284d;
+    in-out property <color> on-tertiary-container: #ffe4ee;
+    // Big coloured cards, and what's written on them.
+    in-out property <color> vivid: #9440ad;
+    in-out property <color> vivid2: #a83570;
+    in-out property <color> on-vivid: #fdf8ff;
+    // The light at the top of a tab, and behind a cover.
+    in-out property <color> glow: #5f1f70;
+    in-out property <color> glow2: #5a1c39;
     in-out property <bool> oled: false;
-    out property <color> surface: oled ? #000000 : #130d09;
-    out property <color> surface-container-low: #19120c;
-    out property <color> surface-container: #201811;
-    out property <color> surface-container-high: #271e16;
-    out property <color> surface-container-highest: #2f241a;
-    out property <color> on-surface: #f7e2d3;
-    out property <color> on-surface-variant: #baa89a;
-    out property <color> outline: #827267;
-    out property <color> outline-variant: #53453b;
-    out property <color> error: #f97758;
+    in-out property <color> tinted: #100913;              // the page, unless it should be black (OLED)
+    out property <color> surface: oled ? #000000 : tinted;
+    in-out property <color> surface-container-low: #19101d;
+    in-out property <color> surface-container: #1f1524;
+    in-out property <color> surface-container-high: #291d2e;
+    in-out property <color> surface-container-highest: #36293b;
+    in-out property <color> on-surface: #f4ecf6;
+    in-out property <color> on-surface-variant: #beb0c3;
+    in-out property <color> outline: #857889;
+    in-out property <color> outline-variant: #4d4051;
+    // Trouble: not one of the tabs' colours, so it never looks like decoration (YouTube's red is a warmer, softer one).
+    out property <color> error: #ff8a75;
     out property <color> on-error: #450900;
     out property <color> error-container: #871f05;
     out property <color> on-error-container: #ffdad2;
-    out property <color> inverse-surface: #f7e2d3;
-    out property <color> inverse-on-surface: #382e26;
+    in-out property <color> inverse-surface: #ece3ee;
+    in-out property <color> inverse-on-surface: #2c2131;
     out property <color> scrim: #00000052; // black 32 %
 
     // State layers (on-surface at 10 % pressed, 8 % hover)
@@ -52,10 +64,14 @@ export global Theme {
     out property <duration> long: 450ms;
 
     out property <string> font: "Roboto";
+    /// Titles and headings: rounder and heavier than the text, so a page has a voice.
+    out property <string> display: "Gabarito";
 }
 
 // Material 3 type scale (sp → logical px; the window scale follows the phone's density)
 export global Type {
+    out property <length> display: 32px;
+    out property <length> headline: 28px;
     out property <length> headline-small: 24px;
     out property <length> title-large: 22px;
     out property <length> title-medium: 16px;
@@ -68,4 +84,5 @@ export global Type {
     out property <length> label-small: 11px;
     out property <int> regular: 400;
     out property <int> medium: 500;
+    out property <int> bold: 700;
 }

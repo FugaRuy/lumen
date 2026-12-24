@@ -2,7 +2,7 @@
 // pick what to download (quality, which videos or files), optionally follow for new uploads.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, Label, TopBar, TextField, FilledButton, OutlinedButton, TextButton, Chip, Switch, LinearProgress, StateLayer, ListHeader } from "components.slint";
+import { IconButton, Label, TopBar, TextField, FilledButton, OutlinedButton, TextButton, Chip, Switch, LinearProgress, StateLayer, ListHeader, Page } from "components.slint";
 
 export struct Pick {
     title: string,
@@ -77,10 +77,9 @@ component PickRow inherits Rectangle {
     }
 }
 
-export component AddScreen inherits Rectangle {
+export component AddScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
-    background: Theme.surface;
     TouchArea { }
     init => { if AddState.mode == "" && AddState.url == "" { field.focus-input(); } }
 
@@ -166,9 +165,11 @@ export component AddScreen inherits Rectangle {
             if AddState.mode == "media": Flickable {
                 height: 48px;
                 vertical-stretch: 0;
-                content-width: qrow.preferred-width + 32px;
+                content-width: qrow.preferred-width;
                 qrow := HorizontalLayout {
-                    x: 16px;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    alignment: start;
                     spacing: 8px;
                     for q[i] in AddState.qualities: Chip { text: q; selected: AddState.quality == i; y: 8px; clicked => { AddState.quality = i; } }
                 }

@@ -18,6 +18,7 @@ pub mod manga;
 pub mod mihon;
 pub mod reader;
 pub mod books;
+pub mod collection;
 pub mod protect;
 pub mod taste;
 pub mod torrent;

@@ -76,6 +76,107 @@ pub fn close(ui: &AppWindow) {
     ui.invoke_focus_keys();
 }
 
+/// Rows of titles by catalog (the popular ones), or by kind (found by a search).
+fn group(v: &Value, popular: bool) -> Vec<(String, Vec<Meta>)> {
+    let mut groups: Vec<(String, Vec<Meta>)> = Vec::new();
+    for row in v.as_array().into_iter().flatten() {
+        let typ = row["type"].as_str().unwrap_or("").to_string();
+        let label = if popular {
+            let name = row["name"].as_str().unwrap_or("");
+            let t = match typ.as_str() { "movie" => "movies", "series" => "series", "anime" => "anime", t => t };
+            if name.is_empty() || name.eq_ignore_ascii_case(t) { format!("Popular {t}") } else if name.to_lowercase().contains(t.trim_end_matches('s')) { name.to_string() } else { format!("{name} {t}") }
+        } else {
+            match typ.as_str() { "movie" => "Movies".into(), "series" => "Series".into(), "anime" => "Anime".into(), t => t.to_string() }
+        };
+        let metas: Vec<Meta> = row["metas"].as_array().into_iter().flatten().filter_map(|m| Some(Meta {
+            typ: m["type"].as_str().unwrap_or(&typ).to_string(),
+            id: m["id"].as_str()?.to_string(),
+            name: m["name"].as_str().unwrap_or("").to_string(),
+            poster: m["poster"].as_str().unwrap_or("").to_string(),
+            sub: String::new(),
+        })).collect();
+        if metas.is_empty() { continue; }
+        match groups.iter_mut().find(|g| g.0 == label) {
+            Some(g) => { for m in metas { if !g.1.iter().any(|x| x.id == m.id) { g.1.push(m); } } }
+            None => groups.push((label, metas)),
+        }
+    }
+    groups
+}
+
+thread_local! {
+    /// Watch's own rows from the catalogs, the one on the big card, and when they were read.
+    static POPULAR: RefCell<Vec<Meta>> = const { RefCell::new(Vec::new()) };
+    static TOP: RefCell<Option<Meta>> = const { RefCell::new(None) };
+    static READ_AT: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn open_popular(ui: &AppWindow, i: usize) { if let Some(m) = POPULAR.with(|p| p.borrow().get(i).cloned()) { open_title(ui, m); } }
+pub fn open_hero(ui: &AppWindow) { if let Some(m) = TOP.with(|t| t.borrow().clone()) { open_title(ui, m); } }
+
+/// Under your own shelves in Watch: what's popular in the catalogs of your add-ons, with one of them on the big card when
+/// you aren't in the middle of something. Read again after an hour.
+pub fn popular(ui: &AppWindow) {
+    let Some(engine) = engine() else { return };
+    if READ_AT.get().is_some_and(|t| t.elapsed() < Duration::from_secs(3600)) && (!crate::watch::hero_free() || ui.get_has_watch_hero() || TOP.with(|t| t.borrow().is_none())) { return; }
+    READ_AT.set(Some(std::time::Instant::now()));
+    let w = ui.as_weak();
+    let scale = ui.window().scale_factor();
+    let big = crate::watch::hero_px(ui);
+    crate::rt().spawn(async move {
+        let groups = engine.call("GET", "/api/discover", None).await.map(|v| group(&v, true)).unwrap_or_default();
+        if groups.is_empty() { let _ = slint::invoke_from_event_loop(|| READ_AT.set(None)); return; }
+        let groups: Vec<(String, Vec<Meta>)> = groups.into_iter().take(6).map(|(l, m)| (l, m.into_iter().take(20).collect())).collect();
+        // One of the first films, another one each time.
+        let first: Vec<Meta> = groups.iter().find(|g| g.1.iter().any(|m| m.typ == "movie")).or(groups.first()).map(|g| g.1.iter().take(8).cloned().collect()).unwrap_or_default();
+        let top = first.get(crate::music::random(first.len())).cloned();
+        let (g2, w2, t2) = (groups.clone(), w.clone(), top.clone());
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = w2.upgrade() else { return };
+            let mut all = vec![];
+            let rows: Vec<Shelf> = g2.iter().map(|(label, metas)| Shelf {
+                title: label.as_str().into(), kind: "poster".into(), key: "".into(),
+                cards: ModelRc::from(Rc::new(VecModel::from(metas.iter().map(|m| { all.push(m.clone()); Card { id: all.len() as i32 - 1, title: m.name.as_str().into(), sub: m.sub.as_str().into(), ..Default::default() } }).collect::<Vec<_>>()))),
+            }).collect();
+            POPULAR.with(|p| *p.borrow_mut() = all);
+            ui.set_watch_popular(ModelRc::from(Rc::new(VecModel::from(rows))));
+            TOP.with(|t| *t.borrow_mut() = t2.clone());
+            if let Some(m) = t2.filter(|_| crate::watch::hero_free()) {
+                ui.set_watch_hero(crate::HeroCard { label: "Popular now".into(), title: m.name.as_str().into(), sub: "".into(), progress: 0.0, image: Default::default(), has_image: false });
+                ui.set_has_watch_hero(true);
+            }
+        });
+        if let Some(m) = top {
+            let meta = engine.call("GET", &format!("/api/discover/meta/{}/{}", enc(&m.typ), enc(&m.id)), None).await.unwrap_or(Value::Null);
+            let genres: Vec<&str> = meta["genres"].as_array().into_iter().flatten().filter_map(|g| g.as_str()).take(2).collect();
+            let sub: Vec<String> = [meta["releaseInfo"].as_str().unwrap_or("").to_string(), genres.join(", "), meta["imdbRating"].as_str().map(|r| format!("★ {r}")).unwrap_or_default()].into_iter().filter(|s| !s.is_empty()).collect();
+            let art = meta["background"].as_str().filter(|b| !b.is_empty()).unwrap_or(&m.poster).to_string();
+            let px = if art.is_empty() { None } else { images::load(&engine, &art, big.0, big.1, Slot::Shaped).await };
+            let w = w.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = w.upgrade() else { return };
+                if !crate::watch::hero_free() { return; }
+                let mut c = ui.get_watch_hero();
+                c.sub = sub.join(" · ").into();
+                if let Some(px) = px { c.image = px.to_image(); c.has_image = true; }
+                ui.set_watch_hero(c);
+            });
+        }
+        for (si, (_, metas)) in groups.iter().enumerate() {
+            let (pw, ph, slot) = crate::watch::slot_px("poster", scale);
+            for (ci, m) in metas.iter().enumerate().filter(|m| !m.1.poster.is_empty()) {
+                let Some(px) = images::load(&engine, &m.poster, pw, ph, slot).await else { continue };
+                let w = w.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = w.upgrade() else { return };
+                    let Some(r) = ui.get_watch_popular().row_data(si) else { return };
+                    if let Some(mut c) = r.cards.row_data(ci) { c.image = px.to_image(); c.has_image = true; r.cards.set_row_data(ci, c); }
+                });
+            }
+        }
+    });
+}
+
 /// Empty query = the popular catalogs; otherwise search every add-on.
 fn search(ui: &AppWindow, q: String) {
     let Some(engine) = engine() else { return };
@@ -95,30 +196,9 @@ fn search(ui: &AppWindow, q: String) {
         let mut note = String::new();
         match res {
             Ok(v) => {
-                for row in v.as_array().into_iter().flatten() {
-                    let typ = row["type"].as_str().unwrap_or("").to_string();
-                    let label = if q.is_empty() {
-                        let name = row["name"].as_str().unwrap_or("");
-                        let t = match typ.as_str() { "movie" => "movies", "series" => "series", "anime" => "anime", t => t };
-                        if name.is_empty() || name.eq_ignore_ascii_case(t) { format!("Popular {t}") } else if name.to_lowercase().contains(t.trim_end_matches('s')) { name.to_string() } else { format!("{name} {t}") }
-                    } else {
-                        match typ.as_str() { "movie" => "Movies".into(), "series" => "Series".into(), "anime" => "Anime".into(), t => t.to_string() }
-                    };
-                    let metas: Vec<Meta> = row["metas"].as_array().into_iter().flatten().filter_map(|m| Some(Meta {
-                        typ: m["type"].as_str().unwrap_or(&typ).to_string(),
-                        id: m["id"].as_str()?.to_string(),
-                        name: m["name"].as_str().unwrap_or("").to_string(),
-                        poster: m["poster"].as_str().unwrap_or("").to_string(),
-                        sub: String::new(),
-                    })).collect();
-                    if metas.is_empty() { continue; }
-                    match groups.iter_mut().find(|g| g.0 == label) {
-                        Some(g) => { for m in metas { if !g.1.iter().any(|x| x.id == m.id) { g.1.push(m); } } }
-                        None => groups.push((label, metas)),
-                    }
-                }
+                groups = group(&v, q.is_empty());
                 podcasts(&mut groups, &pods);
-                if groups.is_empty() { note = if q.is_empty() { "Nothing to show yet — add a source in Settings → Sources (add-ons)".into() } else { format!("Nothing found for “{q}”{}", if pods.is_err() { ". Podcasts couldn't be searched just now." } else { "" }) }; }
+                if groups.is_empty() { note = if q.is_empty() { "Nothing to show yet — add a source in Settings → Add-ons".into() } else { format!("Nothing found for “{q}”{}", if pods.is_err() { ". Podcasts couldn't be searched just now." } else { "" }) }; }
             }
             Err(e) => { podcasts(&mut groups, &pods); if groups.is_empty() { note = format!("Couldn't search: {e}"); } }
         }
@@ -220,6 +300,7 @@ fn open_title(ui: &AppWindow, m: Meta) {
     ds.set_summary("".into());
     ds.set_has_cover(false);
     ds.set_has_backdrop(false);
+    crate::look::page(ui, "title", None);
     ds.set_seasons(ModelRc::default());
     ds.set_episodes(ModelRc::default());
     ds.set_season(0);
@@ -278,11 +359,11 @@ fn open_title(ui: &AppWindow, m: Meta) {
         let path_p = poster.clone();
         if !path_p.is_empty() {
             let p = images::load(&engine, &path_p, (120.0 * scale) as u32, (180.0 * scale) as u32, Slot::Shaped).await;
-            let b = images::load(&engine, if background.is_empty() { &path_p } else { &background }, (412.0 * scale / 2.0) as u32, (220.0 * scale / 2.0) as u32, Slot::Square).await;
+            let b = images::load(&engine, if background.is_empty() { &path_p } else { &background }, (412.0 * scale).min(1440.0) as u32, (220.0 * scale).min(769.0) as u32, Slot::Square).await;
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(ui) = w.upgrade() else { return };
                 let ds = ui.global::<DetailState>();
-                if let Some(p) = p { ds.set_cover(p.to_image()); ds.set_has_cover(true); }
+                if let Some(p) = p { ds.set_cover(p.to_image()); ds.set_has_cover(true); crate::look::page(&ui, "title", Some(&p)); }
                 if let Some(b) = b { ds.set_backdrop(b.to_image()); ds.set_has_backdrop(true); }
             });
         }

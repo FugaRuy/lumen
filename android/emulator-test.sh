@@ -121,9 +121,16 @@ tap $((W / 10)) $NAVY ; sleep 2
 shot 3-music-tab
 tap $((W * 5 / 10)) $NAVY ; sleep 2
 
-# Open the downloaded video in the native player (first card on the Watch tab).
+# Open the downloaded video in the native player.
 DP() { echo $(( $1 * DPI / 160 )); }
-tap $(DP 120) $(DP 200) ; sleep 3
+play() { timeout 60 adb shell "am start -W -n $PKG/.LumenActivity -a news --es news '{\"to\":\"play\",\"id\":$1}'" >/dev/null ; }
+settings() { timeout 60 adb shell "am start -W -n $PKG/.LumenActivity -a news --es news '{\"to\":\"settings\",\"page\":\"$1\"}'" >/dev/null ; }
+CID=$(curl -s -m 20 "$B/api/items?limit=50" | python3 -c "
+import json,sys
+d=json.load(sys.stdin); l=d if isinstance(d,list) else d.get('items',[])
+print(next((i['id'] for i in l if 'clip' in json.dumps(i)), ''))" 2>/dev/null)
+echo "the test video is item '$CID'"
+play "$CID" ; sleep 4
 shot 4-player
 tap $((W / 2)) $((H / 3)) ; sleep 1
 shot 5-player-controls
@@ -146,11 +153,11 @@ shot 9-downloads
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 tap $((W * 9 / 10)) $NAVY ; sleep 3
 shot 10-settings
-# Your own files (6th row): a video in Movies/Mine is found and added from where it is.
+# Your own files: a video in Movies/Mine is found and added from where it is.
 timeout 30 adb shell mkdir -p /sdcard/Movies/Mine; ffmpeg -loglevel error -y -f lavfi -i testsrc=size=1280x720:rate=24 -f lavfi -i sine -t 100 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac /tmp/holiday.mp4 || fail "make the holiday video"
 timeout 60 adb push /tmp/holiday.mp4 /sdcard/Movies/Mine/holiday.mp4 >/dev/null
 timeout 30 adb shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null 2>&1 ; sleep 2
-tap $(DP 100) $(DP 483) ; sleep 2
+settings own ; sleep 3
 shot 10d-own-files
 tap $((W - $(DP 55))) $(DP 172) ; sleep 5
 shot 10e-own-folders
@@ -158,11 +165,10 @@ tap $((W - $(DP 55))) $(DP 172) ; sleep 5
 shot 10f-own-added
 if curl -s -m 20 "$B/api/items?limit=50" | grep -q "Movies/Mine/holiday.mp4"; then ok "a video already on the phone was added"; else echo "::warning::the phone's own video wasn't added (see screenshots 10d to 10f)"; timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E | tail -20; fi
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
-# Settings → Backup (4th row from the end) → "Back up": the file must land in the phone's Downloads.
-timeout 30 adb shell input swipe $((W / 2)) $((H * 8 / 10)) $((W / 2)) $((H / 10)) 200 ; sleep 1
-timeout 30 adb shell input swipe $((W / 2)) $((H * 8 / 10)) $((W / 2)) $((H / 10)) 200 ; sleep 2
+# Settings → Backup → "Back up": the file must land in the phone's Downloads.
+timeout 30 adb shell input swipe $((W / 2)) $((H * 7 / 10)) $((W / 2)) $((H * 2 / 10)) 200 ; sleep 2
 shot 10b-settings-end
-tap $(DP 100) $((H - $(DP 340))) ; sleep 2
+settings backup ; sleep 3
 tap $((W - $(DP 55))) $(DP 124) ; sleep 6
 shot 10c-backup
 if timeout 30 adb shell "ls -la /sdcard/Download/Lumen/" | grep "Lumen backup"; then ok "backup saved in Downloads/Lumen"; else echo "::warning::no backup file in Downloads/Lumen (see screenshots 10b and 10c)"; timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E | tail -20; fi
@@ -189,6 +195,13 @@ timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 2
 # Music → Home (YouTube Music)
 tap $((W / 10)) $NAVY ; sleep 8
 shot 14-music-home
+# With an artist to go by: a mix, artists, moods; then the other parts of Music (their names are under the title).
+curl -s -m 30 -X POST $B/api/ytm/taste -H 'content-type: application/json' -d '{"what":"like","value":"Daft Punk"}' >/dev/null
+curl -s -m 30 -X POST $B/api/ytm/taste -H 'content-type: application/json' -d '{"what":"like","value":"Rihanna"}' >/dev/null
+timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
+timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 2
+tap $((W * 9 / 10)) $NAVY ; sleep 2 ; tap $((W / 10)) $NAVY ; sleep 14
+shot 29-music-mix
 timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while using YouTube"
 timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|AndroidRuntime" | head -10
 
@@ -236,7 +249,7 @@ if command -v aria2c >/dev/null; then
   timeout 30 adb shell am force-stop $PKG ; timeout 30 adb logcat -c
   timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 10
   tap $((W * 5 / 10)) $NAVY ; sleep 3
-  tap $(DP 120) $(DP 200) ; sleep 12
+  play "$I" ; sleep 12
   shot 18-movie
   picture 18-movie || fail "no picture in a 10-bit HEVC movie"
   timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 6
@@ -273,7 +286,7 @@ import json,sys
 d=json.load(sys.stdin); l=d if isinstance(d,list) else d.get('items',[])
 print(next((i['id'] for i in l if 'holiday' in json.dumps(i)), ''))" 2>/dev/null)
   echo "the holiday video is item '$HID'"
-  timeout 60 adb shell "am start -W -n $PKG/.LumenActivity -a news --es news '{\"to\":\"play\",\"id\":$HID}'" >/dev/null ; sleep 12
+  play "$HID" ; sleep 12
   shot 24-chip
   moving "chip, before a jump" || echo "::warning::the chip's video wasn't moving before the jump"
   jump 91 ; shot 25-chip-after-jump
@@ -335,7 +348,7 @@ shot 17-whats-new
 if [ -s /tmp/hash ] && command -v aria2c >/dev/null; then
   timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
   tap $((W * 5 / 10)) $NAVY ; sleep 3
-  tap $(DP 120) $(DP 200) ; sleep 12
+  play "$I" ; sleep 12
   shot 22-movie-again
   if moving "before the headphones go"; then
     timeout 30 adb shell dumpsys audio | grep -A12 -i "audio focus stack" | grep -i "lumen" | head -2 | cut -c1-200
@@ -357,6 +370,28 @@ timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 3
 if timeout 30 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | grep -q "LumenActivity"; then ok "Back closes it"; else timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 2; warn "Back didn't close the sign-in window at once"; fi
 shot 28-after-sign-in-page
 timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|JNI ERROR" | head -10
+
+# The same phone as a Galaxy S24+ in QHD+ (1440 x 3120): every tab, the parts of Music, and a song playing.
+timeout 30 adb shell wm size 1440x3120 ; timeout 30 adb shell wm density 600 ; sleep 4
+timeout 30 adb shell am force-stop $PKG ; timeout 30 adb logcat -c
+timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 14
+W=1440 ; H=3120 ; DPI=600 ; NAVY=$(( H - $(DP 36) ))
+tap $((W / 10)) $NAVY ; sleep 6
+shot 30-qhd-music
+tap $(DP 56) $(DP 330) ; sleep 14
+shot 31-qhd-playing
+tap $(DP 150) $((H - $(DP 98))) ; sleep 4
+shot 32-qhd-player
+timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 2
+YP=$(DP 118)
+tap $(DP 130) $YP ; sleep 4 ; shot 33-qhd-songs
+tap $(DP 232) $YP ; sleep 6 ; shot 34-qhd-playlists
+tap $(DP 336) $YP ; sleep 12 ; shot 35-qhd-albums
+for t in 3:youtube 5:watch 7:read 9:settings; do tap $((W * ${t%%:*} / 10)) $NAVY ; sleep 9 ; shot 36-qhd-${t#*:} ; done
+timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed in QHD"
+timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|JNI ERROR" | head -10
+timeout 30 adb shell wm size reset ; timeout 30 adb shell wm density reset
+ok "looked at in QHD"
 echo "ALL GOOD"
 # The emulator can hang while shutting down (seen on GitHub's servers) — stop it hard ourselves.
 kill $WWW ${TOR1:-} ${TOR2:-} 2>/dev/null || true

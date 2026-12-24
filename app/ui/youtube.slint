@@ -4,7 +4,7 @@ import { DownloadsButton } from "downloads.slint";
 import { AccountButton } from "account.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress } from "components.slint";
+import { WordTabs, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Page } from "components.slint";
 import { ListView } from "std-widgets.slint";
 
 export struct Vid {
@@ -96,6 +96,8 @@ export global YtWatch {
 
 component Thumb inherits Rectangle {
     in property <Vid> v;
+    in property <length> corner: 16px;
+    border-radius: root.corner;
     clip: true;
     background: Theme.surface-container-highest;
     if root.v.has-image: Image { source: root.v.image; width: parent.width; height: parent.height; image-fit: cover; }
@@ -104,11 +106,11 @@ component Thumb inherits Rectangle {
         y: parent.height - self.height - 6px;
         height: 20px;
         width: dl.preferred-width + 10px;
-        border-radius: 4px;
-        background: root.v.kind == "live" ? #cc0000 : #000000cc;
+        border-radius: 6px;
+        background: root.v.kind == "live" ? #d3202a : #000000cc;
         dl := Label { text: root.v.kind == "live" ? "LIVE" : root.v.kind == "short" ? "SHORT" : root.v.duration; color: #ffffff; font-size: 12px; font-weight: Type.medium; }
     }
-    if root.v.progress > 0: Rectangle { y: parent.height - 3px; height: 3px; x: 0; width: parent.width * root.v.progress; background: #ff0000; }
+    if root.v.progress > 0: Rectangle { y: parent.height - 3px; height: 3px; x: 0; width: parent.width * root.v.progress; background: Theme.primary; }
 }
 
 /// A big feed card: full-width picture, then title and channel line.
@@ -116,22 +118,23 @@ export component VideoCard inherits Rectangle {
     in property <Vid> v;
     callback clicked();
     callback get();
-    height: root.width * 9 / 16 + 88px;
+    height: (root.width - 24px) * 9 / 16 + 92px;
     StateLayer { pressed: ta.pressed; }
     ta := TouchArea { clicked => { root.clicked(); } }
     VerticalLayout {
         if root.v.kind == "channel": Rectangle {
-            height: root.width * 9 / 16;
+            height: (root.width - 24px) * 9 / 16;
             Rectangle {
                 width: 120px; height: 120px; border-radius: 60px; clip: true; background: Theme.surface-container-highest;
                 if root.v.has-image: Image { source: root.v.image; width: parent.width; height: parent.height; image-fit: cover; }
             }
         }
-        if root.v.kind != "channel": Thumb { height: root.width * 9 / 16; v: root.v; }
+        if root.v.kind != "channel": Thumb { x: 12px; width: root.width - 24px; height: self.width * 9 / 16; v: root.v; }
         HorizontalLayout {
-            height: 88px;
+            height: 92px;
             VerticalLayout {
                 padding: 12px;
+                padding-left: 16px;
                 padding-right: 4px;
                 padding-bottom: 16px;
                 spacing: 2px;
@@ -172,7 +175,7 @@ export component VideoRow inherits Rectangle {
                 if root.v.has-image: Image { source: root.v.image; width: parent.width; height: parent.height; image-fit: cover; }
             }
         }
-        if root.v.kind != "channel": Thumb { width: 144px; height: 81px; y: 12px; border-radius: Theme.corner-s; v: root.v; }
+        if root.v.kind != "channel": Thumb { width: 144px; height: 81px; y: 12px; corner: 12px; v: root.v; }
         VerticalLayout {
             alignment: start;
             spacing: 4px;
@@ -199,16 +202,12 @@ export component YouTubeTab inherits Rectangle {
             DownloadsButton { }
             AccountButton { of: "youtube"; }
         }
-        HorizontalLayout {
-            padding-left: 16px;
-            padding-bottom: 8px;
-            spacing: 8px;
-            alignment: start;
-            Chip { text: "Home"; selected: YtState.view == 0; clicked => { YtState.pick-view(0); } }
-            Chip { text: "Subscriptions"; selected: YtState.view == 1; clicked => { YtState.pick-view(1); } }
-            Chip { text: "History"; selected: YtState.view == 2; clicked => { YtState.pick-view(2); } }
+        WordTabs {
+            words: [{ n: 0, text: "Home" }, { n: 1, text: "Subscriptions" }, { n: 2, text: "History" }];
+            current: YtState.view;
+            picked(n) => { YtState.pick-view(n); }
         }
-        if YtState.loading: LinearProgress { }
+        Rectangle { height: 4px; if YtState.loading: LinearProgress { track: transparent; } }
         if YtState.feed.length == 0 && !YtState.loading: EmptyState {
             vertical-stretch: 1;
             icon: Icons.smart-display;
@@ -218,7 +217,7 @@ export component YouTubeTab inherits Rectangle {
         if YtState.feed.length > 0: lv := ListView {
             vertical-stretch: 1;
             changed content-y => {
-                let card = self.width * 9 / 16 + 88px;
+                let card = (self.width - 24px) * 9 / 16 + 92px;
                 YtState.scrolled(Math.floor(-self.content-y / card));
                 if -self.content-y + self.visible-height > YtState.feed.length * card - 3 * card { YtState.more(); }
             }
@@ -228,10 +227,9 @@ export component YouTubeTab inherits Rectangle {
 }
 
 /// Search / channel / playlist.
-export component YtPageScreen inherits Rectangle {
+export component YtPageScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
-    background: Theme.surface;
     TouchArea { }
     FocusScope {
         key-pressed(e) => {
@@ -282,7 +280,7 @@ export component YtPageScreen inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
-                Label { text: YtPage.title; font-size: Type.title-large; overflow: elide; }
+                Label { text: YtPage.title; font-family: Theme.display; font-weight: Type.bold; font-size: Type.title-large; overflow: elide; }
                 Label { text: YtPage.subtitle; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
             }
             VerticalLayout {
@@ -301,16 +299,18 @@ export component YtPageScreen inherits Rectangle {
         // tabs / filters
         if (YtPage.kind == "channel" || YtPage.kind == "search") && !YtPage.typing: Flickable {
             height: 48px;
-            content-width: tabs.preferred-width + 32px;
+            content-width: tabs.preferred-width;
             tabs := HorizontalLayout {
-                x: 16px;
+                padding-left: 16px;
+                padding-right: 16px;
+                alignment: start;
                 spacing: 8px;
                 for t[i] in (YtPage.kind == "channel" ? ["Videos", "Shorts", "Live", "Playlists"] : ["All", "Videos", "Channels", "Playlists"]): Chip {
                     y: 6px; text: t; selected: YtPage.tab == i; clicked => { YtPage.pick-tab(i); }
                 }
             }
         }
-        if YtPage.loading: LinearProgress { }
+        if YtPage.loading: LinearProgress { track: transparent; }
         // suggestions while typing
         if YtPage.typing && YtPage.suggestions.length > 0: Flickable {
             vertical-stretch: 1;
@@ -349,8 +349,7 @@ export component YtPageScreen inherits Rectangle {
 }
 
 /// Below the small player on a watch page.
-export component YtWatchPanel inherits Rectangle {
-    background: Theme.surface;
+export component YtWatchPanel inherits Page {
     TouchArea { }
     wf := Flickable {
         content-height: wcol.preferred-height;
@@ -442,7 +441,7 @@ export component YtWatchPanel inherits Rectangle {
                     }
                 }
             }
-            if YtWatch.loading: LinearProgress { }
+            if YtWatch.loading: LinearProgress { track: transparent; }
         }
         for v[i] in YtWatch.related: VideoRow { v: v; clicked => { YtWatch.open(i); } get => { YtWatch.get(i); } }
         Rectangle { height: 24px; }

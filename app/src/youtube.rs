@@ -97,7 +97,9 @@ fn pictures(ui: &AppWindow, w: Which, first: usize) {
         let n = l.items.len();
         let want: Vec<usize> = (first.saturating_sub(3)..(first + 10).min(n)).filter(|i| !l.loaded[*i]).collect();
         for i in &want { l.loaded[*i] = true; }
-        let drop: Vec<usize> = (0..n).filter(|i| l.loaded[*i] && (*i + 30 < first || *i > first + 40)).collect();
+        // The big pictures take 2 to 4 MB each.
+        let (before, after) = if w == Which::Feed { (8, 14) } else { (30, 40) };
+        let drop: Vec<usize> = (0..n).filter(|i| l.loaded[*i] && (*i + before < first || *i > first + after)).collect();
         for i in &drop { l.loaded[*i] = false; }
         (want.iter().map(|i| l.items[*i].clone()).collect(), l.gen, want, drop)
     });
@@ -105,7 +107,7 @@ fn pictures(ui: &AppWindow, w: Which, first: usize) {
     for i in drop { if let Some(mut v) = m.row_data(i) { v.image = Default::default(); v.has_image = false; m.set_row_data(i, v); } }
     if todo.is_empty() { return; }
     let scale = ui.window().scale_factor();
-    let full_w = (ui.window().size().width).clamp(320, 960);
+    let full_w = (ui.window().size().width).clamp(320, 1344);
     let (tw, th) = if w == Which::Feed { (full_w, full_w * 9 / 16) } else { ((160.0 * scale) as u32, (90.0 * scale) as u32) };
     let weak = ui.as_weak();
     crate::rt().spawn(async move {
@@ -119,7 +121,7 @@ fn pictures(ui: &AppWindow, w: Which, first: usize) {
             let (pw, ph) = if channel { (th.min(320), th.min(320)) } else { (tw, th) };
             while set.len() >= 6 { set.join_next().await; }
             set.spawn(async move {
-                let Ok(b) = engine.bytes(&url).await else { return };
+                let Ok(b) = crate::images::bytes(&engine, &url, pw).await else { return };
                 let Some(px) = tokio::task::spawn_blocking(move || crate::images::prepare(&b, pw, ph, crate::images::Slot::Square)).await.ok().flatten() else { return };
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak.upgrade() else { return };

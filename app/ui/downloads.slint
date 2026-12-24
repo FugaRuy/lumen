@@ -2,7 +2,7 @@
 // cancel / retry on each; torrents; storage; and "Add a link".
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, Label, TopBar, EmptyState, StateLayer, ListHeader, TextButton, LinearProgress, FilledButton, OutlinedButton, Dialog } from "components.slint";
+import { IconButton, Label, TopBar, EmptyState, StateLayer, ListHeader, TextButton, LinearProgress, FilledButton, OutlinedButton, Dialog, Page } from "components.slint";
 
 export struct Job {
     id: int,
@@ -129,10 +129,9 @@ export component DownloadsButton inherits IconButton {
     }
 }
 
-export component DownloadsScreen inherits Rectangle {
+export component DownloadsScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
-    background: Theme.surface;
     TouchArea { }
     property <int> remove-torrent: -1;
 
@@ -169,7 +168,7 @@ export component DownloadsScreen inherits Rectangle {
                                 alignment: center;
                                 spacing: 8px;
                                 horizontal-stretch: 1;
-                                Label { text: "Storage"; font-size: Type.title-medium; }
+                                Label { text: "Storage"; font-family: Theme.display; font-weight: Type.bold; font-size: 18px; }
                                 LinearProgress { value: DownloadsState.storage-used; }
                                 Label { text: DownloadsState.storage-line; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
                             }
