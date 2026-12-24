@@ -83,7 +83,7 @@ roles! {
     glow => set_glow, glow2 => set_glow2,
     surface => set_tinted, container_low => set_surface_container_low, container => set_surface_container, container_high => set_surface_container_high, container_highest => set_surface_container_highest,
     on_surface => set_on_surface, on_surface_variant => set_on_surface_variant, outline => set_outline, outline_variant => set_outline_variant,
-    inverse_surface => set_inverse_surface, inverse_on_surface => set_inverse_on_surface,
+    inverse_surface => set_inverse_surface, inverse_on_surface => set_inverse_on_surface, inverse_primary => set_inverse_primary,
 }
 
 /// The bright version of a hue: red is at its strongest darker than yellow is, so the lightness leans a little that way.
@@ -116,7 +116,7 @@ impl Palette {
             glow: lch(0.415, 0.155 * v, hue), glow2: lch(0.365, 0.135 * v, second),
             surface: q(0.158, 0.022), container_low: q(0.195, 0.028), container: q(0.222, 0.032), container_high: q(0.262, 0.036), container_highest: q(0.312, 0.040),
             on_surface: q(0.955, 0.012), on_surface_variant: q(0.785, 0.030), outline: q(0.60, 0.035), outline_variant: q(0.40, 0.040),
-            inverse_surface: q(0.93, 0.02), inverse_on_surface: q(0.26, 0.035),
+            inverse_surface: q(0.93, 0.02), inverse_on_surface: q(0.26, 0.035), inverse_primary: lch(0.43, 0.16 * v, hue),
         }
     }
     #[cfg(test)]
@@ -415,6 +415,7 @@ mod tests {
                 check("quiet button", p.on_secondary_container, p.secondary_container, 4.5);
                 check("second button", p.on_tertiary_container, p.tertiary_container, 4.5);
                 check("note", p.inverse_on_surface, p.inverse_surface, 7.0);
+                check("a note's button", p.inverse_primary, p.inverse_surface, 4.5);
             }
         }
         println!("closest to its limit: {}", worst.1);

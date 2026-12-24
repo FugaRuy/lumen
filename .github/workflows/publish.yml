@@ -24,7 +24,9 @@ jobs:
           sha=$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq .head_sha)
           gh run download "$RUN" -n Lumen-android -D dist
           ls -la dist
-          notes="Built automatically from commit $sha. On your phone: download Lumen.apk and open it (allow installing from your browser when Android asks)."
+          notes="Built automatically from commit $sha. On your phone: download Lumen.apk and open it (allow installing from your browser when Android asks).
+
+          $(gh api "repos/$GH_REPO/contents/WHATSNEW.md?ref=$sha" -H 'Accept: application/vnd.github.raw' | grep '^- ')"
           if gh release view android-latest >/dev/null 2>&1; then
             gh release upload android-latest dist/Lumen.apk --clobber
             gh release edit android-latest --notes "$notes"

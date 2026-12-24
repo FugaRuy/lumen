@@ -303,6 +303,14 @@ pub fn load_home(ui: &AppWindow, fresh: bool) {
     theirs(ui, false);
 }
 
+/// Pulled down: all of it again, with other songs in the mix.
+pub fn again(ui: &AppWindow) {
+    if crate::net::off() { return refresh(ui); }
+    let f = ui.global::<MusicState>().get_filter();
+    theirs(ui, true);
+    if f == 0 { load_home(ui, true); } else { refresh(ui); }
+}
+
 /// The signed-in account's playlists, albums and shelves (not more often than every ten minutes).
 pub fn theirs(ui: &AppWindow, now: bool) {
     let Some(engine) = engine() else { return };
@@ -407,8 +415,10 @@ fn open_mood(ui: &AppWindow, v: &Value) {
 pub fn refresh(ui: &AppWindow) {
     let Some(engine) = engine() else { return };
     let ms = ui.global::<MusicState>();
-    if ms.get_filter() == 0 { load_home(ui, false); } else { theirs(ui, false); }
-    if ms.get_filter() == 1 { more_albums(ui); }
+    if !crate::net::off() {
+        if ms.get_filter() == 0 { load_home(ui, false); } else { theirs(ui, false); }
+        if ms.get_filter() == 1 { more_albums(ui); }
+    }
     ms.set_loading(ms.get_albums().row_count() == 0 && SONGS.with(|s| s.borrow().is_empty()));
     let w = ui.as_weak();
     crate::rt().spawn(async move {
@@ -476,7 +486,7 @@ fn more_albums(ui: &AppWindow) {
 /// Puts the songs in the order asked for, with only those asked for.
 pub fn arrange(ui: &AppWindow) {
     let ms = ui.global::<MusicState>();
-    let (only, sort, q) = (ms.get_songs_offline(), ms.get_songs_sort(), ms.get_songs_query().trim().to_lowercase());
+    let (only, sort, q) = (ms.get_songs_offline() || crate::net::off(), ms.get_songs_sort(), ms.get_songs_query().trim().to_lowercase());
     let has = |s: &str| s.to_lowercase().contains(&q);
     let mut l: Vec<Q> = SONGS.with(|s| s.borrow().iter().map(|s| &s.0).filter(|s| (!only || s.offline) && (q.is_empty() || has(&s.title) || has(&s.artist) || has(&s.album))).cloned().collect());
     // "The Low Tide" is under L.
@@ -569,7 +579,7 @@ pub fn wire(ui: &AppWindow) {
     on!(ms, on_pick_filter, |ui, f| {
         let ms = ui.global::<MusicState>();
         ms.set_filter(f);
-        if f == 0 { load_home(&ui, false); } else { refresh(&ui); }
+        if f == 0 && !crate::net::off() { load_home(&ui, false); } else { refresh(&ui); }
     });
     on!(ms, on_play_mix, |ui| { play_yt(&ui, picks(), 0, 0.0, true); ui.global::<NowState>().set_from("mix".into()); });
     on!(ms, on_play_pick, |ui, i| { play_yt(&ui, picks(), i.max(0) as usize, 0.0, true); ui.global::<NowState>().set_from("mix".into()); });

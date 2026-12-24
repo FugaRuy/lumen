@@ -81,11 +81,11 @@ component Row inherits Rectangle {
     in property <SetRow> r;
     callback pick();
     // The room the text gets (next to a switch, a value or a button), to measure how high it is.
-    property <length> text-width: root.width - (r.kind == "page" ? 134px : r.kind == "info" ? 32px : r.kind == "switch" ? 100px : 32px + 16px + tail.preferred-width + 24px);
+    property <length> text-width: root.width - (r.kind == "page" ? 134px : r.kind == "info" || r.kind == "note" ? 32px : r.kind == "switch" ? 100px : 32px + 16px + tail.preferred-width + 24px);
     tail := Label { visible: false; text: r.kind == "action" ? r.action : r.value; font-size: Type.label-large; }
-    m1 := Label { visible: false; width: root.text-width; text: r.title; font-size: Type.body-large; wrap: word-wrap; }
+    m1 := Label { visible: false; width: root.text-width; text: r.title; font-size: r.kind == "note" ? Type.body-medium : Type.body-large; wrap: word-wrap; }
     m2 := Label { visible: false; width: root.text-width; text: r.sub; font-size: Type.body-medium; wrap: word-wrap; }
-    min-height: r.kind == "big" ? 88px : r.kind == "tiles" ? (r.title == "" ? 134px : 168px) : r.kind == "foot" ? 64px : r.kind == "header" ? (r.title == "" ? 16px : 48px) : r.sub == "" ? max(56px, m1.preferred-height + 24px) : max(72px, m1.preferred-height + m2.preferred-height + 24px);
+    min-height: r.kind == "big" ? 88px : r.kind == "tiles" ? (r.title == "" ? 134px : 168px) : r.kind == "foot" ? 64px : r.kind == "note" ? m1.preferred-height + 14px : r.kind == "header" ? (r.title == "" ? 16px : 48px) : r.sub == "" ? max(56px, m1.preferred-height + 24px) : max(72px, m1.preferred-height + m2.preferred-height + 24px);
     if root.r.kind == "tiles": VerticalLayout {
         padding-left: 16px;
         padding-right: 16px;
@@ -143,6 +143,7 @@ component Row inherits Rectangle {
             Image { source: Icons.chevron-right; width: 24px; height: 24px; y: (parent.height - 24px) / 2; colorize: Theme.on-surface-variant; }
         }
     }
+    if root.r.kind == "note": Label { x: 16px; y: 6px; width: root.text-width; text: root.r.title; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; }
     if root.r.kind == "header": Label {
         x: 16px;
         y: parent.height - self.height - 8px;
@@ -152,7 +153,7 @@ component Row inherits Rectangle {
         font-weight: Type.bold;
         color: Theme.primary;
     }
-    if root.r.kind != "header" && root.r.kind != "page" && root.r.kind != "tiles" && root.r.kind != "foot" && root.r.kind != "big": Rectangle {
+    if root.r.kind != "header" && root.r.kind != "page" && root.r.kind != "tiles" && root.r.kind != "foot" && root.r.kind != "big" && root.r.kind != "note": Rectangle {
         StateLayer { pressed: ta.pressed; }
         ta := TouchArea {
             enabled: root.r.kind != "info" && (root.r.kind != "action" || root.r.action == "");
@@ -203,7 +204,7 @@ export component SettingsScreen inherits Page {
     property <bool> typing;
     property <string> draft;
     property <string> page-title: SettingsState.title;
-    changed page-title => { fl.content-y = 0; }
+    changed page-title => { fl.content-y = 0; root.choosing = false; root.typing = false; }
     TouchArea { }
 
     VerticalLayout {

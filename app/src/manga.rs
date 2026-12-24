@@ -108,6 +108,8 @@ fn go(ui: &AppWindow, method: &'static str, path: String, body: Value, ok: impl 
     ui.global::<SettingsState>().set_busy(true);
     let w = ui.as_weak();
     crate::rt().spawn(async move {
+        // What's taken away can come back.
+        if method == "DELETE" { crate::undo::call(w, method, &path, Some(body), ok, |ui| { crate::settings::reload(ui.as_weak()); crate::read::refresh(ui); }).await; return; }
         match engine.call(method, &path, Some(body)).await {
             Ok(v) => { let m = ok(&v); if !m.is_empty() { crate::toast(w.clone(), m); } }
             Err(e) => crate::toast(w.clone(), plain(&e.to_string())),
@@ -403,7 +405,7 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     fs.on_back(move || { if let Some(ui) = w.upgrade() { back(&ui); } });
     let w = ui.as_weak();
-    fs.on_search(move || { if let Some(ui) = w.upgrade() { search(&ui); } });
+    fs.on_search(move || { if let Some(ui) = w.upgrade() { crate::past::add(&ui, "read", &ui.global::<FindState>().get_query()); search(&ui); } });
     let w = ui.as_weak();
     fs.on_pick(move |i| { if let Some(ui) = w.upgrade() { pick(&ui, i as usize); } });
     let w = ui.as_weak();

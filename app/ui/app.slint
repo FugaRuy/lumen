@@ -1,8 +1,12 @@
 // Lumen — the Android app's window: four tabs over a Material 3 navigation bar, edge to edge.
-import { Dialog, AppKeys, Art, Glow, TabInk, Hero, HeroCard } from "components.slint";
+import { Dialog, AppKeys, Art, Glow, TabInk, Hero, HeroCard, Tops, Scroller, Pull, Past, Net, NetLine, TextButton, Touch } from "components.slint";
+import { MenuState, MenuRow, MenuSheet } from "menu.slint";
+import { ReportState, ReportScreen } from "report.slint";
+import { WelcomeState, WelcomeScreen, BackRow } from "welcome.slint";
+import { TestState, TestRow, TestStep, TesterScreen } from "tester.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, Shelf, NavDest, NavBar, TopBar, IconButton, ShelfRow, EmptyState, Label } from "components.slint";
+import { Card, Shelf, NavDest, NavBar, TopBar, IconButton, ShelfRow, EmptyState, Label, StateLayer } from "components.slint";
 import { PlayerScreen, PlayerState, Track } from "player.slint";
 import { DetailScreen, DetailState, Episode, SrcItem } from "detail.slint";
 import { SearchScreen, SearchState } from "search.slint";
@@ -20,7 +24,7 @@ import { ListenScreen } from "listen.slint";
 import { ConnectState, ConnectScreen, StoreState, StoreScreen, StoreItem, FilterState, FilterSheet, FilterRow, CatalogState, CatalogScreen, CatRow } from "sources.slint";
 import { MusicTab, MusicState, MusicPage, MusicPageScreen, Tile, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ListScreen, MusicSearchScreen, MiniPlayer, FullPlayer, SongSheet } from "music.slint";
 
-export { ConnectState, StoreState, StoreItem, FilterState, FilterRow, CatalogState, CatRow, Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block , YtState, YtPage, YtWatch, Vid , AppKeys, Icons }
+export { ReportState, WelcomeState, BackRow, MenuState, MenuRow, Touch, TestState, TestRow, TestStep, Tops, Past, Net, ConnectState, StoreState, StoreItem, FilterState, FilterRow, CatalogState, CatRow, Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block , YtState, YtPage, YtWatch, Vid , AppKeys, Icons }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;
@@ -55,7 +59,7 @@ component WatchTab inherits Rectangle {
             title: "Nothing to watch yet";
             body: "Search for a movie or show, or add a YouTube channel, playlist or podcast.";
         }
-        if root.shelves.length > 0 || root.popular.length > 0 || root.has-hero: Flickable {
+        if root.shelves.length > 0 || root.popular.length > 0 || root.has-hero: Scroller {
             vertical-stretch: 1;
             content-height: col.preferred-height;
             col := VerticalLayout {
@@ -95,6 +99,11 @@ export component AppWindow inherits Window {
     callback open-popular(Card);
     callback open-hero();
     in property <string> toast;
+    /// What the button in the message says ("Undo"), "" = no button.
+    in property <string> toast-button;
+    callback toast-do();
+    /// Pulled down at the top of a tab.
+    callback pulled(int);
 
     callback open-card(Card);
     callback see-all(string);
@@ -139,8 +148,11 @@ export component AppWindow inherits Window {
     // While the player is open nothing else is drawn: the video is underneath it.
     if !PlayerState.open: Glow { }
     if !PlayerState.open: VerticalLayout {
-        Rectangle {
+        Pull {
             vertical-stretch: 1;
+            enabled: root.tab != 4;
+            rest: root.top + 72px;
+            refresh => { root.pulled(root.tab); }
             if root.tab == 2: WatchTab {
                 shelves: root.watch-shelves;
                 popular: root.watch-popular;
@@ -162,6 +174,7 @@ export component AppWindow inherits Window {
             if root.tab == 4 && !SettingsState.open: SettingsScreen { top-inset: root.top; }
         }
         if NowState.has && !NowState.full: MiniPlayer { }
+        NetLine { }
         NavBar {
             current <=> root.tab;
             bottom-inset: root.bottom;
@@ -221,6 +234,12 @@ export component AppWindow inherits Window {
         width: parent.width; height: parent.height;
         top-inset: root.top; bottom-inset: root.bottom;
         visible: !PlayerState.open && !(StoreState.open && StoreState.on-top);
+    }
+
+    if TestState.open: TesterScreen {
+        width: parent.width; height: parent.height;
+        top-inset: root.top; bottom-inset: root.bottom;
+        visible: !PlayerState.open && !(SettingsState.open && !StoreState.on-top);
     }
 
     // A show / movie / channel page over the tabs.
@@ -347,6 +366,10 @@ export component AppWindow inherits Window {
         dismissed => { SettingsState.confirm-key = ""; }
     }
 
+    if WelcomeState.open: WelcomeScreen { width: parent.width; height: parent.height; top-inset: root.top; bottom-inset: root.bottom; }
+    if ReportState.open: ReportScreen { width: parent.width; height: parent.height; top-inset: root.top; bottom-inset: root.bottom; }
+    if MenuState.open: MenuSheet { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
+
     // Snackbar
     if root.toast != "": Rectangle {
         x: 16px;
@@ -357,11 +380,21 @@ export component AppWindow inherits Window {
         background: Theme.inverse-surface;
         tl := Label {
             x: 16px;
-            width: parent.width - 32px;
+            width: parent.width - 32px - (root.toast-button != "" ? tb.width + 4px : 0px);
             text: root.toast;
             color: Theme.inverse-on-surface;
             vertical-alignment: center;
             wrap: word-wrap;
+        }
+        tb := Rectangle {
+            visible: root.toast-button != "";
+            x: parent.width - self.width - 4px;
+            width: root.toast-button != "" ? tbl.preferred-width + 32px : 0px;
+            height: 44px;
+            y: (parent.height - self.height) / 2;
+            StateLayer { border-radius: 22px; pressed: tba.pressed; tint: Theme.inverse-on-surface; }
+            tbl := Label { text: root.toast-button; font-size: 15px; font-weight: Type.bold; color: Theme.inverse-primary; }
+            tba := TouchArea { clicked => { root.toast-do(); } }
         }
     }
 }

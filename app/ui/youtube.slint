@@ -4,7 +4,7 @@ import { DownloadsButton } from "downloads.slint";
 import { AccountButton } from "account.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { WordTabs, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Page } from "components.slint";
+import { WordTabs, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Page, Tops, Past, PastList, Net } from "components.slint";
 import { ListView } from "std-widgets.slint";
 
 export struct Vid {
@@ -215,8 +215,12 @@ export component YouTubeTab inherits Rectangle {
             body: YtState.view == 1 ? "Open a channel and tap Subscribe — its new videos show here." : YtState.view == 0 ? "Your home fills up with videos like the ones you watch." : "";
         }
         if YtState.feed.length > 0: lv := ListView {
+            property <int> up: Tops.up;
             vertical-stretch: 1;
+            init => { Tops.at = true; }
+            changed up => { self.content-y = 0; }
             changed content-y => {
+                Tops.at = self.content-y > -4px;
                 let card = (self.width - 24px) * 9 / 16 + 92px;
                 YtState.scrolled(Math.floor(-self.content-y / card));
                 if -self.content-y + self.visible-height > YtState.feed.length * card - 3 * card { YtState.more(); }
@@ -329,7 +333,12 @@ export component YtPageScreen inherits Page {
                 }
             }
         }
-        if !YtPage.typing && YtPage.items.length == 0 && !YtPage.loading: EmptyState {
+        if YtPage.kind == "search" && YtPage.query == "" && YtPage.items.length == 0 && !YtPage.loading && YtPage.note == "" && Past.youtube.length > 0: PastList {
+            vertical-stretch: 1;
+            of: "youtube"; list: Past.youtube; bottom: root.bottom-inset;
+            picked(q) => { YtPage.query = q; YtPage.search(q); }
+        }
+        if !YtPage.typing && YtPage.items.length == 0 && !YtPage.loading && !(YtPage.kind == "search" && YtPage.query == "" && YtPage.note == "" && Past.youtube.length > 0): EmptyState {
             vertical-stretch: 1;
             icon: Icons.search;
             title: YtPage.note != "" ? YtPage.note : YtPage.kind == "search" ? "Search YouTube" : "Nothing here";

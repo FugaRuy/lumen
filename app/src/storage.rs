@@ -34,16 +34,12 @@ pub fn wire(ui: &AppWindow) {
     });
     let w = ui.as_weak();
     ss.on_remove_file(move |id| {
-        let Some(engine) = crate::ENGINE.get().cloned() else { return };
         let Ok(id) = id.parse::<i64>() else { return };
         let w = w.clone();
         crate::rt().spawn(async move {
-            match engine.call("POST", "/api/items/bulk", Some(json!({ "ids": [id], "action": "remove-file" }))).await {
-                Ok(r) if r["count"].as_i64().unwrap_or(0) > 0 => crate::toast(w.clone(), "Deleted from this phone".into()),
-                Ok(_) => crate::toast(w.clone(), "That's one of your own files, so Lumen leaves it alone".into()),
-                Err(e) => crate::toast(w.clone(), format!("Couldn't delete it: {e}")),
-            }
-            let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { load(&ui); crate::watch::refresh(ui.as_weak()); } });
+            crate::undo::call(w, "POST", "/api/items/bulk", Some(json!({ "ids": [id], "action": "remove-file" })),
+                |r| if r["count"].as_i64().unwrap_or(0) > 0 { "Deleted from this phone".into() } else { "That's one of your own files, so Lumen leaves it alone".into() },
+                |ui| { load(ui); crate::watch::refresh(ui.as_weak()); }).await;
         });
     });
 }

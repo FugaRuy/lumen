@@ -428,7 +428,8 @@ jobs:
           mkdir -p ~/.android dist
           keytool -genkeypair -keystore ~/.android/debug.keystore -storetype PKCS12 -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -storepass android -keypass android -dname "CN=Test"
           gradle -p android --no-daemon :app:assembleRelease :testsource:assembleRelease
-          cp android/app/build/outputs/apk/release/app-release.apk dist/Lumen.apk
+          cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk dist/Lumen.apk
+          cp android/app/build/outputs/apk/release/app-universal-release.apk "$RUNNER_TEMP/Lumen-test.apk"
           cp android/testsource/build/outputs/apk/release/testsource-release.apk "$RUNNER_TEMP/testsource.apk"
           echo "TEST_SOURCE=$RUNNER_TEMP/testsource.apk" >> "$GITHUB_ENV"
           echo "TEST_SOURCE_KEY=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android 2>/dev/null | sed -n 's/^.*SHA256: //p' | head -1 | tr -d ': ' | tr A-F a-f)" >> "$GITHUB_ENV"
@@ -467,7 +468,7 @@ jobs:
           ram-size: 3072M
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash android/emulator-test.sh dist/Lumen.apk
+          script: bash android/emulator-test.sh "$RUNNER_TEMP/Lumen-test.apk"
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -483,7 +484,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes="Built automatically from commit $GITHUB_SHA. On your phone: download Lumen.apk and open it (allow installing from your browser when Android asks)."
+          notes="Built automatically from commit $GITHUB_SHA. On your phone: download Lumen.apk and open it (allow installing from your browser when Android asks).
+
+          $(grep '^- ' WHATSNEW.md)"
           # The old APK stays until the new one is there. (Deleting the release first left no download at all on 24 Dec: GitHub
           # refuses a new release for a commit whose workflow files aren't the newest. publish.yml helps then.)
           if gh release view android-latest >/dev/null 2>&1; then

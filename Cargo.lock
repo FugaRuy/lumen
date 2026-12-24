@@ -4417,6 +4417,7 @@ dependencies = [
  "lumen",
  "ndk-context",
  "parking_lot 0.12.5",
+ "regex",
  "scraper",
  "serde",
  "serde_json",

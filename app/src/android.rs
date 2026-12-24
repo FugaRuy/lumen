@@ -23,6 +23,7 @@ fn android_main(app: AndroidApp) {
     }
     crate::jvm::ask_notifications();
     let started = std::time::Instant::now();
+    crate::jvm::watch_shaking(std::fs::read(files.join("lumen/app-settings.json")).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).is_none_or(|v| v["shake"] != false));
     match std::panic::catch_unwind(|| crate::run(files.join("lumen"))) {
         Ok(Ok(())) => {}
         Ok(Err(e)) => log(&format!("Lumen stopped: {e:#}")),
@@ -46,7 +47,7 @@ fn log_output() {
     std::thread::Builder::new().name("log".into()).spawn(move || {
         use std::io::BufRead;
         let f = unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(read) };
-        for line in std::io::BufReader::new(f).lines().map_while(Result::ok) { log(&line); }
+        for line in std::io::BufReader::new(f).lines().map_while(Result::ok) { log(&line); crate::report::heard(&line); }
     }).ok();
 }
 
@@ -77,6 +78,15 @@ fn prepare(app: &AndroidApp, files: &Path) -> anyhow::Result<()> {
     let ytdlp = asset(app, "yt-dlp.pyz", &tools, &version)?;
     let gdl = asset(app, "gallery-dl.pyz", &tools, &version)?;
 
+    let _ = (&ytdlp, &gdl);
+    tell_engine(files, &native, &media)
+}
+
+/// Where the tools are, for the engine. Also without a screen (night.rs): they were unpacked when Lumen was last open.
+pub fn tell_engine(files: &Path, native: &Path, media: &Path) -> anyhow::Result<()> {
+    let base = files.parent().unwrap_or(files).to_path_buf();
+    let (tools, cache) = (base.join("no_backup").join("tools"), base.join("cache"));
+    let (py, ff, ytdlp, gdl) = (tools.join("python"), tools.join("ffmpeg"), tools.join("yt-dlp.pyz"), tools.join("gallery-dl.pyz"));
     // ffmpeg / ffprobe by their usual names, pointing at the real programs.
     let bin = files.join("bin");
     std::fs::create_dir_all(&bin)?;
@@ -88,7 +98,7 @@ fn prepare(app: &AndroidApp, files: &Path) -> anyhow::Result<()> {
 
     let path = std::env::var("PATH").unwrap_or_default();
     let set = |k: &str, v: &Path| std::env::set_var(k, v);
-    set("LUMEN_MEDIA_DIR", &media);
+    set("LUMEN_MEDIA_DIR", media);
     set("LUMEN_PYTHON", &native.join("libpython.so"));
     set("LUMEN_YTDLP_ZIP", &ytdlp);
     set("LUMEN_GALLERYDL_ZIP", &gdl);

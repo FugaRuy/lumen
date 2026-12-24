@@ -9,7 +9,9 @@ mod catalogs;
 mod check;
 mod connect;
 mod filters;
+mod menu;
 mod stores;
+mod tester;
 pub mod backup;
 pub mod detail;
 pub mod discover;
@@ -20,6 +22,7 @@ pub mod keep;
 pub mod settings;
 pub mod storage;
 pub mod tunes;
+pub mod undo;
 pub mod images;
 pub mod jvm;
 pub mod look;
@@ -27,7 +30,12 @@ pub mod manga;
 pub mod music;
 pub mod news;
 pub mod mpv;
+pub mod net;
+pub mod night;
+pub mod report;
+pub mod welcome;
 pub mod own;
+mod past;
 pub mod player;
 pub mod read;
 pub mod reader;
@@ -67,6 +75,11 @@ pub async fn engine(data: PathBuf) -> anyhow::Result<Arc<lumen::Embedded>> {
 static WINDOW: parking_lot::Mutex<Option<slint::Weak<AppWindow>>> = parking_lot::Mutex::new(None);
 
 /// Opens an item in the player from another thread (tests, "open with" links).
+/// Does something in the window, from any thread.
+pub fn in_window(f: impl FnOnce(&AppWindow) + Send + 'static) {
+    if let Some(w) = WINDOW.lock().clone() { let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { f(&ui); } }); }
+}
+
 pub fn open_player_from_outside(id: i64) {
     if let Some(w) = WINDOW.lock().clone() {
         if ENGINE.get().and_then(|e| e.app.db.item(id)).is_some_and(|i| music::is_talk(&i)) {
@@ -134,6 +147,11 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     manga::wire(&ui);
     reader::wire(&ui);
     youtube::wire(&ui);
+    past::wire(&ui);
+    menu::wire(&ui);
+    tester::wire(&ui);
+    report::wire(&ui);
+    welcome::wire(&ui);
     let weak = ui.as_weak();
     rt().spawn(async move {
         let reopened = std::fs::remove_file(data.join("reopened")).is_ok();
@@ -141,7 +159,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
             Ok(_) => {
                 if reopened { toast(weak.clone(), "Something went wrong, so Lumen opened again. Sorry about that.".into()); }
                 let w = weak.clone();
-                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { music::refresh(&ui); settings::apply_look(&ui); player::set_decoding(settings::local()["decoding"].as_str().unwrap_or("")); backup::auto(); own::refresh(ui.as_weak()); news::start(&ui); if ui.get_tab() == TAB_MUSIC { account::maybe_ask(&ui, "music"); } } });
+                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { music::refresh(&ui); settings::apply_look(&ui); past::load(&ui); net::show(&ui); welcome::start(&ui); player::set_decoding(settings::local()["decoding"].as_str().unwrap_or("")); backup::auto(); own::refresh(ui.as_weak()); news::start(&ui); if ui.get_tab() == TAB_MUSIC { account::maybe_ask(&ui, "music"); } } });
                 watch::refresh(weak.clone())
             }
             Err(e) => toast(weak, format!("Lumen couldn't start: {e:#}")),
@@ -162,6 +180,9 @@ fn wire(ui: &AppWindow) {
     ui.on_back(move || {
         // Android's back gesture: close a sheet → leave the player → back to the first tab → (else) leave the app.
         let Some(ui) = weak.upgrade() else { return false };
+        if ui.global::<MenuState>().get_open() { menu::close(&ui); return true; }
+        if ui.global::<ReportState>().get_open() { ui.global::<ReportState>().invoke_close(); return true; }
+        if ui.global::<WelcomeState>().get_open() { return ui.global::<WelcomeState>().get_back() && { ui.global::<WelcomeState>().invoke_done(); true }; }
         let acc = ui.global::<AccountState>();
         if acc.get_leaving() != "" { acc.set_leaving("".into()); return true; }
         if acc.get_ask() != "" { acc.invoke_later(); return true; }
@@ -174,6 +195,7 @@ fn wire(ui: &AppWindow) {
         if ui.global::<ConnectState>().get_open() { ui.global::<ConnectState>().invoke_back(); return true; }
         if ui.global::<SettingsState>().get_open() && ui.global::<StoreState>().get_open() && !ui.global::<StoreState>().get_on_top() && ui.global::<SettingsState>().get_confirm_key() == "" { ui.global::<SettingsState>().invoke_back(); return true; }
         if ui.global::<StoreState>().get_open() && ui.global::<SettingsState>().get_confirm_key() == "" { ui.global::<StoreState>().invoke_back(); return true; }
+        if ui.global::<TestState>().get_open() && !ui.global::<SettingsState>().get_open() { ui.global::<TestState>().invoke_back(); return true; }
         if read::back(&ui) { return true; }
         if ui.global::<CatalogState>().get_open() { ui.global::<CatalogState>().invoke_back(); return true; }
         if youtube::back(&ui) { return true; }
@@ -205,16 +227,28 @@ fn wire(ui: &AppWindow) {
     let weak = ui.as_weak();
     gs.on_open_card(move |c| { if let Some(ui) = weak.upgrade() { ui.invoke_open_card(c); } });
     let weak = ui.as_weak();
+    // A second tap on a tab: to the top of the page. Already there: it loads again.
     ui.on_tab_reselected(move |t| {
-        if t == TAB_WATCH { watch::refresh(weak.clone()); }
-        if t == TAB_YOUTUBE { if let Some(ui) = weak.upgrade() { youtube::reselect(&ui); } }
-        if t == TAB_SETTINGS { if let Some(ui) = weak.upgrade() { settings::show(&ui); } }
+        let Some(ui) = weak.upgrade() else { return };
+        if t == TAB_SETTINGS { settings::show(&ui); return; }
+        let tops = ui.global::<Tops>();
+        if tops.get_at() { reload_tab(&ui, t); } else { tops.set_up(tops.get_up() + 1); }
+    });
+    let weak = ui.as_weak();
+    ui.on_pulled(move |t| { if let Some(ui) = weak.upgrade() { reload_tab(&ui, t); } });
+    let weak = ui.as_weak();
+    ui.on_toast_do(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        ui.set_toast("".into());
+        if let Some(f) = TOAST_DO.with(|t| t.borrow_mut().take()) { f(&ui); }
     });
     let weak = ui.as_weak();
     ui.on_tab_changed(move |t| {
         let Some(ui) = weak.upgrade() else { return };
         look::refresh(&ui, true);
-        match t { TAB_WATCH => watch::refresh(ui.as_weak()), TAB_YOUTUBE => { youtube::show(&ui); account::maybe_ask(&ui, "youtube"); } TAB_MUSIC => { music::refresh(&ui); account::maybe_ask(&ui, "music"); } TAB_READ => read::refresh(&ui), TAB_SETTINGS => settings::show(&ui), _ => {} }
+        ui.global::<Tops>().set_at(true);
+        show_tab(&ui, t);
+        match t { TAB_YOUTUBE => account::maybe_ask(&ui, "youtube"), TAB_MUSIC => account::maybe_ask(&ui, "music"), _ => {} }
     });
     let weak = ui.as_weak();
     ui.on_open_hero(move || { if let Some(ui) = weak.upgrade() { watch::open_hero(&ui); } });
@@ -243,6 +277,7 @@ fn wire(ui: &AppWindow) {
             Some(jvm::Picked::Files(what, files)) => if what == "mihon" { if let Some(f) = files.into_iter().next() { manga::mihon(&ui, f); } } else if what == "backup" { if let Some(f) = files.into_iter().next() { backup::chosen(&ui, f); } } else if what == "source" { if let Some(f) = files.into_iter().next() { connect::file(&ui, f); } } else if what == "open" { opened(&ui, files); } else { own::chosen(&ui, what, files); },
             None => {}
         }
+        if jvm::shaken() { report::open(&ui); }
         own::poll(&ui);
         settings::refresh_vpn(&ui);
         news::poll(&ui);
@@ -258,17 +293,27 @@ fn wire(ui: &AppWindow) {
     // Which network is in use: asked on its own thread, so it goes on while the app is in the background.
     // (Once: Android can close the window and open it again while the app keeps running.)
     static NETWORK: std::sync::Once = std::sync::Once::new();
-    NETWORK.call_once(|| { let _ = std::thread::Builder::new().name("network".into()).spawn(|| { let mut last = None; loop {
+    NETWORK.call_once(|| { night::OPEN.store(true, std::sync::atomic::Ordering::Relaxed); let _ = std::thread::Builder::new().name("network".into()).spawn(|| { let mut last = None; loop {
         let (metered, vpn) = (jvm::metered(), jvm::vpn());
         if last.as_ref() != Some(&(metered, vpn.clone())) { player::new_network(); last = Some((metered, vpn.clone())); }
         lumen::jobs::METERED.store(metered, std::sync::atomic::Ordering::Relaxed);
         lumen::protect::set_phone_vpn(vpn);
+        net::look();
+        night::plan();
         keep::tick();
         std::thread::sleep(std::time::Duration::from_secs(2));
     } }); });
 }
 
-/// Opens a library item the right way for what it is.
+/// What a tab shows, read again from the library.
+pub fn show_tab(ui: &AppWindow, t: i32) {
+    match t { TAB_WATCH => watch::refresh(ui.as_weak()), TAB_YOUTUBE => youtube::show(ui), TAB_MUSIC => music::refresh(ui), TAB_READ => read::refresh(ui), TAB_SETTINGS => settings::show(ui), _ => {} }
+}
+/// Pulled down, or a tab tapped while it's at its top: everything on it again, also from the internet.
+fn reload_tab(ui: &AppWindow, t: i32) {
+    match t { TAB_WATCH => { discover::popular_again(ui); watch::refresh(ui.as_weak()); } TAB_YOUTUBE => youtube::reselect(ui), TAB_MUSIC => tunes::again(ui), TAB_READ => read::again(ui), _ => {} }
+}
+
 /// A book, comic or source opened with Lumen from another app.
 fn opened(ui: &AppWindow, files: Vec<PathBuf>) {
     let ext = |f: &PathBuf| f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -279,6 +324,7 @@ fn opened(ui: &AppWindow, files: Vec<PathBuf>) {
     own::chosen(ui, section.into(), files);
 }
 
+/// Opens a library item the right way for what it is.
 pub fn open_item(ui: &AppWindow, id: i64) {
     let Some(engine) = ENGINE.get() else { return };
     let Some(it) = engine.app.db.item(id) else { return };
@@ -292,17 +338,30 @@ pub fn open_item(ui: &AppWindow, id: i64) {
     }
 }
 
+thread_local! {
+    /// What the button in the message at the bottom does.
+    static TOAST_DO: std::cell::RefCell<Option<Box<dyn FnOnce(&AppWindow)>>> = const { std::cell::RefCell::new(None) };
+    static TOAST_N: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// A short message at the bottom (Material snackbar), gone after 3 s.
 pub fn toast(ui: slint::Weak<AppWindow>, msg: String) {
-    let _ = slint::invoke_from_event_loop(move || {
-        if let Some(ui) = ui.upgrade() {
-            ui.set_toast(msg.clone().into());
-            let w = ui.as_weak();
-            // Long enough to read it.
-            slint::Timer::single_shot(std::time::Duration::from_millis(3000 + 45 * (msg.chars().count() as u64).saturating_sub(45)), move || {
-                if let Some(ui) = w.upgrade() { if ui.get_toast() == msg.as_str() { ui.set_toast("".into()); } }
-            });
-        }
+    if msg.is_empty() { return; }
+    let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { show_toast(&ui, &msg, "", None, 3000); } });
+}
+/// A message with a button in it ("Undo"). It stays a bit longer.
+pub fn toast_with(ui: slint::Weak<AppWindow>, msg: String, button: &'static str, act: impl FnOnce(&AppWindow) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { show_toast(&ui, &msg, button, Some(Box::new(act)), 7000); } });
+}
+fn show_toast(ui: &AppWindow, msg: &str, button: &str, act: Option<Box<dyn FnOnce(&AppWindow)>>, ms: u64) {
+    let n = TOAST_N.with(|t| { t.set(t.get() + 1); t.get() });
+    TOAST_DO.with(|t| *t.borrow_mut() = act);
+    ui.set_toast_button(button.into());
+    ui.set_toast(msg.into());
+    let w = ui.as_weak();
+    // Long enough to read it.
+    slint::Timer::single_shot(std::time::Duration::from_millis(ms + 45 * (msg.chars().count() as u64).saturating_sub(45)), move || {
+        if let Some(ui) = w.upgrade().filter(|_| TOAST_N.get() == n) { ui.set_toast("".into()); TOAST_DO.with(|t| *t.borrow_mut() = None); }
     });
 }
 

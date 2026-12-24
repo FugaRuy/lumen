@@ -448,8 +448,16 @@ pub fn open_songs(ui: &AppWindow, kind: &str, title: &str, qs: Vec<Q>) {
 /// Plays a list of songs from `start` (shuffled if asked).
 pub fn play_ids(ui: &AppWindow, ids: Vec<i64>, start: usize, shuffle: bool) {
     let Some(engine) = engine() else { return };
-    let queue: Vec<Q> = ids.iter().filter_map(|id| engine.app.db.item(*id)).map(|i| q_of(&i)).collect();
+    let mut queue: Vec<Q> = ids.iter().filter_map(|id| engine.app.db.item(*id)).map(|i| q_of(&i)).collect();
     if queue.is_empty() { return; }
+    // Without internet only what's on the phone can play.
+    let mut start = start;
+    if crate::net::off() {
+        start = queue.iter().take(start.min(queue.len())).filter(|q| q.offline).count();
+        queue.retain(|q| q.offline);
+        if queue.is_empty() { crate::toast(ui.as_weak(), "No internet, and none of these are on your phone".into()); return; }
+        start = start.min(queue.len() - 1);
+    }
     ui.global::<NowState>().set_from("".into());
     with(|p| {
         p.queue = queue;
@@ -1231,14 +1239,10 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ls.on_delete(move || {
         let Some(ui) = w.upgrade() else { return };
-        let Some(engine) = engine() else { return };
-        let id = ui.global::<ListState>().get_id();
+        let (id, name) = (ui.global::<ListState>().get_id(), ui.global::<ListState>().get_title());
         ui.global::<ListState>().set_open(false);
         let w = w.clone();
-        crate::rt().spawn(async move {
-            let _ = engine.call("DELETE", &format!("/api/playlists/{id}"), None).await;
-            let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { refresh(&ui); } });
-        });
+        crate::rt().spawn(async move { crate::undo::call(w, "DELETE", &format!("/api/playlists/{id}"), None, move |_| format!("“{name}” deleted"), refresh).await; });
     });
 
     // now playing
@@ -1355,7 +1359,7 @@ pub fn wire(ui: &AppWindow) {
         });
     });
     let w = ui.as_weak();
-    ss.on_search(move |q, k| { if let Some(ui) = w.upgrade() { search(&ui, q.to_string(), k); } });
+    ss.on_search(move |q, k| { if let Some(ui) = w.upgrade() { crate::past::add(&ui, "music", &q); search(&ui, q.to_string(), k); } });
     let w = ui.as_weak();
     ss.on_play(move |i| {
         let Some(ui) = w.upgrade() else { return };
@@ -1469,8 +1473,7 @@ pub fn wire(ui: &AppWindow) {
                 if let Some(pid) = ctx.strip_prefix("playlist:").and_then(|p| p.parse::<i64>().ok()) {
                     let w = w.clone();
                     crate::rt().spawn(async move {
-                        let _ = engine.call("POST", &format!("/api/playlists/{pid}"), Some(json!({ "remove": id }))).await;
-                        let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { open_list(&ui, true, pid); refresh(&ui); } });
+                        crate::undo::call(w, "POST", &format!("/api/playlists/{pid}"), Some(json!({ "remove": id })), |_| "Taken out of the playlist".into(), move |ui| { if ui.global::<ListState>().get_open() { open_list(ui, true, pid); } refresh(ui); }).await;
                     });
                 }
             }
@@ -1487,21 +1490,14 @@ pub fn wire(ui: &AppWindow) {
                 sm.set_open(false);
                 let w = w.clone();
                 crate::rt().spawn(async move {
-                    if let Err(e) = engine.call("POST", &format!("/api/music/forget/{id}"), None).await { crate::toast(w, format!("Couldn't remove it: {e}")); return; }
-                    crate::toast(w.clone(), "Removed from Songs".into());
-                    let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { refresh(&ui); tunes::load_home(&ui, false); } });
+                    crate::undo::call(w, "POST", &format!("/api/music/forget/{id}"), None, |_| "Removed from Songs".into(), |ui| { refresh(ui); tunes::load_home(ui, false); }).await;
                 });
             }
             "remove-file" => {
                 sm.set_open(false);
                 let w = w.clone();
                 crate::rt().spawn(async move {
-                    match engine.call("POST", "/api/items/bulk", Some(json!({ "ids": [id], "action": "remove-file" }))).await {
-                        Ok(r) if r["count"].as_i64().unwrap_or(0) > 0 => crate::toast(w.clone(), "Download deleted — the song stays in your library".into()),
-                        Ok(_) => crate::toast(w.clone(), "Nothing downloaded to delete".into()),
-                        Err(e) => crate::toast(w.clone(), format!("Couldn't delete it: {e}")),
-                    }
-                    let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { refresh(&ui); } });
+                    crate::undo::call(w, "POST", "/api/items/bulk", Some(json!({ "ids": [id], "action": "remove-file" })), |r| if r["count"].as_i64().unwrap_or(0) > 0 { "Download deleted. The song stays in your library".into() } else { "Nothing downloaded to delete".into() }, refresh).await;
                 });
             }
             _ => {}

@@ -525,6 +525,9 @@ pub(crate) async fn install_named(app: &App, pkg: &str) -> Result<Value> {
     install(app, &e, &s).await
 }
 
+/// How many installed sources have no file on this phone.
+pub fn missing(app: &App) -> usize { installed(app).keys().filter(|p| !file(app, p).exists()).count() }
+
 /// After a backup was put back (or the files are gone for another reason): gets the sources from their stores again.
 pub async fn bring_back(app: &App) -> usize {
     if !supported() { return 0; }

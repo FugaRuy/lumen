@@ -62,6 +62,10 @@ const QUALITY: &[(&str, &str)] = &[("2160", "4K"), ("1080", "1080p"), ("720", "7
 const SEED: &[(&str, &str)] = &[("stop", "Stop when done"), ("ratio", "Until ratio reached"), ("always", "Keep seeding")];
 const MUSIC: &[(&str, &str)] = &[("m4a", "M4A (AAC)"), ("opus", "Opus"), ("mp3", "MP3"), ("flac", "FLAC (when available)")];
 
+/// "Delete what I've watched".
+const TIDY: &[(i64, &str)] = &[(0, "Never"), (1, "After a day"), (3, "After 3 days"), (7, "After a week"), (30, "After a month")];
+fn hour(h: f64) -> String { format!("{:02}:00", h as i64 % 24) }
+
 fn label<'a>(table: &'a [(&str, &'a str)], v: &str) -> &'a str { table.iter().find(|x| x.0 == v).map(|x| x.1).unwrap_or(table[0].1) }
 fn labels(table: &[(&str, &str)]) -> Vec<String> { table.iter().map(|x| x.1.to_string()).collect() }
 fn value_of(table: &[(&str, &str)], l: &str) -> Option<String> { table.iter().find(|x| x.1 == l).map(|x| x.0.to_string()) }
@@ -106,7 +110,9 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             let connected: Vec<String> = track.as_array().into_iter().flatten().filter(|t| t["connected"] == true).filter_map(|t| t["name"].as_str().map(String::from)).collect();
             let alerts: Vec<&str> = [("notify_shows", "shows"), ("notify_podcasts", "podcasts"), ("notify_videos", "videos"), ("notify_chapters", "manga")].iter().filter(|k| b(k.0)).map(|k| k.1).collect();
             let alerts = alerts.join(", ");
+            if let Some(u) = crate::welcome::newer() { v.push(SetRow { icon: ic.get_new_releases_fill(), ..r("page:update", "big", "A new Lumen is ready", &u) }); }
             v.push(SetRow { icon: ic.get_add(), ..r("connect", "big", "Add a source", "Paste any link: add-ons, manga stores, book catalogs, sites, feeds") });
+            if let Some(e) = engine() { v.push(page("tester", ic.get_monitor_heart_fill(), "My sources", &crate::tester::short(&e.app))); }
             v.push(tiles("Movies and shows", vec![
                 page("playback", ic.get_play_arrow_fill(), "Playback", &format!("Autoplay {}, loads {} ahead", on("autoplay_next"), l["ahead"].as_str().unwrap_or(crate::player::AHEAD[1].0).replace("minutes", "min").replace("minute", "min"))),
                 page("sources", ic.get_hd_fill(), "Quality", &format!("{}, dual audio {}", label(QUALITY, &quality), on("prefer_dual"))),
@@ -137,6 +143,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
         }
         "playback" => {
             v.push(switch("autoplay_next", "Play the next episode", "Starts the next one when an episode ends", b("autoplay_next")));
+            v.push(number("watched_at", "Counts as watched at", "Percent of a video you've seen. You can also hold your finger on an episode to mark it.", n("watched_at"), 50, 98));
             let ahead: Vec<&str> = crate::player::AHEAD.iter().map(|d| d.0).collect();
             v.push(choice("ahead", "Load movies and shows ahead", "Only this much is fetched past where you are, and what you've watched stays on the phone. More helps on a shaky connection, less saves data.", l["ahead"].as_str().unwrap_or(ahead[1]), &ahead));
             v.push(switch("cache_on_play", "Keep links you play", "Videos and podcasts from other sites are saved while they play, for offline next time. Not YouTube, movies or shows: those only with the download button.", b("cache_on_play")));
@@ -161,6 +168,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(action("addon-paste", "Paste a link", "Copy an add-on's link (manifest.json or stremio://) in your browser, then tap here", "Paste", false));
             v.push(text("addon-url", "Type a link", "The add-on's manifest.json link", ""));
             v.push(header("Your add-ons"));
+            if !addon_list.is_empty() { v.push(action("test-addons", "Do they work?", "Tests each one and says how fast it is, or why it doesn't work", "Test", false)); }
             if addon_list.is_empty() { v.push(info("None yet", "")); }
             for a in &addon_list {
                 let res: Vec<String> = a["resources"].as_array().into_iter().flatten().filter_map(|r| r.as_str()).map(|r| match r { "stream" => "sources", "catalog" => "browse", "meta" => "details", "subtitles" => "subtitles", x => x }.to_string()).collect();
@@ -182,6 +190,18 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(choice("default_preset", "Video quality", "For YouTube and other sites", cur, &names.iter().map(String::as_str).collect::<Vec<_>>()));
             v.push(switch("wifi_only", "Only on Wi-Fi", "Downloads wait while you're on mobile data. Watching and listening still work.", b("wifi_only")));
             v.push(number("concurrency", "Downloads at once", "", n("concurrency"), 1, 8));
+            v.push(header("Movies and shows"));
+            v.push(switch("night_only", "Only at night", &if b("night_only") { format!("From {} until {}, on Wi-Fi, also when Lumen is closed. Leave the phone on its charger. Songs, books and chapters don't wait.", hour(n("night_from")), hour(n("night_to"))) } else { "Big downloads wait for the night and for Wi-Fi".to_string() }, b("night_only")));
+            if b("night_only") {
+                let hours: Vec<String> = (0..24).map(|h| hour(h as f64)).collect();
+                v.push(choice_row("night_from", "From", "", &hour(n("night_from")), &hours));
+                v.push(choice_row("night_to", "Until", "", &hour(n("night_to")), &hours));
+            }
+            v.push(header("Make room by itself"));
+            let days = n("delete_watched_days") as i64;
+            let names: Vec<&str> = TIDY.iter().map(|d| d.1).collect();
+            v.push(choice("delete_watched_days", "Delete what I've watched", "Downloaded videos and podcasts. What you haven't finished and your own files always stay.", TIDY.iter().find(|d| d.0 == days).map(|d| d.1).unwrap_or(names[0]), &names));
+            if let Some(t) = engine().and_then(|e| e.app.db.kv("tidied")).and_then(|t| serde_json::from_str::<Value>(&t).ok()) { v.push(info("Last time", &format!("{}: {} deleted, {} freed", crate::backup::date(t["at"].as_i64().unwrap_or(0)), if t["n"] == 1 { "1 video".to_string() } else { format!("{} videos", t["n"]) }, crate::downloads::size(t["bytes"].as_u64().unwrap_or(0))))); }
             "Downloads"
         }
         "youtube" => {
@@ -237,9 +257,10 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
         "own" => { crate::own::rows(&mut v); "My files" }
         "notify" => { crate::news::rows(s, number("check_hours", "How often", "Every this many hours. Manga has its own under Settings → Manga.", n("check_hours"), 1, 168), ic, &mut v); "Notifications" }
         "news" => { crate::news::list(ic, &mut v); "What's new" }
+        "update" => { crate::welcome::update_rows(&mut v); "New version" }
         "backup" => {
             v.push(action("backup-now", "Back up now", &format!("Saved in Downloads → Lumen on this phone{}", l["last_backup"].as_i64().map(|t| format!(". Last one: {}", crate::backup::date(t))).unwrap_or_default()), "Back up", false));
-            v.push(switch("auto_backup", "Every week by itself", "Replaces the last automatic one", l["auto_backup"] != false));
+            v.push(switch("auto_backup", "Every day by itself", "Replaces the last automatic one", l["auto_backup"] != false));
             v.push(action("backup-restore", "Restore a backup", "Choose the backup file", "Choose", false));
             if let Some(e) = engine() {
                 let n = lumen::backup::missing(&e.app).len();
@@ -265,6 +286,8 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
                 page("network", ic.get_speed_fill(), "Speed limits", &if n("dl_limit_kb") > 0.0 { format!("{} KB/s down", n("dl_limit_kb") as i64) } else { "No limit".to_string() }),
                 page("tools", ic.get_update_fill(), "yt-dlp", &info_v["tools"]["ytdlp"].as_str().map(|x| format!("Version {x}")).unwrap_or_else(|| "Update it here".into())),
             ]));
+            v.push(header("Privacy"));
+            v.push(switch("remember_searches", "Remember my searches", "Shows what you searched for before. Off: the list is thrown away.", crate::past::on()));
             "Advanced"
         }
         "torrents" => {
@@ -304,8 +327,12 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
         "about" => {
             let build = crate::jvm::app_version();
             v.push(info(&format!("Lumen {}", info_v["version"].as_str().unwrap_or("")), &if build.is_empty() { String::new() } else { format!("Build {build}") }));
+            v.push(action("report", "Something wrong?", "Makes a picture of the screen and a note with what went wrong, to send to whoever fixes it", "Report", false));
+            v.push(switch("shake", "Shake to report", "Shake the phone and the same opens, from any screen", l["shake"] != false));
             if let Some(p) = problem() { v.push(action("problem-copy", "Last problem", p.lines().last().unwrap_or(""), "Copy", false)); }
             v.push(action("github", "Lumen on GitHub", "Updates and source code", "", false));
+            v.push(header("New in this version"));
+            for x in lumen::update::news() { v.push(r("", "note", &x, "")); }
             "About"
         }
         _ => "Settings",
@@ -353,6 +380,8 @@ pub fn wire(ui: &AppWindow) {
         if k.starts_with("manga-") { crate::manga::set_switch(&ui, &k, on); return; }
         if k.starts_with("xpref:") { crate::stores::set_pref(&ui, &k, json!(on)); return; }
         if let Some(i) = k.strip_prefix("xmany:").and_then(|i| i.parse().ok()) { crate::stores::many_set(&ui, i, on); return; }
+        if k == "remember_searches" { crate::past::switch(&ui, on); load(&ui); return; }
+        if k == "shake" { let mut l = local(); l["shake"] = json!(on); save_local(&l); crate::jvm::watch_shaking(on); load(&ui); return; }
         if k == "auto_backup" {
             let mut l = local(); l["auto_backup"] = json!(on); save_local(&l);
             if on { crate::backup::auto(); }
@@ -414,6 +443,9 @@ pub fn wire(ui: &AppWindow) {
                     let id = s["presets"].as_array().into_iter().flatten().find(|p| p["name"].as_str() == Some(&val)).and_then(|p| p["id"].as_str()).unwrap_or("best").to_string();
                     s[k.as_str()] = json!(id);
                 }
+                "delete_watched_days" => s[k.as_str()] = json!(TIDY.iter().find(|d| d.1 == val).map(|d| d.0).unwrap_or(0)),
+                "night_from" | "night_to" => s[k.as_str()] = json!(val.split(':').next().and_then(|h| h.parse::<u32>().ok()).unwrap_or(0)),
+                "watched_at" => s[k.as_str()] = json!(val.trim_end_matches('%').trim().parse::<u32>().map_err(|_| "Type a number".to_string())?.clamp(50, 98)),
                 "sub_langs" | "rate_limit" => s[k.as_str()] = json!(val),
                 "max_size_gb" | "seed_ratio" => s[k.as_str()] = json!(val.replace(',', ".").parse::<f64>().map_err(|_| "Type a number".to_string())?.max(0.0)),
                 _ => {
@@ -434,12 +466,14 @@ pub fn wire(ui: &AppWindow) {
         if k.starts_with("page:") {
             let p = k.trim_start_matches("page:").to_string();
             if p == "storage" { crate::storage::open(&ui); return; }
+            if p == "tester" { crate::tester::open(&ui); return; }
             if p.starts_with("news-open:") { crate::news::act(&ui, &p); return; }
             STACK.with(|s| s.borrow_mut().push(p));
             load(&ui);
             return;
         }
         match k.as_str() {
+            "test-addons" => { crate::tester::open(&ui); }
             "addon-paste" => {
                 let Some(link) = crate::jvm::clipboard().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) else { crate::toast(w, "The clipboard is empty — copy the add-on's link first".into()); return };
                 let link = link.split_whitespace().find(|x| x.starts_with("http") || x.starts_with("stremio://")).unwrap_or(&link).to_string();
@@ -502,6 +536,8 @@ pub fn wire(ui: &AppWindow) {
                     });
                 });
             }
+            "report" => crate::report::open(&ui),
+            "update-get" => crate::welcome::get_update(&ui),
             "own-allow" => crate::jvm::app_settings(),
             _ if k.starts_with("manga-") => crate::manga::act(&ui, &k),
             _ if k.starts_with("news-") || k.starts_with("notify-") => crate::news::act(&ui, &k),
@@ -533,10 +569,7 @@ pub fn wire(ui: &AppWindow) {
             }
             _ if k.starts_with("addon-remove:") => {
                 let id = k.trim_start_matches("addon-remove:").to_string();
-                crate::rt().spawn(async move {
-                    if let Err(e) = engine.call("DELETE", &format!("/api/addons/{id}"), None).await { crate::toast(w.clone(), format!("Couldn't remove it: {e}")); }
-                    reload(w);
-                });
+                crate::rt().spawn(async move { crate::undo::call(w, "DELETE", &format!("/api/addons/{id}"), None, |_| "Add-on removed".into(), |ui| reload(ui.as_weak())).await; });
             }
             _ if k.starts_with("track-on:") => {
                 let svc = k.trim_start_matches("track-on:").to_string();

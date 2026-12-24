@@ -1,7 +1,7 @@
 // Search & Discover: a Material search bar; popular catalogs while empty, results as you type.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, Shelf, ShelfRow, IconButton, Label, EmptyState, Page } from "components.slint";
+import { Card, Shelf, ShelfRow, IconButton, Label, EmptyState, Page, Past, PastChips } from "components.slint";
 
 export global SearchState {
     in-out property <bool> open;
@@ -44,7 +44,7 @@ export component SearchScreen inherits Page {
                 HorizontalLayout {
                     padding-left: 4px;
                     padding-right: 4px;
-                    IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { SearchState.back(); } }
+                    IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; y: 4px; clicked => { SearchState.back(); } }
                     Rectangle {
                         horizontal-stretch: 1;
                         input := TextInput {
@@ -72,6 +72,7 @@ export component SearchScreen inherits Page {
                     }
                     if SearchState.query != "": IconButton {
                         icon: Icons.close;
+                        y: 4px;
                         clicked => { SearchState.query = ""; SearchState.edited(""); input.focus(); }
                     }
                 }
@@ -82,6 +83,7 @@ export component SearchScreen inherits Page {
             background: Theme.surface-container-highest;
             Rectangle { x: 0; width: parent.width * 0.35; background: Theme.primary; }
         }
+        if SearchState.rows.length == 0 && SearchState.query == "" && Past.watch.length > 0: PastChips { of: "watch"; list: Past.watch; width: root.width; picked(q) => { SearchState.query = q; SearchState.search(q); } }
         if SearchState.rows.length == 0 && !SearchState.busy: EmptyState {
             vertical-stretch: 1;
             icon: Icons.search;
@@ -94,6 +96,8 @@ export component SearchScreen inherits Page {
             col := VerticalLayout {
                 padding-bottom: root.bottom-inset + 16px;
                 spacing: 8px;
+                // Nothing typed yet: what you searched for before, one tap away.
+                if SearchState.query == "" && Past.watch.length > 0: PastChips { of: "watch"; list: Past.watch; width: root.width; picked(q) => { SearchState.query = q; SearchState.search(q); } }
                 for s in SearchState.rows: ShelfRow {
                     shelf: s;
                     more: false;

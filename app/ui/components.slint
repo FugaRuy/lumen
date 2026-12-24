@@ -68,6 +68,20 @@ export component StateLayer inherits Rectangle {
     animate background { duration: Theme.short; }
 }
 
+/// You feel it when holding does something (app/src/menu.rs).
+export global Touch { callback felt(); }
+
+/// A tap, or a finger that stays for a moment.
+export component HoldArea inherits TouchArea {
+    in property <bool> can-hold: true;
+    callback tapped();
+    callback held();
+    property <bool> done;
+    changed pressed => { if self.pressed { root.done = false; } }
+    clicked => { if !root.done { root.tapped(); } }
+    Timer { interval: 420ms; running: root.pressed && root.can-hold && !root.done; triggered => { root.done = true; Touch.felt(); root.held(); } }
+}
+
 /// 40 dp icon button with a 48 dp touch area.
 export component IconButton inherits Rectangle {
     in property <image> icon;
@@ -103,6 +117,78 @@ export component Label inherits Text {
     font-family: Theme.font;
     color: Theme.on-surface;
     font-size: Type.body-medium;
+}
+
+/// Is there internet? (app/src/net.rs)
+export global Net {
+    in property <bool> off;
+    in property <bool> back;        // just back again
+}
+
+/// A slim line over the bottom bar while there's no internet, and for a moment when it's back.
+export component NetLine inherits Rectangle {
+    property <bool> on: Net.off || Net.back;
+    height: root.on ? 30px : 0px;
+    animate height { duration: 200ms; easing: ease-out; }
+    clip: true;
+    background: Net.off ? Theme.surface-container-highest : #2f6b45;
+    HorizontalLayout {
+        height: 30px;
+        alignment: center;
+        spacing: 8px;
+        Image { source: Net.off ? Icons.wifi-off : Icons.check; width: 16px; height: 16px; y: 7px; colorize: Net.off ? Theme.on-surface-variant : #d6f5df; }
+        Label { text: Net.off ? "No internet. You see what's on your phone." : "Back online"; font-size: 13px; font-weight: Type.medium; color: Net.off ? Theme.on-surface-variant : #d6f5df; vertical-alignment: center; }
+    }
+}
+
+/// Where the page of a tab is: at its top (pulling down then loads it again), and "go to the top" (a second tap on the tab).
+export global Tops {
+    in-out property <bool> at: true;
+    in-out property <int> up;       // one more: everything that scrolls goes to its top
+}
+
+/// The scrolling part of a tab.
+export component Scroller inherits Flickable {
+    property <int> up: Tops.up;
+    init => { Tops.at = true; }
+    changed content-y => { Tops.at = self.content-y > -4px; }
+    changed up => { self.content-y = 0; }
+}
+
+/// Pull down at the top of a page and it loads again: a circle comes along with your finger.
+export component Pull inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <length> rest: 76px;          // where the circle waits while it loads
+    callback refresh();
+    property <length> from;
+    property <bool> going;
+    property <bool> busy;
+    property <length> pull: root.going ? clamp((g.current-position.y - root.from) * 0.55, 0px, 120px) : 0px;
+    property <bool> enough: root.pull > 66px;
+    g := SwipeGestureHandler {
+        width: 100%;
+        height: 100%;
+        handle-swipe-down: root.enabled && Tops.at && !root.busy;
+        moved => { if self.swiping && !root.going { root.from = self.current-position.y; root.going = true; } }
+        swiped => { if root.enough { root.busy = true; root.refresh(); } root.going = false; }
+        cancelled => { root.going = false; }
+        @children
+    }
+    Timer { interval: 1100ms; running: root.busy; triggered => { root.busy = false; } }
+    Rectangle {
+        property <float> turn: root.busy ? mod(animation-tick() / 900ms, 1) * 360 : root.pull / 1px * 3;
+        width: 44px;
+        height: 44px;
+        border-radius: 22px;
+        x: (parent.width - self.width) / 2;
+        y: (root.busy ? root.rest : root.going ? root.pull + root.rest - 66px : -60px);
+        animate y { duration: root.going ? 0ms : 200ms; easing: ease-out; }
+        opacity: root.busy ? 1 : clamp(root.pull / 40px, 0, 1);
+        background: Theme.surface-container-highest;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #00000066;
+        Image { source: Icons.refresh; width: 24px; height: 24px; colorize: root.enough || root.busy ? Theme.primary : Theme.on-surface-variant; transform-rotation: parent.turn * 1deg; }
+    }
 }
 
 export struct Word { n: int, text: string }
@@ -799,6 +885,56 @@ export component Dialog inherits Rectangle {
                 spacing: 8px;
                 if root.dismiss != "": TextButton { text: root.dismiss; clicked => { root.dismissed(); } }
                 TextButton { text: root.confirm; clicked => { root.confirmed(); } }
+            }
+        }
+    }
+}
+
+/// What you searched for before, for each search screen (app/src/past.rs).
+export global Past {
+    in property <[string]> watch;
+    in property <[string]> youtube;
+    in property <[string]> music;
+    in property <[string]> read;
+    callback forget(string, int);
+    callback clear(string);
+}
+
+/// The same next to each other, to be pushed sideways.
+export component PastChips inherits Rectangle {
+    in property <string> of;
+    in property <[string]> list;
+    callback picked(string);
+    height: 96px;
+    ListHeader { y: 0; width: parent.width; text: "Searched before"; TextButton { y: 4px; text: "Clear"; clicked => { Past.clear(root.of); } } }
+    Flickable {
+        y: 48px; height: 44px;
+        content-width: pc.preferred-width;
+        pc := HorizontalLayout { padding-left: 16px; padding-right: 16px; spacing: 8px; alignment: start; for q in root.list: Chip { y: 2px; text: q; clicked => { root.picked(q); } } }
+    }
+}
+
+export component PastList inherits Flickable {
+    in property <string> of;                 // watch | youtube | music | read
+    in property <[string]> list;
+    in property <length> bottom;
+    callback picked(string);
+    content-height: l.preferred-height;
+    l := VerticalLayout {
+        width: root.width;
+        padding-bottom: root.bottom + 24px;
+        ListHeader { text: "Searched before"; TextButton { y: 4px; text: "Clear"; clicked => { Past.clear(root.of); } } }
+        for q[i] in root.list: Rectangle {
+            height: 52px;
+            StateLayer { pressed: pta.pressed; }
+            pta := TouchArea { clicked => { root.picked(q); } }
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 4px;
+                spacing: 20px;
+                Image { source: Icons.history; width: 22px; height: 22px; y: 15px; colorize: Theme.on-surface-variant; }
+                Label { text: q; font-size: Type.body-large; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                IconButton { icon: Icons.close; icon-size: 20px; y: 2px; clicked => { Past.forget(root.of, i); } }
             }
         }
     }

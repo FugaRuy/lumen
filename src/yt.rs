@@ -975,6 +975,18 @@ pub fn history_ids(app: &App, n: usize) -> Vec<String> {
 }
 pub fn history(app: &App, n: usize) -> Vec<Value> { history_of(app, n, "https://www.youtube.com/watch?v=%") }
 
+/// Videos that are on the phone, newest download first (what YouTube shows without internet).
+pub fn on_phone(app: &App) -> Vec<Value> {
+    let l = app.db.items(&crate::db::ItemQuery { section: Some("*".into()), status: Some("done".into()), sort: Some("added".into()), limit: Some(1000), ..Default::default() }).unwrap_or_default();
+    l.iter().filter(|i| !i.is_audio).filter_map(|i| {
+        let id = video_id(&i.url)?;
+        let d = i.duration.unwrap_or(0.0);
+        let t = d as u64;
+        Some(json!({ "kind": "video", "id": id, "title": i.title, "channel": if i.uploader.is_empty() { &i.source_title } else { &i.uploader }, "thumb": format!("/api/cover/i/{}?v=done", i.id),
+            "duration": if t >= 3600 { format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60) } else { format!("{}:{:02}", t / 60, t % 60) }, "progress": if d > 0.0 && !i.watched { i.position / d } else { 0.0 }, "views": "On this phone", "published": "" }))
+    }).collect()
+}
+
 /// Can this song be taken out of the Songs list? Only one you streamed or saved on its own: not one with a file, or from an album.
 pub fn can_forget(app: &App, it: &crate::db::Item) -> bool {
     it.status != "done" && it.url.starts_with("http")

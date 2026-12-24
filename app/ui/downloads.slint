@@ -12,6 +12,7 @@ export struct Job {
     status: string,    // queued | running | paused | error | done | cancelled
     pct: float,        // 0..1, < 0 = unknown
     can-open: bool,
+    waits: bool,       // for Wi-Fi or for the night: there's a button to start it now
 }
 
 export global DownloadsState {
@@ -99,14 +100,15 @@ component JobRow inherits Rectangle {
                 overflow: elide;
             }
             if root.job.status == "running" || root.job.status == "queued" || root.job.status == "paused" || root.job.status == "kept": LinearProgress {
-                value: root.job.status == "queued" ? -1 : root.job.pct;
+                value: root.job.waits ? max(0, root.job.pct) : root.job.status == "queued" ? -1 : root.job.pct;
                 ink: root.job.status == "paused" || root.job.status == "kept" ? Theme.outline : Theme.primary;
             }
         }
         HorizontalLayout {
             alignment: end;
-            if root.job.status == "running" || root.job.status == "queued": IconButton { icon: Icons.pause; y: (parent.height - self.height) / 2; clicked => { root.pause(); } }
-            if root.job.status == "paused": IconButton { icon: Icons.play-arrow; y: (parent.height - self.height) / 2; clicked => { root.resume(); } }
+            if root.job.waits: IconButton { icon: Icons.download; ink: Theme.primary; y: (parent.height - self.height) / 2; clicked => { root.resume(); } }
+            if !root.job.waits && (root.job.status == "running" || root.job.status == "queued"): IconButton { icon: Icons.pause; y: (parent.height - self.height) / 2; clicked => { root.pause(); } }
+            if root.job.status == "paused" && !root.job.waits: IconButton { icon: Icons.play-arrow; y: (parent.height - self.height) / 2; clicked => { root.resume(); } }
             if root.job.status == "kept": IconButton { icon: Icons.download; y: (parent.height - self.height) / 2; clicked => { root.rest(); } }
             if root.job.status == "error": IconButton { icon: Icons.refresh; y: (parent.height - self.height) / 2; clicked => { root.retry(); } }
             if !root.torrent && (root.job.status == "running" || root.job.status == "queued" || root.job.status == "paused"): IconButton { icon: Icons.close; y: (parent.height - self.height) / 2; clicked => { root.cancel(); } }

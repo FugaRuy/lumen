@@ -416,7 +416,11 @@ pub fn pause_if_open(ui: &AppWindow) {
     if ui.global::<PlayerState>().get_open() { if let Some(m) = mpv() { let _ = m.set("pause", "yes"); } }
 }
 
-pub fn open(ui: slint::Weak<AppWindow>, id: i64) { AGAIN.store(0, Relaxed); open_as(ui, id, None, ""); }
+pub fn open(ui: slint::Weak<AppWindow>, id: i64) {
+    if crate::net::off() && !crate::ENGINE.get().and_then(|e| e.app.db.item(id)).is_some_and(|i| i.status == "done") { crate::toast(ui, "No internet, and this one isn't on your phone".into()); return; }
+    AGAIN.store(0, Relaxed);
+    open_as(ui, id, None, "");
+}
 
 /// The YouTube id of an item, if it's a YouTube video.
 fn youtube_id(id: i64) -> Option<String> { crate::ENGINE.get()?.app.db.item(id).and_then(|i| lumen::yt::video_id(&i.url)) }

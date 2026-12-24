@@ -48,7 +48,7 @@ pub fn wire(ui: &AppWindow) {
     // Back from the search field: same order as everywhere (player → page → search).
     ss.on_back(move || { if let Some(ui) = w.upgrade() { if !ui.invoke_back() { close(&ui); } } });
     let w = ui.as_weak();
-    ss.on_search(move |q| { if let Some(ui) = w.upgrade() { search(&ui, q.to_string()); } });
+    ss.on_search(move |q| { if let Some(ui) = w.upgrade() { crate::past::add(&ui, "watch", &q); search(&ui, q.to_string()); } });
     let w = ui.as_weak();
     ss.on_edited(move |q| {
         // Search shortly after you stop typing.
@@ -61,6 +61,13 @@ pub fn wire(ui: &AppWindow) {
     ss.on_open_card(move |c| {
         let Some(ui) = w.upgrade() else { return };
         let m = CARDS.with(|cs| cs.borrow().get(c.id as usize).cloned());
+        // (found without pressing search: it was worth remembering after all)
+        crate::past::add(&ui, "watch", &ui.global::<SearchState>().get_query());
+        if let Some(m) = m.as_ref().filter(|m| m.typ.starts_with("your-")) {
+            let id = m.id.parse().unwrap_or(0);
+            if m.typ == "your-source" { crate::detail::open(&ui, id); } else { crate::open_item(&ui, id); }
+            return;
+        }
         if let Some(m) = m { if m.typ == "podcast" { open_podcast(&ui, m); } else { open_title(&ui, m); } }
     });
 }
@@ -114,10 +121,17 @@ thread_local! {
 pub fn open_popular(ui: &AppWindow, i: usize) { if let Some(m) = POPULAR.with(|p| p.borrow().get(i).cloned()) { open_title(ui, m); } }
 pub fn open_hero(ui: &AppWindow) { if let Some(m) = TOP.with(|t| t.borrow().clone()) { open_title(ui, m); } }
 
+/// Reads them again the next time Watch is shown (pulled down, or the internet is back).
+pub fn popular_again(ui: &AppWindow) {
+    READ_AT.set(None);
+    if crate::net::off() { ui.set_watch_popular(ModelRc::default()); TOP.with(|t| *t.borrow_mut() = None); if crate::watch::hero_free() { ui.set_has_watch_hero(false); } }
+}
+
 /// Under your own shelves in Watch: what's popular in the catalogs of your add-ons, with one of them on the big card when
 /// you aren't in the middle of something. Read again after an hour.
 pub fn popular(ui: &AppWindow) {
     let Some(engine) = engine() else { return };
+    if crate::net::off() { return; }
     if READ_AT.get().is_some_and(|t| t.elapsed() < Duration::from_secs(3600)) && (!crate::watch::hero_free() || ui.get_has_watch_hero() || TOP.with(|t| t.borrow().is_none())) { return; }
     READ_AT.set(Some(std::time::Instant::now()));
     let w = ui.as_weak();
@@ -190,6 +204,9 @@ fn search(ui: &AppWindow, q: String) {
         let q = q.trim().to_string();
         let path = if q.is_empty() { "/api/discover".to_string() } else { format!("/api/discover/search?q={}", enc(&q)) };
         let pods = async { if q.is_empty() { Ok(Value::Null) } else { engine.call("GET", &format!("/api/podcasts?q={}", enc(&q)), None).await } };
+        // What you already have comes first, without waiting for the rest.
+        let mine: Vec<Meta> = if q.is_empty() { vec![] } else { crate::watch::yours(&engine, &q).into_iter().map(|c| Meta { typ: if c.is_source { "your-source" } else { "your-video" }.into(), id: c.id.to_string(), name: c.title, poster: c.cover, sub: c.sub }).collect() };
+        if !mine.is_empty() { show_found(&w, n, vec![(YOURS.into(), mine.clone())], String::new(), false); }
         let (res, pods) = tokio::join!(engine.call("GET", &path, None), pods);
         // group rows by type: "Movies", "Series" (search) or catalog name (home)
         let mut groups: Vec<(String, Vec<Meta>)> = Vec::new();
@@ -200,28 +217,10 @@ fn search(ui: &AppWindow, q: String) {
                 podcasts(&mut groups, &pods);
                 if groups.is_empty() { note = if q.is_empty() { "Nothing to show yet — add a source in Settings → Add-ons".into() } else { format!("Nothing found for “{q}”{}", if pods.is_err() { ". Podcasts couldn't be searched just now." } else { "" }) }; }
             }
-            Err(e) => { podcasts(&mut groups, &pods); if groups.is_empty() { note = format!("Couldn't search: {e}"); } }
+            Err(e) => { podcasts(&mut groups, &pods); if groups.is_empty() { note = if crate::net::off() { "No internet".into() } else { format!("Couldn't search: {e}") }; } }
         }
-        let groups2 = groups.clone();
-        let w2 = w.clone();
-        let _ = slint::invoke_from_event_loop(move || {
-            let Some(ui) = w2.upgrade() else { return };
-            if SEARCH_N.with(|s| *s.borrow()) != n { return; } // a newer search is under way
-            let ss = ui.global::<SearchState>();
-            let mut all = Vec::new();
-            let rows: Vec<Shelf> = groups2.iter().map(|(label, metas)| {
-                let cards: Vec<Card> = metas.iter().map(|m| {
-                    let id = all.len() as i32;
-                    all.push(m.clone());
-                    Card { id, is_source: false, title: m.name.as_str().into(), sub: m.sub.as_str().into(), badge: "".into(), duration: "".into(), progress: 0.0, offline: false, image: Default::default(), has_image: false }
-                }).collect();
-                Shelf { title: label.as_str().into(), kind: if label == PODCASTS { "square" } else { "poster" }.into(), key: "".into(), cards: ModelRc::from(Rc::new(VecModel::from(cards))) }
-            }).collect();
-            CARDS.with(|c| *c.borrow_mut() = all);
-            ss.set_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
-            ss.set_busy(false);
-            ss.set_note(note.into());
-        });
+        if !mine.is_empty() { groups.insert(0, (YOURS.into(), mine)); note.clear(); }
+        show_found(&w, n, groups.clone(), note, true);
         // posters
         for (si, (label, metas)) in groups.iter().enumerate() {
             let (pw, ph, slot) = crate::watch::slot_px(if label == PODCASTS { "square" } else { "poster" }, scale);
@@ -241,7 +240,27 @@ fn search(ui: &AppWindow, q: String) {
     });
 }
 
+/// Puts what was found on the screen. `done`: nothing more is coming.
+fn show_found(w: &slint::Weak<AppWindow>, n: u64, groups: Vec<(String, Vec<Meta>)>, note: String, done: bool) {
+    let w = w.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(ui) = w.upgrade() else { return };
+        if SEARCH_N.with(|s| *s.borrow()) != n { return; } // a newer search is under way
+        let ss = ui.global::<SearchState>();
+        let mut all = Vec::new();
+        let rows: Vec<Shelf> = groups.iter().map(|(label, metas)| {
+            let cards: Vec<Card> = metas.iter().map(|m| { all.push(m.clone()); Card { id: all.len() as i32 - 1, title: m.name.as_str().into(), sub: m.sub.as_str().into(), ..Default::default() } }).collect();
+            Shelf { title: label.as_str().into(), kind: if label == PODCASTS { "square" } else { "poster" }.into(), key: "".into(), cards: ModelRc::from(Rc::new(VecModel::from(cards))) }
+        }).collect();
+        CARDS.with(|c| *c.borrow_mut() = all);
+        ss.set_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
+        ss.set_busy(!done);
+        ss.set_note(note.into());
+    });
+}
+
 const PODCASTS: &str = "Podcasts";
+const YOURS: &str = "In your library";
 
 /// Adds the podcasts found by name (free feeds) as the last row.
 fn podcasts(groups: &mut Vec<(String, Vec<Meta>)>, r: &anyhow::Result<Value>) {
@@ -305,6 +324,8 @@ fn open_title(ui: &AppWindow, m: Meta) {
     ds.set_episodes(ModelRc::default());
     ds.set_season(0);
     ds.set_can_follow(m.typ != "movie");
+    ds.set_can_mark(m.typ == "movie");
+    ds.set_marked(false);
     ds.set_follow(false);
     ds.set_all_offline(false);
     ds.set_getting("".into());
@@ -446,6 +467,7 @@ fn refresh_labels(ui: &AppWindow) {
         (label, all)
     }).unwrap_or(("Play".into(), false));
     ds.set_resume_label(label.into());
+    if ds.get_can_mark() { ds.set_marked(crate::detail::with_title(|t| t.have.get(&t.id).is_some_and(|h| h["watched"] == true)).unwrap_or(false)); }
     // How far the movie, or the episodes on screen, are.
     let mut now = crate::get::States::now();
     let going: Vec<f32> = crate::detail::with_title(|t| {

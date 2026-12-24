@@ -86,6 +86,8 @@ pub fn open(ui: &AppWindow, source: i64) {
     ds.set_removing(false);
     ds.set_can_remove(!src.url.starts_with("local:")); // your own folders: Settings → My files
     ds.set_can_follow(src.kind != "movie");
+    ds.set_can_mark(src.kind == "movie");
+    ds.set_marked(src.kind == "movie" && !items.is_empty() && items.iter().all(|i| i.watched));
     ds.set_follow(src.follow);
     ds.set_all_offline(!items.is_empty() && offline == items.len());
     ds.set_getting("".into());
@@ -206,6 +208,7 @@ fn update(ui: &AppWindow) {
             }
         }
         ds.set_resume_label(resume_label(&p.items).into());
+        if ds.get_can_mark() { ds.set_marked(!p.items.is_empty() && p.items.iter().all(|i| i.watched)); }
     });
     ds.set_all_offline(all_done);
     ds.set_any_offline(PAGE.with(|p| p.borrow().as_ref().is_some_and(|p| p.items.iter().any(|i| i.status == "done"))));
@@ -237,6 +240,72 @@ fn forget_if_unused(p: &Page) {
     if !used { let _ = engine.app.db.delete_source(p.source); }
 }
 
+/// Held an episode or video: watched or not, also everything before it, or from the start.
+fn hold(ui: &AppWindow, id: i32) {
+    let eps: Vec<Episode> = ui.global::<DetailState>().get_episodes().iter().collect();
+    let Some(at) = eps.iter().position(|e| e.id == id) else { return };
+    let e = eps[at].clone();
+    // The channels show the newest first: "before" is what's above it in the list of a show, and below it in theirs.
+    let show = is_title() || PAGE.with(|p| p.borrow().as_ref().is_some_and(|p| p.items.iter().any(|i| i.episode.is_some())));
+    let ids = |l: &[Episode]| l.iter().map(|e| e.id).collect::<Vec<_>>();
+    let before: Vec<i32> = if show { earlier(id).unwrap_or_else(|| ids(&eps[..=at])) } else { vec![] };
+    let all = ids(&eps);
+    let ic = ui.global::<crate::Icons>();
+    let mut l = vec![if e.watched { crate::menu::row("no", ic.get_visibility_off(), "Not watched") } else { crate::menu::row("yes", ic.get_check_circle(), "Watched") }];
+    if before.len() > 1 { l.push(crate::menu::row2("before", ic.get_done_all(), "Watched up to here", &if before.len() == 2 { "This one and the one before it".to_string() } else { format!("This one and the {} before it", before.len() - 1) })); }
+    if all.len() > 1 { if eps.iter().all(|e| e.watched) { l.push(crate::menu::row2("none", ic.get_undo(), "Watch it all again", &format!("Marks all {} here as not watched", all.len()))); } else { l.push(crate::menu::row2("all", ic.get_done_all(), if show { "Watched the whole season" } else { "Watched all of them" }, &format!("All {} in this list", all.len()))); } }
+    if e.progress > 0.01 || e.watched { l.push(crate::menu::row("start", ic.get_replay(), "Play from the start")); }
+    let sub = e.sub.to_string();
+    crate::menu::open(ui, &e.title, &sub, l, move |ui, k| match k {
+        "yes" => mark(ui, vec![id], true, false), "no" => mark(ui, vec![id], false, false), "before" => mark(ui, before, true, false),
+        "all" => mark(ui, all, true, false), "none" => mark(ui, all, false, false), _ => mark(ui, vec![id], false, true),
+    });
+}
+/// This episode and all before it, also of earlier seasons.
+fn earlier(id: i32) -> Option<Vec<i32>> {
+    let key = |s: Option<i64>, e: Option<i64>| (s.unwrap_or(1), e.unwrap_or(0));
+    if let Some(v) = with_title(|t| {
+        let me = t.videos.get(id as usize)?;
+        let k = |v: &serde_json::Value| key(v["season"].as_i64(), v["episode"].as_i64());
+        let m = k(me);
+        if m.0 == 0 { return None; }
+        Some((0..t.videos.len()).filter(|n| { let x = k(&t.videos[*n]); x.0 > 0 && x <= m }).map(|n| n as i32).collect())
+    }) { return v; }
+    PAGE.with(|p| {
+        let p = p.borrow();
+        let items = &p.as_ref()?.items;
+        let me = items.iter().find(|i| i.id == id as i64)?;
+        let m = key(me.season, me.episode);
+        if m.0 == 0 { return None; }
+        Some(items.iter().filter(|i| { let x = key(i.season, i.episode); x.0 > 0 && x <= m }).map(|i| i.id as i32).collect())
+    })
+}
+/// Marks them; `play`: and then plays the first one, from its start.
+fn mark(ui: &AppWindow, ids: Vec<i32>, on: bool, play: bool) {
+    let title = is_title();
+    let (path, body) = if title {
+        let vids: Vec<String> = with_title(|t| ids.iter().filter_map(|n| t.videos.get(*n as usize)?["id"].as_str().map(String::from)).collect()).unwrap_or_default();
+        ("/api/discover/seen", serde_json::json!({ "ids": vids, "seen": on }))
+    } else { ("/api/items/bulk", serde_json::json!({ "ids": ids, "action": if on { "watched" } else { "unwatched" } })) };
+    let (w, n, first) = (ui.as_weak(), ids.len(), ids.first().copied().unwrap_or(0));
+    let words = if play { String::new() } else { match (n, on) { (1, true) => "Marked as watched".into(), (1, false) => "Marked as not watched".into(), (n, true) => format!("{n} marked as watched"), (n, false) => format!("{n} marked as not watched") } };
+    crate::rt().spawn(async move {
+        crate::undo::call(w.clone(), "POST", path, Some(body), move |_| words, update).await;
+        if play { let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { if title { crate::discover::play(&ui, first as usize); } else { crate::open_item(&ui, first as i64); } } }); }
+    });
+}
+/// A film: watched or not.
+fn mark_film(ui: &AppWindow) {
+    let on = !ui.global::<DetailState>().get_marked();
+    ui.global::<DetailState>().set_marked(on);
+    let (path, body) = match with_title(|t| t.id.clone()) {
+        Some(id) => ("/api/discover/seen", serde_json::json!({ "ids": [id], "seen": on })),
+        None => ("/api/items/bulk", serde_json::json!({ "ids": PAGE.with(|p| p.borrow().as_ref().map(|p| p.items.iter().map(|i| i.id).collect::<Vec<_>>())).unwrap_or_default(), "action": if on { "watched" } else { "unwatched" } })),
+    };
+    let w = ui.as_weak();
+    crate::rt().spawn(async move { crate::undo::call(w, "POST", path, Some(body), move |_| if on { "Marked as watched".into() } else { "Marked as not watched".into() }, update).await; });
+}
+
 /// The open Discover title, if any (to read or change it).
 pub fn with_title<R>(f: impl FnOnce(&mut crate::discover::Title) -> R) -> Option<R> {
     PAGE.with(|p| p.borrow_mut().as_mut().and_then(|p| p.title.as_mut()).map(f))
@@ -264,6 +333,10 @@ pub fn wire(ui: &AppWindow) {
         if is_title() { if let Some(ui) = w.upgrade() { crate::discover::play(&ui, id as usize); } return; }
         if let Some(ui) = w.upgrade() { crate::open_item(&ui, id as i64); }
     });
+    let w = ui.as_weak();
+    ds.on_hold(move |id| { if let Some(ui) = w.upgrade() { hold(&ui, id); } });
+    let w = ui.as_weak();
+    ds.on_mark(move || { if let Some(ui) = w.upgrade() { mark_film(&ui); } });
     let w = ui.as_weak();
     ds.on_play_resume(move || {
         if is_title() { if let Some(ui) = w.upgrade() { crate::discover::play_resume(&ui); } return; }
@@ -311,7 +384,10 @@ pub fn wire(ui: &AppWindow) {
         PAGE.with(|p| *p.borrow_mut() = None);
         ui.global::<DetailState>().set_open(false);
         let w = ui.as_weak();
+        // (A torrent can't be put back: those were asked about, and that's it.)
+        let torrent = engine.app.db.torrent_for_source(source).is_some() || engine.app.db.items(&ItemQuery { source: Some(source), section: Some("*".into()), limit: Some(100_000), ..Default::default() }).is_ok_and(|l| l.iter().any(|i| i.url.starts_with("torrent:")));
         crate::rt().spawn(async move {
+            if !torrent { crate::undo::call(w, "DELETE", &format!("/api/sources/{source}?files=true"), None, move |_| format!("Removed “{name}”"), |ui| crate::watch::refresh(ui.as_weak())).await; return; }
             match engine.call("DELETE", &format!("/api/sources/{source}?files=true"), None).await {
                 Ok(_) => crate::toast(w.clone(), format!("Removed “{name}”")),
                 Err(e) => crate::toast(w.clone(), format!("Couldn't remove it: {e}")),

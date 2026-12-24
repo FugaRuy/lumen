@@ -243,7 +243,7 @@ pub fn stage_undo(app: &App) -> Result<()> {
     // A copy through SQLite, so changes still in its side file (-wal) are included.
     Connection::open(&old)?.execute("VACUUM INTO ?1", params![dir.join("library.db").to_string_lossy()])?;
     if let Ok(b) = std::fs::read(app.data.join("before-restore.json")) { std::fs::write(dir.join(APP_SETTINGS), b)?; }
-    std::fs::write(dir.join("ready"), b"1")?;
+    std::fs::write(dir.join("ready"), b"undo")?;
     Ok(())
 }
 
@@ -253,6 +253,7 @@ pub fn pending(data: &Path) -> bool { data.join("restore").join("ready").exists(
 pub fn apply_pending(data: &Path) {
     let dir = data.join("restore");
     if !dir.join("ready").exists() { let _ = std::fs::remove_dir_all(&dir); return; }
+    let undo = std::fs::read(dir.join("ready")).is_ok_and(|b| b == b"undo");
     let new = dir.join("library.db");
     if new.exists() {
         let cur = |s: &str| data.join(format!("library.db{s}"));
@@ -275,6 +276,7 @@ pub fn apply_pending(data: &Path) {
         let _ = std::fs::rename(dir.join(APP_SETTINGS), data.join(APP_SETTINGS));
     }
     let _ = std::fs::remove_dir_all(&dir);
+    if !undo { let _ = std::fs::write(data.join("welcome-back"), b"1"); } // (the app shows what's back)
     println!("  Library restored from a backup");
 }
 
@@ -336,12 +338,16 @@ mod tests {
         assert_eq!((c.settings().concurrency, c.settings().media_dir), (7, b_media));
         assert_eq!(std::fs::read(b_dir.join(APP_SETTINGS)).unwrap(), br#"{"oled":true}"#);
 
+        assert!(b_dir.join("welcome-back").exists());
+
         // And back again.
+        std::fs::remove_file(b_dir.join("welcome-back")).unwrap();
         assert!(can_undo(&c));
         stage_undo(&c).unwrap();
         apply_pending(&b_dir);
         let d = app(&b_dir).await;
         assert!(d.db.sources().unwrap().iter().any(|s| s.title == "Before"));
+        assert!(!b_dir.join("welcome-back").exists(), "going back isn't a new start");
         for d in [a_dir, b_dir] { let _ = std::fs::remove_dir_all(d); }
     }
 

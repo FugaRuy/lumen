@@ -1,5 +1,6 @@
 What's new in Lumen, for the screen after an update and for the download page. One line each, newest version only.
 
+- Manga sources from a store (.apk) run cut off: they can't reach your sign-ins, your library or your files, only the sites they get manga from. Tap a source in Settings → Manga → Manga sources to see which sites those were
 - After a reinstall, Lumen first asks if you want your backup back: sources, library, playlists and history
 - Settings → My sources tests every source and says which ones work, how fast, and why one doesn't
 - A video counts as watched at 80 %. You can change that in Settings → Playback, or mark episodes yourself: hold one

@@ -4,7 +4,7 @@
 import { DownloadsButton } from "downloads.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, MediaCard, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, WordTabs, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader, Page } from "components.slint";
+import { Card, MediaCard, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, WordTabs, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader, Page, Tops, Scroller, Past, PastList, Net } from "components.slint";
 
 export struct Row {
     id: int,            // item / manga / source id, or result index
@@ -42,6 +42,7 @@ export global ReadState {
     callback search();
     callback add-link();
     callback manage-sources();
+    callback test-sources();
     callback add-source();
     callback open-stores();
     in-out property <int> store-updates;     // newer versions of installed sources
@@ -308,7 +309,7 @@ export component ReadTab inherits Rectangle {
             for t[i] in ["Library", "Browse"]: Chip { text: t; selected: ReadState.book-view == i; clicked => { ReadState.book-view = i; ReadState.refresh(); } }
         }
         Rectangle { height: 4px; if ReadState.loading || ReadState.updating: LinearProgress { track: transparent; } }
-        if (ReadState.section == 1 || ReadState.section == 3) && ReadState.book-view == 1: Flickable {
+        if (ReadState.section == 1 || ReadState.section == 3) && ReadState.book-view == 1: Scroller {
             vertical-stretch: 1;
             content-height: cl.preferred-height;
             cl := VerticalLayout {
@@ -340,11 +341,15 @@ export component ReadTab inherits Rectangle {
         if ReadState.section == 0 && ReadState.manga-view == 0 && ReadState.library.length == 0 && !ReadState.loading: EmptyState {
             vertical-stretch: 1;
             icon: Icons.auto-stories;
-            title: "Your manga library is empty";
-            body: "Find manga in Browse, or paste a link with the link button. Add a manga to your library to get its new chapters.";
+            title: Net.off ? "No downloaded chapters" : "Your manga library is empty";
+            body: Net.off ? "Chapters you download can be read without internet." : "Find manga in Browse, or paste a link with the link button. Add a manga to your library to get its new chapters.";
         }
         if ReadState.section == 0 && ReadState.manga-view == 0 && ReadState.library.length > 0: PosterGrid {
+            property <int> up: Tops.up;
             vertical-stretch: 1;
+            init => { Tops.at = true; }
+            changed content-y => { Tops.at = self.content-y > -4px; }
+            changed up => { self.content-y = 0; }
             cards: ReadState.library;
             open(c) => { ReadState.open-manga(c.id); }
         }
@@ -355,7 +360,7 @@ export component ReadTab inherits Rectangle {
             title: "No new chapters";
             body: "Tap ↻ to check the manga in your library for new chapters.";
         }
-        if ReadState.section == 0 && ReadState.manga-view == 1 && ReadState.updates.length > 0: Flickable {
+        if ReadState.section == 0 && ReadState.manga-view == 1 && ReadState.updates.length > 0: Scroller {
             vertical-stretch: 1;
             content-height: ul.preferred-height;
             ul := VerticalLayout {
@@ -370,7 +375,7 @@ export component ReadTab inherits Rectangle {
             title: "Nothing read yet";
             body: "";
         }
-        if ReadState.section == 0 && ReadState.manga-view == 2 && ReadState.history.length > 0: Flickable {
+        if ReadState.section == 0 && ReadState.manga-view == 2 && ReadState.history.length > 0: Scroller {
             vertical-stretch: 1;
             content-height: hl.preferred-height;
             hl := VerticalLayout {
@@ -379,7 +384,7 @@ export component ReadTab inherits Rectangle {
             }
         }
         // ---- Browse: sources
-        if ReadState.section == 0 && ReadState.manga-view == 3: Flickable {
+        if ReadState.section == 0 && ReadState.manga-view == 3: Scroller {
             vertical-stretch: 1;
             content-height: sl.preferred-height;
             sl := VerticalLayout {
@@ -392,7 +397,7 @@ export component ReadTab inherits Rectangle {
                     FilledButton { text: "Add a source"; icon: Icons.add; tonal: true; horizontal-stretch: 1; clicked => { ReadState.add-source(); } }
                 }
                 for s[i] in ReadState.sources: SourceRow { r: s; clicked => { ReadState.open-source(i); } settings => { ReadState.source-settings(i); } }
-                HorizontalLayout { padding: 16px; spacing: 8px; alignment: start; Chip { text: ReadState.store-updates == 0 ? "Stores and updates" : ReadState.store-updates == 1 ? "1 update" : ReadState.store-updates + " updates"; selected: ReadState.store-updates > 0; clicked => { ReadState.open-stores(); } } Chip { text: "Manage"; clicked => { ReadState.manage-sources(); } } }
+                HorizontalLayout { padding: 16px; spacing: 8px; alignment: start; Chip { text: ReadState.store-updates == 0 ? "Stores and updates" : ReadState.store-updates == 1 ? "1 update" : ReadState.store-updates + " updates"; selected: ReadState.store-updates > 0; clicked => { ReadState.open-stores(); } } Chip { text: "Test"; clicked => { ReadState.test-sources(); } } Chip { text: "Manage"; clicked => { ReadState.manage-sources(); } } }
             }
         }
 
@@ -400,10 +405,10 @@ export component ReadTab inherits Rectangle {
         if ReadState.section > 0 && (ReadState.section == 2 || ReadState.book-view == 0) && ReadState.library.length == 0 && ReadState.continue-items.length == 0 && ReadState.recent.length == 0 && !ReadState.loading: EmptyState {
             vertical-stretch: 1;
             icon: ReadState.section == 3 ? Icons.headphones : Icons.menu-book;
-            title: ReadState.section == 3 ? "No audiobooks yet" : ReadState.section == 2 ? "No novels yet" : "No books yet";
-            body: ReadState.section == 3 ? "Search LibriVox for free audiobooks." : ReadState.section == 2 ? "Paste a web-novel link with the link button to save it chapter by chapter." : "Search Project Gutenberg and Open Library for free books, or paste a link.";
+            title: Net.off ? "Nothing downloaded here" : ReadState.section == 3 ? "No audiobooks yet" : ReadState.section == 2 ? "No novels yet" : "No books yet";
+            body: Net.off ? "What you save can be opened without internet." : ReadState.section == 3 ? "Search LibriVox for free audiobooks." : ReadState.section == 2 ? "Paste a web-novel link with the link button to save it chapter by chapter." : "Search Project Gutenberg and Open Library for free books, or paste a link.";
         }
-        if ReadState.section > 0 && (ReadState.section == 2 || ReadState.book-view == 0) && (ReadState.library.length > 0 || ReadState.continue-items.length > 0 || ReadState.recent.length > 0): bf := Flickable {
+        if ReadState.section > 0 && (ReadState.section == 2 || ReadState.book-view == 0) && (ReadState.library.length > 0 || ReadState.continue-items.length > 0 || ReadState.recent.length > 0): bf := Scroller {
             vertical-stretch: 1;
             content-height: bl.preferred-height;
             bl := VerticalLayout {
@@ -708,7 +713,12 @@ export component BookSearchScreen inherits Page {
         }
         HorizontalLayout { padding-left: 16px; height: 32px; Label { text: BookSearchState.hint; font-size: Type.body-small; color: Theme.on-surface-variant; vertical-alignment: center; } }
         if BookSearchState.busy: LinearProgress { track: transparent; }
-        if BookSearchState.results.length == 0 && !BookSearchState.busy: EmptyState {
+        if BookSearchState.results.length == 0 && !BookSearchState.busy && BookSearchState.note == "" && Past.read.length > 0: PastList {
+            vertical-stretch: 1;
+            of: "read"; list: Past.read; bottom: root.bottom-inset;
+            picked(q) => { BookSearchState.query = q; BookSearchState.search(q); }
+        }
+        if BookSearchState.results.length == 0 && !BookSearchState.busy && (BookSearchState.note != "" || Past.read.length == 0): EmptyState {
             vertical-stretch: 1;
             icon: Icons.menu-book;
             title: BookSearchState.note != "" ? BookSearchState.note : "Search free books";
@@ -776,7 +786,12 @@ export component FindScreen inherits Page {
             }
         }
         if FindState.busy: LinearProgress { track: transparent; }
-        if FindState.results.length == 0 && !FindState.busy: EmptyState {
+        if FindState.results.length == 0 && !FindState.busy && FindState.note == "" && Past.read.length > 0 && !FindState.moving: PastList {
+            vertical-stretch: 1;
+            of: "read"; list: Past.read; bottom: root.bottom-inset;
+            picked(q) => { FindState.query = q; FindState.search(); }
+        }
+        if FindState.results.length == 0 && !FindState.busy && (FindState.note != "" || Past.read.length == 0 || FindState.moving): EmptyState {
             vertical-stretch: 1;
             icon: Icons.search;
             title: FindState.note != "" ? FindState.note : "Find a manga";

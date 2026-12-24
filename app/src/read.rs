@@ -219,10 +219,12 @@ pub fn refresh(ui: &AppWindow) {
                 let rs = ui.global::<ReadState>();
                 if rs.get_section() as usize != section { return; }
                 rs.set_loading(false);
-                let shelves = home["shelves"].as_array().cloned().unwrap_or_default();
-                let cont = home["continue"].as_array().cloned().unwrap_or_default();
+                // Without internet: what's on the phone.
+                let off = crate::net::off();
+                let shelves: Vec<Value> = home["shelves"].as_array().cloned().unwrap_or_default().into_iter().filter(|s| !off || s["downloaded"].as_i64().unwrap_or(0) > 0).collect();
+                let cont: Vec<Value> = home["continue"].as_array().cloned().unwrap_or_default().into_iter().filter(|i| !off || i["status"] == "done").collect();
                 let cont_ids: Vec<i64> = cont.iter().filter_map(|i| i["id"].as_i64()).collect();
-                let recent: Vec<Value> = home["recent"].as_array().cloned().unwrap_or_default().into_iter().filter(|i| !cont_ids.contains(&i["id"].as_i64().unwrap_or(0)))
+                let recent: Vec<Value> = home["recent"].as_array().cloned().unwrap_or_default().into_iter().filter(|i| !cont_ids.contains(&i["id"].as_i64().unwrap_or(0)) && (!off || i["status"] == "done"))
                     .take(if section == 2 { 0 } else { 20 }).collect(); // (a novel's chapters aren't titles: it's under "Your novels")
                 let item_card = |i: &Value| {
                     let d = i["duration"].as_f64().unwrap_or(0.0);
@@ -250,12 +252,18 @@ pub fn refresh(ui: &AppWindow) {
     });
 }
 
+/// Pulled down: new chapters in the library (Library and Updates), newer sources (Browse), else the same list again.
+pub fn again(ui: &AppWindow) {
+    let rs = ui.global::<ReadState>();
+    if rs.get_section() == 0 && rs.get_manga_view() < 2 && !crate::net::off() { rs.invoke_check_updates(); } else { refresh(ui); }
+}
+
 fn show_library(ui: &AppWindow) {
     let rs = ui.global::<ReadState>();
     let cat = rs.get_cat();
     let (list, cats) = with(|s| (s.manga.clone(), s.cats.clone()));
     let want = if cat > 0 { cats.get(cat as usize - 1).map(|c| c.0) } else { None };
-    let shown: Vec<Value> = list.into_iter().filter(|m| want.is_none_or(|c| m["cats"].as_array().is_some_and(|a| a.iter().any(|x| x.as_i64() == Some(c))))).collect();
+    let shown: Vec<Value> = list.into_iter().filter(|m| !crate::net::off() || m["downloaded"].as_i64().unwrap_or(0) > 0).filter(|m| want.is_none_or(|c| m["cats"].as_array().is_some_and(|a| a.iter().any(|x| x.as_i64() == Some(c))))).collect();
     rs.set_library(model(shown.iter().map(|m| {
         let unread = m["unread"].as_i64().unwrap_or(0);
         let new = m["new"].as_i64().unwrap_or(0);
@@ -631,6 +639,7 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     rs.on_remove_catalog(move |i| { if let (Some(ui), Some(c)) = (w.upgrade(), with(|s| s.catalogs.get(i as usize).cloned())) { crate::backup::ask(&ui, &format!("catalog-del:{}", c["id"]), &format!("Remove {}?", c["title"].as_str().unwrap_or("this catalog")), "Books you saved from it stay.", "Remove"); } });
     let w = ui.as_weak();
+    rs.on_test_sources({ let w = w.clone(); move || { if let Some(ui) = w.upgrade() { crate::tester::open(&ui); } } });
     rs.on_manage_sources(move || { if let Some(ui) = w.upgrade() { crate::settings::open_page(&ui, "manga-sources"); } });
     let w = ui.as_weak();
     rs.on_check_updates(move || {
@@ -747,6 +756,7 @@ pub fn wire(ui: &AppWindow) {
         ps.set_in_library(on);
         let w = w.clone();
         crate::rt().spawn(async move {
+            if manga && !on { crate::undo::call(w, "POST", &format!("/api/manga/m/{id}/library"), Some(json!({ "in": false })), |_| "Removed from your library".into(), |ui| { load_page(ui, false); refresh(ui); }).await; return; }
             let _ = if manga { engine.call("POST", &format!("/api/manga/m/{id}/library"), Some(json!({ "in": on }))).await }
                     else { engine.call("POST", &format!("/api/sources/{id}"), Some(json!({ "follow": on }))).await };
             crate::toast(w.clone(), if on { if manga { "In your library — new chapters show in Updates".into() } else { "Following — new items download by themselves".into() } } else if manga { "Removed from your library".into() } else { "Not following".into() });
@@ -760,8 +770,8 @@ pub fn wire(ui: &AppWindow) {
         let id = r.id as i64;
         let w = w.clone();
         crate::rt().spawn(async move {
+            if what == "remove-file" { crate::undo::call(w, "POST", "/api/items/bulk", Some(json!({ "ids": [id], "action": "remove-file" })), |_| "Deleted from this phone".into(), |ui| load_page(ui, false)).await; return; }
             let res = match what.as_str() {
-                "remove-file" => engine.call("POST", "/api/items/bulk", Some(json!({ "ids": [id], "action": "remove-file" }))).await,
                 "bookmark" => engine.call("POST", "/api/manga/chapters", Some(json!({ "ids": [id], "action": if r.bookmark { "unbookmark" } else { "bookmark" } }))).await,
                 a => engine.call("POST", "/api/manga/chapters", Some(json!({ "ids": [id], "action": a }))).await,
             };
@@ -798,7 +808,7 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ks.on_back(move || { if let Some(ui) = w.upgrade() { ui.global::<BookSearchState>().set_open(false); ui.invoke_focus_keys(); } });
     let w = ui.as_weak();
-    ks.on_search(move |q| { if let Some(ui) = w.upgrade() { book_search(&ui, q.to_string()); } });
+    ks.on_search(move |q| { if let Some(ui) = w.upgrade() { crate::past::add(&ui, "read", &q); book_search(&ui, q.to_string()); } });
     let w = ui.as_weak();
     ks.on_add(move |i, dl| { if let Some(ui) = w.upgrade() { book_add(&ui, i as usize, dl); } });
 }

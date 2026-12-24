@@ -335,6 +335,7 @@ pub fn act(ui: &AppWindow, key: &str) -> bool {
         let w = ui.as_weak();
         let engine = engine.clone();
         crate::rt().spawn(async move {
+            if method == "DELETE" { crate::undo::call(w, method, &path, Some(body), move |_| ok.into(), |ui| { crate::settings::reload(ui.as_weak()); crate::read::refresh(ui); }).await; return; }
             crate::toast(w.clone(), match engine.call(method, &path, Some(body)).await { Ok(_) => ok.into(), Err(e) => crate::manga::plain(&e.to_string()) });
             crate::settings::reload(w.clone());
             let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { crate::read::refresh(&ui); } });

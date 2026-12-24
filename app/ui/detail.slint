@@ -1,7 +1,7 @@
 // A show, movie, channel or podcast: cover, Play/Continue, Download all, follow, seasons, episodes.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, GetButton, Label, StateLayer, FilledButton, Chip, OutlinedButton, LinearProgress, Dialog, Page } from "components.slint";
+import { HoldArea, IconButton, GetButton, Label, StateLayer, FilledButton, Chip, OutlinedButton, LinearProgress, Dialog, Page } from "components.slint";
 
 export struct Episode {
     id: int,
@@ -53,6 +53,10 @@ export global DetailState {
     callback remove();
     callback export(int);                       // an episode, or -1 for all that's downloaded here
     callback back();
+    in-out property <bool> can-mark;            // a film: has a "watched" button
+    in-out property <bool> marked;
+    callback mark();
+    callback hold(int);                         // held a finger on an episode
     callback play-resume();
     callback play(int);
     callback download(int);
@@ -167,9 +171,10 @@ component EpisodeRow inherits Rectangle {
     callback play();
     callback download();
     callback export();
+    callback hold();
     height: 88px;
     StateLayer { pressed: ta.pressed; hover: ta.has-hover; }
-    ta := TouchArea { clicked => { root.play(); } }
+    ta := HoldArea { tapped => { root.play(); } held => { root.hold(); } }
     HorizontalLayout {
         padding-left: Theme.margin;
         padding-right: 4px;
@@ -221,7 +226,9 @@ export component DetailScreen inherits Page {
 
     Flickable {
         content-height: col.preferred-height;
+        content-width: self.width;
         col := VerticalLayout {
+            width: root.width;
             padding-bottom: root.bottom-inset + 16px;
             // Header: backdrop (the cover, darkened) with the poster and title over it.
             Rectangle {
@@ -266,7 +273,7 @@ export component DetailScreen inherits Page {
                 padding-right: Theme.margin;
                 padding-top: 12px;
                 spacing: 8px;
-                FilledButton { big: true; text: DetailState.resume-label; icon: Icons.play-arrow-fill; horizontal-stretch: 1; clicked => { DetailState.play-resume(); } }
+                FilledButton { big: true; text: DetailState.resume-label; icon: Icons.play-arrow-fill; horizontal-stretch: 1; min-width: 100px; clicked => { DetailState.play-resume(); } }
                 FilledButton {
                     big: true;
                     text: DetailState.getting != "" ? DetailState.getting : DetailState.all-offline ? "Offline" : "Download";
@@ -283,6 +290,10 @@ export component DetailScreen inherits Page {
                         clicked => { DetailState.toggle-follow(); }
                     }
                 }
+            }
+            if DetailState.can-mark: HorizontalLayout {
+                padding-left: Theme.margin; padding-top: 12px; alignment: start;
+                Chip { text: DetailState.marked ? "Watched" : "Mark as watched"; has-icon: true; icon: DetailState.marked ? Icons.check-circle-fill : Icons.check-circle; selected: DetailState.marked; clicked => { DetailState.mark(); } }
             }
             if DetailState.summary != "": HorizontalLayout {
                 padding-left: Theme.margin;
@@ -331,6 +342,7 @@ export component DetailScreen inherits Page {
                 play => { if DetailState.titles { DetailState.episode-sources(e.id); } else { DetailState.play(e.id); } }
                 download => { DetailState.download(e.id); }
                 export => { DetailState.export(e.id); }
+                hold => { DetailState.hold(e.id); }
             }
             if DetailState.loading: Label { text: "Loading…"; color: Theme.on-surface-variant; horizontal-alignment: center; height: 64px; vertical-alignment: center; }
         }

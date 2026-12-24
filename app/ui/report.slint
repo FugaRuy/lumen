@@ -1,0 +1,50 @@
+// "Something wrong?": a picture of the screen it was on, a few words from you, and what Lumen noted (app/src/report.rs).
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, Label, TopBar, FilledButton, TextField, Page } from "components.slint";
+
+export global ReportState {
+    in-out property <bool> open;
+    in property <image> picture;
+    in property <bool> has-picture;
+    in-out property <bool> with-picture: true;
+    in-out property <string> words;
+    in property <string> about;
+    callback send();
+    callback close();
+}
+
+export component ReportScreen inherits Page {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    TouchArea { }
+    VerticalLayout {
+        TopBar { title: "Something wrong?"; top-inset: root.top-inset; back: true; back-clicked => { ReportState.close(); } }
+        Flickable {
+            vertical-stretch: 1;
+            content-height: c.preferred-height;
+            c := VerticalLayout {
+                padding: 20px; padding-top: 4px; padding-bottom: root.bottom-inset + 24px;
+                spacing: 16px;
+                TextField { placeholder: "What went wrong? (a few words)"; text <=> ReportState.words; }
+                if ReportState.has-picture: HorizontalLayout {
+                    alignment: start; spacing: 16px;
+                    Rectangle {
+                        width: 132px; height: 286px; border-radius: 18px; clip: true;
+                        border-width: 1px; border-color: Theme.outline-variant;
+                        opacity: ReportState.with-picture ? 1 : 0.25;
+                        Image { source: ReportState.picture; width: 100%; height: 100%; image-fit: contain; }
+                    }
+                    VerticalLayout {
+                        alignment: center; spacing: 10px;
+                        width: root.width - 188px;
+                        Label { text: ReportState.with-picture ? "This picture of the screen goes along." : "Without the picture."; wrap: word-wrap; font-size: Type.body-medium; }
+                        HorizontalLayout { alignment: start; FilledButton { tonal: true; text: ReportState.with-picture ? "Leave it out" : "Add it"; icon: ReportState.with-picture ? Icons.close : Icons.image; clicked => { ReportState.with-picture = !ReportState.with-picture; } } }
+                    }
+                }
+                Label { text: ReportState.about; font-size: 13px; color: Theme.on-surface-variant; wrap: word-wrap; }
+                FilledButton { big: true; text: "Send"; icon: Icons.share; clicked => { ReportState.send(); } }
+            }
+        }
+    }
+}

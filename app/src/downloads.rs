@@ -42,8 +42,9 @@ fn eta_text(eta: &str) -> String {
 
 fn job_row(j: &lumen::jobs::Job, engine: &lumen::Embedded) -> Job {
     let pct = j.progress / 100.0;
+    let wait = if j.status == "queued" { lumen::jobs::waits_for(&engine.app, j) } else { String::new() };
     let line = match j.status.as_str() {
-        "queued" => if (j.kind == "download" || j.kind == "gallery") && lumen::jobs::held(&engine.app) { "Waiting for Wi-Fi".to_string() } else { "Waiting".to_string() },
+        "queued" => if wait.is_empty() { "Waiting".to_string() } else { format!("{wait}. Tap the arrow to start now") },
         "paused" => format!("Paused · {:.0}%", j.progress),
         "running" => {
             let mut p = vec![format!("{:.0}%", j.progress)];
@@ -58,7 +59,7 @@ fn job_row(j: &lumen::jobs::Job, engine: &lumen::Embedded) -> Job {
         _ => "Finished".into(),
     };
     let can_open = j.status == "done" && j.item_id.is_some();
-    Job { id: j.id as i32, kind: kind_of(j, engine).into(), title: j.title.as_str().into(), line: line.into(), status: j.status.as_str().into(), pct, can_open }
+    Job { id: j.id as i32, kind: kind_of(j, engine).into(), title: j.title.as_str().into(), line: line.into(), status: j.status.as_str().into(), pct, can_open, waits: !wait.is_empty() }
 }
 
 /// Updates a model's rows in place when the count matches (so lists don't jump);
@@ -187,6 +188,7 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
 
     let w = ui.as_weak();
     let held = lumen::jobs::held(&engine.app);
+    let night = lumen::jobs::night_wait(&engine.app).map(|h| lumen::jobs::night_words(&engine.app, h));
     let no_vpn = engine.app.torrents.blocked.load(std::sync::atomic::Ordering::Relaxed);
     crate::rt().spawn(async move {
         let torrents = engine.call("GET", "/api/torrents", None).await.unwrap_or(Value::Null);
@@ -206,6 +208,7 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                 // A movie or episode that was only watched: what you've seen of it stays, the rest isn't fetched.
                 let (kept, of) = (t["kept"].as_u64().unwrap_or(0), t["kept_of"].as_u64().unwrap_or(0));
                 let status = if total == 0 && of > 0 && status != "error" { "kept" } else { status };
+                let waits = status == "paused" && !no_vpn && !finished && night.is_some() && t["auto_paused"] == true;
                 let line = match status {
                     "kept" => {
                         let speed = t["down_mbps"].as_f64().unwrap_or(0.0);
@@ -214,6 +217,7 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                     }
                     "error" => if err.is_empty() { "Not running".to_string() } else { err.to_string() },
                     "paused" if no_vpn => if total > 0 { format!("Waiting for your VPN · {} of {}", size(done), size(total)) } else { "Waiting for your VPN".to_string() },
+                    "paused" if waits => format!("{} · {} of {}. Tap the arrow to start now", night.as_deref().unwrap_or(""), size(done), size(total)),
                     "paused" if held && t["auto_paused"] == true => format!("Waiting for Wi-Fi · {} of {}", size(done), size(total)),
                     "paused" => format!("Paused · {} of {}", size(done), size(total)),
                     "done" => format!("{} · seeding {:.1} MB/s up", size(total), t["up_mbps"].as_f64().unwrap_or(0.0)),
@@ -228,7 +232,7 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                 meta.push((t["hash"].as_str().unwrap_or("").to_string(), t["source_id"].as_i64(), paused));
                 Job {
                     id: i as i32, kind: "torrent".into(), title: t["name"].as_str().unwrap_or("Torrent").into(), line: line.into(),
-                    status: status.into(), pct: if status == "kept" { kept as f32 / of as f32 } else if total > 0 { done as f32 / total as f32 } else { -1.0 }, can_open: t["source_id"].is_i64(),
+                    status: status.into(), pct: if status == "kept" { kept as f32 / of as f32 } else if total > 0 { done as f32 / total as f32 } else { -1.0 }, can_open: t["source_id"].is_i64(), waits,
                 }
             }).collect();
             TORRENTS.with(|t| *t.borrow_mut() = meta);

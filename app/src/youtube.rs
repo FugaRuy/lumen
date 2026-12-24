@@ -142,6 +142,8 @@ pub fn show(ui: &AppWindow) {
 }
 
 pub fn reselect(ui: &AppWindow) { load_feed(ui, false); }
+/// The internet went or came back: another list.
+pub fn forget_feed(ui: &AppWindow) { fill(ui, Which::Feed, vec![], None, false); }
 
 fn load_feed(ui: &AppWindow, more: bool) {
     let Some(engine) = engine() else { return };
@@ -155,6 +157,7 @@ fn load_feed(ui: &AppWindow, more: bool) {
     let w = ui.as_weak();
     crate::rt().spawn(async move {
         let path = match view {
+            0 | 1 if crate::net::off() => "/api/yt/phone".to_string(),
             1 => "/api/yt/subs".to_string(),
             2 => "/api/yt/history".to_string(),
             _ => match (&next, more) { (Some(t), true) => format!("/api/yt/home?next={}", enc(t)), _ => "/api/yt/home".to_string() },
@@ -238,7 +241,7 @@ fn load_page(ui: &AppWindow, more: bool) {
                     if !more && items.is_empty() { yp.set_note("Nothing found".into()); }
                     fill(&ui, Which::Page, items, v["next"].as_str().map(String::from), more);
                 }
-                Err(e) => { list(Which::Page, |l| l.busy = false); if !more { yp.set_note(format!("Couldn't reach YouTube: {e}").into()); } }
+                Err(e) => { list(Which::Page, |l| l.busy = false); if !more { yp.set_note(if crate::net::off() { "No internet".into() } else { format!("Couldn't reach YouTube: {e}").into() }); } }
             }
         });
         if let (Some(a), Some(engine)) = (avatar, crate::ENGINE.get().cloned()) {
@@ -253,7 +256,15 @@ fn load_page(ui: &AppWindow, more: bool) {
 fn suggest(ui: &AppWindow, q: String) {
     let yp = ui.global::<YtPage>();
     yp.set_typing(!q.trim().is_empty());
-    if q.trim().is_empty() { yp.set_suggestions(ModelRc::default()); return; }
+    if q.trim().is_empty() {
+        // An empty field: what you searched for before, not the last search's results.
+        with(|s| s.suggest_gen += 1);
+        yp.set_suggestions(ModelRc::default());
+        fill(ui, Which::Page, vec![], None, false);
+        yp.set_loading(false);
+        yp.set_note("".into());
+        return;
+    }
     let gen = with(|s| { s.suggest_gen += 1; s.suggest_gen });
     let w = ui.as_weak();
     let t = slint::Timer::default();
@@ -436,6 +447,7 @@ pub fn wire(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return };
         let q = q.trim().to_string();
         if q.is_empty() { return; }
+        crate::past::add(&ui, "youtube", &q);
         // a pasted YouTube link plays straight away
         if let Some(id) = lumen::yt::video_id(&q) { play(&ui, json!({ "kind": "video", "id": id, "title": "" })); return; }
         let yp = ui.global::<YtPage>();

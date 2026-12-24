@@ -5,7 +5,7 @@ import { DownloadsButton } from "downloads.slint";
 import { AccountButton } from "account.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Art, WordTabs, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Dialog, TextField, Page } from "components.slint";
+import { Art, WordTabs, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Dialog, TextField, Page, Tops, Scroller, Past, PastList, Net } from "components.slint";
 
 export struct Song {
     id: int,             // item id (library) or result index (search)
@@ -514,7 +514,7 @@ component MixCard inherits Rectangle {
     if MusicState.home-loading: LinearProgress { y: parent.height - 4px; track: transparent; ink: Theme.on-vivid; }
 }
 
-component HomePart inherits Flickable {
+component HomePart inherits Scroller {
     content-height: col.preferred-height;
     col := VerticalLayout {
         width: root.width;
@@ -679,7 +679,7 @@ component SongsPart inherits VerticalLayout {
             spacing: 8px;
             alignment: start;
             Chip { text: "Find"; has-icon: true; icon: Icons.search; selected: MusicState.songs-finding; clicked => { MusicState.songs-finding = !MusicState.songs-finding; MusicState.songs-query = ""; MusicState.arrange(); } }
-            Chip { text: "On this phone"; has-icon: true; icon: Icons.download-done; selected: MusicState.songs-offline; clicked => { MusicState.songs-offline = !MusicState.songs-offline; MusicState.arrange(); } }
+            if !Net.off: Chip { text: "On this phone"; has-icon: true; icon: Icons.download-done; selected: MusicState.songs-offline; clicked => { MusicState.songs-offline = !MusicState.songs-offline; MusicState.arrange(); } }
             for o[i] in ["Newest", "A to Z", "By artist"]: Chip { text: o; selected: MusicState.songs-sort == i; clicked => { MusicState.songs-sort = i; MusicState.arrange(); } }
         }
     }
@@ -690,12 +690,12 @@ component SongsPart inherits VerticalLayout {
     if !root.any && MusicState.songs-query != "": EmptyState { vertical-stretch: 1; icon: Icons.search; title: "Not among your songs"; body: "The search button at the top looks on YouTube Music."; }
     if !root.any && MusicState.songs-query == "" && !MusicState.loading: EmptyState {
         vertical-stretch: 1;
-        icon: MusicState.songs-offline ? Icons.download : Icons.music-note;
-        title: MusicState.songs-offline ? "No downloaded songs" : "No songs yet";
-        body: MusicState.songs-offline ? "Tap the arrow next to a song to download it." : "Every song you play is added to this list.";
+        icon: MusicState.songs-offline || Net.off ? Icons.download : Icons.music-note;
+        title: MusicState.songs-offline || Net.off ? "No downloaded songs" : "No songs yet";
+        body: MusicState.songs-offline || Net.off ? "Tap the arrow next to a song to download it. Those play without internet." : "Every song you play is added to this list.";
     }
     if root.any: HorizontalLayout { padding-left: 16px; height: 36px; Label { text: MusicState.songs-sub; font-size: 13px; color: Theme.on-surface-variant; vertical-alignment: center; } }
-    if root.any: fl := Flickable {
+    if root.any: fl := Scroller {
         vertical-stretch: 1;
         content-height: MusicState.songs.length * 66px + 24px;
         // Only the rows you can see are made: a library can have hundreds.
@@ -714,7 +714,7 @@ component SongsPart inherits VerticalLayout {
     }
 }
 
-component PlaylistsPart inherits Flickable {
+component PlaylistsPart inherits Scroller {
     callback new();
     content-height: col.preferred-height;
     col := VerticalLayout {
@@ -769,7 +769,7 @@ component PlaylistsPart inherits Flickable {
     }
 }
 
-component AlbumsPart inherits Flickable {
+component AlbumsPart inherits Scroller {
     content-height: col.preferred-height;
     col := VerticalLayout {
         width: root.width;
@@ -812,7 +812,9 @@ export component MusicTab inherits Rectangle {
             if (MusicState.loading && MusicState.filter != 0) || (MusicState.filter == 1 && MusicState.albums-loading): LinearProgress { track: transparent; }
         }
         if MusicState.filter == 0 && MusicState.asking: AskPart { vertical-stretch: 1; }
-        if MusicState.filter == 0 && !MusicState.asking: HomePart { vertical-stretch: 1; }
+        if MusicState.filter == 0 && !MusicState.asking && !Net.off: HomePart { vertical-stretch: 1; }
+        // (without internet: the songs on the phone)
+        if MusicState.filter == 0 && !MusicState.asking && Net.off: SongsPart { vertical-stretch: 1; }
         if MusicState.filter == 1: AlbumsPart { vertical-stretch: 1; }
         if MusicState.filter == 2: PlaylistsPart { vertical-stretch: 1; new => { root.new-name = ""; root.naming = true; } }
         if MusicState.filter == 3: SongsPart { vertical-stretch: 1; }
@@ -1018,14 +1020,30 @@ export component MusicSearchScreen inherits Page {
             for k[i] in ["Songs", "Albums", "Artists", "Playlists"]: Chip { text: k; selected: MusicSearchState.kind == i; clicked => { MusicSearchState.kind = i; if MusicSearchState.query != "" { MusicSearchState.search(MusicSearchState.query, i); } } }
         }
         Rectangle { height: 4px; if MusicSearchState.busy: LinearProgress { track: transparent; } }
-        if MusicSearchState.results.length == 0 && !MusicSearchState.busy && MusicSearchState.note == "" && MusicSearchState.browse.length > 0: Flickable {
+        if MusicSearchState.results.length == 0 && !MusicSearchState.busy && MusicSearchState.note == "" && (MusicSearchState.browse.length > 0 || Past.music.length > 0): Flickable {
             property <length> cell: (root.width - 42px) / 2;
+            // The last few searches, then the moods.
+            property <length> top: Past.music.length > 0 ? 48px + min(5, Past.music.length) * 48px + 8px : 0px;
             vertical-stretch: 1;
-            content-height: 56px + ceil(MusicSearchState.browse.length / 2) * 76px + root.bottom-inset + 24px;
-            Head { y: 0; text: "Moods and genres"; }
-            for t[i] in MusicSearchState.browse: MoodTile { x: 16px + mod(i, 2) * (parent.cell + 10px); y: 56px + floor(i / 2) * 76px; width: parent.cell; tile: t; clicked => { MusicState.open("browse", i); } }
+            content-height: self.top + 56px + ceil(MusicSearchState.browse.length / 2) * 76px + root.bottom-inset + 24px;
+            if Past.music.length > 0: Head { y: 0; text: "Searched before"; TextButton { text: "Clear"; clicked => { Past.clear("music"); } } }
+            for q[i] in Past.music: Rectangle {
+                visible: i < 5;
+                y: 48px + i * 48px;
+                width: root.width; height: i < 5 ? 48px : 0px;
+                StateLayer { pressed: pta.pressed; }
+                pta := TouchArea { clicked => { MusicSearchState.query = q; MusicSearchState.search(q, MusicSearchState.kind); } }
+                HorizontalLayout {
+                    padding-left: 18px; padding-right: 6px; spacing: 18px;
+                    Image { source: Icons.history; width: 22px; height: 22px; y: 13px; colorize: Theme.on-surface-variant; }
+                    Label { text: q; font-size: Type.body-large; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    IconButton { icon: Icons.close; icon-size: 20px; clicked => { Past.forget("music", i); } }
+                }
+            }
+            if MusicSearchState.browse.length > 0: Head { y: parent.top; text: "Moods and genres"; }
+            for t[i] in MusicSearchState.browse: MoodTile { x: 16px + mod(i, 2) * (parent.cell + 10px); y: parent.top + 56px + floor(i / 2) * 76px; width: parent.cell; tile: t; clicked => { MusicState.open("browse", i); } }
         }
-        if MusicSearchState.results.length == 0 && !MusicSearchState.busy && (MusicSearchState.note != "" || MusicSearchState.browse.length == 0): EmptyState {
+        if MusicSearchState.results.length == 0 && !MusicSearchState.busy && (MusicSearchState.note != "" || (MusicSearchState.browse.length == 0 && Past.music.length == 0)): EmptyState {
             vertical-stretch: 1;
             icon: Icons.music-note;
             title: MusicSearchState.note != "" ? MusicSearchState.note : "Find music";

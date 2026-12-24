@@ -248,7 +248,11 @@ pub fn friendly(msg: &str) -> String {
     if l.contains("could not copy") && l.contains("cookie") {
         return "Couldn't read your browser's cookies — close that browser completely and try again, or pick Firefox / a cookies.txt file in Advanced → Downloads & formats.".to_string();
     }
-    msg.to_string()
+    // Without the notes for yt-dlp's own makers, and in plain words where the reason is known.
+    let short = msg.split("; please report").next().unwrap_or(msg).split(" (caused by").next().unwrap_or(msg);
+    let short = short.strip_prefix('[').and_then(|m| m.split_once("] ")).map(|x| x.1).unwrap_or(short).trim();
+    if l.contains("unable to connect to proxy") || l.contains("connection refused") { return "The site can't be reached right now".into(); }
+    crate::probe::plain(short)
 }
 
 /// Subtitles a video site offers (YouTube: uploaded ones, plus automatic captions in the

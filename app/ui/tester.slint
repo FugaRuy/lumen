@@ -1,0 +1,182 @@
+// "My sources": every source you added, tested one after the other. A light for each: what works, what's slow, what
+// needs you. Tap one to see what was tried, how long it took and what came back (app/src/tester.rs, src/probe.rs).
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Art, IconButton, Label, TopBar, FilledButton, TextButton, StateLayer, LinearProgress, Page } from "components.slint";
+
+export struct TestStep { what: string, says: string, secs: string, ok: bool }
+export struct TestRow {
+    head: string,        // first of its kind: "Manga"
+    name: string,
+    about: string,
+    line: string,        // "Works, 1.2 s"
+    state: string,       // "" | busy | good | slow | empty | check | setup | bad | off
+    why: string,
+    icon: image,
+    has-icon: bool,
+    tab: int,
+    open: bool,
+    steps: [TestStep],
+    site: bool, settings: bool, update: bool, toggle: bool, remove: bool,
+}
+export global TestState {
+    in-out property <bool> open;
+    in property <[TestRow]> rows;
+    in property <string> summary;
+    in property <string> when;
+    in property <bool> busy;
+    in property <int> done;
+    in property <int> total;
+    callback back();
+    callback test-all();
+    callback stop();
+    callback tap(int);
+    callback act(int, string);
+    callback add();
+}
+
+/// The colour of a light.
+export global Signal {
+    pure public function of(s: string) -> color {
+        s == "good" ? #6fd08c : s == "slow" ? #f2c14e : s == "bad" ? Theme.error : s == "check" || s == "setup" ? #8fb7ff : s == "empty" ? #b9a7e0 : s == "busy" ? Theme.primary : Theme.outline
+    }
+}
+component Light inherits Rectangle {
+    in property <string> state;
+    in property <length> size: 12px;
+    width: root.size; height: root.size;
+    border-radius: root.size / 2;
+    background: Signal.of(root.state);
+    opacity: root.state == "off" ? 0.35 : 1;
+    if root.state == "busy": Rectangle {
+        property <float> t: mod(animation-tick() / 1100ms, 1);
+        width: root.size * (1 + self.t * 1.4); height: self.width; border-radius: self.width / 2;
+        background: Theme.primary.with-alpha(0.4 * (1 - self.t));
+    }
+}
+
+component Do inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> main;
+    in property <bool> danger;
+    callback clicked();
+    height: 40px;
+    min-width: dl.preferred-width + 48px;
+    border-radius: 20px;
+    background: root.main ? Theme.primary-container : Theme.on-surface.with-alpha(0.08);
+    StateLayer { border-radius: 20px; pressed: dta.pressed; }
+    Image { x: 12px; source: root.icon; width: 18px; height: 18px; colorize: root.main ? Theme.on-primary-container : root.danger ? Theme.error : Theme.on-surface; }
+    dl := Label { x: 36px; text: root.text; font-size: 14px; font-weight: Type.medium; color: root.main ? Theme.on-primary-container : root.danger ? Theme.error : Theme.on-surface; }
+    dta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Card inherits Rectangle {
+    in property <TestRow> r;
+    in property <int> i;
+    height: (root.r.head != "" ? 44px : 0px) + box.height + 10px;
+    if root.r.head != "": Label { x: 20px; y: 6px; height: 38px; text: root.r.head; font-family: Theme.display; font-weight: Type.bold; font-size: 18px; vertical-alignment: center; }
+    box := Rectangle {
+        x: 16px;
+        y: root.r.head != "" ? 44px : 0px;
+        width: parent.width - 32px;
+        height: col.preferred-height;
+        border-radius: 22px;
+        background: Theme.on-surface.with-alpha(root.r.open ? 0.09 : 0.06);
+        clip: true;
+        col := VerticalLayout {
+            y: 0;
+            Rectangle {
+                height: 72px;
+                StateLayer { pressed: ta.pressed; border-radius: 22px; }
+                ta := TouchArea { clicked => { TestState.tap(root.i); } }
+                HorizontalLayout {
+                    padding-left: 14px; padding-right: 10px; spacing: 14px;
+                    Rectangle {
+                        width: 44px;
+                        Rectangle {
+                            width: 44px; height: 44px; border-radius: 14px; clip: true;
+                            background: root.r.has-icon ? Theme.surface-container-highest : Art.inks[root.r.tab].pill;
+                            opacity: root.r.state == "off" ? 0.5 : 1;
+                            if root.r.has-icon: Image { source: root.r.icon; width: 100%; height: 100%; image-fit: cover; }
+                            if !root.r.has-icon: Label { text: root.r.name; width: 100%; horizontal-alignment: center; overflow: clip; font-family: Theme.display; font-weight: Type.bold; font-size: 20px; color: Art.inks[root.r.tab].ink; visible: false; }
+                            if !root.r.has-icon: Image { source: root.r.tab == 1 ? Icons.smart-display-fill : root.r.tab == 2 ? Icons.extension-fill : Icons.menu-book-fill; width: 24px; height: 24px; colorize: Art.inks[root.r.tab].ink; }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        spacing: 1px;
+                        Label { text: root.r.name; font-size: Type.body-large; font-weight: Type.medium; overflow: elide; color: root.r.state == "off" ? Theme.on-surface-variant : Theme.on-surface; }
+                        Label { text: root.r.line; font-size: 13px; overflow: elide; color: root.r.state == "good" || root.r.state == "" || root.r.state == "off" ? Theme.on-surface-variant : Signal.of(root.r.state); }
+                    }
+                    Rectangle { width: 28px; Light { state: root.r.state; size: 14px; } }
+                }
+            }
+            if root.r.open: VerticalLayout {
+                padding-left: 16px; padding-right: 14px; padding-bottom: 14px;
+                spacing: 8px;
+                Label { text: root.r.about; font-size: 13px; color: Theme.on-surface-variant; wrap: word-wrap; }
+                if root.r.why != "": Label { text: root.r.why; font-size: Type.body-medium; wrap: word-wrap; }
+                if root.r.steps.length > 0: VerticalLayout {
+                    padding-top: 4px; padding-bottom: 4px;
+                    for s in root.r.steps: HorizontalLayout {
+                        spacing: 10px;
+                        padding-top: 5px; padding-bottom: 5px;
+                        VerticalLayout { alignment: start; Rectangle { height: 20px; width: 18px; Image { source: s.ok ? Icons.check-circle-fill : Icons.error-fill; width: 18px; height: 18px; colorize: s.ok ? Signal.of("good") : Theme.error; } } }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            Label { text: s.what; font-size: Type.body-medium; font-weight: Type.medium; }
+                            Label { text: s.says; font-size: 13px; color: s.ok ? Theme.on-surface-variant : Theme.error; wrap: word-wrap; }
+                        }
+                        VerticalLayout { alignment: start; Label { text: s.secs; font-size: 13px; color: Theme.on-surface-variant; } }
+                    }
+                }
+                // What you can do about it, the useful one first
+                HorizontalLayout {
+                    alignment: start; spacing: 8px;
+                    if root.r.state == "check": Do { main: true; text: "Open the site"; icon: Icons.open-in-new; clicked => { TestState.act(root.i, "check"); } }
+                    if root.r.update: Do { main: root.r.state != "check"; text: "Update"; icon: Icons.download; clicked => { TestState.act(root.i, "update"); } }
+                    if root.r.settings: Do { main: root.r.state == "setup"; text: "Settings"; icon: Icons.settings; clicked => { TestState.act(root.i, "settings"); } }
+                    Do { main: root.r.state == ""; text: root.r.state == "" ? "Test it" : "Again"; icon: Icons.refresh; clicked => { TestState.act(root.i, "test"); } }
+                    Do { text: "More"; icon: Icons.more-vert; clicked => { TestState.act(root.i, "more"); } }
+                }
+            }
+        }
+    }
+}
+
+export component TesterScreen inherits Page {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    light: 1;
+    TouchArea { }
+    VerticalLayout {
+        TopBar { title: "My sources"; top-inset: root.top-inset; back: true; back-clicked => { TestState.back(); } IconButton { icon: Icons.add; ink: Theme.on-surface; clicked => { TestState.add(); } } }
+        fl := Flickable {
+            vertical-stretch: 1;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                padding-bottom: root.bottom-inset + 28px;
+                // The board: one light for each source, in the same order as below.
+                VerticalLayout {
+                    padding: 20px; padding-top: 4px; padding-bottom: 16px;
+                    spacing: 14px;
+                    Label { text: TestState.summary; font-family: Theme.display; font-weight: Type.bold; font-size: 25px; wrap: word-wrap; }
+                    Rectangle {
+                        property <int> per: max(1, floor((self.width + 10px) / 26px));
+                        height: ceil(TestState.rows.length / self.per) * 26px - 10px;
+                        for r[i] in TestState.rows: Light { x: mod(i, parent.per) * 26px; y: floor(i / parent.per) * 26px; size: 16px; state: r.state; }
+                    }
+                    if TestState.busy: LinearProgress { value: TestState.done / max(1, TestState.total); }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        FilledButton { text: TestState.busy ? "Stop" : "Test all"; icon: TestState.busy ? Icons.close : Icons.monitor-heart; tonal: TestState.busy; clicked => { if TestState.busy { TestState.stop(); } else { TestState.test-all(); } } }
+                        Label { horizontal-stretch: 1; text: TestState.busy ? TestState.done + " of " + TestState.total : TestState.when; font-size: 13px; color: Theme.on-surface-variant; vertical-alignment: center; wrap: word-wrap; }
+                    }
+                }
+                for r[i] in TestState.rows: Card { r: r; i: i; }
+            }
+        }
+    }
+}

@@ -6,7 +6,7 @@ use slint::{ComponentHandle, Weak};
 use std::path::{Path, PathBuf};
 use parking_lot::Mutex;
 
-const WEEK: i64 = 7 * 86_400;
+const DAY: i64 = 86_400;
 /// The file waiting for a yes to "Restore this backup?".
 static CHOSEN: Mutex<Option<PathBuf>> = Mutex::new(None);
 
@@ -58,10 +58,10 @@ pub fn now(ui: &AppWindow) {
     });
 }
 
-/// Once a week, quietly, when that's turned on. A failure shows on the Backup page's date, and it tries again next time.
+/// Once a day, quietly, when that's turned on. A failure shows on the Backup page's date, and it tries again next time.
 pub fn auto() {
     let l = crate::settings::local();
-    if l["auto_backup"] == false || lumen::db::now() - l["last_auto_backup"].as_i64().unwrap_or(0) < WEEK { return; }
+    if l["auto_backup"] == false || lumen::db::now() - l["last_auto_backup"].as_i64().unwrap_or(0) < DAY { return; }
     let Some(e) = crate::ENGINE.get() else { return };
     // Nothing worth keeping yet (a fresh install must not replace a good backup with an empty one).
     if e.app.db.sources().map(|s| s.is_empty()).unwrap_or(true) { return; }
@@ -77,8 +77,31 @@ pub fn auto() {
 /// "Restore": choose a file; `chosen` gets it.
 pub fn choose() { crate::jvm::pick_files("backup", false); }
 
+pub fn take(path: PathBuf) { *CHOSEN.lock() = Some(path); }
+/// "2026-12-24 18.05", for the name of a file.
+pub fn stamp() -> String {
+    let t = lumen::db::now();
+    let (y, m, d) = civil(t);
+    // SAFETY: both only write into the values given to them.
+    let l = unsafe { let now = t as libc::time_t; let mut l: libc::tm = std::mem::zeroed(); libc::localtime_r(&now, &mut l); l };
+    format!("{y}-{m:02}-{d:02} {:02}.{:02}.{:02}", l.tm_hour, l.tm_min, l.tm_sec)
+}
+/// Before a new version: a backup, and only then the download.
+pub fn before_update(ui: &AppWindow, url: String) {
+    ui.global::<SettingsState>().set_busy(true);
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        match make(false).await {
+            Ok(_) => { saved(); crate::toast(w.clone(), "Backup saved. The download opens in your browser.".into()); crate::jvm::open_url(&url); }
+            Err(e) => crate::toast(w.clone(), format!("Couldn't back up, so nothing was opened: {e}")),
+        }
+        crate::settings::reload(w);
+    });
+}
+
 /// A file was chosen: ask before replacing anything.
 pub fn chosen(ui: &AppWindow, path: PathBuf) {
+    if crate::welcome::chosen(ui, &path) { return; }
     let w = ui.as_weak();
     match lumen::backup::about(&path) {
         Ok(a) => {

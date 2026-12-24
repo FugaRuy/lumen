@@ -89,8 +89,9 @@ fn source_card(s: &Source) -> CardData {
     }
 }
 
-/// Reads the shelves straight from the library.
+/// Reads the shelves straight from the library. Without internet: only what's on the phone.
 pub fn fetch(engine: &lumen::Embedded) -> Vec<ShelfData> {
+    if crate::net::off() { return on_phone(engine); }
     let db = &engine.app.db;
     let q = |status: Option<&str>, sort: &str, limit: i64| ItemQuery {
         section: None, q: None, source: None, status: status.map(String::from), sort: Some(sort.into()), limit: Some(limit),
@@ -112,6 +113,35 @@ pub fn fetch(engine: &lumen::Embedded) -> Vec<ShelfData> {
     let other: Vec<CardData> = sources.iter().filter(|s| s.kind != "show" && s.kind != "movie").map(source_card).collect();
     if !other.is_empty() { shelves.push(ShelfData { title: "Channels, courses & podcasts".into(), kind: "video", key: "sources".into(), cards: other }); }
     shelves
+}
+
+fn on_phone(engine: &lumen::Embedded) -> Vec<ShelfData> {
+    let db = &engine.app.db;
+    let q = |status: &str, sort: &str, limit: i64| ItemQuery { status: Some(status.into()), sort: Some(sort.into()), limit: Some(limit), ..Default::default() };
+    let cont: Vec<CardData> = db.items(&q("progress", "played", 60)).unwrap_or_default().iter().filter(|i| i.status == "done").map(item_card).collect();
+    let all = db.items(&q("downloaded", "added", 400)).unwrap_or_default();
+    let sources = db.sources().unwrap_or_default();
+    let of = |f: &dyn Fn(&Source) -> bool| -> Vec<CardData> { sources.iter().filter(|s| s.downloaded > 0 && f(s)).map(source_card).collect() };
+    let shelf = |title: &str, kind: &'static str, key: &str, cards: Vec<CardData>| ShelfData { title: title.into(), kind, key: key.into(), cards };
+    [
+        shelf("Continue watching", "video", "continue", cont),
+        shelf("Shows on your phone", "poster", "shows", of(&|s| s.kind == "show")),
+        shelf("Movies on your phone", "poster", "movies", of(&|s| s.kind == "movie")),
+        shelf("Everything on your phone", "video", "recent", all.iter().take(40).map(item_card).collect()),
+        shelf("Channels, courses & podcasts", "video", "sources", of(&|s| s.kind != "show" && s.kind != "movie")),
+    ].into_iter().filter(|s| !s.cards.is_empty()).collect()
+}
+
+/// What you have that fits a search: whole shows and movies, and single videos of anything else.
+pub fn yours(engine: &lumen::Embedded, q: &str) -> Vec<CardData> {
+    let (db, off) = (&engine.app.db, crate::net::off());
+    let low = q.to_lowercase();
+    let mut v: Vec<CardData> = db.sources().unwrap_or_default().iter().filter(|s| s.title.to_lowercase().contains(&low) && (!off || s.downloaded > 0)).map(source_card).collect();
+    let items = db.items(&ItemQuery { q: Some(q.into()), sort: Some("added".into()), limit: Some(60), ..Default::default() }).unwrap_or_default();
+    // (an episode only when its own name fits; its show is there already)
+    v.extend(items.iter().filter(|i| i.title.to_lowercase().contains(&low) && (!off || i.status == "done")).filter(|i| !v.iter().any(|s| s.title == i.title)).map(item_card).take(20).collect::<Vec<_>>());
+    v.truncate(30);
+    v
 }
 
 fn to_card(c: &CardData) -> Card {

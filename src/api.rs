@@ -110,6 +110,7 @@ pub fn router(app: App) -> Router {
         .route("/api/yt/subs/list", get(yt_subs_list))
         .route("/api/yt/subscribe", post(yt_subscribe))
         .route("/api/yt/history", get(yt_history))
+        .route("/api/yt/phone", get(|State(app): State<App>| async move { Json(json!({ "items": crate::yt::on_phone(&app), "next": null })) }))
         .route("/api/yt/test", get(yt_test))
         .route("/api/news", get(news_list))
         .route("/api/news/check", post(news_check))

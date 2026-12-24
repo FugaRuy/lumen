@@ -1,0 +1,69 @@
+// A sheet with things to do for what you held your finger on (app/src/menu.rs fills it).
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Label, StateLayer } from "components.slint";
+
+export struct MenuRow {
+    key: string,
+    title: string,
+    sub: string,
+    icon: image,
+    danger: bool,
+}
+
+export global MenuState {
+    in-out property <bool> open;
+    in property <string> title;
+    in property <string> sub;
+    in property <[MenuRow]> rows;
+    callback pick(string);
+    callback close();
+}
+
+export component MenuSheet inherits Rectangle {
+    in property <length> bottom-inset;
+    property <float> up;
+    init => { self.up = 1; }
+    animate up { duration: 220ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+    background: Colors.black.with-alpha(0.55 * root.up);
+    TouchArea { clicked => { MenuState.close(); } }
+    Rectangle {
+        y: parent.height - self.height * root.up;
+        height: min(col.preferred-height + root.bottom-inset, parent.height - 80px);
+        border-top-left-radius: Theme.corner-xl;
+        border-top-right-radius: Theme.corner-xl;
+        background: Theme.surface-container-low;
+        clip: true;
+        TouchArea { }
+        Flickable {
+            content-height: col.preferred-height + root.bottom-inset;
+            col := VerticalLayout {
+                y: 0;
+                height: self.preferred-height;
+                padding-bottom: 12px;
+                Rectangle { height: 22px; Rectangle { width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant.with-alpha(0.4); } }
+                VerticalLayout {
+                    padding-left: 24px; padding-right: 24px; padding-top: 4px; padding-bottom: 10px;
+                    spacing: 2px;
+                    Rectangle { height: min(56px, ti.preferred-height); ti := Label { y: 0; width: parent.width; height: parent.height; text: MenuState.title; font-family: Theme.display; font-weight: Type.bold; font-size: 20px; wrap: word-wrap; overflow: elide; vertical-alignment: top; } }
+                    if MenuState.sub != "": Label { text: MenuState.sub; font-size: Type.body-medium; color: Theme.on-surface-variant; overflow: elide; }
+                }
+                for r in MenuState.rows: Rectangle {
+                    height: r.sub == "" ? 54px : 64px;
+                    StateLayer { pressed: ta.pressed; }
+                    ta := TouchArea { clicked => { MenuState.pick(r.key); } }
+                    HorizontalLayout {
+                        padding-left: 24px; padding-right: 24px; spacing: 20px;
+                        Image { source: r.icon; width: 24px; height: 24px; y: (parent.height - self.height) / 2; colorize: r.danger ? Theme.error : Theme.primary; }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Label { text: r.title; font-size: Type.body-large; color: r.danger ? Theme.error : Theme.on-surface; overflow: elide; }
+                            if r.sub != "": Label { text: r.sub; font-size: 13px; color: Theme.on-surface-variant; overflow: elide; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

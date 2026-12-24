@@ -244,7 +244,8 @@ pub fn set_clipboard(text: &str) {
 /// Opens the phone's file picker for `purpose` ("backup", or a section for own files). `picked_files`
 /// hands over copies of what was chosen. (Desktop preview: the files named in LUMEN_PICK, one per line.)
 pub fn pick_files(purpose: &str, many: bool) {
-    sys("pickFile", "(Landroid/app/Activity;Z)V", &[JValue::Bool(many as u8)]);
+    // (a backup: the picker opens where Lumen saves them)
+    if purpose == "backup" { sys("pickBackup", "(Landroid/app/Activity;)V", &[]); } else { sys("pickFile", "(Landroid/app/Activity;Z)V", &[JValue::Bool(many as u8)]); }
     *PICKING.lock() = Some(purpose.to_string());
 }
 /// Files another app opened with Lumen are on their way (the same copies as chosen files).
@@ -350,6 +351,31 @@ pub fn metered() -> bool {
     if !cfg!(target_os = "android") { return std::env::var("LUMEN_METERED").is_ok_and(|p| Path::new(&p).exists()); }
     sys("metered", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).is_some_and(|f| f > 0.5)
 }
+/// The internet: 0 = no network, 1 = a network that Android couldn't check, 2 = it works. Desktop preview: 0 when the file
+/// in LUMEN_OFFLINE exists.
+pub fn online() -> u8 {
+    if !cfg!(target_os = "android") { return if std::env::var("LUMEN_OFFLINE").is_ok_and(|p| Path::new(&p).exists()) { 0 } else { 2 }; }
+    sys("online", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).map(|f| f as u8).unwrap_or(2)
+}
+/// The little tick you feel when holding something did something.
+pub fn felt() { sys("felt", "(Landroid/app/Activity;)V", &[]); }
+/// Shaking the phone opens "Something wrong?" (Settings → About).
+pub fn watch_shaking(on: bool) { sys("watchShaking", "(Landroid/app/Activity;Z)V", &[JValue::Bool(on as u8)]); }
+/// Was the phone just shaken? (read once) Desktop preview: when the file LUMEN_SHAKE is there.
+pub fn shaken() -> bool {
+    if !cfg!(target_os = "android") { return std::env::var("LUMEN_SHAKE").is_ok_and(|p| std::fs::remove_file(p).is_ok()); }
+    sys("shaken", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).is_some_and(|f| f > 0.5)
+}
+/// Android's share sheet with these files. They're saved in Downloads/Lumen/Reports first.
+pub fn share_files(files: &[&Path]) -> bool {
+    if !cfg!(target_os = "android") { return false; }
+    sys_text("share", &files.iter().map(|f| f.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\n"));
+    true
+}
+/// The phone wakes Lumen up at this hour to go on with big downloads (-1 = no need).
+pub fn wake_at(hour: i32) { sys_text("wakeAt", &hour.to_string()); }
+/// What kind of phone, for a report.
+pub fn phone() -> String { sys_string("phone").unwrap_or_else(|| "Preview on a computer".into()) }
 /// Shows notifications for new things (JSON from the engine's news::take). Desktop preview: added to the file LUMEN_NEWS.
 pub fn show_news(news: &str) {
     if !cfg!(target_os = "android") {
