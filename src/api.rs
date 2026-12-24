@@ -437,7 +437,7 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
     let url = if let (Some(vid), None) = (&yt_id, media::input_for(&app, &it)) {
         // YouTube: straight from YouTube in one request (no yt-dlp); streams aren't saved unless you download.
         if it.status == "done" { app.db.clear_file(id); }
-        let audio_only = it.is_audio || it.section == "music";
+        let audio_only = it.is_audio || it.section == "music" || body.as_ref().is_some_and(|b| b["sound"] == true);
         let st = crate::yt::stream(&app, vid, audio_only).await?;
         let ua = st["ua"].as_str().unwrap_or("").to_string();
         let live = st["live"] == true;

@@ -64,6 +64,10 @@ static WINDOW: parking_lot::Mutex<Option<slint::Weak<AppWindow>>> = parking_lot:
 /// Opens an item in the player from another thread (tests, "open with" links).
 pub fn open_player_from_outside(id: i64) {
     if let Some(w) = WINDOW.lock().clone() {
+        if ENGINE.get().and_then(|e| e.app.db.item(id)).is_some_and(|i| music::is_talk(&i)) {
+            let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { open_item(&ui, id); } });
+            return;
+        }
         // LUMEN_DEMO_PAGE=1: show it on a YouTube-style watch page with sample details (layout testing)
         if std::env::var("LUMEN_DEMO_PAGE").is_ok() {
             let w2 = w.clone();

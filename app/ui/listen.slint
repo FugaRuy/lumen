@@ -1,0 +1,235 @@
+// The sound of something that isn't a song: a video without its picture, a podcast episode, an audiobook chapter.
+// It has the colours of the tab it came from (src/look.rs) and one big button that takes you back there.
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { ListView } from "std-widgets.slint";
+import { IconButton, Label, StateLayer, FilledButton, Dialog, Chip, LinearProgress } from "components.slint";
+import { NowState } from "music.slint";
+
+global Clock {
+    pure public function text(s: float) -> string {
+        if s <= 0 { return "0:00"; }
+        let t = floor(s);
+        let sec = mod(t, 60);
+        let h = floor(t / 3600);
+        let m = floor(mod(t, 3600) / 60);
+        if h > 0 { return h + ":" + (m < 10 ? "0" : "") + m + ":" + (sec < 10 ? "0" : "") + sec; }
+        return m + ":" + (sec < 10 ? "0" : "") + sec;
+    }
+}
+
+component Big inherits Label { font-family: Theme.display; font-weight: Type.bold; }
+
+/// A thick bar you can grab anywhere.
+component Bar inherits Rectangle {
+    height: 44px;
+    out property <bool> held: ta.pressed;
+    out property <float> at: ta.pressed ? root.drag : NowState.position;
+    property <float> drag;
+    property <float> frac: NowState.duration > 0 ? clamp(root.at / NowState.duration, 0, 1) : 0;
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: ta.pressed ? 22px : 14px;
+        animate height { duration: Theme.short; }
+        border-radius: self.height / 2;
+        clip: true;
+        background: Theme.on-surface.with-alpha(0.16);
+        Rectangle { x: 0; width: max(parent.height, parent.width * root.frac); border-radius: self.height / 2; background: Theme.primary; }
+    }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down { root.drag = clamp(self.mouse-x / self.width, 0, 1) * NowState.duration; }
+            if e.kind == PointerEventKind.up { NowState.seek(root.drag); }
+        }
+        moved => { root.drag = clamp(self.mouse-x / self.width, 0, 1) * NowState.duration; }
+    }
+}
+
+/// A round button with a number or a picture in it.
+component Round inherits Rectangle {
+    in property <image> icon;
+    in property <length> icon-size: 30px;
+    in property <length> size: 60px;
+    callback clicked;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: Theme.on-surface.with-alpha(0.09);
+    StateLayer { border-radius: root.size / 2; pressed: ta.pressed; }
+    Image { source: root.icon; width: root.icon-size; height: root.icon-size; colorize: Theme.on-surface; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component ListenScreen inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    property <bool> video: NowState.kind == "video";
+    property <bool> book: NowState.kind == "book";
+    property <bool> several: NowState.queue.length > 1;
+    property <bool> sleeping;
+    background: Theme.surface;
+    clip: true;
+    TouchArea { }
+    // The tab's light, from the picture down.
+    Rectangle { height: parent.height * 0.62; y: 0; background: @linear-gradient(180deg, Theme.glow 0%, Theme.glow.with-alpha(0) 100%); }
+
+    if root.video: Rectangle { x: 0; y: 0; height: root.top-inset; background: #000000; }
+    // A video: its picture stays where it was, dark, because it's off. Tap it to turn it on again.
+    if root.video: Rectangle {
+        x: 0; y: root.top-inset;
+        width: parent.width; height: self.width * 9 / 16;
+        clip: true;
+        background: Theme.surface-container-highest;
+        if NowState.has-cover: Image { source: NowState.cover; width: parent.width; height: parent.height; image-fit: cover; }
+        Rectangle { background: #000000a6; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 10px;
+            HorizontalLayout { alignment: center; Rectangle { width: 64px; height: 64px; border-radius: 32px; background: #ffffff24; Image { source: Icons.headphones; width: 34px; height: 34px; colorize: #ffffff; } } }
+            Label { text: "The picture is off, the sound plays on"; color: #ffffff; font-size: Type.title-small; font-weight: Type.medium; horizontal-alignment: center; }
+        }
+        TouchArea { clicked => { NowState.open-origin(); } }
+    }
+
+    VerticalLayout {
+        padding-top: root.top-inset;
+        padding-bottom: root.bottom-inset + 20px;
+        HorizontalLayout {
+            height: 56px;
+            vertical-stretch: 0;
+            padding-left: 4px;
+            padding-right: 4px;
+            IconButton { icon: Icons.keyboard-arrow-down; icon-size: 30px; ink: root.video ? #ffffff : Theme.on-surface; y: 4px; clicked => { NowState.full = false; } }
+            Label { horizontal-stretch: 1; text: root.video ? "" : root.book ? "Audiobook" : "Podcast"; font-weight: Type.medium; vertical-alignment: center; horizontal-alignment: center; }
+            IconButton { icon: Icons.close; ink: root.video ? #ffffff : Theme.on-surface; y: 4px; clicked => { NowState.stop(); } }
+        }
+        if root.video: Rectangle { vertical-stretch: 0; height: root.width * 9 / 16 - 56px; }
+
+        // What it is. An episode or a book stands beside its cover.
+        HorizontalLayout {
+            vertical-stretch: 0;
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: 20px;
+            spacing: 18px;
+            if !root.video: Rectangle {
+                width: root.book ? 108px : 124px;
+                height: root.book ? 162px : 124px;
+                border-radius: root.book ? 6px : 28px;
+                clip: true;
+                background: Theme.vivid;
+                if NowState.has-cover: Image { source: NowState.cover; width: parent.width; height: parent.height; image-fit: cover; }
+                if !NowState.has-cover: Image { source: root.book ? Icons.menu-book-fill : Icons.podcasts; width: 48px; height: 48px; colorize: Theme.on-vivid; }
+                if root.book: Rectangle { x: 0; width: 7px; background: #00000048; }   // the spine
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 4px;
+                Big { text: NowState.title; font-size: root.video ? 23px : 21px; wrap: word-wrap; max-height: root.video ? 58px : 84px; overflow: elide; }
+                Label { text: NowState.artist; font-size: 16px; color: Theme.primary; overflow: elide; }
+            }
+        }
+        VerticalLayout {
+            vertical-stretch: 0;
+            padding: 20px;
+            padding-bottom: 0px;
+            FilledButton {
+                big: true;
+                text: root.video ? "Back to the video" : root.book ? "Open the audiobook" : "All episodes";
+                icon: root.video ? Icons.smart-display-fill : root.book ? Icons.menu-book-fill : Icons.format-list-bulleted;
+                clicked => { NowState.open-origin(); }
+            }
+        }
+
+        // The middle: how far it is, in big numbers, or what comes next.
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 90px;
+            if NowState.view != "queue": VerticalLayout {
+                alignment: center;
+                Big { text: Clock.text(bar.at); font-size: 64px; horizontal-alignment: center; color: bar.held ? Theme.primary : Theme.on-surface; }
+                Label { text: NowState.duration > 0 ? Clock.text(max(0, NowState.duration - bar.at)) + " left" : ""; font-size: 16px; horizontal-alignment: center; color: Theme.on-surface-variant; }
+            }
+            if NowState.view == "queue": ql := ListView {
+                y: 16px;
+                height: parent.height - 16px;
+                for q[i] in NowState.queue: Rectangle {
+                    height: 60px;
+                    StateLayer { pressed: qt.pressed; }
+                    qt := TouchArea { clicked => { NowState.play-at(i); } }
+                    HorizontalLayout {
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        spacing: 14px;
+                        Rectangle { width: 8px; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: i == NowState.index ? Theme.primary : transparent; } }
+                        VerticalLayout {
+                            alignment: center;
+                            Label { text: q.title; font-size: Type.body-large; overflow: elide; color: i == NowState.index ? Theme.primary : Theme.on-surface; }
+                            if q.duration != "": Label { text: q.duration; font-size: Type.body-small; color: Theme.on-surface-variant; }
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout { vertical-stretch: 0; padding-left: 20px; padding-right: 20px; bar := Bar { } }
+        HorizontalLayout {
+            vertical-stretch: 0;
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: 14px;
+            height: 86px;
+            spacing: root.several ? 10px : 12px;
+            if root.several: Round { size: root.several ? 52px : 60px; y: 50px - self.size / 2; icon: Icons.skip-previous-fill; clicked => { NowState.previous(); } }
+            Round { size: root.several ? 52px : 60px; y: 50px - self.size / 2; icon: Icons.replay-10; clicked => { NowState.skip(-10); } }
+            Rectangle {
+                horizontal-stretch: 1;
+                y: 14px;
+                height: 72px;
+                border-radius: 36px;
+                background: Theme.primary;
+                StateLayer { border-radius: 36px; pressed: pta.pressed; tint: Theme.on-primary; }
+                pta := TouchArea { clicked => { NowState.toggle(); } }
+                if !NowState.loading: Image { source: NowState.playing ? Icons.pause-fill : Icons.play-arrow-fill; width: 44px; height: 44px; colorize: Theme.on-primary; }
+                if NowState.loading: Rectangle { width: 40px; height: 4px; LinearProgress { width: parent.width; track: Theme.on-primary.with-alpha(0.25); ink: Theme.on-primary; } }
+            }
+            Round { size: root.several ? 52px : 60px; y: 50px - self.size / 2; icon: Icons.forward-30; clicked => { NowState.skip(30); } }
+            if root.several: Round { size: root.several ? 52px : 60px; y: 50px - self.size / 2; icon: Icons.skip-next-fill; clicked => { NowState.next(); } }
+        }
+        // Speed is right here, not behind a menu.
+        Flickable {
+            vertical-stretch: 0;
+            height: 56px;
+            width: root.width;
+            content-width: max(self.width, sp.preferred-width);
+            sp := HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 20px;
+                spacing: 8px;
+                alignment: start;
+                if root.several: Chip { text: root.book ? "Chapters" : "Up next"; selected: NowState.view == "queue"; clicked => { NowState.show(NowState.view == "queue" ? "" : "queue"); } }
+                Chip { text: NowState.sleep-min > 0 ? "Stops in " + NowState.sleep-min + " min" : "Sleep timer"; selected: NowState.sleep-min > 0; clicked => { root.sleeping = true; } }
+                for v in [1, 1.25, 1.5, 1.75, 2, 0.8]: Chip { text: v + "×"; selected: abs(NowState.speed - v) < 0.01; clicked => { NowState.set-speed(v); } }
+            }
+        }
+    }
+
+    if root.sleeping: Dialog {
+        title: "Sleep timer";
+        body: NowState.sleep-min > 0 ? "Stops in " + NowState.sleep-min + " min" : "Stop after…";
+        confirm: "Close";
+        dismiss: NowState.sleep-min > 0 ? "Turn off" : "";
+        confirmed => { root.sleeping = false; }
+        dismissed => { NowState.sleep(0); root.sleeping = false; }
+        closed => { root.sleeping = false; }
+        HorizontalLayout {
+            spacing: 8px;
+            Chip { text: "15 min"; clicked => { NowState.sleep(15); root.sleeping = false; } }
+            Chip { text: "30 min"; clicked => { NowState.sleep(30); root.sleeping = false; } }
+            Chip { text: "1 hour"; clicked => { NowState.sleep(60); root.sleeping = false; } }
+        }
+        HorizontalLayout { alignment: start; Chip { text: root.video ? "End of the video" : root.book ? "End of the chapter" : "End of the episode"; clicked => { NowState.sleep(-1); root.sleeping = false; } } }
+    }
+}

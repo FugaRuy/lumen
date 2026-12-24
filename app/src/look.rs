@@ -211,15 +211,24 @@ pub fn refresh(ui: &AppWindow, soft: bool) {
     let place = ui.get_place();
     let p = PAGES.with(|p| p.borrow().get(place.as_str()).copied()).filter(|_| from_covers());
     // A song always has a colour of its own; while its cover loads, that's Music's.
-    let p = p.unwrap_or_else(|| tab(match place.as_str() { "song" | "list" | "page" => crate::TAB_MUSIC, "book" => crate::TAB_READ, "title" => crate::TAB_WATCH, _ => ui.get_tab() } as usize));
+    let p = p.unwrap_or_else(|| tab(match place.as_str() { "song" | "list" | "page" => crate::TAB_MUSIC, "book" => crate::TAB_READ, "title" => crate::TAB_WATCH, "listen" => listen_tab(ui), "video" => crate::TAB_YOUTUBE, _ => ui.get_tab() } as usize));
     go(ui, p, soft);
+}
+
+/// Sound that isn't a song belongs to the tab it came from.
+fn listen_tab(ui: &AppWindow) -> i32 { match ui.global::<crate::NowState>().get_kind().as_str() { "video" => crate::TAB_YOUTUBE, "book" => crate::TAB_READ, "podcast" => crate::TAB_WATCH, _ => crate::TAB_MUSIC } }
+/// The small player's own colours: the cover's for a song, the tab's for a video, podcast or audiobook.
+pub fn small(ui: &AppWindow) {
+    let t = listen_tab(ui);
+    let p = PAGES.with(|p| p.borrow().get("song").copied()).filter(|_| from_covers() && t == crate::TAB_MUSIC);
+    song(ui, p.unwrap_or_else(|| tab(t as usize)));
 }
 
 /// A page's cover is there (None: it has none): its colours.
 pub fn page(ui: &AppWindow, which: &'static str, picture: Option<&crate::images::Pixels>) {
     let p = picture.and_then(|p| cover(&p.rgba));
     PAGES.with(|m| match p { Some(p) => { m.borrow_mut().insert(which, p); } None => { m.borrow_mut().remove(which); } });
-    if which == "song" { song(ui, p.filter(|_| from_covers()).unwrap_or_else(|| tab(crate::TAB_MUSIC as usize))); }
+    if which == "song" { small(ui); }
     refresh(ui, true);
 }
 /// The small player keeps the song's colours on every tab.
@@ -232,7 +241,7 @@ fn song(ui: &AppWindow, p: Palette) {
 }
 /// After the settings changed.
 pub fn again(ui: &AppWindow) {
-    song(ui, PAGES.with(|p| p.borrow().get("song").copied()).filter(|_| from_covers()).unwrap_or_else(|| tab(crate::TAB_MUSIC as usize)));
+    small(ui);
     bar(ui);
     refresh(ui, true);
 }

@@ -562,7 +562,7 @@ fn play_best(ui: &AppWindow, typ: String, vid: String, title: String) {
         };
         match engine.call("POST", "/api/discover/take", Some(json!({ "stream": best, "title": name, "meta_type": typ, "meta_id": vid }))).await {
             Ok(res) => match res["item"].as_i64() {
-                Some(item) => crate::player::open_turn(w, item, turn),
+                Some(item) => crate::player::open_turn(w, item, turn, None),
                 None => crate::player::fail_turn(w, "That stream couldn't be added.".into(), turn),
             },
             Err(e) => crate::player::fail_turn(w, format!("Couldn't start it: {e}"), turn),
@@ -830,7 +830,7 @@ fn src_take(ui: &AppWindow, row: usize, download: bool) {
         let r = engine.call("POST", "/api/discover/take", Some(body)).await;
         match (r, download) {
             (Ok(res), false) => match res["item"].as_i64() {
-                Some(item) => crate::player::open_turn(w, item, turn),
+                Some(item) => crate::player::open_turn(w, item, turn, None),
                 None => crate::player::fail_turn(w, "That source couldn't be added.".into(), turn),
             },
             (Ok(res), true) => {

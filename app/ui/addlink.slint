@@ -13,6 +13,7 @@ export struct Pick {
 
 export global AddState {
     in-out property <bool> open;
+    in-out property <string> section;       // opened from Read: manga | book | novel | audiobook
     in-out property <string> url;
     in-out property <bool> busy;
     in-out property <string> busy-text;
@@ -137,7 +138,11 @@ export component AddScreen inherits Page {
             padding: 16px;
             spacing: 8px;
             Label { text: "What works"; font-size: Type.title-small; color: Theme.primary; }
-            Label { text: "• YouTube videos, playlists and channels — follow a channel to get new uploads by themselves\n• Podcast feeds and most video sites\n• Magnet links and .torrent links — pick which files to download\n• Image galleries and comic pages (gallery-dl)"; color: Theme.on-surface-variant; wrap: word-wrap; }
+            Label { text: AddState.section == "manga" ? "• The page of a manga or comic on a site Lumen can read\n• Other comic sites and galleries (gallery-dl)\n• A CBZ or PDF file"
+                : AddState.section == "book" ? "• A book on gutenberg.org\n• An EPUB, PDF or MOBI file\nTo look for a free book by its title, go back and tap the search icon."
+                : AddState.section == "novel" ? "• The page of a web novel with its list of chapters\n• An EPUB file"
+                : AddState.section == "audiobook" ? "• A YouTube video or playlist with an audiobook\n• An MP3 or M4B file"
+                : "• Books on gutenberg.org, and EPUB or PDF files\n• YouTube videos, playlists and channels — follow a channel to get new uploads by themselves\n• Podcast feeds and most video sites\n• Magnet links and .torrent links — pick which files to download\n• Image galleries and comic pages (gallery-dl)"; color: Theme.on-surface-variant; wrap: word-wrap; }
             HorizontalLayout { alignment: start; padding-top: 8px; OutlinedButton { text: "Add files from this phone"; clicked => { AddState.own-files(); } } }
         }
         if AddState.mode != "" && !AddState.busy: VerticalLayout {

@@ -167,6 +167,8 @@ export global NowState {
     in-out property <int> lyric-line: -1;
     in-out property <string> lyrics-note;
     in-out property <int> sleep-min;     // 0 off
+    in-out property <string> kind;       // "" a song · video · podcast · book: those three have their own screen (listen.slint)
+    callback open-origin();              // the video's picture, the podcast or the audiobook it belongs to
     in-out property <bool> talk;         // a podcast or audiobook: skips and speed instead of shuffle and lyrics
     in-out property <float> speed: 1;
     in-out property <string> get-status: "remote";
@@ -1088,8 +1090,17 @@ export component MiniPlayer inherits Rectangle {
         HorizontalLayout {
             padding-left: 8px;
             padding-right: 2px;
-            spacing: 12px;
-            SquareArt { width: 44px; height: 44px; y: 8px; corner: 12px; image: NowState.cover; has-image: NowState.has-cover; paper: NowState.tint-ink.with-alpha(0.14); ink: NowState.tint-ink; }
+            spacing: NowState.kind == "" ? 12px : 10px;
+            if NowState.kind != "": Rectangle {
+                width: NowState.kind == "video" ? 60px : NowState.kind == "book" ? 30px : 44px;
+                height: 44px; y: 8px;
+                border-radius: NowState.kind == "book" ? 4px : 10px;
+                clip: true;
+                background: NowState.tint-ink.with-alpha(0.14);
+                if NowState.has-cover: Image { source: NowState.cover; width: parent.width; height: parent.height; image-fit: cover; }
+                if NowState.kind == "video": Rectangle { background: #00000070; Image { source: Icons.headphones; width: 22px; height: 22px; colorize: #ffffff; } }
+            }
+            if NowState.kind == "": SquareArt { width: 44px; height: 44px; y: 8px; corner: 12px; image: NowState.cover; has-image: NowState.has-cover; paper: NowState.tint-ink.with-alpha(0.14); ink: NowState.tint-ink; }
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
@@ -1098,7 +1109,12 @@ export component MiniPlayer inherits Rectangle {
                 Label { text: NowState.artist; font-size: 13px; color: NowState.tint-ink.with-alpha(0.84); overflow: elide; }
             }
             IconButton { icon: NowState.playing ? Icons.pause-fill : Icons.play-arrow-fill; icon-size: 30px; ink: NowState.tint-ink; y: 6px; clicked => { NowState.toggle(); } }
-            IconButton { icon: Icons.skip-next-fill; icon-size: 28px; ink: NowState.tint-ink; y: 6px; clicked => { NowState.next(); } }
+            if NowState.kind == "": IconButton { icon: Icons.skip-next-fill; icon-size: 28px; ink: NowState.tint-ink; y: 6px; clicked => { NowState.next(); } }
+            if NowState.kind != "": HorizontalLayout {
+                spacing: 0px;
+                if NowState.kind == "video": IconButton { icon: Icons.smart-display-fill; icon-size: 26px; ink: NowState.tint-ink; y: 6px; clicked => { NowState.open-origin(); } }
+                IconButton { icon: Icons.close; icon-size: 24px; ink: NowState.tint-ink; y: 6px; clicked => { NowState.stop(); } }
+            }
         }
         Rectangle { x: 0; y: parent.height - 3px; height: 3px; background: NowState.tint-ink.with-alpha(0.18); }
         Rectangle { x: 0; y: parent.height - 3px; height: 3px; width: parent.width * (NowState.duration > 0 ? min(1, NowState.position / NowState.duration) : 0); background: NowState.tint-bright; }

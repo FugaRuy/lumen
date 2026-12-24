@@ -16,6 +16,7 @@ import { ReadTab, ReadState, PageState, BrowseState, BookSearchState, FindState,
 import { ReaderScreen, ReaderState, PageImg, Block } from "reader.slint";
 import { YouTubeTab, YtState, YtPage, YtWatch, Vid, YtPageScreen, YtWatchPanel } from "youtube.slint";
 import { AccountState, Acc, AccountSheet, SignInQuestion } from "account.slint";
+import { ListenScreen } from "listen.slint";
 import { MusicTab, MusicState, MusicPage, MusicPageScreen, Tile, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ListScreen, MusicSearchScreen, MiniPlayer, FullPlayer, SongSheet } from "music.slint";
 
 export { Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block , YtState, YtPage, YtWatch, Vid , AppKeys, Icons }
@@ -104,7 +105,7 @@ export component AppWindow inherits Window {
     callback tab-changed(int);
     /// The colours of the tabs in the bottom bar, and what is on top of them (src/look.rs gives it its colours).
     in property <[TabInk]> tab-inks;
-    out property <string> place: NowState.full ? "song" : ReaderState.open || PageState.open ? "book" : DetailState.open ? "title" : ListState.open ? "list" : MusicPage.open ? "page" : "";
+    out property <string> place: PlayerState.open && PlayerState.page ? "video" : NowState.full ? (NowState.kind != "" ? "listen" : "song") : ReaderState.open || PageState.open ? "book" : DetailState.open ? "title" : ListState.open ? "list" : MusicPage.open ? "page" : "";
     callback look-changed();
     changed place => { root.look-changed(); }
     changed tab => { root.tab-changed(self.tab); }
@@ -280,7 +281,11 @@ export component AppWindow inherits Window {
         background: Theme.surface-container;
         MiniPlayer { y: 2px; }
     }
-    if NowState.full && !PlayerState.open: FullPlayer {
+    if NowState.full && NowState.kind != "" && !PlayerState.open: ListenScreen {
+        width: parent.width; height: parent.height;
+        top-inset: root.top; bottom-inset: root.bottom;
+    }
+    if NowState.full && NowState.kind == "" && !PlayerState.open: FullPlayer {
         width: parent.width; height: parent.height;
         top-inset: root.top; bottom-inset: root.bottom;
     }

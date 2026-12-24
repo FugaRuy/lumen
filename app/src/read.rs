@@ -546,6 +546,24 @@ fn book_add(ui: &AppWindow, i: usize, download: bool) {
     });
 }
 
+fn find_books(ui: &AppWindow) {
+    let bs = ui.global::<BookSearchState>();
+    bs.set_hint(match ui.global::<ReadState>().get_section() { 3 => "LibriVox (free audiobooks) and your catalogs", _ => "Project Gutenberg, Open Library and your catalogs — all free" }.into());
+    bs.set_open(true);
+}
+
+/// Goes to one part of the Read tab ("manga", "book", "novel" or "audiobook").
+pub fn show(ui: &AppWindow, section: &str) {
+    ui.global::<ReadState>().set_section(SECTIONS.iter().position(|s| *s == section).unwrap_or(0) as i32);
+    if ui.get_tab() == crate::TAB_READ { refresh(ui); } else { ui.set_tab(crate::TAB_READ); ui.invoke_tab_changed(crate::TAB_READ); }
+}
+
+/// Read → Books → search, from anywhere.
+pub fn open_search(ui: &AppWindow) {
+    show(ui, "book");
+    find_books(ui);
+}
+
 // ---------------------------------------------------------------- wiring
 
 pub fn wire(ui: &AppWindow) {
@@ -563,18 +581,14 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     rs.on_open_source(move |i| { if let Some(ui) = w.upgrade() { open_source(&ui, i as usize); } });
     let w = ui.as_weak();
-    rs.on_add_link(move || { if let Some(ui) = w.upgrade() { crate::addlink::open(&ui, String::new()); } });
+    rs.on_add_link(move || { if let Some(ui) = w.upgrade() { let s = ui.global::<ReadState>().get_section().clamp(0, 3); crate::addlink::open_reading(&ui, SECTIONS[s as usize]); } });
     let w = ui.as_weak();
     rs.on_search(move || {
         let Some(ui) = w.upgrade() else { return };
         let rs = ui.global::<ReadState>();
         if rs.get_section() == 0 {
             crate::manga::find(&ui, false);
-        } else {
-            let bs = ui.global::<BookSearchState>();
-            bs.set_hint(match rs.get_section() { 3 => "LibriVox (free audiobooks) and your catalogs", _ => "Project Gutenberg, Open Library and your catalogs — all free" }.into());
-            bs.set_open(true);
-        }
+        } else { find_books(&ui); }
     });
     let w = ui.as_weak();
     rs.on_manage_sources(move || { if let Some(ui) = w.upgrade() { crate::settings::open_page(&ui, "manga-sources"); } });

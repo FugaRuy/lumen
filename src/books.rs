@@ -297,6 +297,41 @@ fn format_of(mime: &str, url: &str) -> &'static str {
 
 // ======================= adding things =======================
 
+/// The book number in a Project Gutenberg link: its page, its reader page or one of its files.
+pub fn gutenberg_number(url: &str) -> Option<u64> {
+    if !is_gutenberg(url) { return None; }
+    let u = reqwest::Url::parse(url).ok()?;
+    let parts: Vec<&str> = u.path_segments()?.filter(|p| !p.is_empty()).collect();
+    let digits = |s: &str| s.split('.').next().and_then(|d| d.parse::<u64>().ok()).filter(|n| *n > 0);
+    match parts.as_slice() {
+        ["ebooks" | "files", n, ..] | ["cache", "epub", n, ..] => digits(n),
+        _ => None,
+    }
+}
+
+/// gutenberg.org and its mobile and www addresses.
+pub fn is_gutenberg(url: &str) -> bool {
+    let h = host_of(url).to_lowercase();
+    h == "gutenberg.org" || h.ends_with(".gutenberg.org")
+}
+
+/// "Dracula by Bram Stoker | Project Gutenberg" → ("Dracula", "Bram Stoker")
+fn gutenberg_title(html: &str) -> Option<(String, String)> {
+    let low = html.to_ascii_lowercase();
+    let a = low.find("<title>")? + 7;
+    let t = strip_tags(html.get(a..a + low.get(a..)?.find("</title>")?)?);
+    let t = t.split(" | Project Gutenberg").next()?.split(" - Free Ebook").next()?.trim().to_string();
+    if t.is_empty() || t == "Project Gutenberg" { return None; }
+    Some(match t.rsplit_once(" by ") { Some((a, b)) => (a.trim().to_string(), b.trim().to_string()), None => (t, String::new()) })
+}
+
+/// What a pasted link is, for the Read tab: "search" (Project Gutenberg itself), "book" (one book or a book file) or "".
+pub fn link_kind(url: &str) -> &'static str {
+    if is_gutenberg(url) { return if gutenberg_number(url).is_some() { "book" } else { "search" }; }
+    let path = url.split(['?', '#']).next().unwrap_or("").to_lowercase();
+    if url.starts_with("http") && [".epub", ".pdf", ".mobi", ".azw3", ".cbz"].iter().any(|e| path.ends_with(e)) { "book" } else { "" }
+}
+
 pub struct Hint {
     pub title: String,
     pub author: String,
@@ -329,7 +364,19 @@ fn single_shelf(section: &str) -> (&'static str, &'static str) {
 pub async fn add(app: &App, section: &str, url: &str, hint: Option<&Value>, download: bool) -> Result<Added> {
     let section = section_ok(section)?;
     let url = url.trim();
-    let h = hint.map(hint_from).unwrap_or(Hint { title: String::new(), author: String::new(), thumb: String::new(), format: String::new() });
+    let mut h = hint.map(hint_from).unwrap_or(Hint { title: String::new(), author: String::new(), thumb: String::new(), format: String::new() });
+    // A pasted Project Gutenberg page: the book's own EPUB, with its real title.
+    let gutenberg;
+    let url = match gutenberg_number(url).filter(|_| h.title.is_empty()) {
+        Some(n) => {
+            let page = get_text(app, &format!("https://www.gutenberg.org/ebooks/{n}"), None).await?;
+            let (t, a) = gutenberg_title(&page).unwrap_or((format!("Project Gutenberg book {n}"), String::new()));
+            h = Hint { title: t, author: a, thumb: format!("https://www.gutenberg.org/cache/epub/{n}/pg{n}.cover.medium.jpg"), format: "epub".into() };
+            gutenberg = format!("https://www.gutenberg.org/ebooks/{n}.epub3.images");
+            gutenberg.as_str()
+        }
+        None => url,
+    };
 
     // LibriVox (from the Internet Archive): one shelf entry per book, one item per chapter.
     if let Some(id) = url.strip_prefix("librivox-ia:") {
@@ -1015,6 +1062,23 @@ mod tests {
         assert_eq!(r.len(), 1);
         assert_eq!(r[0]["author"], "Jane Austen");
         assert_eq!(r[0]["url"], "https://www.gutenberg.org/ebooks/1342.epub3.images");
+    }
+
+    #[test]
+    fn gutenberg_links() {
+        for u in ["https://www.gutenberg.org/ebooks/345", "https://gutenberg.org/ebooks/345.epub3.images", "https://www.gutenberg.org/files/345/345-h/345-h.htm",
+                  "https://www.gutenberg.org/cache/epub/345/pg345-images.html", "https://m.gutenberg.org/ebooks/345?x=1"] {
+            assert_eq!((gutenberg_number(u), link_kind(u)), (Some(345), "book"), "{u}");
+        }
+        for u in ["https://www.gutenberg.org/", "https://www.gutenberg.org/ebooks/search/?query=dracula", "https://www.gutenberg.org/ebooks/bookshelf/", "https://gutenberg.org"] {
+            assert_eq!((gutenberg_number(u), link_kind(u)), (None, "search"), "{u}");
+        }
+        assert_eq!(link_kind("https://notgutenberg.org/ebooks/345"), "");
+        assert_eq!(link_kind("https://example.org/a%20book.EPUB?dl=1"), "book");
+        assert_eq!(link_kind("https://www.youtube.com/watch?v=x"), "");
+        assert_eq!(gutenberg_title("<html><title>Dracula by Bram Stoker | Project Gutenberg</title>"), Some(("Dracula".into(), "Bram Stoker".into())));
+        assert_eq!(gutenberg_title("<TITLE>Death by Water by A. Person - Free Ebook</TITLE>"), Some(("Death by Water".into(), "A. Person".into())));
+        assert_eq!(gutenberg_title("<title>Project Gutenberg</title>"), None);
     }
 
     #[test]

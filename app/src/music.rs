@@ -29,6 +29,14 @@ pub struct Q {
     talk: bool,
     /// A YouTube Music song not opened yet (made into a library item when it plays).
     yt: Option<Value>,
+    /// The sound of a YouTube video: it can go back to its picture.
+    video: bool,
+}
+/// "" for a song, or what else is playing: it has its own screen, in the colours of its own tab.
+fn kind_of(q: &Q) -> &'static str {
+    if q.video { return "video"; }
+    if !q.talk { return ""; }
+    match engine().and_then(|e| e.app.db.item(q.id)) { Some(i) if i.section == "audiobook" => "book", _ => "podcast" }
 }
 
 #[derive(Default)]
@@ -132,6 +140,7 @@ pub fn q_of(it: &Item) -> Q {
         thumb: it.thumb.clone(),
         offline: it.status == "done" && !it.file.is_empty(),
         yt: None,
+        video: false,
     }
 }
 
@@ -143,8 +152,34 @@ fn q_of_yt(v: &Value) -> Q {
     }).unwrap_or(0.0);
     Q {
         id: 0, talk: false, title: v["title"].as_str().unwrap_or("").to_string(), artist: v["artist"].as_str().or(v["channel"].as_str()).unwrap_or("").to_string(),
-        album: v["album"].as_str().unwrap_or("").to_string(), duration: dur, thumb: v["thumb"].as_str().unwrap_or("").to_string(), offline: false, yt: Some(v.clone()),
+        album: v["album"].as_str().unwrap_or("").to_string(), duration: dur, thumb: v["thumb"].as_str().unwrap_or("").to_string(), offline: false, yt: Some(v.clone()), video: false,
     }
+}
+
+/// Goes on with a video's sound only, from second `at`.
+pub fn play_video_sound(ui: &AppWindow, v: Value, at: f64) {
+    ui.global::<NowState>().set_from("".into());
+    with(|p| { p.queue = vec![Q { talk: true, video: true, ..q_of_yt(&v) }]; p.shuffle = false; p.repeat = 0; p.start_at = at; reorder(p, 0); });
+    crate::player::pause_if_open(ui);
+    load_current(ui);
+    let ns = ui.global::<NowState>();
+    ns.set_view("".into());
+    ns.set_full(true);
+}
+
+/// Back to where the sound belongs: the video's picture (where the sound is now), the podcast or the audiobook.
+fn open_origin(ui: &AppWindow) {
+    let Some(q) = with(|p| current(p)) else { return };
+    let ns = ui.global::<NowState>();
+    if let (true, Some(v)) = (q.video, q.yt.clone()) {
+        let at = AUDIO.get().and_then(|m| m.get_f64("time-pos")).filter(|t| *t > 0.0).unwrap_or(ns.get_position() as f64);
+        stop(ui);
+        crate::youtube::play_from(ui, v, Some(at));
+        return;
+    }
+    ns.set_full(false);
+    let Some((section, sid)) = engine().and_then(|e| e.app.db.item(q.id)).and_then(|i| Some((i.section.clone(), i.source_id?))) else { return };
+    if section == "audiobook" { crate::read::open_page(ui, false, sid); } else { crate::detail::open(ui, sid); }
 }
 
 /// Plays YouTube Music songs straight away. `radio`: keep going with YouTube Music's mix after them.
@@ -232,7 +267,7 @@ pub fn song_of(q: &Q, current: Option<i64>) -> Song {
 pub fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> { ModelRc::from(Rc::new(VecModel::from(v))) }
 
 /// Where a song's picture comes from: the file's own cover if downloaded, else its thumbnail.
-pub fn art_path(q: &Q) -> String { if q.talk { format!("/api/cover/i/{}", q.id) } else if q.offline { format!("/api/music/cover/{}", q.id) } else { q.thumb.clone() } }
+pub fn art_path(q: &Q) -> String { if q.video { q.thumb.clone() } else if q.talk { format!("/api/cover/i/{}", q.id) } else if q.offline { format!("/api/music/cover/{}", q.id) } else { q.thumb.clone() } }
 
 /// Loads pictures for the songs in a model (48 dp squares).
 fn load_song_art(ui: &AppWindow, which: &'static str, qs: Vec<Q>) {
@@ -431,7 +466,7 @@ fn load_current(ui: &AppWindow) {
     if q.talk && start_at == 0.0 {
         if let Some(i) = engine.app.db.item(q.id).filter(|i| !i.watched && i.position > 10.0) { start_at = i.position; }
     }
-    let speed = if q.talk { talk_speed() } else { 1.0 };
+    let speed = if q.talk && !q.video { talk_speed() } else { 1.0 };
     let _ = m.set("speed", &format!("{speed}"));
     let ns = ui.global::<NowState>();
     ns.set_has(true);
@@ -439,6 +474,11 @@ fn load_current(ui: &AppWindow) {
     ns.set_artist(q.artist.as_str().into());
     ns.set_album(q.album.as_str().into());
     ns.set_talk(q.talk);
+    let kind = kind_of(&q);
+    if ns.get_kind() != kind { ns.set_has_cover(false); }
+    ns.set_kind(kind.into());
+    crate::look::small(ui);
+    if ns.get_full() { crate::look::refresh(ui, true); }
     ns.set_speed(speed as f32);
     if q.talk && ns.get_view() == "lyrics" { ns.set_view("".into()); }
     ns.set_loading(true);
@@ -459,7 +499,7 @@ fn load_current(ui: &AppWindow) {
         let mut q = q;
         // A YouTube Music song: its library item first (one local step), so history, lyrics and downloads work.
         if let (0, Some(v)) = (q.id, yt_song) {
-            let body = json!({ "id": v["id"], "title": v["title"], "artist": v["artist"], "album": v["album"], "thumb": v["thumb"], "duration": q.duration, "audio": true });
+            let body = json!({ "id": v["id"], "title": v["title"], "artist": v["artist"], "album": v["album"], "thumb": v["thumb"], "duration": q.duration, "audio": !q.video, "channel": v["channel"] });
             match engine.call("POST", "/api/yt/open", Some(body)).await.ok().and_then(|o| o["item"].as_i64()) {
                 Some(item) => {
                     let old = q.title.clone();
@@ -476,10 +516,10 @@ fn load_current(ui: &AppWindow) {
                 None => { if is_turn() { crate::toast(w.clone(), format!("Couldn't play “{}”", q.title)); } return; }
             }
         }
-        let mut src = engine.call("POST", &format!("/api/items/{}/source", q.id), None).await;
+        let mut src = engine.call("POST", &format!("/api/items/{}/source", q.id), q.video.then(|| json!({ "sound": true }))).await;
         if src.is_err() && is_turn() { // once more: the internet or YouTube may just have hiccuped
             tokio::time::sleep(Duration::from_millis(1200)).await;
-            if is_turn() { src = engine.call("POST", &format!("/api/items/{}/source", q.id), None).await; }
+            if is_turn() { src = engine.call("POST", &format!("/api/items/{}/source", q.id), q.video.then(|| json!({ "sound": true }))).await; }
         }
         match src {
             Ok(src) => {
@@ -590,8 +630,10 @@ async fn show_cover(engine: Arc<lumen::Embedded>, w: slint::Weak<AppWindow>, q: 
             let _ = img.thumbnail(512, 512).to_rgb8().save(&file);
             if is_turn() { with(|p| { p.art_file = file.to_string_lossy().into(); p.last_media = (false, -1); }); }
         }
-        let mut img = images::load(&engine, &path, px, px, Slot::Square).await;
-        if img.is_none() && !q.thumb.is_empty() { img = images::load(&engine, &q.thumb, px, px, Slot::Square).await; }
+        // Everything in its own shape: a wide video, a tall book, a square song or podcast.
+        let (pw, ph, slot) = match kind_of(&q) { "video" => (px, px * 9 / 16, Slot::Shaped), "book" => (px / 3, px / 2, Slot::Shaped), _ => (px, px, Slot::Square) };
+        let mut img = images::load(&engine, &path, pw, ph, slot).await;
+        if img.is_none() && !q.thumb.is_empty() { img = images::load(&engine, &q.thumb, pw, ph, slot).await; }
         if let Some(img) = img {
             let w = w.clone();
             let i2 = img.clone();
@@ -1194,6 +1236,7 @@ pub fn wire(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return };
         if let Some(m) = AUDIO.get() { let _ = m.set("speed", &format!("{s:.2}")); }
         ui.global::<NowState>().set_speed(s);
+        if ui.global::<NowState>().get_kind() == "video" { return; }
         let mut l = crate::settings::local(); l["talk_speed"] = json!((s as f64 * 100.0).round() / 100.0); crate::settings::save_local_pub(&l);
     });
     ns.on_seek(move |s| { if let Some(m) = AUDIO.get() { let _ = m.command(&["seek", &format!("{s}"), "absolute"]); } });
@@ -1255,6 +1298,8 @@ pub fn wire(ui: &AppWindow) {
         ui.global::<NowState>().set_sleep_min(min.max(0));
         crate::toast(ui.as_weak(), match min { 0 => "Sleep timer off".into(), m if m < 0 => "Music stops after this song".into(), m => format!("Music stops in {m} min") });
     });
+    let w = ui.as_weak();
+    ns.on_open_origin(move || { if let Some(ui) = w.upgrade() { open_origin(&ui); } });
     let w = ui.as_weak();
     ns.on_stop(move || { if let Some(ui) = w.upgrade() { stop(&ui); } });
 

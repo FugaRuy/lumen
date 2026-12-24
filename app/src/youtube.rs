@@ -285,7 +285,10 @@ fn open_value(ui: &AppWindow, v: Value) {
 }
 
 /// Plays a video on its watch page: small player on top, details and related videos below.
-pub fn play(ui: &AppWindow, v: Value) {
+pub fn play(ui: &AppWindow, v: Value) { play_from(ui, v, None) }
+
+/// `at`: go on at this second (back from listening); without it, where you left off.
+pub fn play_from(ui: &AppWindow, v: Value, at: Option<f64>) {
     let Some(engine) = engine() else { return };
     let id = v["id"].as_str().unwrap_or("").to_string();
     if id.is_empty() { return; }
@@ -321,7 +324,7 @@ pub fn play(ui: &AppWindow, v: Value) {
         // The video starts right away; the page around it (description, related videos) follows when it's there.
         let start = async {
             match engine.call("POST", "/api/yt/open", Some(body)).await.ok().and_then(|o| o["item"].as_i64()) {
-                Some(item) => crate::player::open_turn(w.clone(), item, turn),
+                Some(item) => crate::player::open_turn(w.clone(), item, turn, at),
                 None => crate::player::fail_turn(w.clone(), "Couldn't open this video".into(), turn),
             }
         };
@@ -498,8 +501,7 @@ pub fn wire(ui: &AppWindow) {
         let c = with(|s| s.current.clone());
         let pos = crate::player::position();
         crate::player::close(&ui);
-        crate::music::play_yt(&ui, vec![json!({ "kind": "song", "id": c["id"], "title": c["title"], "artist": c["channel"], "thumb": c["thumb"], "duration": c["duration"] })], 0, pos, false);
-        crate::toast(ui.as_weak(), "Playing as audio — controls are in the notification and on the lock screen".into());
+        crate::music::play_video_sound(&ui, c, pos);
     });
     let w = ui.as_weak();
     yw.on_copy_link(move || {
@@ -532,7 +534,7 @@ pub fn demo_page(ui: &AppWindow) {
     yw.set_description("This is the description.\nIt has a few lines.".into());
     yw.set_likes("52K".into());
     yw.set_skipped(1);
-    with(|s| s.current = json!({ "id": "demo" }));
+    with(|s| s.current = json!({ "id": "demodemo123", "title": "A sample video title that is long enough to wrap onto a second line", "channel": "Sample Channel", "duration": "40:00", "thumb": std::env::var("LUMEN_DEMO_THUMB").unwrap_or_default() }));
     let items: Vec<Value> = (0..8).map(|i| json!({ "kind": "video", "id": format!("d{i}"), "title": format!("Related video number {i} with a title"), "channel": "Another channel", "views": "12K views", "published": "1 week ago", "duration": "12:34", "thumb": "" })).collect();
     fill(ui, Which::Related, items, None, false);
     let ps = ui.global::<PlayerState>();

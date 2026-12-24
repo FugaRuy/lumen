@@ -89,9 +89,66 @@ pub fn wire(ui: &AppWindow) {
     });
 }
 
+/// Opens the screen from Read: the link is a manga, book, novel or audiobook.
+pub fn open_reading(ui: &AppWindow, section: &str) {
+    open(ui, String::new());
+    ui.global::<AddState>().set_section(section.into());
+}
+
+/// Links that go to the Read tab. True when this was one.
+fn reading(ui: &AppWindow, url: &str) -> bool {
+    let a = ui.global::<AddState>();
+    let from = a.get_section().to_string();
+    let kind = lumen::books::link_kind(url);
+    if kind == "search" {
+        a.set_url("".into());
+        a.set_open(false);
+        crate::read::open_search(ui);
+        crate::toast(ui.as_weak(), "Project Gutenberg is built in: type a title or an author".into());
+        return true;
+    }
+    // Opened from Read, the link belongs to that section; a book link is a book from anywhere.
+    let section = match (from.as_str(), kind) { ("", "") => return false, (_, "book") if from != "manga" && from != "novel" => "book", ("", _) => "book", (f, _) => f }.to_string();
+    if section == "book" && kind != "book" {
+        a.set_error("That page isn't a book. Paste a link to an EPUB or PDF, or to a book on gutenberg.org. For other free books, tap the search icon in Read → Books.".into());
+        return true;
+    }
+    let Some(engine) = engine() else { return true };
+    ui.invoke_focus_keys();
+    a.set_busy(true);
+    a.set_busy_text(match section.as_str() { "manga" => "Reading the manga's page…", "novel" => "Looking for the chapters… long novels can take a minute.", "audiobook" => "Looking up the audiobook…", _ => "Getting the book…" }.into());
+    let n = N.with(|n| { let mut n = n.borrow_mut(); *n += 1; *n });
+    let (w, url) = (ui.as_weak(), url.to_string());
+    crate::rt().spawn(async move {
+        // One book is saved right away; of a novel or a manga you choose the chapters on its page.
+        let r = if section == "manga" && kind != "book" { engine.call("POST", "/api/manga/link", Some(json!({ "url": url }))).await.map(|v| (true, v["id"].as_i64(), String::new())) }
+            else { engine.call("POST", "/api/read/add", Some(json!({ "section": section, "url": url, "download": kind == "book" }))).await
+                .map(|v| (false, v["source_id"].as_i64(), v["title"].as_str().unwrap_or("").to_string())) };
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = w.upgrade() else { return };
+            if N.with(|x| *x.borrow()) != n { return; }
+            let a = ui.global::<AddState>();
+            a.set_busy(false);
+            match r {
+                Ok((manga, id, title)) => {
+                    a.set_url("".into());
+                    a.set_open(false);
+                    ui.invoke_focus_keys();
+                    crate::read::show(&ui, &section);
+                    if let Some(id) = id { crate::read::open_page(&ui, manga, id); }
+                    if kind == "book" { crate::toast(ui.as_weak(), format!("Downloading “{title}”: tap it when it's ready")); }
+                }
+                Err(e) => a.set_error(format!("Couldn't add it: {e}").into()),
+            }
+        });
+    });
+    true
+}
+
 /// Opens the screen, optionally with a link (shared from another app) that's looked up at once.
 pub fn open(ui: &AppWindow, url: String) {
     let a = ui.global::<AddState>();
+    a.set_section("".into());
     a.set_open(true);
     if !url.is_empty() {
         let l = pick_link(&url);
@@ -151,6 +208,7 @@ fn look_up(ui: &AppWindow, url: String) {
         a.set_error("Spotify links go in Music → Import a Spotify playlist.".into());
         return;
     }
+    if !is_torrent(&url) && reading(ui, &url) { return; }
     ui.invoke_focus_keys();
     let torrent = is_torrent(&url);
     a.set_busy(true);

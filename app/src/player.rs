@@ -354,7 +354,7 @@ static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0)
 fn next_turn() -> u64 { TURN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 }
 pub fn is_turn(t: u64) -> bool { TURN.load(std::sync::atomic::Ordering::SeqCst) == t }
 /// `open`, if nothing else was asked for since `show_loading` gave this number.
-pub fn open_turn(ui: slint::Weak<AppWindow>, id: i64, turn: u64) { if is_turn(turn) { open(ui, id); } }
+pub fn open_turn(ui: slint::Weak<AppWindow>, id: i64, turn: u64, at: Option<f64>) { if is_turn(turn) { AGAIN.store(0, Relaxed); open_as(ui, id, at, ""); } }
 /// Another text while it loads.
 pub fn say_turn(ui: slint::Weak<AppWindow>, text: String, turn: u64) {
     let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { let ps = ui.global::<PlayerState>(); if is_turn(turn) && ps.get_loading() { ps.set_loading_text(text.into()); } } });
