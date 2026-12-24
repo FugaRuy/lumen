@@ -45,9 +45,10 @@ export component Glow inherits Rectangle {
     y: 0;
     width: 100%;
     height: 380px;
-    opacity: root.strength * (Theme.oled ? 0.45 : 1);
-    Image { source: Art.glow; colorize: Theme.glow; image-fit: fill; x: -0.45 * parent.width; y: -240px; width: parent.width * 1.35; height: 560px; }
-    Image { source: Art.glow; colorize: Theme.glow2; image-fit: fill; x: 0.25 * parent.width; y: -250px; width: parent.width * 1.2; height: 480px; }
+    // (in the colour itself: see-through as a whole would cost a second screen of drawing for every picture)
+    property <float> k: root.strength * (Theme.oled ? 0.45 : 1);
+    Image { source: Art.glow; colorize: Theme.glow.with-alpha(root.k); image-fit: fill; x: -0.45 * parent.width; y: -240px; width: parent.width * 1.35; height: 560px; }
+    Image { source: Art.glow; colorize: Theme.glow2.with-alpha(root.k); image-fit: fill; x: 0.25 * parent.width; y: -250px; width: parent.width * 1.2; height: 480px; }
 }
 
 /// A full-screen page.

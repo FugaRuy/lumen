@@ -28,6 +28,7 @@ fn text(ui: &AppWindow, words: &str) -> String {
     let mut t = format!("What went wrong: {}\n\nLumen {} (build {})\n{}\nScreen: {} x {}, internet: {}\n", if words.trim().is_empty() { "(nothing written)" } else { words.trim() }, env!("CARGO_PKG_VERSION"), lumen::update::build().get(..7).unwrap_or("own"), crate::jvm::phone(), ui.window().size().width, ui.window().size().height, if crate::net::off() { "no" } else if lumen::jobs::METERED.load(std::sync::atomic::Ordering::Relaxed) { "mobile data" } else { "Wi-Fi" });
     if let Some(e) = crate::ENGINE.get() {
         let s = e.app.settings();
+        let d = crate::smooth::told(); if !d.is_empty() { t += &format!("{d}\n"); }
         t += &format!("Settings: wifi only {}, at night only {}, VPN only {}, decoding {}, ahead {}\n", s.wifi_only, s.night_only, s.killswitch, l["decoding"].as_str().unwrap_or("standard"), l["ahead"].as_str().unwrap_or("standard"));
         t += &format!("Library: {} entries, {} add-ons, {} sources, {} downloads going\n", e.app.db.sources().map(|s| s.len()).unwrap_or(0), e.app.db.addons().len(), lumen::probe::list(&e.app).len(), e.app.jobs.snapshot().iter().filter(|j| j.finished == 0).count());
         if let Ok(p) = std::fs::read_to_string(e.app.data.join("last-problem.txt")) { if !p.trim().is_empty() { t += &format!("\nLast crash:\n{}\n", tidy(&p)); } }

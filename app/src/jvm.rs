@@ -374,6 +374,8 @@ pub fn share_files(files: &[&Path]) -> bool {
 }
 /// The phone wakes Lumen up at this hour to go on with big downloads (-1 = no need).
 pub fn wake_at(hour: i32) { sys_text("wakeAt", &hour.to_string()); }
+/// The most pictures a second this screen can show.
+pub fn refresh_rate() -> u32 { sys_string("refresh").and_then(|s| s.parse().ok()).unwrap_or(if cfg!(target_os = "android") { 0 } else { 60 }) }
 /// What kind of phone, for a report.
 pub fn phone() -> String { sys_string("phone").unwrap_or_else(|| "Preview on a computer".into()) }
 /// Shows notifications for new things (JSON from the engine's news::take). Desktop preview: added to the file LUMEN_NEWS.

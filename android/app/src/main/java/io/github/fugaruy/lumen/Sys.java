@@ -281,6 +281,17 @@ public final class Sys {
     /** At this hour Lumen goes on with big downloads, also when it's closed (Night.java). */
     public static void wakeAt(Activity a, String hour) { Night.set(a.getApplicationContext(), Integer.parseInt(hour)); }
 
+    /** The most pictures a second this screen shows, at the size it's set to. */
+    @SuppressWarnings("deprecation")
+    public static String refresh(Activity a) {
+        android.view.Display d = Build.VERSION.SDK_INT >= 30 ? a.getDisplay() : a.getWindowManager().getDefaultDisplay();
+        if (d == null) return "60";
+        android.view.Display.Mode now = d.getMode();
+        float best = now.getRefreshRate();
+        for (android.view.Display.Mode m : d.getSupportedModes()) if (m.getPhysicalWidth() == now.getPhysicalWidth() && m.getPhysicalHeight() == now.getPhysicalHeight()) best = Math.max(best, m.getRefreshRate());
+        return String.valueOf(Math.round(best));
+    }
+
     /** A site's own page, where it can check that you're a person (android/sources, SiteCheck). */
     public static void siteCheck(Activity a, String url) {
         a.runOnUiThread(() -> a.startActivity(new Intent(a, io.github.fugaruy.lumen.sources.SiteCheck.class).putExtra("url", url)));

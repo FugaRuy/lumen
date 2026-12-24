@@ -12,7 +12,11 @@ fn android_main(app: AndroidApp) {
     log_output();
     log("Lumen starting");
     crate::jvm::set_activity(app.activity_as_ptr());
-    slint::android::init(app.clone()).expect("Slint Android backend");
+    let _ = crate::smooth::APP.set(app.clone());
+    slint::android::init_with_event_listener(app.clone(), |e| {
+        use slint::android::android_activity::{MainEvent, PollEvent};
+        if matches!(e, PollEvent::Main(MainEvent::InputAvailable)) { crate::smooth::moving(); }
+    }).expect("Slint Android backend");
     let files = app.internal_data_path().unwrap_or_else(|| "/data/local/tmp/lumen".into());
     // Sources made for Mihon: started when one is needed.
     let cache = files.parent().unwrap_or(&files).join("cache");

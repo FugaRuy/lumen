@@ -153,6 +153,7 @@ pub fn install(ui: &AppWindow, mpv: Arc<Mpv>) {
         let Some(ui) = weak.upgrade() else { return };
         match state {
             RenderingState::RenderingSetup => {
+                crate::smooth::new_window();
                 if let GraphicsAPI::NativeOpenGL { get_proc_address } = api {
                     let gl = unsafe { glow::Context::from_loader_function_cstr(|s| get_proc_address(s)) };
                     // mpv's renderer must exist before a file loads, so it is made as soon as GL is ready.
@@ -162,6 +163,7 @@ pub fn install(ui: &AppWindow, mpv: Arc<Mpv>) {
                 }
             }
             RenderingState::BeforeRendering => {
+                crate::smooth::before();
                 let mut s = surface.borrow_mut();
                 let Some(s) = s.as_mut() else { return };
                 // Testing: as if Android took the window away while this file exists (the preview's window never goes).
@@ -180,7 +182,7 @@ pub fn install(ui: &AppWindow, mpv: Arc<Mpv>) {
                 s.size = (size.width.max(2), size.height.max(2));
                 unsafe { s.draw() };
             }
-            RenderingState::AfterRendering => { crate::look::FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+            RenderingState::AfterRendering => { crate::smooth::after(); crate::look::FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
             RenderingState::RenderingTeardown => {
                 // First: mpv turns the picture off for good when its renderer goes.
                 crate::player::window_gone();

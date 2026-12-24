@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Drawn with design/crew3d.py -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/bg" />
-    <foreground android:drawable="@drawable/ic_fg" />
-    <monochrome android:drawable="@drawable/ic_fg" />
+    <background android:drawable="@mipmap/ic_art" />
+    <foreground android:drawable="@android:color/transparent" />
+    <monochrome android:drawable="@drawable/ic_mono" />
 </adaptive-icon>
