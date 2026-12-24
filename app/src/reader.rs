@@ -257,7 +257,7 @@ fn load_chapter(ui: &AppWindow) {
     let chapter_dir = path.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
     crate::rt().spawn(async move {
         let html = engine.bytes(&path).await.map(|b| String::from_utf8_lossy(&b).to_string());
-        let (blocks, title) = match &html { Ok(h) => html_blocks(h, &chapter_dir, &base), Err(_) => (vec![], String::new()) };
+        let (blocks, title) = match &html { Ok(h) => lumen::reader::blocks(h, &chapter_dir, &base), Err(_) => (vec![], String::new()) };
         let imgs: Vec<(usize, String)> = blocks.iter().enumerate().filter(|(_, b)| b.0 == "img").map(|(i, b)| (i, b.1.clone())).collect();
         let err = html.as_ref().err().map(|e| e.to_string());
         let w2 = w.clone();
@@ -293,80 +293,6 @@ fn load_chapter(ui: &AppWindow) {
             });
         }
     });
-}
-
-/// Turns a chapter's HTML into paragraphs, headings, quotes, pictures and breaks.
-fn html_blocks(html: &str, dir: &str, base: &str) -> (Vec<(&'static str, String)>, String) {
-    use scraper::{ElementRef, Html, Node, Selector};
-    let doc = Html::parse_document(html);
-    let mut out: Vec<(&'static str, String)> = vec![];
-    let title = Selector::parse("title").ok().and_then(|s| doc.select(&s).next()).map(|t| t.text().collect::<String>().trim().to_string()).unwrap_or_default();
-    let body = Selector::parse("body").ok().and_then(|s| doc.select(&s).next());
-    let root = match body { Some(b) => b, None => doc.root_element() };
-
-    fn resolve(dir: &str, base: &str, src: &str) -> String {
-        if src.starts_with("http") || src.starts_with("/api/") { return src.to_string(); }
-        // dir is ".../f/OEBPS/Text"; src like "../Images/a.jpg"
-        let rel = dir.strip_prefix(base).unwrap_or(dir);
-        let mut parts: Vec<&str> = rel.split('/').filter(|p| !p.is_empty()).collect();
-        for seg in src.split('/') {
-            match seg { ".." => { parts.pop(); } "." | "" => {} s => parts.push(s) }
-        }
-        format!("{base}{}", parts.join("/"))
-    }
-    fn inline_text(e: ElementRef, buf: &mut String) {
-        for c in e.children() {
-            match c.value() {
-                Node::Text(t) => buf.push_str(&t.replace(['\n', '\r', '\t'], " ")),
-                Node::Element(el) => {
-                    let name = el.name();
-                    if name == "br" { buf.push('\n'); continue; }
-                    if matches!(name, "script" | "style") { continue; }
-                    if let Some(ce) = ElementRef::wrap(c) { inline_text(ce, buf); }
-                }
-                _ => {}
-            }
-        }
-    }
-    fn push_text(out: &mut Vec<(&'static str, String)>, kind: &'static str, t: String) {
-        let t = t.split('\n').map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n").trim().to_string();
-        if !t.is_empty() { out.push((kind, t)); }
-    }
-    fn walk(e: ElementRef, out: &mut Vec<(&'static str, String)>, dir: &str, base: &str) {
-        let block = |n: &str| matches!(n, "p" | "div" | "section" | "article" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" | "ul" | "ol" | "li" | "table" | "tr" | "figure" | "figcaption" | "pre" | "hr" | "img" | "image" | "svg" | "body" | "main" | "header" | "footer" | "aside" | "nav" | "dl" | "dt" | "dd");
-        let mut buf = String::new();
-        for c in e.children() {
-            match c.value() {
-                Node::Text(t) => buf.push_str(&t.replace(['\n', '\r', '\t'], " ")),
-                Node::Element(el) => {
-                    let name = el.name();
-                    let Some(ce) = ElementRef::wrap(c) else { continue };
-                    if matches!(name, "script" | "style" | "head") { continue; }
-                    if name == "br" { buf.push('\n'); continue; }
-                    if !block(name) {
-                        // an inline element that holds pictures still shows them
-                        if ce.select(&scraper::Selector::parse("img").unwrap()).next().is_some() { push_text(out, "p", std::mem::take(&mut buf)); walk(ce, out, dir, base); } else { inline_text(ce, &mut buf); }
-                        continue;
-                    }
-                    push_text(out, "p", std::mem::take(&mut buf));
-                    match name {
-                        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => { let mut t = String::new(); inline_text(ce, &mut t); push_text(out, "h", t); }
-                        "blockquote" => { let mut t = String::new(); inline_text(ce, &mut t); push_text(out, "quote", t); }
-                        "hr" => out.push(("hr", String::new())),
-                        "img" => { if let Some(src) = el.attr("src") { out.push(("img", resolve(dir, base, src))); } }
-                        "image" => { if let Some(src) = el.attr("xlink:href").or(el.attr("href")) { out.push(("img", resolve(dir, base, src))); } }
-                        "li" => { let mut t = String::new(); inline_text(ce, &mut t); push_text(out, "p", format!("• {}", t.trim())); }
-                        "pre" => { let t: String = ce.text().collect(); if !t.trim().is_empty() { out.push(("p", t)); } }
-                        _ => walk(ce, out, dir, base),
-                    }
-                }
-                _ => {}
-            }
-        }
-        push_text(out, "p", buf);
-    }
-    walk(root, &mut out, dir, base);
-    (out, title)
 }
 
 // ---------------------------------------------------------------- wiring

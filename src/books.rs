@@ -992,7 +992,7 @@ pub async fn export(app: &App, ids: &[i64], format: &str, name: &str) -> Result<
                 match reader::kind_of(&p) {
                     "html" => { let (t, paras) = reader::chapter_paras(&std::fs::read_to_string(&p)?); chapters.push(reader::EpubChapter { title: if t.is_empty() { it.title.clone() } else { t }, paras }); }
                     "text" => { let t = std::fs::read_to_string(&p)?; chapters.push(reader::EpubChapter { title: it.title.clone(), paras: t.split("\n\n").map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect() }); }
-                    "epub" if items.len() == 1 => { let dest = unique(out_dir.join(format!("{stem}.epub"))); std::fs::copy(&p, &dest)?; return Ok(dest); }
+                    "epub" if items.len() == 1 => { let dest = unique(out_dir.join(format!("{stem}.epub"))); std::fs::copy(crate::reader::as_zip(&p)?, &dest)?; return Ok(dest); }
                     _ => bail!("“{}” can't go into an EPUB", it.title),
                 }
             }

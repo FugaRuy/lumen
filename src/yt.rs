@@ -1574,6 +1574,7 @@ mod tests {
         }
         println!("YT-LIVE calm: {} dislikes {:?}", crate::ytmore::calm(&app, "dQw4w9WgXcQ", "Rick Astley - Never Gonna Give You Up").await, crate::ytmore::dislikes(&app, "dQw4w9WgXcQ").await);
         crate::skip::live(&app).await;
+        crate::reading::live(&app).await;
         let c = channel(&app, "UCuAXFkgsw1L7xaCfnd5JJOw", "videos", None).await;
         report("channel", &c, &|v| format!("{:?} {} items subs {:?}", v["title"], n(v), v["subs"]));
         let f = channel_feed(&app, "UCuAXFkgsw1L7xaCfnd5JJOw").await.map(|l| json!({ "items": l }));

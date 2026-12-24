@@ -46,20 +46,19 @@ fn is_pdf(p: &Path) -> bool { ext_of(p) == "pdf" && p.is_file() }
 pub fn kind_of(path: &Path) -> &'static str {
     if path.is_dir() { return "images"; }
     match ext_of(path).as_str() {
-        "epub" => "epub",
+        "epub" | "mobi" | "azw" | "azw3" | "prc" => "epub",
         "pdf" => if PDF.get().is_some() { "images" } else { "pdf" },
         "cbz" | "zip" | "cbr" | "rar" | "cb7" | "7z" => "images",
         "txt" | "md" => "text",
         "html" | "htm" | "xhtml" => "html",
         e if AUDIO_EXT.contains(&e) => "audio",
         e if IMG_EXT.contains(&e) => "image",
-        "mobi" | "azw" | "azw3" => "unsupported-kindle",
         _ => "unknown",
     }
 }
 
 fn open_zip(path: &Path) -> Result<zip::ZipArchive<std::fs::File>> {
-    let f = std::fs::File::open(path).with_context(|| format!("Can't open {}", path.display()))?;
+    let f = std::fs::File::open(as_zip(path)?).with_context(|| format!("Can't open {}", path.display()))?;
     Ok(zip::ZipArchive::new(f).context("This file is damaged or isn't a zip/EPUB")?)
 }
 
@@ -152,7 +151,9 @@ pub fn epub_info(path: &Path) -> Result<Value> {
     if spine.is_empty() { bail!("This EPUB has no chapters"); }
 
     // Table of contents: EPUB 3 nav document, else the older NCX.
-    let mut toc: Vec<(String, String)> = vec![];
+    // (title, file, the mark in it, how deep)
+    let mut toc: Vec<(String, String, String, usize)> = vec![];
+    let mark = |h: &str| h.split_once('#').map(|x| percent_decode(x.1)).unwrap_or_default();
     if let Some(nav_path) = &nav {
         if let Ok(b) = zip_read(path, nav_path) {
             let s = String::from_utf8_lossy(&b).to_string();
@@ -161,7 +162,7 @@ pub fn epub_info(path: &Path) -> Result<Value> {
                 let toc_nav = navs.iter().find(|n| n.attributes().any(|a| a.name() == "type" && a.value() == "toc")).or(navs.first());
                 if let Some(tn) = toc_nav {
                     for a in tn.descendants().filter(|n| n.tag_name().name() == "a") {
-                        if let Some(h) = a.attribute("href") { toc.push((xml_text(a), join_href(&dir_of(nav_path), h))); }
+                        if let Some(h) = a.attribute("href") { toc.push((xml_text(a), join_href(&dir_of(nav_path), h), mark(h), a.ancestors().filter(|n| n.tag_name().name() == "ol").count().saturating_sub(1))); }
                     }
                 }
             }
@@ -175,17 +176,105 @@ pub fn epub_info(path: &Path) -> Result<Value> {
                     for np in d.descendants().filter(|n| n.tag_name().name() == "navPoint") {
                         let label = np.children().find(|n| n.tag_name().name() == "navLabel").map(xml_text).unwrap_or_default();
                         let src = np.children().find(|n| n.tag_name().name() == "content").and_then(|n| n.attribute("src"));
-                        if let Some(src) = src { toc.push((label, join_href(&dir_of(ncx_path), src))); }
+                        if let Some(src) = src { toc.push((label, join_href(&dir_of(ncx_path), src), mark(src), np.ancestors().filter(|n| n.tag_name().name() == "navPoint").count().saturating_sub(1))); }
                     }
                 }
             }
         }
     }
-    let toc: Vec<Value> = toc.into_iter().filter(|(t, _)| !t.is_empty())
-        .filter_map(|(t, h)| spine.iter().position(|s| *s == h).map(|i| json!({ "title": t, "index": i }))).collect();
+    let toc: Vec<Value> = toc.into_iter().filter(|t| !t.0.is_empty())
+        .filter_map(|(t, h, m, deep)| spine.iter().position(|s| *s == h).map(|i| json!({ "title": t, "index": i, "mark": m, "deep": deep.min(3) }))).collect();
     // Fallback cover: the first image in the book.
     let cover = cover.or_else(|| manifest.values().find(|(p, mt)| mt.starts_with("image/") && p.to_lowercase().contains("cover")).map(|x| x.0.clone()));
-    Ok(json!({ "type": "epub", "title": title, "author": author, "spine": spine, "toc": toc, "cover": cover }))
+    Ok(json!({ "type": "epub", "title": title, "author": author, "lang": meta("language"), "spine": spine, "toc": toc, "cover": cover }))
+}
+
+/// A chapter as the reader shows it.
+#[derive(Default)]
+pub struct Chapter {
+    /// What it is (p, h, quote, img, hr) and its text or address.
+    pub blocks: Vec<(&'static str, String)>,
+    pub title: String,
+    /// Marks the contents point at, and the block they stand before.
+    pub anchors: Vec<(String, usize)>,
+}
+/// Turns a chapter's HTML into paragraphs, headings, quotes, pictures and breaks.
+pub fn blocks(html: &str, dir: &str, base: &str) -> Chapter {
+    use scraper::{ElementRef, Html, Node, Selector};
+    let doc = Html::parse_document(html);
+    let mut out: Vec<(&'static str, String)> = vec![];
+    let title = Selector::parse("title").ok().and_then(|s| doc.select(&s).next()).map(|t| t.text().collect::<String>().trim().to_string()).unwrap_or_default();
+    let body = Selector::parse("body").ok().and_then(|s| doc.select(&s).next());
+    let root = match body { Some(b) => b, None => doc.root_element() };
+
+    fn resolve(dir: &str, base: &str, src: &str) -> String {
+        if src.starts_with("http") || src.starts_with("/api/") { return src.to_string(); }
+        // dir is ".../f/OEBPS/Text"; src like "../Images/a.jpg"
+        let rel = dir.strip_prefix(base).unwrap_or(dir);
+        let mut parts: Vec<&str> = rel.split('/').filter(|p| !p.is_empty()).collect();
+        for seg in src.split('/') {
+            match seg { ".." => { parts.pop(); } "." | "" => {} s => parts.push(s) }
+        }
+        format!("{base}{}", parts.join("/"))
+    }
+    fn inline_text(e: ElementRef, buf: &mut String) {
+        for c in e.children() {
+            match c.value() {
+                Node::Text(t) => buf.push_str(&t.replace(['\n', '\r', '\t'], " ")),
+                Node::Element(el) => {
+                    let name = el.name();
+                    if name == "br" { buf.push('\n'); continue; }
+                    if matches!(name, "script" | "style") { continue; }
+                    if let Some(ce) = ElementRef::wrap(c) { inline_text(ce, buf); }
+                }
+                _ => {}
+            }
+        }
+    }
+    fn push_text(out: &mut Vec<(&'static str, String)>, kind: &'static str, t: String) {
+        let t = t.split('\n').map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n").trim().to_string();
+        if !t.is_empty() { out.push((kind, t)); }
+    }
+    fn note(e: &scraper::node::Element, at: usize, marks: &mut Vec<(String, usize)>) { if let Some(id) = e.attr("id").or(e.attr("name")) { marks.push((id.to_string(), at)); } }
+    fn notes(e: ElementRef, at: usize, marks: &mut Vec<(String, usize)>) { for d in e.descendants() { if let Node::Element(x) = d.value() { note(x, at, marks); } } }
+    fn walk(e: ElementRef, out: &mut Vec<(&'static str, String)>, marks: &mut Vec<(String, usize)>, dir: &str, base: &str) {
+        let block = |n: &str| matches!(n, "p" | "div" | "section" | "article" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" | "ul" | "ol" | "li" | "table" | "tr" | "figure" | "figcaption" | "pre" | "hr" | "img" | "image" | "svg" | "body" | "main" | "header" | "footer" | "aside" | "nav" | "dl" | "dt" | "dd");
+        let mut buf = String::new();
+        for c in e.children() {
+            match c.value() {
+                Node::Text(t) => buf.push_str(&t.replace(['\n', '\r', '\t'], " ")),
+                Node::Element(el) => {
+                    let name = el.name();
+                    let Some(ce) = ElementRef::wrap(c) else { continue };
+                    if matches!(name, "script" | "style" | "head") { continue; }
+                    if name == "br" { buf.push('\n'); continue; }
+                    if !block(name) {
+                        notes(ce, out.len(), marks);
+                        // an inline element that holds pictures still shows them
+                        if ce.select(&scraper::Selector::parse("img").unwrap()).next().is_some() { push_text(out, "p", std::mem::take(&mut buf)); walk(ce, out, marks, dir, base); } else { inline_text(ce, &mut buf); }
+                        continue;
+                    }
+                    push_text(out, "p", std::mem::take(&mut buf));
+                    if matches!(name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" | "li" | "pre") { notes(ce, out.len(), marks); } else { note(el, out.len(), marks); }
+                    match name {
+                        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => { let mut t = String::new(); inline_text(ce, &mut t); push_text(out, "h", t); }
+                        "blockquote" => { let mut t = String::new(); inline_text(ce, &mut t); push_text(out, "quote", t); }
+                        "hr" => out.push(("hr", String::new())),
+                        "img" => { if let Some(src) = el.attr("src") { out.push(("img", resolve(dir, base, src))); } }
+                        "image" => { if let Some(src) = el.attr("xlink:href").or(el.attr("href")) { out.push(("img", resolve(dir, base, src))); } }
+                        "li" => { let mut t = String::new(); inline_text(ce, &mut t); push_text(out, "p", format!("• {}", t.trim())); }
+                        "pre" => { let t: String = ce.text().collect(); if !t.trim().is_empty() { out.push(("p", t)); } }
+                        _ => walk(ce, out, marks, dir, base),
+                    }
+                }
+                _ => {}
+            }
+        }
+        push_text(out, "p", buf);
+    }
+    let mut marks = vec![];
+    walk(root, &mut out, &mut marks, dir, base);
+    Chapter { blocks: out, title, anchors: marks }
 }
 
 // ---------------- images (CBZ / folders) ----------------
@@ -194,21 +283,23 @@ pub fn epub_info(path: &Path) -> Result<Value> {
 pub static CONVERTED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// RAR (.cbr) and 7z (.cb7) comics: read once into a CBZ copy kept in Lumen's data folder,
-/// then read like any CBZ. Your own file is never changed.
+/// then read like any CBZ. Kindle books the same way, into an EPUB copy. Your own file is never changed.
 pub fn as_zip(path: &Path) -> Result<PathBuf> {
     let e = ext_of(path);
-    if !matches!(e.as_str(), "cbr" | "rar" | "cb7" | "7z") { return Ok(path.to_path_buf()); }
+    let kindle = crate::kindle::EXT.contains(&e.as_str());
+    if !kindle && !matches!(e.as_str(), "cbr" | "rar" | "cb7" | "7z") { return Ok(path.to_path_buf()); }
     let meta = std::fs::metadata(path).with_context(|| format!("Can't open {}", path.display()))?;
     let stamp = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
     use sha2::Digest;
     let key = crate::auth::hex(&sha2::Sha256::digest(format!("{}|{}|{stamp}", path.display(), meta.len()).as_bytes()))[..24].to_string();
     let dir = CONVERTED.get().cloned().unwrap_or_else(std::env::temp_dir);
-    let out = dir.join(format!("{key}.cbz"));
+    let out = dir.join(format!("{key}.{}", if kindle { "epub" } else { "cbz" }));
     if out.exists() { return Ok(out); }
     static LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
     let _g = LOCK.lock();
     if out.exists() { return Ok(out); }
     std::fs::create_dir_all(&dir)?;
+    if kindle { let part = out.with_extension("part"); crate::kindle::to_epub(path, &part)?; std::fs::rename(&part, &out)?; return Ok(out); }
     let mut pages: Vec<(String, Vec<u8>)> = vec![];
     if e == "cbr" || e == "rar" {
         let mut a = unrar::Archive::new(path).open_for_processing().map_err(|x| anyhow::anyhow!("This RAR comic can't be read: {x}"))?;

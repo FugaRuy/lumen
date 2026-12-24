@@ -97,6 +97,10 @@ pub fn router(app: App) -> Router {
         .route("/api/read/exports/{name}", get(read_export_file))
         .route("/api/read/item/{id}/info", get(read_info))
         .route("/api/read/item/{id}/cover", get(read_cover))
+        .route("/api/read/item/{id}/marks", get(crate::reading::marks_get).post(crate::reading::marks_set))
+        .route("/api/read/item/{id}/marks/{mark}", axum::routing::delete(crate::reading::marks_drop))
+        .route("/api/read/item/{id}/find", get(crate::reading::find_get))
+        .route("/api/read/word", get(crate::reading::word_get))
         .route("/api/read/item/{id}/page/{n}", get(read_page))
         .route("/api/read/item/{id}/f/{*path}", get(read_file))
         .route("/api/catalogs", get(catalogs_list).post(catalogs_add))
@@ -1705,7 +1709,6 @@ async fn read_info(State(app): State<App>, Path(id): Path<i64>) -> R {
         "text" | "html" => json!({ "type": "html", "spine": ["chapter"] }),
         "pdf" => json!({ "type": "pdf", "src": format!("/media/{id}") }),
         "audio" => json!({ "type": "audio" }),
-        "unsupported-kindle" => return Err(anyhow::anyhow!("Kindle files (MOBI/AZW) can't be opened — get the EPUB version instead").into()),
         _ => return Err(anyhow::anyhow!("Lumen can't open this kind of file").into()),
     };
     v["item"] = serde_json::to_value(&it)?;
