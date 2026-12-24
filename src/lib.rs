@@ -17,6 +17,9 @@ pub mod msrc;
 pub mod manga;
 pub mod ext;
 pub mod connect;
+pub mod probe;
+pub mod undo;
+pub mod update;
 pub mod mihon;
 pub mod reader;
 pub mod books;
@@ -272,6 +275,7 @@ pub async fn boot(data: PathBuf, port: u16) -> anyhow::Result<(App, axum::Router
     // One value for the whole program: tests start several engines, so there the comics test sets it.
     if !cfg!(test) { let _ = reader::CONVERTED.set(app.data.join("converted")); }
     msrc::load_passed(app.data.join("site-checks.json"));
+    undo::init(&app);
     manga::init(&app);
     ext::init(&app);
     yt::videos_out_of_music(&app);
@@ -279,6 +283,7 @@ pub async fn boot(data: PathBuf, port: u16) -> anyhow::Result<(App, axum::Router
     tokio::spawn(track::sync_loop(app.clone()));
     tokio::spawn(manga::update_loop(app.clone()));
     tokio::spawn(ext::care(app.clone()));
+    tokio::spawn(jobs::tidy_loop(app.clone()));
     let router = api::router(app.clone());
     Ok((app, router))
 }

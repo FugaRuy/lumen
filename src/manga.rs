@@ -162,6 +162,9 @@ pub fn all_sources(app: &App) -> Vec<Src> {
     out
 }
 
+/// Sources you switched off.
+pub fn switched_off(app: &App) -> HashSet<String> { prefs(app).into_iter().filter(|(_, p)| !p.0).map(|(id, _)| id).collect() }
+
 fn prefs(app: &App) -> HashMap<String, (bool, bool, String)> {
     let c = app.db.conn();
     c.prepare("SELECT id, enabled, pinned, base FROM msrc_prefs")
@@ -613,7 +616,7 @@ fn delete_download(app: &App, id: i64) -> bool {
     let p = PathBuf::from(&it.file);
     let media = PathBuf::from(app.settings().media_dir);
     if !p.starts_with(&media) { return false; }
-    let ok = if p.is_dir() { std::fs::remove_dir_all(&p).is_ok() } else { std::fs::remove_file(&p).is_ok() || !p.exists() };
+    let ok = crate::undo::delete(&p);
     if ok { app.db.clear_file(id); }
     ok
 }

@@ -817,11 +817,9 @@ fn check_picture(m: &Mpv) {
 fn save_progress(pos: f64, dur: f64) {
     let (Some(engine), Some(id)) = (crate::ENGINE.get().cloned(), NOW.lock().as_ref().map(|n| n.id)) else { return };
     if dur <= 0.0 { return; }
-    let watched = pos / dur >= 0.9;
+    // (From which point it counts as watched: Settings → Playback, src/api.rs.)
     crate::rt().spawn(async move {
-        let mut b = serde_json::json!({ "position": pos, "duration": dur });
-        if watched { b["watched"] = true.into(); }
-        let _ = engine.call("POST", &format!("/api/items/{id}/progress"), Some(b)).await;
+        let _ = engine.call("POST", &format!("/api/items/{id}/progress"), Some(serde_json::json!({ "position": pos, "duration": dur }))).await;
     });
 }
 

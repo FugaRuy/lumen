@@ -244,6 +244,14 @@ pub fn waiting_for(app: &App, hash: &str) -> Option<(String, f64)> {
 pub fn waiting(app: &App) -> bool {
     app.db.torrents().iter().any(|t| t.auto_paused && handle(app, &t.hash).map_or(true, |h| { let st = h.stats(); !st.finished && !far(t, &h, &st).got_all() }))
 }
+/// Something that still has to be downloaded (not what you only watched).
+pub fn unfinished(app: &App) -> bool {
+    app.db.torrents().iter().any(|t| handle(app, &t.hash).is_ok_and(|h| { let st = h.stats(); !st.finished && !far(t, &h, &st).got_all() && (t.auto_paused || !matches!(st.state, TorrentStatsState::Paused)) }))
+}
+/// Torrents you started yourself although they'd have to wait for the night.
+static NOW: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+pub fn wanted_now(hash: &str) { NOW.lock().insert(hash.to_string()); }
+
 pub fn seeding(app: &App) -> bool {
     app.db.torrents().iter().any(|t| handle(app, &t.hash).is_ok_and(|h| { let st = h.stats(); st.finished && matches!(st.state, TorrentStatsState::Live) }))
 }
@@ -653,11 +661,12 @@ pub async fn sync_loop(app: App) {
         }
         // ...and downloads that wait for Wi-Fi (unless you're watching that one).
         let no_wifi = crate::jobs::held(&app);
+        let night = crate::jobs::night_wait(&app).is_some();
         for t in &rows {
             let Ok(h) = handle(&app, &t.hash) else { continue };
             // Only watched, and nobody's watching now: nothing to do until the player comes back.
             let idle = !t.watch_only.is_empty() && !is_watched(&app, &t.hash) && !matches!(h.stats().state, TorrentStatsState::Initializing { .. }) && far(t, &h, &h.stats()).got_all();
-            let blocked = blocked || idle || (no_wifi && !is_watched(&app, &t.hash));
+            let blocked = blocked || idle || ((no_wifi || night && !NOW.lock().contains(&t.hash)) && !is_watched(&app, &t.hash));
             if blocked && !h.is_paused() {
                 let _ = sess.pause(&h).await;
                 app.db.set_auto_paused(&t.hash, true);

@@ -30,6 +30,7 @@ CREATE INDEX IF NOT EXISTS items_source ON items(source_id);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS playlists(id INTEGER PRIMARY KEY, name TEXT NOT NULL, created INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS playlist_items(playlist_id INTEGER NOT NULL, item_id INTEGER NOT NULL, pos INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(playlist_id, item_id));
+CREATE TABLE IF NOT EXISTS seen(meta_id TEXT PRIMARY KEY, at INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS follows(
   meta_id TEXT PRIMARY KEY, meta_type TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', poster TEXT NOT NULL DEFAULT '',
   added_at INTEGER NOT NULL DEFAULT 0, last_check INTEGER NOT NULL DEFAULT 0);
@@ -77,6 +78,14 @@ pub struct Settings {
     /// New episodes and uploads of what you follow download by themselves (otherwise you're only told).
     pub follow_download: bool,
     pub autoplay_next: bool,
+    /// A video counts as watched once you've seen this much of it, in percent (100 = only at the end).
+    pub watched_at: u32,
+    /// Movies, shows and torrents only download between these hours, on Wi-Fi.
+    pub night_only: bool,
+    pub night_from: u32,
+    pub night_to: u32,
+    /// Downloaded videos and podcasts go this many days after you watched them (0 = they stay).
+    pub delete_watched_days: u32,
     pub presets: Vec<Preset>,
     // --- torrents & protection ---
     pub torrent_dir: String,
@@ -167,6 +176,11 @@ impl Default for Settings {
             notify_closed: true,
             follow_download: true,
             autoplay_next: true,
+            watched_at: 80,
+            night_only: false,
+            night_from: 1,
+            night_to: 7,
+            delete_watched_days: 0,
             presets: vec![
                 p("best", "Best (up to 1080p)", "-f bv*+ba/b -S res:1080,vcodec:h264,acodec:m4a --merge-output-format mp4", false),
                 p("720", "Balanced (720p)", "-f bv*+ba/b -S res:720,vcodec:h264,acodec:m4a --merge-output-format mp4", false),
@@ -498,6 +512,33 @@ impl Db {
     }
 
     /// What you already have of a show/movie: video id → item.
+    /// Movies and episodes marked as watched that aren't in the library ("tt123", "tt123:1:4").
+    pub fn seen(&self, base: &str) -> Vec<String> {
+        let c = self.c();
+        let Ok(mut st) = c.prepare("SELECT meta_id FROM seen WHERE meta_id = ?1 OR substr(meta_id, 1, length(?1) + 1) = ?1 || ':'") else { return vec![] };
+        st.query_map(params![base], |r| r.get(0)).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+    /// Marks movies and episodes by their number in the catalogs. Returns the library items among them.
+    pub fn set_seen(&self, metas: &[String], on: bool) -> Vec<i64> {
+        let c = self.c();
+        let mut items = vec![];
+        for m in metas {
+            let _ = if on { c.execute("INSERT OR REPLACE INTO seen(meta_id, at) VALUES(?1, ?2)", params![m, now()]) } else { c.execute("DELETE FROM seen WHERE meta_id=?1", params![m]) };
+            if let Ok(mut st) = c.prepare("SELECT id FROM items WHERE meta_id=?1") { if let Ok(l) = st.query_map(params![m], |r| r.get::<_, i64>(0)) { items.extend(l.filter_map(|x| x.ok())); } }
+        }
+        items
+    }
+    /// Is this a movie or an episode?
+    pub fn is_title(&self, id: i64) -> bool { self.c().query_row("SELECT meta_id IS NOT NULL FROM items WHERE id=?1", params![id], |r| r.get::<_, bool>(0)).unwrap_or(false) }
+    /// Movies and episodes that are being downloaded, or wait for it.
+    pub fn titles_going(&self) -> std::collections::HashSet<i64> {
+        let c = self.c();
+        let Ok(mut st) = c.prepare("SELECT id FROM items WHERE meta_id IS NOT NULL AND status NOT IN ('done', 'remote')") else { return Default::default() };
+        st.query_map([], |r| r.get(0)).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+    /// Marked by hand: the next time it starts at the beginning.
+    pub fn from_start(&self, ids: &[i64]) { let c = self.c(); for id in ids { let _ = c.execute("UPDATE items SET position=0 WHERE id=?1", params![id]); } }
+
     pub fn items_for_title(&self, base: &str) -> Vec<Item> {
         let c = self.c();
         let Ok(mut st) = c.prepare(&format!("SELECT {ITEM_COLS} WHERE i.meta_id = ?1 OR substr(i.meta_id, 1, length(?1) + 1) = ?1 || ':'")) else { return vec![] };

@@ -104,6 +104,7 @@ pub fn router(app: App) -> Router {
         .route("/api/catalogs/open", get(catalogs_open))
         .route("/api/reveal", post(reveal))
         .route("/api/discover/have/{id}", get(discover_have))
+        .route("/api/discover/seen", post(discover_seen))
         .route("/api/yt/home", get(yt_home))
         .route("/api/yt/subs", get(yt_subs_feed))
         .route("/api/yt/subs/list", get(yt_subs_list))
@@ -185,6 +186,8 @@ pub fn router(app: App) -> Router {
         .merge(crate::manga::routes())
         .merge(crate::ext::routes())
         .merge(crate::connect::routes())
+        .merge(crate::probe::routes())
+        .merge(crate::update::routes())
         .layer(axum::middleware::from_fn_with_state(app.clone(), auth::guard))
         .with_state(app)
 }
@@ -432,7 +435,8 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
     let it = app.db.item(id).ok_or_else(|| anyhow::anyhow!("Not found"))?;
     app.db.touch_played(id);
     let dur = it.duration.unwrap_or(0.0);
-    let start = if !it.watched && it.position > 10.0 && (dur <= 0.0 || it.position < dur - 30.0) { it.position } else { 0.0 };
+    // (Watched, but stopped before the end: also there it goes on where you were.)
+    let start = if it.position > 10.0 && (dur <= 0.0 || it.position < dur - 30.0) && !(it.watched && dur > 0.0 && it.position > dur * 0.95) { it.position } else { 0.0 };
     let mut caching = false;
     let mut extra = json!({});
     let yt_id = crate::yt::video_id(&it.url);
@@ -521,9 +525,17 @@ fn prefetch_next(app: &App, id: i64) {
 #[derive(Deserialize)]
 struct ProgressB { position: f64, duration: Option<f64>, watched: Option<bool> }
 
+/// Watched by itself: a video, once you've seen as much of it as you chose (Settings → Playback).
+fn seen_enough(app: &App, it: &crate::db::Item, pos: f64, dur: Option<f64>) -> bool {
+    let dur = dur.filter(|d| *d > 0.0).or(it.duration).unwrap_or(0.0);
+    let at = (app.settings().watched_at.clamp(1, 100) as f64 / 100.0).min(0.98);
+    !it.watched && !it.is_audio && (it.section.is_empty() || it.section == "yt") && dur > 0.0 && pos / dur >= at
+}
+
 async fn progress(State(app): State<App>, Path(id): Path<i64>, Json(b): Json<ProgressB>) -> R {
+    let enough = b.watched.is_none() && app.db.item(id).is_some_and(|i| seen_enough(&app, &i, b.position, b.duration));
     app.db.set_progress(id, b.position, b.duration);
-    if let Some(w) = b.watched {
+    if let Some(w) = b.watched.or(enough.then_some(true)) {
         app.db.set_watched(&[id], w);
         if w {
             // (manga::after_read tells the trackers for manga chapters)
@@ -545,13 +557,9 @@ pub(crate) fn remove_files_pub(it: &crate::db::Item) { remove_files(it) }
 fn remove_files(it: &crate::db::Item) {
     // Files you brought in yourself (imported folders) are never deleted — only Lumen's own downloads.
     if it.url.starts_with("file:") || it.preset == "file" { return; }
-    if !it.file.is_empty() {
-        let _ = std::fs::remove_file(&it.file);
-    }
+    if !it.file.is_empty() { crate::undo::delete(std::path::Path::new(&it.file)); }
     for s in it.subs.as_array().into_iter().flatten() {
-        if let Some(p) = s["path"].as_str() {
-            let _ = std::fs::remove_file(p);
-        }
+        if let Some(p) = s["path"].as_str() { crate::undo::delete(std::path::Path::new(p)); }
     }
 }
 
@@ -588,6 +596,7 @@ async fn bulk(State(app): State<App>, Json(b): Json<BulkB>) -> R {
         }
         "watched" | "unwatched" => {
             app.db.set_watched(&b.ids, b.action == "watched");
+            app.db.from_start(&b.ids);
             if b.action == "watched" { crate::track::watched(&app, &b.ids); }
             n = b.ids.len();
         }
@@ -806,6 +815,7 @@ async fn torrent_pause(State(app): State<App>, Path(hash): Path<String>) -> R {
 }
 
 async fn torrent_resume(State(app): State<App>, Path(hash): Path<String>) -> R {
+    if jobs::night_wait(&app).is_some() { torrent::wanted_now(&hash); }
     torrent::set_paused(&app, &hash, false).await?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -1390,6 +1400,8 @@ async fn pause_job(State(app): State<App>, Path(id): Path<u64>) -> R {
     Ok(Json(json!({ "ok": true })))
 }
 async fn resume_job(State(app): State<App>, Path(id): Path<u64>) -> R {
+    // One that waits for Wi-Fi or for the night: you want it now.
+    if let Some(i) = app.jobs.get(id).filter(|j| j.status == "queued" && !jobs::waits_for(&app, j).is_empty()).and_then(|j| j.item_id) { jobs::wanted_now(i); }
     resume_one(&app, id);
     Ok(Json(json!({ "ok": true })))
 }
@@ -1827,6 +1839,17 @@ async fn reveal(State(app): State<App>, Extension(Local(local)): Extension<Local
     Ok(Json(json!({ "ok": true })))
 }
 
+/// "Mark as watched" for movies and episodes from the add-ons, also ones that aren't in your library.
+async fn discover_seen(State(app): State<App>, Json(b): Json<Value>) -> R {
+    let ids: Vec<String> = b["ids"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
+    let on = b["seen"] != false;
+    let items = app.db.set_seen(&ids, on);
+    app.db.set_watched(&items, on);
+    app.db.from_start(&items);
+    if on { crate::track::watched(&app, &items); }
+    Ok(Json(json!({ "count": ids.len() })))
+}
+
 /// Which episodes of a show (or which movie) are already in your library, and their state.
 async fn discover_have(State(app): State<App>, Path(id): Path<String>) -> R {
     let mut out = serde_json::Map::new();
@@ -1835,5 +1858,6 @@ async fn discover_have(State(app): State<App>, Path(id): Path<String>) -> R {
             out.insert(m.clone(), json!({ "id": it.id, "status": it.status, "watched": it.watched, "position": it.position, "duration": it.duration }));
         }
     }
+    for m in app.db.seen(&id) { out.entry(m).or_insert(json!({}))["watched"] = json!(true); }
     Ok(Json(Value::Object(out)))
 }

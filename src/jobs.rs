@@ -41,6 +41,34 @@ pub fn wanted_now(item: i64) { NOW.lock().insert(item); }
 fn is_now(j: &Job) -> bool { j.item_id.is_some_and(|i| NOW.lock().contains(&i)) }
 fn uses_data(j: &Job) -> bool { (j.kind == "download" || j.kind == "gallery") && !is_now(j) }
 
+// ---- "Movies and shows only at night" (Settings → Downloads): movies, episodes and torrents wait for the hours you
+// chose, and then for Wi-Fi. Songs, books and chapters never wait for the night.
+const NIGHT: &str = "waiting for the night";
+/// The hour on this device's clock.
+pub fn hour() -> u32 {
+    #[cfg(unix)]
+    // SAFETY: both only write into the values given to them.
+    unsafe { let now = libc::time(std::ptr::null_mut()); let mut t: libc::tm = std::mem::zeroed(); libc::localtime_r(&now, &mut t); t.tm_hour as u32 }
+    #[cfg(not(unix))]
+    { use chrono::Timelike; chrono::Local::now().hour() }
+}
+fn within(from: u32, to: u32, h: u32) -> bool { if from == to { true } else if from < to { h >= from && h < to } else { h >= from || h < to } }
+/// The hour from which big downloads may run, when they have to wait now.
+pub fn night_wait(app: &App) -> Option<u32> {
+    let s = app.settings.read();
+    let (a, b) = (s.night_from % 24, s.night_to % 24);
+    (s.night_only && (!within(a, b, hour()) || METERED.load(Ordering::Relaxed))).then_some(a)
+}
+/// What a download that hasn't started waits for, in words ("" = its turn).
+pub fn waits_for(app: &App, j: &Job) -> String {
+    if held(app) && uses_data(j) { return "Waiting for Wi-Fi".into(); }
+    match night_wait(app) { Some(h) if !is_now(j) && j.item_id.is_some_and(|i| app.db.is_title(i)) => night_words(app, h), _ => String::new() }
+}
+pub fn night_words(app: &App, from: u32) -> String {
+    let to = app.settings.read().night_to % 24;
+    if within(from, to, hour()) { "Waiting for Wi-Fi".into() } else { format!("Starts at {from:02}:00") }
+}
+
 #[derive(Default)]
 pub struct Jobs {
     list: Mutex<Vec<Job>>,
@@ -134,13 +162,13 @@ impl Jobs {
     }
 
     /// Wi-Fi is gone: running downloads stop (keeping what they have) and go back in the queue.
-    fn hold_running(&self) {
+    fn hold_running(&self, which: impl Fn(&Job) -> bool, why: &str) {
         let ids: Vec<u64> = {
             let started = self.cancels.lock();
-            self.lock().iter().filter(|j| j.status == "running" && uses_data(j) && started.contains_key(&j.id)).map(|j| j.id).collect()
+            self.lock().iter().filter(|j| j.status == "running" && which(j) && started.contains_key(&j.id)).map(|j| j.id).collect()
         };
         for id in ids {
-            if self.pause(id) { self.update(id, |j| j.stage = WIFI.into()); }
+            if self.pause(id) { self.update(id, |j| j.stage = why.into()); }
         }
     }
 
@@ -274,14 +302,17 @@ pub async fn dispatcher(app: App) {
         tokio::time::sleep(Duration::from_millis(600)).await;
         let limit = app.settings().concurrency.clamp(1, 8) as usize;
         let held = held(&app);
-        if held { app.jobs.hold_running(); }
+        if held { app.jobs.hold_running(uses_data, WIFI); }
+        let night: std::collections::HashSet<i64> = if night_wait(&app).is_some() { app.db.titles_going() } else { Default::default() };
+        let big = |j: &Job| j.item_id.is_some_and(|i| night.contains(&i)) && !is_now(j);
+        if !night.is_empty() { app.jobs.hold_running(big, NIGHT); }
         let start: Vec<u64> = {
             let mut l = app.jobs.lock();
             let mut ids = vec![];
             for j in l.iter_mut().filter(|j| j.status == "queued" && is_now(j)) { j.status = "running".into(); ids.push(j.id); }
             let running = l.iter().filter(|j| j.status == "running" && !is_now(j)).count();
             let now = ids.len();
-            for j in l.iter_mut().filter(|j| j.status == "queued" && !(held && uses_data(j))) {
+            for j in l.iter_mut().filter(|j| j.status == "queued" && !(held && uses_data(j)) && !big(j)) {
                 if running + ids.len() - now >= limit {
                     break;
                 }
@@ -309,7 +340,7 @@ async fn run(app: App, id: u64) {
     app.jobs.cancels.lock().remove(&id);
     if let Some(i) = job.item_id { NOW.lock().remove(&i); }
     let paused = app.jobs.get(id).map_or(false, |j| j.status == "paused");
-    if paused && app.jobs.get(id).is_some_and(|j| j.stage == WIFI) {
+    if paused && app.jobs.get(id).is_some_and(|j| j.stage == WIFI || j.stage == NIGHT) {
         if let Some(item) = job.item_id {
             if app.db.item(item).map_or(false, |i| i.status != "done") { app.db.set_status(item, "queued", None, ""); }
         }
@@ -629,7 +660,10 @@ async fn run_gallery(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Res
 /// What's going on that should continue while other apps are used: how far (0..100, -1 = can't say) and in words.
 /// None = nothing.
 pub fn working(app: &App) -> Option<(i32, String)> {
-    let (jobs, waiting): (Vec<Job>, Vec<Job>) = app.jobs.snapshot().into_iter().filter(|j| matches!(j.status.as_str(), "running" | "queued")).partition(|j| j.status == "running" || !(held(app) && uses_data(j)));
+    // (What waits for the night doesn't count: until then there's nothing to stay awake for. Night.java wakes Lumen up.)
+    let night: std::collections::HashSet<i64> = if night_wait(app).is_some() { app.db.titles_going() } else { Default::default() };
+    let (jobs, waiting): (Vec<Job>, Vec<Job>) = app.jobs.snapshot().into_iter().filter(|j| matches!(j.status.as_str(), "running" | "queued"))
+        .filter(|j| j.status == "running" || is_now(j) || !j.item_id.is_some_and(|i| night.contains(&i))).partition(|j| j.status == "running" || !(held(app) && uses_data(j)));
     let torrents = crate::torrent::downloading(app);
     let mut parts: Vec<f32> = jobs.iter().map(|j| if j.status == "running" { j.progress.clamp(0.0, 100.0) } else { 0.0 }).collect();
     parts.extend(torrents.iter().map(|t| t.1));
@@ -637,12 +671,49 @@ pub fn working(app: &App) -> Option<(i32, String)> {
         if crate::manga::updating() { return Some((-1, "Looking for new chapters".into())); }
         // Stopped by themselves: they must be able to go on by themselves too, also in the background.
         if !waiting.is_empty() || held(app) && crate::torrent::waiting(app) { return Some((-1, "Downloads wait for Wi-Fi".into())); }
-        if crate::torrent::waiting(app) { return Some((-1, "Torrents wait for the VPN".into())); }
+        if night_wait(app).is_none() && crate::torrent::waiting(app) { return Some((-1, "Torrents wait for the VPN".into())); }
         return crate::torrent::seeding(app).then(|| (-1, "Sharing torrents".into()));
     }
     let one = if parts.len() > 1 { None } else { torrents.first().map(|t| t.0.clone()).or_else(|| jobs.first().map(|j| j.title.clone())) };
     let text = match one.filter(|t| !t.is_empty()) { Some(t) => format!("Downloading {t}"), None => format!("Downloading {} files", parts.len()) };
     Some(((parts.iter().sum::<f32>() / parts.len() as f32) as i32, text))
+}
+
+/// Does something big wait for the night? Then the phone wakes Lumen up at that hour.
+pub fn night_plans(app: &App) -> Option<u32> {
+    let s = app.settings.read().clone();
+    if !s.night_only { return None; }
+    let going = app.db.titles_going();
+    let some = app.jobs.snapshot().iter().any(|j| matches!(j.status.as_str(), "queued" | "running") && j.item_id.is_some_and(|i| going.contains(&i))) || crate::torrent::unfinished(app);
+    some.then_some(s.night_from % 24)
+}
+
+/// "Delete what I've watched": downloads of videos and podcasts go so many days after you watched them. Never your own
+/// files, and never what you're still in the middle of. Returns how many went and how much room that made.
+pub fn tidy_watched(app: &App) -> (usize, u64) {
+    let days = app.settings().delete_watched_days as i64;
+    if days == 0 { return (0, 0); }
+    let (mut n, mut bytes) = (0, 0);
+    for it in app.db.downloaded_items() {
+        if !(it.section.is_empty() || it.section == "yt" || it.section == "audiobook") || !it.watched || it.last_played == 0 || now() - it.last_played < days * 86_400 || !crate::export::owned(app, &it) { continue; }
+        bytes += std::fs::metadata(&it.file).map(|m| m.len()).unwrap_or(0);
+        crate::api::remove_files_pub(&it);
+        app.db.clear_file(it.id);
+        n += 1;
+    }
+    if n > 0 {
+        println!("  {n} watched downloads deleted ({})", crate::export::human(bytes));
+        app.db.set_kv("tidied", &serde_json::json!({ "at": now(), "n": n, "bytes": bytes }).to_string());
+    }
+    (n, bytes)
+}
+pub async fn tidy_loop(app: App) {
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    loop {
+        let a = app.clone();
+        let _ = tokio::task::spawn_blocking(move || tidy_watched(&a)).await;
+        tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
+    }
 }
 
 /// Every few minutes, check followed sources that are due and pull in new uploads/episodes.

@@ -61,6 +61,9 @@ pub async fn ensure_catalog(app: &App) -> Option<String> {
     }
 }
 
+/// Straight from the add-on, nothing remembered (the sources tester).
+pub async fn fresh(app: &App, url: &str) -> Result<Value> { get_json(app, url, Duration::ZERO).await }
+
 async fn get_json(app: &App, url: &str, ttl: Duration) -> Result<Value> {
     if let Some((v, t)) = app.addons.cache.lock().get(url) {
         if t.elapsed() < ttl {
@@ -90,7 +93,7 @@ pub async fn add(app: &App, url: &str) -> Result<Value> {
 }
 
 /// Does this addon offer `resource` for this type and id?
-fn supports(m: &Value, resource: &str, typ: &str, id: Option<&str>) -> bool {
+pub(crate) fn supports(m: &Value, resource: &str, typ: &str, id: Option<&str>) -> bool {
     let top_types: Vec<String> = m["types"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let top_prefixes = m.get("idPrefixes").and_then(Value::as_array).cloned();
     for r in m["resources"].as_array().into_iter().flatten() {
@@ -115,7 +118,7 @@ fn supports(m: &Value, resource: &str, typ: &str, id: Option<&str>) -> bool {
     false
 }
 
-fn enc(x: &str) -> String {
+pub(crate) fn enc(x: &str) -> String {
     x.bytes().map(|b| match b {
         b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
         _ => format!("%{b:02X}"),

@@ -513,6 +513,17 @@ fn updates(app: &App) -> Vec<(Value, Store)> {
     }).collect()
 }
 
+/// Is there a newer version of the file this source ("x123") is in?
+pub fn has_update(app: &App, id: &str) -> bool {
+    let Some(src) = sources(app).into_iter().find(|s| s.id == id) else { return false };
+    updates(app).iter().any(|(e, _)| e["pkg"].as_str() == Some(&src.origin))
+}
+#[cfg(test)]
+pub(crate) async fn install_named(app: &App, pkg: &str) -> Result<Value> {
+    let (e, s) = stores(app).into_iter().find_map(|(s, _)| s.list.iter().find(|e| e["pkg"] == pkg).cloned().map(|e| (e, s.clone()))).ok_or_else(|| anyhow!("not there"))?;
+    install(app, &e, &s).await
+}
+
 /// After a backup was put back (or the files are gone for another reason): gets the sources from their stores again.
 pub async fn bring_back(app: &App) -> usize {
     if !supported() { return 0; }
