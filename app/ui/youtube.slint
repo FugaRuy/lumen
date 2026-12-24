@@ -352,13 +352,20 @@ export component YtPageScreen inherits Page {
             content-width: tabs.preferred-width;
             tabs := HorizontalLayout {
                 padding-left: 16px;
-                padding-right: 16px;
+                padding-right: 8px;
                 alignment: start;
-                spacing: 8px;
+                spacing: 6px;
+                if YtPage.kind == "search" && YtPage.tab < 2: Rectangle {
+                    property <bool> on: YtPage.f-sort + YtPage.f-date + YtPage.f-long > 0;
+                    y: 6px; width: 36px; height: 36px; border-radius: 18px;
+                    background: self.on ? Theme.primary : Theme.on-surface.with-alpha(0.09);
+                    StateLayer { border-radius: 18px; pressed: fta.pressed; }
+                    Image { source: Icons.tune; width: 18px; height: 18px; colorize: parent.on ? Theme.on-primary : Theme.on-surface-variant; }
+                    fta := TouchArea { width: 44px; height: 48px; clicked => { YtPage.filtering = true; } }
+                }
                 for t[i] in (YtPage.kind == "channel" ? ["Videos", "Shorts", "Live", "Playlists"] : ["All", "Videos", "Channels", "Playlists"]): Chip {
                     y: 6px; text: t; selected: YtPage.tab == i; clicked => { YtPage.pick-tab(i); }
                 }
-                if YtPage.kind == "search" && YtPage.tab < 2: Chip { y: 6px; text: "Filters"; icon: Icons.tune; has-icon: true; selected: YtPage.f-sort + YtPage.f-date + YtPage.f-long > 0; clicked => { YtPage.filtering = true; } }
             }
         }
         if YtPage.loading: LinearProgress { track: transparent; }
@@ -434,11 +441,11 @@ export component YtFilterSheet inherits Rectangle {
             spacing: 20px;
             Rectangle { height: 14px; Rectangle { width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant.with-alpha(0.4); } }
             FilterLine { title: "Order"; words: ["Best match", "Newest", "Most watched"]; current: YtPage.f-sort; picked(i) => { YtPage.filter(i, YtPage.f-date, YtPage.f-long); } }
-            FilterLine { title: "Uploaded"; words: ["Any time", "Today", "This week", "This month", "This year"]; current: YtPage.f-date; picked(i) => { YtPage.filter(YtPage.f-sort, i, YtPage.f-long); } }
-            FilterLine { title: "Length"; words: ["Any", "Under 4 min", "4 to 20 min", "Over 20 min"]; current: YtPage.f-long; picked(i) => { YtPage.filter(YtPage.f-sort, YtPage.f-date, i); } }
+            FilterLine { title: "Uploaded"; words: ["Any time", "Today", "Week", "Month", "Year"]; current: YtPage.f-date; picked(i) => { YtPage.filter(YtPage.f-sort, i, YtPage.f-long); } }
+            FilterLine { title: "Length"; words: ["Any", "Under 4", "4 to 20", "Over 20 min"]; current: YtPage.f-long; picked(i) => { YtPage.filter(YtPage.f-sort, YtPage.f-date, i); } }
             HorizontalLayout {
                 spacing: 8px;
-                TextButton { text: "Clear"; enabled: YtPage.f-sort + YtPage.f-date + YtPage.f-long > 0; clicked => { YtPage.filter(0, 0, 0); } }
+                TextButton { y: (parent.height - self.height) / 2; text: "Clear"; enabled: YtPage.f-sort + YtPage.f-date + YtPage.f-long > 0; clicked => { YtPage.filter(0, 0, 0); } }
                 FilledButton { text: "Show"; big: true; horizontal-stretch: 1; clicked => { YtPage.filtering = false; } }
             }
         }

@@ -652,7 +652,8 @@ impl Db {
         let c = self.c();
         let _ = c.execute("UPDATE items SET position=?2, last_played=?3 WHERE id=?1", params![id, pos, now()]);
         if let Some(d) = dur.filter(|d| *d > 0.0) {
-            let _ = c.execute("UPDATE items SET duration=?2 WHERE id=?1 AND (duration IS NULL OR duration=0)", params![id, d]);
+            // (At the end already, though it was said to be longer: then this is how long it is. Else it would go on at its end next time.)
+            let _ = c.execute("UPDATE items SET duration=?2 WHERE id=?1 AND (duration IS NULL OR duration=0 OR (?3 > ?2-5 AND duration > ?2+5))", params![id, d, pos]);
         }
     }
 

@@ -29,6 +29,8 @@ struct St {
     current: Value,
     /// Playing a playlist: what comes next.
     queue: Vec<Value>,
+    /// What was played, newest last: autoplay doesn't go back to it.
+    played: Vec<String>,
     /// The comments on screen, how to get more, and in which order.
     comments: Vec<Value>,
     com_next: Option<String>,
@@ -129,9 +131,25 @@ fn pictures(ui: &AppWindow, w: Which, first: usize) {
             let (vid, title) = (v["id"].as_str().unwrap_or("").to_string(), v["was"].as_str().or(v["title"].as_str()).unwrap_or("").to_string());
             let plain = !matches!(v["kind"].as_str(), Some("video" | "short" | "live"));
             set.spawn(async move {
-                // Its calmer title and picture, if viewers wrote one. The list doesn't wait long for that.
-                let ask = async { if plain { return Value::Null; } let p = format!("/api/yt/calm/{vid}?title={}", enc(&title)); tokio::time::timeout(Duration::from_millis(1800), engine.call("GET", &p, None)).await.ok().and_then(|r| r.ok()).unwrap_or(Value::Null) };
-                let (calm, own) = tokio::join!(ask, crate::images::bytes(&engine, &url, pw));
+                // Its calmer title and picture, if viewers wrote one. Its own picture waits a moment for that, not longer.
+                let mut own = tokio::spawn({ let (engine, url) = (engine.clone(), url); async move { crate::images::bytes(&engine, &url, pw).await.ok() } });
+                let (p, asks) = (format!("/api/yt/calm/{vid}?title={}", enc(&title)), engine.clone());
+                let ask = async move { if plain { return Value::Null; } tokio::time::timeout(Duration::from_secs(5), asks.call("GET", &p, None)).await.ok().and_then(|r| r.ok()).unwrap_or(Value::Null) };
+                tokio::pin!(ask);
+                let show = |b: Vec<u8>| { let weak = weak.clone(); async move {
+                    let Some(px) = tokio::task::spawn_blocking(move || crate::images::prepare(&b, pw, ph, crate::images::Slot::Square)).await.ok().flatten() else { return };
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let Some(ui) = weak.upgrade() else { return };
+                        if list(w, |l| l.gen) != gen || !list(w, |l| l.loaded.get(i).copied().unwrap_or(false)) { return; }
+                        let m = model(&ui, w);
+                        if let Some(mut x) = m.row_data(i) { x.image = px.to_image(); x.has_image = true; m.set_row_data(i, x); }
+                    });
+                } };
+                // `mine`: its own picture, still to be shown.
+                let (calm, mine) = tokio::select! {
+                    c = &mut ask => (c, own.await.ok().flatten()),
+                    b = &mut own => { let b = b.ok().flatten(); match tokio::time::timeout(Duration::from_millis(250), &mut ask).await { Ok(c) => (c, b), Err(_) => { if let Some(b) = b { show(b).await; } (ask.await, None) } } }
+                };
                 if let Some(t) = calm["title"].as_str().map(String::from) {
                     let weak = weak.clone();
                     let _ = slint::invoke_from_event_loop(move || {
@@ -143,14 +161,7 @@ fn pictures(ui: &AppWindow, w: Which, first: usize) {
                     });
                 }
                 let better = match calm["thumb"].as_str() { Some(u) => tokio::time::timeout(Duration::from_secs(4), engine.bytes(u)).await.ok().and_then(|r| r.ok()).filter(|b| b.len() > 500), None => None };
-                let Some(b) = better.or(own.ok()) else { return };
-                let Some(px) = tokio::task::spawn_blocking(move || crate::images::prepare(&b, pw, ph, crate::images::Slot::Square)).await.ok().flatten() else { return };
-                let _ = slint::invoke_from_event_loop(move || {
-                    let Some(ui) = weak.upgrade() else { return };
-                    if list(w, |l| l.gen) != gen || !list(w, |l| l.loaded.get(i).copied().unwrap_or(false)) { return; }
-                    let m = model(&ui, w);
-                    if let Some(mut x) = m.row_data(i) { x.image = px.to_image(); x.has_image = true; m.set_row_data(i, x); }
-                });
+                if let Some(b) = better.or(mine) { show(b).await; }
             });
         }
         while set.join_next().await.is_some() {}
@@ -327,7 +338,10 @@ pub fn play_from(ui: &AppWindow, v: Value, at: Option<f64>) {
     let Some(engine) = engine() else { return };
     let id = v["id"].as_str().unwrap_or("").to_string();
     if id.is_empty() { return; }
-    with(|s| s.current = v.clone());
+    with(|s| {
+        s.current = v.clone();
+        if let Some(id) = v["id"].as_str() { s.played.retain(|p| p != id); s.played.push(id.into()); if s.played.len() > 100 { s.played.remove(0); } }
+    });
     // the watch page straight away, with what we already know
     let yw = ui.global::<YtWatch>();
     yw.set_id(id.as_str().into());
@@ -432,7 +446,9 @@ pub fn play_from(ui: &AppWindow, v: Value, at: Option<f64>) {
 fn next_video() -> Option<Value> {
     with(|s| {
         if !s.queue.is_empty() { return Some(s.queue[0].clone()); }
-        s.related.items.iter().find(|x| x["kind"] == "video").cloned()
+        let mut videos = s.related.items.iter().filter(|x| x["kind"] == "video");
+        let first = videos.clone().next();
+        videos.find(|x| x["id"].as_str().is_none_or(|i| !s.played.iter().any(|p| p == i))).or(first).cloned()
     })
 }
 
@@ -682,7 +698,7 @@ fn comment(c: &Value) -> Comment {
     let n = s("answers");
     Comment {
         by: s("by").into(), when: s("when").into(), text: s("text").into(), likes: s("likes").into(),
-        answers: if !c["more"].is_string() { "".into() } else if n == "1" { "1 answer".into() } else if n.is_empty() { "Answers".into() } else if n == "More" { "More answers".into() } else { format!("{n} answers").into() },
+        answers: if c["shown"] == true { "Hide answers".into() } else if !c["more"].is_string() { "".into() } else if n == "1" { "1 answer".into() } else if n.is_empty() { "Answers".into() } else if n == "More" { "More answers".into() } else { format!("{n} answers").into() },
         photo: Default::default(), has_photo: false, answer: c["answer"] == true, pinned: c["pinned"] == true, maker: c["maker"] == true, open: false,
     }
 }
@@ -807,6 +823,15 @@ fn wire_more(ui: &AppWindow) {
     yw.on_answers(move |i| {
         let (Some(ui), Some(engine)) = (w.upgrade(), engine()) else { return };
         let i = i.max(0) as usize;
+        // Shown already: they go away again.
+        if with(|s| s.comments.get(i).is_some_and(|c| c["shown"] == true)) {
+            let n = with(|s| { let n = s.comments[i + 1..].iter().take_while(|c| c["answer"] == true).count(); s.comments.drain(i + 1..i + 1 + n); let c = &mut s.comments[i]; c["shown"] = json!(false); c["more"] = c["kept"].take(); n });
+            let m = ui.global::<YtWatch>().get_comments();
+            let mut rows: Vec<Comment> = m.iter().collect();
+            if rows.len() > i + n { rows.drain(i + 1..i + 1 + n); rows[i].answers = with(|s| comment(&s.comments[i])).answers; }
+            ui.global::<YtWatch>().set_comments(ModelRc::from(Rc::new(VecModel::from(rows))));
+            return;
+        }
         let Some((id, next, gen)) = with(|s| { let gen = s.com_gen; let c = s.comments.get_mut(i)?; let n = c["more"].as_str()?.to_string(); c["more"] = Value::Null; Some((c["id"].clone(), n, gen)) }) else { return };
         let m = ui.global::<YtWatch>().get_comments();
         if let Some(mut r) = m.row_data(i) { r.answers = "".into(); m.set_row_data(i, r); }
@@ -824,6 +849,10 @@ fn wire_more(ui: &AppWindow) {
                         // More of them: the last one offers it.
                         if let (Some(n), Some(c)) = (v["next"].as_str(), l.last_mut()) { c["more"] = json!(n); c["answers"] = json!("More"); }
                         put_comments(&ui, at + 1, l);
+                        if with(|s| { let c = &mut s.comments[at]; let first = c["answer"] != true; if first { c["shown"] = json!(true); c["kept"] = json!(next); } first }) {
+                            let m = ui.global::<YtWatch>().get_comments();
+                            if let Some(mut r) = m.row_data(at) { r.answers = "Hide answers".into(); m.set_row_data(at, r); }
+                        }
                     }
                     Err(e) => {
                         // (the button is there again)

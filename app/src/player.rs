@@ -599,7 +599,7 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = ui.upgrade() {
                 let ps = ui.global::<PlayerState>();
-                ps.set_title(title.into());
+                if !title.is_empty() { ps.set_title(title.into()); } // (a video opened from a link: its page knows the title)
                 ps.set_subtitle(sub.into());
                 ps.set_quality_label(if now.sizes.len() > 1 || small { format!("{}p", now.size).into() } else { "".into() });
                 ps.set_marks(slint::ModelRc::from(std::rc::Rc::new(slint::VecModel::from(marks))));
