@@ -66,9 +66,12 @@ pub fn find(path: &std::path::Path, title: &str, what: &str) -> anyhow::Result<V
             "text" => crate::reader::text_to_html(title, &String::from_utf8_lossy(&std::fs::read(path)?)),
             _ => String::from_utf8_lossy(&std::fs::read(path)?).into_owned(),
         };
-        let name = toc.iter().rev().find(|t| t["index"].as_u64().is_some_and(|i| i as usize <= ch)).and_then(|t| t["title"].as_str()).unwrap_or("").to_string();
-        for (block, (k, t)) in crate::reader::blocks(&html, "", "").blocks.iter().enumerate() {
+        let c = crate::reader::blocks(&html, "", "");
+        // Where each line of the contents begins, to say in which part a place is.
+        let parts: Vec<((usize, usize), &str)> = toc.iter().filter_map(|t| { let i = t["index"].as_u64()? as usize; let m = t["mark"].as_str().unwrap_or(""); Some(((i, if i == ch && !m.is_empty() { c.anchors.iter().find(|a| a.0 == m).map(|a| a.1).unwrap_or(0) } else { 0 }), t["title"].as_str()?)) }).collect();
+        for (block, (k, t)) in c.blocks.iter().enumerate() {
             if matches!(*k, "img" | "hr") { continue; }
+            let name = parts.iter().filter(|p| p.0 <= (ch, block)).max_by_key(|p| p.0).map(|p| p.1).unwrap_or("");
             for (from, to) in places(t, what) {
                 let a: String = { let s: Vec<char> = t[..from].chars().rev().take(48).collect(); let whole = t[..from].chars().count() <= 48; let s: String = s.into_iter().rev().collect(); if whole { s } else { format!("…{}", s.split_once(' ').map(|x| x.1.to_string()).unwrap_or(s)) } };
                 let b: String = t[to..].chars().take(90).collect();

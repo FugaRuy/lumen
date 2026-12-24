@@ -75,5 +75,20 @@ thread_local! {
 }
 
 pub struct SkiaItemRenderer<'a> {""")
+# …and they're let go together with everything else on the graphics chip. (Kept longer, they would be thrown out of the
+# next window's memory, and take its pictures with them: a black video after going to another app and back.)
+sub("""pub struct SkiaItemRenderer<'a> {""", """pub(crate) fn forget_icons() {
+    ICONS.with_borrow_mut(|i| { i.1.clear(); i.0 = None; });
+}
+
+pub struct SkiaItemRenderer<'a> {""")
+open(p, "w").write(s)
+
+p = os.path.join(out, "lib.rs")
+s = open(p).read()
+sub("""        self.image_cache.clear_all();
+        self.layer_cache.clear_all();""", """        itemrenderer::forget_icons();
+        self.image_cache.clear_all();
+        self.layer_cache.clear_all();""")
 open(p, "w").write(s)
 print(f"Slint {version}: drawing engine with shared icons in {out}")

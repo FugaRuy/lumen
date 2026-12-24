@@ -39,6 +39,7 @@ pub mod own;
 mod past;
 pub mod player;
 pub mod read;
+pub mod book;
 pub mod reader;
 pub mod video;
 pub mod watch;

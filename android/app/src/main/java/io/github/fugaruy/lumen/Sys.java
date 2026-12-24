@@ -253,6 +253,13 @@ public final class Sys {
 
     public static String phone(Activity a) { return Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " (" + Build.VERSION.SDK_INT + ")"; }
 
+    /** Android's share sheet with some words (notes from a book). */
+    public static void shareText(Activity a, String text) {
+        a.runOnUiThread(() -> {
+            try { a.startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null)); } catch (Exception ignored) { }
+        });
+    }
+
     /** Saves the files in Downloads/Lumen/Reports and shows Android's share sheet with them. */
     public static void share(Activity a, String paths) {
         if (Build.VERSION.SDK_INT < 29) return;

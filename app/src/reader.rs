@@ -2,39 +2,40 @@
 //! web novels and text. Pages load just ahead of where you are and are dropped behind you, so long
 //! chapters don't fill the phone's memory. Progress is saved as you read.
 
-use crate::{AppWindow, Block, PageImg, ReaderState};
+use crate::{book, AppWindow, PageImg, ReaderState};
 use serde_json::{json, Value};
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 /// What's open.
 #[derive(Default, Clone)]
-struct Open {
-    item: i64,
-    manga: i64,          // series (manga source id) for reading mode, 0 for books
-    pages: Vec<String>,  // image paths (engine) for images
-    prev: Option<i64>,
-    next: Option<i64>,
+pub struct Open {
+    pub item: i64,
+    pub manga: i64,          // series (manga source id) for reading mode, 0 for books
+    pub pages: Vec<String>,  // image paths (engine) for images
+    pub prev: Option<i64>,
+    pub next: Option<i64>,
     // text
-    base: String,        // "/api/read/item/{id}/f/"
-    spine: Vec<String>,
-    chapter: usize,
-    restore: f64,        // fraction to scroll to after load
+    pub base: String,        // "/api/read/item/{id}/f/"
+    pub spine: Vec<String>,
+    pub chapter: usize,
+    pub restore: f64,        // fraction to scroll to after load
     // loaded page images (index → loaded)
-    loaded: Vec<bool>,
-    width_px: u32,
-    gen: u64,
-    last_saved: f64,
+    pub loaded: Vec<bool>,
+    pub width_px: u32,
+    pub gen: u64,
+    pub last_saved: f64,
+    pub height: f32,     // of the text or strip, as scrolled last
 }
 
 thread_local! {
     static O: RefCell<Open> = RefCell::new(Open::default());
 }
 
-fn engine() -> Option<Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
-fn with<R>(f: impl FnOnce(&mut Open) -> R) -> R { O.with(|o| f(&mut o.borrow_mut())) }
+pub fn engine() -> Option<Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
+pub fn with<R>(f: impl FnOnce(&mut Open) -> R) -> R { O.with(|o| f(&mut o.borrow_mut())) }
 
 /// Opens a library item to read (manga chapter, comic, book, novel).
 pub fn open(ui: &AppWindow, item: i64) {
@@ -64,6 +65,15 @@ pub fn open(ui: &AppWindow, item: i64) {
     let look = crate::settings::local();
     rs.set_font_size(look["reader_font"].as_f64().unwrap_or(18.0) as f32);
     rs.set_theme(look["reader_theme"].as_i64().unwrap_or(0) as i32);
+    rs.set_line(look["reader_line"].as_f64().unwrap_or(1.15) as f32);
+    rs.set_serif(look["reader_serif"] == true);
+    rs.set_speed(look["reader_speed"].as_i64().unwrap_or(4) as i32);
+    rs.set_two(look["reader_two"] != false);
+    rs.set_cut(look["reader_cut"] != false);
+    rs.set_second(-1);
+    let rolling = rs.get_auto();
+    book::open(ui, item, &Value::Null);
+    rs.set_auto(rolling && it.section == "manga");
     crate::jvm::immersive(true);
     crate::jvm::keep_screen_on(true);
     let w = ui.as_weak();
@@ -108,6 +118,9 @@ pub fn open(ui: &AppWindow, item: i64) {
             with(|o| { o.prev = prev; o.next = next; });
             rs.set_has_prev(prev.is_some());
             rs.set_has_next(next.is_some());
+            let rolling = rs.get_auto();
+            book::open(&ui, item, &v);
+            rs.set_auto(rolling);
             match v["type"].as_str().unwrap_or("") {
                 "images" => {
                     let pages: Vec<String> = if let Some(p) = v["pages"].as_array() {
@@ -127,6 +140,8 @@ pub fn open(ui: &AppWindow, item: i64) {
                     rs.set_mode(m.as_str().into());
                     rs.set_pages(ModelRc::from(Rc::new(VecModel::from(vec![PageImg { image: Default::default(), has_image: false, ratio: 1.45, failed: false }; n]))));
                     rs.set_page(start as i32);
+                    pair(&ui);
+                    book::moved(&ui);
                     rs.set_jump_y(0.0);
                     rs.set_loading(false);
                     if m == "webtoon" && start > 0 { jump_to(&ui, start); }
@@ -168,7 +183,7 @@ async fn fetch(engine: &lumen::Embedded, item: i64, gen: u64) -> Result<(), Stri
 }
 
 /// Webtoon: scroll so page `p` is at the top.
-fn jump_to(ui: &AppWindow, p: usize) {
+pub fn jump_to(ui: &AppWindow, p: usize) {
     let rs = ui.global::<ReaderState>();
     let width = ui.window().size().width as f32 / ui.window().scale_factor();
     let m = rs.get_pages();
@@ -182,8 +197,8 @@ fn guess_mode(_title: &str) -> String { "ltr".into() }
 /// Loads pages near `at` and drops far ones.
 fn load_around(ui: &AppWindow, at: usize) {
     let Some(engine) = engine() else { return };
-    let (pages, gen, width, webtoon) = with(|o| (o.pages.clone(), o.gen, o.width_px, false));
-    let _ = webtoon;
+    let (pages, gen, width) = with(|o| (o.pages.clone(), o.gen, o.width_px));
+    let cut = ui.global::<ReaderState>().get_cut() && ui.global::<ReaderState>().get_mode() != "webtoon";
     let n = pages.len();
     let want: Vec<usize> = (at.saturating_sub(2)..(at + 6).min(n)).collect();
     let rs = ui.global::<ReaderState>();
@@ -205,7 +220,7 @@ fn load_around(ui: &AppWindow, at: usize) {
         for i in todo {
             let path = pages[i].clone();
             let px = match engine.bytes(&path).await {
-                Ok(b) => tokio::task::spawn_blocking(move || decode_page(&b, width)).await.ok().flatten(),
+                Ok(b) => tokio::task::spawn_blocking(move || decode_page(&b, width, cut)).await.ok().flatten(),
                 Err(_) => None,
             };
             let w = w.clone();
@@ -219,14 +234,50 @@ fn load_around(ui: &AppWindow, at: usize) {
                     None => { p.failed = true; with(|o| o.loaded[i] = false); }
                 }
                 m.set_row_data(i, p);
+                pair(&ui);
             });
         }
     });
 }
 
+/// The phone is sideways: the page next to this one is shown with it. The cover and wide drawings stay alone.
+fn pair(ui: &AppWindow) {
+    let rs = ui.global::<ReaderState>();
+    let (size, p, m) = (ui.window().size(), rs.get_page().max(0) as usize, rs.get_pages());
+    let tall = |i: usize| m.row_data(i).is_some_and(|x| x.ratio > 1.05);
+    let two = rs.get_two() && rs.get_kind() == "images" && rs.get_mode() != "webtoon" && size.width > size.height && p > 0 && tall(p) && tall(p + 1);
+    let to = if two { p as i32 + 1 } else { -1 };
+    if rs.get_second() != to { rs.set_second(to); }
+}
+
+/// Cuts the empty edges off a page: all one light or dark shade, at most a quarter of each side.
+fn without_borders(img: image::DynamicImage) -> image::DynamicImage {
+    let g = img.to_luma8();
+    let (w, h) = (g.width() as usize, g.height() as usize);
+    if w < 200 || h < 200 { return img; }
+    let b = g.as_raw();
+    let mut c = [b[w + 1], b[2 * w - 2], b[(h - 2) * w + 1], b[(h - 1) * w - 2]];
+    c.sort();
+    let bg = c[1] as i32;
+    if (25..230).contains(&bg) { return img; }
+    let empty = |it: &mut dyn Iterator<Item = u8>, n: usize| it.filter(|v| (*v as i32 - bg).abs() > 22).count() * 250 < n;
+    let row = |y: usize| empty(&mut b[y * w..(y + 1) * w].iter().copied(), w);
+    let col = |x: usize| empty(&mut (0..h).step_by(2).map(|y| b[y * w + x]), h / 2);
+    let top = (0..h / 4).take_while(|y| row(*y)).count();
+    let bottom = (0..h / 4).take_while(|y| row(h - 1 - y)).count();
+    let left = (0..w / 4).take_while(|x| col(*x)).count();
+    let right = (0..w / 4).take_while(|x| col(w - 1 - x)).count();
+    // (a little air stays, and a sliver isn't worth it)
+    let air = w / 90;
+    let k = |v: usize| v.saturating_sub(air) as u32;
+    if (k(left) + k(right)) as usize * 40 < w && (k(top) + k(bottom)) as usize * 40 < h { return img; }
+    img.crop_imm(k(left), k(top), w as u32 - k(left) - k(right), h as u32 - k(top) - k(bottom))
+}
+
 /// Decodes a page at the screen's width (keeping its shape); very tall strips are capped.
-fn decode_page(b: &[u8], width: u32) -> Option<(crate::images::Pixels, f32)> {
+fn decode_page(b: &[u8], width: u32, cut: bool) -> Option<(crate::images::Pixels, f32)> {
     let img = image::load_from_memory(b).ok()?;
+    let img = if cut { without_borders(img) } else { img };
     let (w0, h0) = (img.width().max(1), img.height().max(1));
     let ratio = h0 as f32 / w0 as f32;
     let tw = w0.min(width);
@@ -246,7 +297,7 @@ fn save_progress(position: f64, duration: f64, watched: bool) {
 
 // ---------------------------------------------------------------- text
 
-fn load_chapter(ui: &AppWindow) {
+pub fn load_chapter(ui: &AppWindow) {
     let Some(engine) = engine() else { return };
     let (path, gen, ch, n, base, width) = with(|o| (format!("{}{}", o.base, o.spine[o.chapter]), o.gen, o.chapter, o.spine.len(), o.base.clone(), o.width_px));
     let rs = ui.global::<ReaderState>();
@@ -257,7 +308,7 @@ fn load_chapter(ui: &AppWindow) {
     let chapter_dir = path.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
     crate::rt().spawn(async move {
         let html = engine.bytes(&path).await.map(|b| String::from_utf8_lossy(&b).to_string());
-        let (blocks, title) = match &html { Ok(h) => lumen::reader::blocks(h, &chapter_dir, &base), Err(_) => (vec![], String::new()) };
+        let lumen::reader::Chapter { blocks, title, anchors } = match &html { Ok(h) => lumen::reader::blocks(h, &chapter_dir, &base), Err(_) => Default::default() };
         let imgs: Vec<(usize, String)> = blocks.iter().enumerate().filter(|(_, b)| b.0 == "img").map(|(i, b)| (i, b.1.clone())).collect();
         let err = html.as_ref().err().map(|e| e.to_string());
         let w2 = w.clone();
@@ -269,12 +320,12 @@ fn load_chapter(ui: &AppWindow) {
             if let Some(e) = err { rs.set_error(format!("Couldn't open this chapter: {}", crate::manga::plain(&e)).into()); return; }
             if !title.is_empty() && n > 1 { rs.set_chapter(title.as_str().into()); }
             let restore = with(|o| std::mem::take(&mut o.restore));
-            rs.set_blocks(ModelRc::from(Rc::new(VecModel::from(blocks.into_iter().map(|(k, t)| Block {
-                kind: k.into(), text: if t.is_empty() { SharedString::new() } else { t.into() }, image: Default::default(), has_image: false, ratio: 0.6,
-            }).map(|mut b| { if b.kind == "img" { b.text = "".into(); } b }).collect::<Vec<_>>()))));
+            rs.set_blocks(ModelRc::from(Rc::new(VecModel::from(blocks.iter().map(|(k, t)| book::row(k, t)).collect::<Vec<_>>()))));
+            let asked = book::book(|b| { b.blocks = blocks; b.anchors = anchors; b.goto.is_some() });
             rs.set_where_label(if n > 1 { format!("Chapter {} of {}", ch + 1, n) } else { String::new() }.into());
             // scroll to the saved place (or the top) once the text is laid out, then let go
-            rs.set_restore_frac(restore as f32);
+            if asked { rs.set_restore_frac(-1.0); } else { rs.set_text_y(rs.get_text_y() + 0.01); rs.set_restore_frac(restore as f32); }
+            book::shown(&ui);
             let w3 = ui.as_weak();
             slint::Timer::single_shot(std::time::Duration::from_millis(900), move || {
                 if let Some(ui) = w3.upgrade() { ui.global::<ReaderState>().set_restore_frac(-1.0); }
@@ -283,13 +334,13 @@ fn load_chapter(ui: &AppWindow) {
         // pictures in the chapter
         for (i, src) in imgs {
             let Ok(b) = engine.bytes(&src).await else { continue };
-            let Some((px, ratio)) = tokio::task::spawn_blocking(move || decode_page(&b, width.min(1000))).await.ok().flatten() else { continue };
+            let Some((px, ratio)) = tokio::task::spawn_blocking(move || decode_page(&b, width.min(1000), false)).await.ok().flatten() else { continue };
             let w = w.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(ui) = w.upgrade() else { return };
                 if with(|o| o.gen) != gen { return; }
                 let m = ui.global::<ReaderState>().get_blocks();
-                if let Some(mut b) = m.row_data(i) { b.image = px.to_image(); b.has_image = true; b.ratio = ratio; m.set_row_data(i, b); }
+                if let Some(mut b) = m.row_data(i) { b.image = px.to_image(); b.has_image = true; b.ratio = ratio; m.set_row_data(i, b); book::changed_shape(); }
             });
         }
     });
@@ -311,6 +362,9 @@ pub fn wire(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return };
         let rs = ui.global::<ReaderState>();
         let n = rs.get_pages().row_count() as i32;
+        // Two pages on the screen: on by two, back to the two before.
+        let (at, second) = (rs.get_page(), rs.get_second());
+        let p = if p == at + 1 && second > at { at + 2 } else if p == at - 1 && p > 1 { rs.set_page(at - 2); pair(&ui); let two = rs.get_second() == at - 1; rs.set_page(at); if two { at - 2 } else { p } } else { p };
         if p >= n {
             // past the last page: next chapter
             if with(|o| o.next.is_some()) { rs.invoke_chapter_step(1); } else { rs.set_controls(true); }
@@ -319,8 +373,10 @@ pub fn wire(ui: &AppWindow) {
         if p < 0 { if with(|o| o.prev.is_some()) { rs.invoke_chapter_step(-1); } return; }
         rs.set_page(p);
         rs.set_zoom(1.0);
+        pair(&ui);
+        book::moved(&ui);
         load_around(&ui, p as usize);
-        save_progress(p as f64, n as f64, p == n - 1);
+        save_progress(p as f64, n as f64, p.max(rs.get_second()) == n - 1);
     });
     let w = ui.as_weak();
     rs.on_scrolled(move |y, h| {
@@ -330,6 +386,8 @@ pub fn wire(ui: &AppWindow) {
         let max = (h - view).max(1.0);
         let frac = (-y / max).clamp(0.0, 1.0);
         rs.set_scroll(frac);
+        with(|o| o.height = h);
+        book::book(|b| b.y = -y);
         if rs.get_kind() == "images" {
             // which page is at the top of the screen
             let width = ui.window().size().width as f32 / ui.window().scale_factor();
@@ -344,11 +402,13 @@ pub fn wire(ui: &AppWindow) {
             }
             if at as i32 != rs.get_page() {
                 rs.set_page(at as i32);
+                book::moved(&ui);
                 load_around(&ui, at);
                 let n = m.row_count();
                 save_progress(at as f64, n as f64, at + 1 >= n && frac > 0.98);
             }
         } else {
+            book::moved(&ui);
             let (ch, n) = with(|o| (o.chapter, o.spine.len()));
             let pc = (frac * 100.0).round();
             rs.set_where_label(if n > 1 { format!("Chapter {} of {} · {pc}%", ch + 1, n) } else { format!("{pc}%") }.into());
@@ -392,8 +452,31 @@ pub fn wire(ui: &AppWindow) {
         let mut l = crate::settings::local();
         l["reader_font"] = json!(rs.get_font_size());
         l["reader_theme"] = json!(rs.get_theme());
+        l["reader_line"] = json!((rs.get_line() * 100.0).round() / 100.0);
+        l["reader_serif"] = json!(rs.get_serif());
+        l["reader_speed"] = json!(rs.get_speed());
         crate::settings::save_local_pub(&l);
+        // Other letters: every word is somewhere else, but you stay where you were.
+        if rs.get_kind() == "text" { let at = rs.get_scroll(); book::changed_shape(); book::paint(&ui); rs.set_restore_frac(at); let w = ui.as_weak(); slint::Timer::single_shot(std::time::Duration::from_millis(300), move || { if let Some(ui) = w.upgrade() { ui.global::<ReaderState>().set_restore_frac(-1.0); } }); }
     });
+    let w = ui.as_weak();
+    rs.on_paging_changed(move || {
+        let Some(ui) = w.upgrade() else { return };
+        let rs = ui.global::<ReaderState>();
+        let mut l = crate::settings::local();
+        let again = (l["reader_cut"] != false) != rs.get_cut();
+        l["reader_two"] = json!(rs.get_two());
+        l["reader_cut"] = json!(rs.get_cut());
+        crate::settings::save_local_pub(&l);
+        if again { with(|o| o.loaded.iter_mut().for_each(|x| *x = false)); load_around(&ui, rs.get_page() as usize); }
+        pair(&ui);
+    });
+    let w = ui.as_weak();
+    // (a moment later: the window itself learns its new size after what's in it)
+    rs.on_resized(move || { let w = w.clone(); slint::Timer::single_shot(std::time::Duration::from_millis(60), move || { let Some(ui) = w.upgrade() else { return }; if !ui.global::<ReaderState>().get_open() { return; } book::changed_shape(); book::paint(&ui); pair(&ui); }); });
+    let w = ui.as_weak();
+    rs.on_set_auto(move |on| { let Some(ui) = w.upgrade() else { return }; let rs = ui.global::<ReaderState>(); rs.set_auto(on); if on { rs.set_controls(false); } });
+    book::wire(ui);
 }
 
 pub fn close(ui: &AppWindow) {
@@ -401,6 +484,7 @@ pub fn close(ui: &AppWindow) {
     rs.set_open(false);
     rs.set_pages(ModelRc::default());
     rs.set_blocks(ModelRc::default());
+    rs.set_auto(false);
     CURRENT.store(with(|o| { o.gen += 1; o.gen }), std::sync::atomic::Ordering::Relaxed);
     rs.set_waiting("".into());
     crate::jvm::immersive(false);
@@ -412,9 +496,8 @@ pub fn back(ui: &AppWindow) -> bool {
     let rs = ui.global::<ReaderState>();
     if !rs.get_open() { return false; }
     if rs.get_settings_open() { rs.set_settings_open(false); return true; }
+    if book::back(ui) { return true; }
     close(ui);
     true
 }
 
-#[allow(dead_code)]
-fn _unused(_: Value) {}

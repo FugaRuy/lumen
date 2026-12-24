@@ -69,7 +69,7 @@ pub fn rows(v: &mut Vec<SetRow>) {
         }
     }
     v.push(header("Books and comics"));
-    for (k, t, s) in [("book", "Books", "EPUB, TXT, HTML"), ("novel", "Light novels", "EPUB, TXT, HTML"), ("manga", "Manga and comics", "CBZ, CBR, CB7, ZIP. Chapters of one series are put together."), ("audiobook", "Audiobooks", "MP3, M4B, M4A and more")] {
+    for (k, t, s) in [("book", "Books", "EPUB, Kindle (MOBI, AZW3), PDF, TXT"), ("novel", "Light novels", "EPUB, Kindle (MOBI, AZW3), TXT"), ("manga", "Manga and comics", "CBZ, CBR, CB7, ZIP. Chapters of one series are put together."), ("audiobook", "Audiobooks", "MP3, M4B, M4A and more")] {
         v.push(action(&format!("own-pick:{k}"), t, s, "Choose", false));
     }
     v.push(info("Copied into Lumen", "So they still open when the original moves. You can choose several at once."));

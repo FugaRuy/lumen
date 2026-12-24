@@ -366,6 +366,8 @@ pub fn shaken() -> bool {
     if !cfg!(target_os = "android") { return std::env::var("LUMEN_SHAKE").is_ok_and(|p| std::fs::remove_file(p).is_ok()); }
     sys("shaken", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).is_some_and(|f| f > 0.5)
 }
+/// Android's share sheet with some words.
+pub fn share_text(text: &str) -> bool { if !cfg!(target_os = "android") { return false; } sys_text("shareText", text); true }
 /// Android's share sheet with these files. They're saved in Downloads/Lumen/Reports first.
 pub fn share_files(files: &[&Path]) -> bool {
     if !cfg!(target_os = "android") { return false; }

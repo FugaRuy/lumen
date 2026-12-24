@@ -9,3 +9,8 @@ What's new in Lumen, for the screen after an update and for the download page. O
 - Chapters show as gaps in the bar, with a list, and a small picture shows where you are while you drag
 - Night sound in the player's ⋮ menu: speech louder, explosions softer
 - Subtitles too early or too late? The ⋮ menu puts them right with two taps
+- Books: hold a word to see what it means, mark the sentence in a colour, or write a note
+- Books: contents, bookmarks, all your notes together (you can share them), and finding a word in the whole book
+- Books: a real book letter, more or less room between lines, and Kindle files (MOBI, AZW3) that aren't locked by Amazon
+- Auto-scroll for books and webtoons, auto-turn for manga pages, with a speed you choose
+- Manga: empty borders are cut off, and two pages next to each other when you turn your phone. Both can be turned off under Look

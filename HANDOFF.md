@@ -337,6 +337,21 @@ Try here: `tests/ytmock.py` + `tests/covers.py` (pretend YouTube Music with made
 - **Icon**: `design/crew.py` (flat, his final choice: "perfect thats the logo") on the iris of `design/mk.py`.
 - Don't have the preview open while building: together they run out of memory.
 
+### 24 Dec, night: the reading group (third), and a black video that the phone test caught
+
+- **`app/src/book.rs`**: which word is under a finger. Slint can't tell, so two hidden texts (`AppWindow.measure`, `measure-wide`)
+  measure pieces of the paragraph, and a search over those finds the line and the word. The colours behind words come from the same.
+- **`src/reading.rs`**: marks (kv `marks:{item}`), finding (folds accents and quotes), meanings (Wiktionary, book's language first,
+  "running" also gives "run"). **`src/kindle.rs`**: MOBI and KF8 into an EPUB copy (like RAR comics); locked books say so. Tested with
+  libmobi's sample files (`LUMEN_KINDLE=folder cargo test kindle -- --nocapture`), not with a newer AZW3-only book.
+- `reader::blocks` moved from the app to the engine (finding needs the same paragraphs) and knows where marks (#id) are.
+- Two pages, cut borders, auto-scroll and auto-turn: `reader.slint` (`Rolling`), `reader.rs` (`pair`, `without_borders`).
+- **Run 51666949652 failed rightly**: the shared icons of `patches/slint.py` outlived the window they were made in; Skia then threw
+  them out of the next window's memory, and the video's pictures with them (black after going to another app and back). Fixed: they
+  go together with Slint's own (`clear_graphics_caches`).
+- The interface is so big now that building the preview needs more than 8 GB: add swap first
+  (`fallocate -l 6G /swapf && chmod 600 /swapf && mkswap /swapf && swapon /swapf`).
+
 ### The basics of a video player (Ruy asked to study them, 24 Dec; Lumen checked against them)
 
 | Basic | How it should be | Lumen |
@@ -440,7 +455,7 @@ Every item is tested in the preview (and on the test phone where it can be) befo
    (2; AniSkip, TheIntroDB, chapters in the file); comments, Watch later, play next, search by length and date (8); chapters on
    the bar (9); a picture while dragging (13); night sound (14); subtitles that run early or late put right (15); calmer titles
    and pictures (DeArrow) and dislikes as an estimate (16). (38, notes with a time in a video: "skip 38 i dont need that".)
-3. **Reading:** contents, bookmarks and search in books (11); auto-scroll (25); hold a word for its meaning, mark sentences,
+3. **Reading** (built 24 Dec, night; goes in the same APK as 2): contents, bookmarks and search in books (11); auto-scroll (25); hold a word for its meaning, mark sentences,
    notes (26); two pages side by side, white borders cut off (27); Kindle files (28).
 4. **Surprise and more:** a wheel that picks something to watch, read or play so he doesn't have to choose: some of what he likes,
    some he might like, some totally random, also "I have 40 minutes" (19); an anime's page with its manga, novel and opening song,
