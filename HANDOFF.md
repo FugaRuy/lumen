@@ -379,9 +379,31 @@ multimedia app requirements, Chromium's `CodecNeedsFlushWorkaround`.
 - Without YouTube sign-in, the YouTube home is built from history, subscriptions and public pages.
 - Windows web UI: untouched by this Android work. Leave it unless asked.
 
-## Next steps
+## Next steps: what Ruy picked on 24 Dec (evening)
 
-1. Ask Ruy how adding his own sources went. He said some "dont work" but hasn't sent which; ask for the link and a screenshot.
-2. Promised, one at a time: light novel plugins (LNReader, JavaScript: QuickJS is already in the app), then Aniyomi, then
-   CloudStream. And Standard Ebooks and the Internet Archive next to Project Gutenberg, with Read and Download.
-3. Then the open points of the plan, "Get me ready for offline" first.
+Numbers are from the ideas list in the chat. Each APK means reinstalling for him, so picks go out in a few APKs, in this order.
+Every item is tested in the preview (and on the test phone where it can be) before it goes in.
+
+1. **Start and sources:** a "Welcome back" screen after a reinstall with Restore my backup (3); a sources tester: every source he
+   added, does it work, how fast, and why not (4, his words: "sources tester and probing"); watched by itself from 80 %, he can
+   change the number, and marking it himself (10); undo after deleting, pull down to refresh, a second tap on a tab goes to the
+   top, past searches (12); no internet: every tab shows what's on the phone by itself (30); big downloads only at night on
+   Wi-Fi, watched episodes deleted after a week, both optional (35); a report file with what went wrong, the version and the
+   screen, without sign-ins (39). Also: an APK for his kind of phone only (half the size).
+2. **YouTube and the video player:** subtitles while streaming, with YouTube's English translation (1); skip intro and ending
+   (2; AniSkip, TheIntroDB, chapters in the file); comments, Watch later, play next, search by length and date (8); chapters on
+   the bar (9); a picture while dragging (13); night sound (14); subtitles that run early or late put right (15); calmer titles
+   and pictures (DeArrow) and dislikes as an estimate (16); notes with a time in a video (38, explained to him, he can still say no).
+3. **Reading:** contents, bookmarks and search in books (11); auto-scroll (25); hold a word for its meaning, mark sentences,
+   notes (26); two pages side by side, white borders cut off (27); Kindle files (28).
+4. **Surprise and more:** a wheel that picks something to watch, read or play so he doesn't have to choose: some of what he likes,
+   some he might like, some totally random, also "I have 40 minutes" (19); an anime's page with its manga, novel and opening song,
+   a film's with its book and soundtrack (6); slowed + reverb or sped up (7); title, artist and cover of a saved song (23).
+5. **Private and tools:** a separate place for private things with a lock, that keeps its own "continue watching / reading"
+   (34); clip maker (36); "make it fit" in so many MB (37).
+6. **The two big ones:** English subtitles written by the phone for videos that have none (40), manga pages translated (43).
+
+Promised before: light novel plugins (LNReader), then Aniyomi, then CloudStream; Standard Ebooks and the Internet Archive next to
+Project Gutenberg. Still on the older plan: get me ready for offline, one search for everything, equalizer and smooth song changes,
+release calendar, statistics, cast, widgets, read aloud, PC app and sync.
+He said some of his own sources "dont work" but hasn't sent which: ask for the link and what Lumen says.

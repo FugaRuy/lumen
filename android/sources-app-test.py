@@ -64,7 +64,7 @@ open('/tmp/Two pages.pdf', 'wb').write(out)
 d = f'/sdcard/Android/media/{PKG}/Lumen/pdf-test'
 adb('shell', 'mkdir', '-p', d); adb('push', '/tmp/Two pages.pdf', f'{d}/')
 call('/api/read/import', {'section': 'book', 'folder': d.replace('/sdcard', '/storage/emulated/0')})
-items = call('/api/items?limit=200')
+items = call('/api/items?limit=200&section=*')
 items = items if isinstance(items, list) else items['items']
 pdf = [i for i in items if i['file'].endswith('.pdf')]
 need(pdf, 'the PDF is in the library')
