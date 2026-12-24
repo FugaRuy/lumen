@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Drawn with design/crew3d.py -->
+<!-- Drawn with design/crew.py -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@mipmap/ic_art" />
     <foreground android:drawable="@android:color/transparent" />
