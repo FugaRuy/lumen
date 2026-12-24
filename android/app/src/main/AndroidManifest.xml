@@ -60,6 +60,9 @@
         <activity
             android:name=".SignIn"
             android:exported="false"
+            android:launchMode="singleInstance"
+            android:taskAffinity="io.github.fugaruy.lumen.signin"
+            android:excludeFromRecents="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode|density"
             android:windowSoftInputMode="adjustResize" />
 

@@ -38,6 +38,16 @@ public class SignIn extends Activity {
     static String take() { String r = result; if (!r.isEmpty()) result = ""; return r; }
     static void begin() { result = ""; }
 
+    /**
+     * It's open and not finished. It lives in a task of its own: opening Lumen again from its icon would otherwise close
+     * it, for example after getting a code from another app. LumenActivity brings it back to the front.
+     */
+    private static volatile boolean open;
+    static void bringBack(Activity a) {
+        if (open) a.startActivity(new android.content.Intent(a, SignIn.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+    @Override public void finish() { open = false; super.finish(); }
+
     private static final String START = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue="
         + "https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26hl%3Den%26next%3D%252F";
 
@@ -50,6 +60,7 @@ public class SignIn extends Activity {
     @SuppressLint("SetJavaScriptEnabled")
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        open = true;
         LinearLayout all = new LinearLayout(this);
         all.setOrientation(LinearLayout.VERTICAL);
         all.setBackgroundColor(getColor(R.color.bg));
@@ -139,6 +150,7 @@ public class SignIn extends Activity {
     @Override protected void onDestroy() {
         main.removeCallbacksAndMessages(null);
         if (isFinishing()) {
+            open = false;
             if (!done) result = "!";
             // Nothing of the page stays.
             CookieManager.getInstance().removeAllCookies(null);

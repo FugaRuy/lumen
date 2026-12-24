@@ -17,6 +17,13 @@ public class LumenActivity extends NativeActivity {
         setIntent(intent);
     }
 
+    /** Google's sign-in page is still open: it goes on where it was. */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        SignIn.bringBack(this);
+    }
+
     /** A file was chosen in Android's file picker (Sys.pickFile). */
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
