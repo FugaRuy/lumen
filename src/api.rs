@@ -330,6 +330,7 @@ async fn play(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<PlayQ
         if it.status == "error" {
             return Err(anyhow::anyhow!(it.error.clone()).into());
         }
+        torrent::again(&app, rest).await?;
         prefetch_next(&app, id);
         return Ok(Json(json!({ "local": false, "src": format!("/torrent/{rest}"), "subs": [], "audio": it.is_audio, "caching": true, "torrent": true, "mode": "direct" })));
     }
@@ -442,6 +443,7 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
                 return Err(anyhow::anyhow!("Kill switch: connect your VPN to stream torrents").into());
             }
             if it.status == "error" { return Err(anyhow::anyhow!(it.error.clone()).into()); }
+            torrent::again(&app, it.url.trim_start_matches("torrent:")).await?;
             caching = true;
         }
         input

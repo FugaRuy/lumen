@@ -1,6 +1,6 @@
 //! The puzzles in some of YouTube's links. A link that isn't for a phone or headset has a scrambled signature and a
 //! number ("n") that only YouTube's own player script can put right. That script is fetched once per version (every few
-//! days), boiled down to the two functions by yt-dlp's solver (`vendor/ejs`), and kept; after that a video takes well under
+//! days), boiled down to the two functions by yt-dlp's solver (`src/ejs`), and kept; after that a video takes well under
 //! a second. The JavaScript runs in QuickJS (on the phone) or Deno/Node (elsewhere), in a process of its own.
 //! yt-dlp itself isn't started for this.
 
@@ -43,7 +43,7 @@ fn solver(app: &App) -> (String, String) {
         let mut get = |n: &str| -> Option<String> { let mut s = String::new(); z.by_name(&format!("yt_dlp_ejs/yt/solver/{n}.min.js")).ok()?.read_to_string(&mut s).ok()?; Some(s) };
         Some((get("lib")?, get("core")?))
     };
-    from_zip().unwrap_or_else(|| (include_str!("../vendor/ejs/lib.min.js").into(), include_str!("../vendor/ejs/core.min.js").into()))
+    from_zip().unwrap_or_else(|| (include_str!("ejs/lib.min.js").into(), include_str!("ejs/core.min.js").into()))
 }
 
 /// Runs the solver on `input` and gives its answer.

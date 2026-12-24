@@ -441,8 +441,9 @@ pub fn try_again(ui: &AppWindow) {
 fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
     crate::music::pause();
     LAST.store(id, Relaxed);
-    let why = if why.is_empty() { "Loading…".to_string() } else { why.to_string() };
     let Some(engine) = crate::ENGINE.get().cloned() else { return };
+    let shared = engine.app.db.item(id).is_some_and(|i| i.status != "done" && i.url.starts_with("torrent:"));
+    let why = if !why.is_empty() { why.to_string() } else if shared { "Looking for people who share this…".into() } else { "Loading…".to_string() };
     let turn = next_turn();
     let draws_before = crate::video::DRAWS.load(Relaxed);
     {

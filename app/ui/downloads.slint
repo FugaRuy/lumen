@@ -235,7 +235,14 @@ export component DownloadsScreen inherits Rectangle {
         }
     }
 
-    if root.remove-torrent >= 0: Dialog {
+    if root.remove-torrent >= 0 && DownloadsState.torrents[root.remove-torrent].status == "kept": Dialog {
+        title: "Remove what you watched?";
+        body: "The part that's on this phone goes. The movie or show stays in your library, and you can watch it again any time.";
+        confirm: "Remove";
+        confirmed => { DownloadsState.torrent-remove(root.remove-torrent, true); root.remove-torrent = -1; }
+        dismissed => { root.remove-torrent = -1; }
+    }
+    if root.remove-torrent >= 0 && DownloadsState.torrents[root.remove-torrent].status != "kept": Dialog {
         title: "Remove this torrent?";
         body: "Stops it and takes it out of Lumen. Choose whether to keep what it downloaded.";
         confirm: "Delete files too";

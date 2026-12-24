@@ -481,6 +481,21 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>, watch: bool) -> Resu
     Ok(json!({ "source": src, "first": first, "paused_by_killswitch": blocked }))
 }
 
+/// Something from your library whose torrent isn't here any more (removed to make room, or this is another phone and the
+/// library came from a backup): looks it up again, to watch it. `rest`: "hash/file".
+pub async fn again(app: &App, rest: &str) -> Result<()> {
+    let Some((hash, file)) = rest.split_once('/') else { return Ok(()) };
+    if current(app).is_none() || handle(app, hash).is_ok() { return Ok(()); }
+    let magnet = app.db.kv(&format!("magnet:{hash}")).unwrap_or_else(|| hash.to_string());
+    let info = inspect(app, Some(magnet), None).await?;
+    let mut pick: Vec<usize> = file.parse().ok().into_iter().collect();
+    pick.extend(info["files"].as_array().into_iter().flatten().filter(|f| f["kind"] == "subtitle").filter_map(|f| f["idx"].as_u64()).map(|i| i as usize));
+    // (its old entry may still be in the list, from before)
+    if app.db.torrents().iter().any(|t| t.hash == hash) { app.db.delete_torrent(hash); }
+    add(app, hash, pick, true).await?;
+    Ok(())
+}
+
 /// Download the rest of something you only watched so far: one file ("hash/3" → 3), or all of them. false = nothing to do.
 pub fn get_rest(app: &App, hash: &str, file: Option<i64>) -> bool {
     let Some(t) = app.db.torrents().into_iter().find(|t| t.hash == hash) else { return false };

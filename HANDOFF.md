@@ -45,7 +45,7 @@ manga, books and novels, with everything playable offline.
 |---|---|
 | `src/` | The engine (crate `lumen`): axum API, DB, jobs, torrents (librqbit, patched in `patches/`), add-ons, YouTube (`yt.rs`), music, manga, tracking |
 | `src/yt.rs` | YouTube and YouTube Music through the InnerTube API, without yt-dlp. Covers search, home, channels, playlists, watch page, streams (your account, VISIONOS, TV, ANDROID, IOS clients), which size to play (`choose`, `device`), SponsorBlock, Music home/browse/radio/search, and the **stream relay** (`proxied` / `proxy_serve`) |
-| `src/ytaccount.rs`, `src/ytjs.rs` | The YouTube sign-ins; YouTube's player script for links with a puzzle (solver in `vendor/ejs`) |
+| `src/ytaccount.rs`, `src/ytjs.rs` | The YouTube sign-ins; YouTube's player script for links with a puzzle (solver in `src/ejs`) |
 | `app/` | `lumen-app`: the Slint 1.19 native app. `app/ui/*.slint` for screens, `app/src/*.rs` for the logic of each screen |
 | `src/taste.rs` | Music → Home: songs that fit what he plays and the artists he likes |
 | `app/src/get.rs` | The one-tap download buttons, and the one place that tells how a download stands (`States`) |
