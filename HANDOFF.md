@@ -313,7 +313,7 @@ Try here: `tests/ytmock.py` + `tests/covers.py` (pretend YouTube Music with made
 - The published APK is for arm64 only; the test phone uses the universal one from the same build.
 - The preview skips the first-start question with `LUMEN_NO_WELCOME=1`; `LUMEN_OFFLINE=file` and `LUMEN_SHAKE=file` pretend.
 
-### 24 Dec, late: the second group, on the branch `work`
+### 24 Dec, late: the second group
 
 - **Subtitles on YouTube** (`yt::captions`, `yt::caption`): from the player's answer, English by YouTube's translation when there is
   none. The language he chooses stays on (`yt_subs`). Not checked against the real YouTube yet.
@@ -321,6 +321,20 @@ Try here: `tests/ytmock.py` + `tests/covers.py` (pretend YouTube Music with made
   SkipDB and TheIntroDB. The services' answers are written from their documentation, not tried for real. Settings → Playback:
   With a button, By itself, Never.
 - **Chapters** as gaps in the bar, with a list. **Night sound** (`dynaudnorm`) and **"Subtitles too early or too late?"** under More.
+- **Comments** with answers (Hide answers closes them), **Later** (kv `yt_later`), **Play next / Put it in line** (hold a video),
+  search **filters**: `src/ytmore.rs`, `yt::search_params`. **Calmer titles** (DeArrow) and **dislikes** (Return YouTube Dislike), both
+  named in Settings → YouTube. A feed picture waits at most 250 ms for its calmer one, then it's swapped later.
+- **Picture while dragging** (`player::peek`): YouTube's own sheets, or ffmpeg for a file on the phone.
+- Autoplay doesn't go back to what was just played (two finished videos could keep starting each other). When something ends
+  earlier than its length said, that length is corrected, else it would go on at its end next time.
+- **Slow scrolling** (his words: "slugging… doesn't work well with my 120 hz display"). What was behind it: nothing asked Android for
+  120 Hz (`app/src/smooth.rs` does, while you touch or something moves); the background was drawn in see-through layers (`Glow`);
+  the database and the phone were asked things on the drawing thread every second (`lib.rs`, `downloads::refresh`: now away from it);
+  Slint drew every icon again for every row (`patches/slint.py` changes a copy of its Skia part in the Android build).
+  Measured on a computer: a frame costs 2 to 3 ms while scrolling, now and then 10 to 30 ms the first time something new is drawn.
+  Not measured on his phone yet: a report (shake) has the numbers. To look for slow frames: preview with `LUMEN_FRAMES=1`, built with
+  the `renderer-skia-opengl` feature (don't commit that) and `SLINT_BACKEND=winit-skia-opengl`.
+- **Icon**: `design/crew.py` (flat, his final choice: "perfect thats the logo") on the iris of `design/mk.py`.
 - Don't have the preview open while building: together they run out of memory.
 
 ### The basics of a video player (Ruy asked to study them, 24 Dec; Lumen checked against them)

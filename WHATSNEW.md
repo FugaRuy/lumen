@@ -1,10 +1,11 @@
 What's new in Lumen, for the screen after an update and for the download page. One line each, newest version only.
 
-- Manga sources from a store (.apk) run cut off: they can't reach your sign-ins, your library or your files, only the sites they get manga from. Tap a source in Settings → Manga → Manga sources to see which sites those were
-- After a reinstall, Lumen first asks if you want your backup back: sources, library, playlists and history
-- Settings → My sources tests every source and says which ones work, how fast, and why one doesn't
-- A video counts as watched at 80 %. You can change that in Settings → Playback, or mark episodes yourself: hold one
-- Undo after deleting, pull down to refresh, tap a tab again to go to the top, and your past searches
-- No internet? Every tab shows what's on your phone
-- Movies and shows can download at night only, and watched ones can be deleted by themselves
-- Something wrong? Shake your phone on that screen, or go to Settings → About, to make a report
+- Scrolling: Lumen now uses your phone's full 120 Hz and has much less to draw. Still not smooth? Shake your phone: the report now says how fast the screen draws
+- A new icon
+- YouTube: subtitles, translated to English when there are none
+- YouTube: comments with their answers, Watch later (its own tab), Play next (hold a video), and search by order, date and length
+- YouTube: calmer titles and pictures without the shouting, and about how many dislikes. Both can be turned off in Settings → YouTube
+- Skip intro and Skip ending buttons for shows and anime, when someone has noted where they are. Settings → Playback can make it skip by itself
+- Chapters show as gaps in the bar, with a list, and a small picture shows where you are while you drag
+- Night sound in the player's ⋮ menu: speech louder, explosions softer
+- Subtitles too early or too late? The ⋮ menu puts them right with two taps

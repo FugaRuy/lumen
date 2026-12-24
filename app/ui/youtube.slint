@@ -418,10 +418,18 @@ component FilterLine inherits VerticalLayout {
     callback picked(int);
     spacing: 8px;
     Label { text: root.title; font-size: Type.title-small; font-weight: Type.medium; color: Theme.on-surface-variant; }
-    Flickable {
-        height: 36px;
-        content-width: fr.preferred-width;
-        fr := HorizontalLayout { spacing: 8px; alignment: start; for w[i] in root.words: Chip { text: w; selected: root.current == i; clicked => { root.picked(i); } } }
+    HorizontalLayout {
+        height: 38px; spacing: 6px;
+        for w[i] in root.words: Rectangle {
+            horizontal-stretch: 1;
+            min-width: wl.preferred-width + 16px;
+            border-radius: 19px;
+            background: root.current == i ? Theme.primary : Theme.on-surface.with-alpha(0.09);
+            animate background { duration: Theme.short; }
+            StateLayer { border-radius: 19px; pressed: wta.pressed; tint: root.current == i ? Theme.on-primary : Theme.on-surface; }
+            wl := Label { text: w; font-size: Type.label-large; font-weight: Type.medium; color: root.current == i ? Theme.on-primary : Theme.on-surface-variant; }
+            wta := TouchArea { clicked => { root.picked(i); } }
+        }
     }
 }
 /// Search on YouTube: order, how recent, how long.
@@ -441,8 +449,8 @@ export component YtFilterSheet inherits Rectangle {
             spacing: 20px;
             Rectangle { height: 14px; Rectangle { width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant.with-alpha(0.4); } }
             FilterLine { title: "Order"; words: ["Best match", "Newest", "Most watched"]; current: YtPage.f-sort; picked(i) => { YtPage.filter(i, YtPage.f-date, YtPage.f-long); } }
-            FilterLine { title: "Uploaded"; words: ["Any time", "Today", "Week", "Month", "Year"]; current: YtPage.f-date; picked(i) => { YtPage.filter(YtPage.f-sort, i, YtPage.f-long); } }
-            FilterLine { title: "Length"; words: ["Any", "Under 4", "4 to 20", "Over 20 min"]; current: YtPage.f-long; picked(i) => { YtPage.filter(YtPage.f-sort, YtPage.f-date, i); } }
+            FilterLine { title: "Uploaded"; words: ["Any", "Today", "Week", "Month", "Year"]; current: YtPage.f-date; picked(i) => { YtPage.filter(YtPage.f-sort, i, YtPage.f-long); } }
+            FilterLine { title: "Length"; words: ["Any", "< 4 min", "4–20 min", "20+ min"]; current: YtPage.f-long; picked(i) => { YtPage.filter(YtPage.f-sort, YtPage.f-date, i); } }
             HorizontalLayout {
                 spacing: 8px;
                 TextButton { y: (parent.height - self.height) / 2; text: "Clear"; enabled: YtPage.f-sort + YtPage.f-date + YtPage.f-long > 0; clicked => { YtPage.filter(0, 0, 0); } }

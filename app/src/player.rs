@@ -740,7 +740,7 @@ fn start_polling(ui: &AppWindow) {
         keep_moving(&ui, &m, loaded && !paused && !caching && !AWAY.load(Relaxed), pos, dur);
         if paused { *HEALTH.lock() = None; } else { keep_up(&ui, &m, loaded, pos); }
         // Hide the controls 3 s after the last touch while playing (never while loading).
-        if ps.get_controls() && !paused && !ps.get_loading() && ps.get_sheet().is_empty() {
+        if ps.get_controls() && !paused && !ps.get_loading() && ps.get_sheet().is_empty() && ps.get_seek_preview() < 0.0 {
             let idle = TOUCH.with(|t| t.borrow().last_activity.map(|a| a.elapsed()).unwrap_or_default());
             if idle > Duration::from_secs(3) { ps.set_controls(false); }
         }
