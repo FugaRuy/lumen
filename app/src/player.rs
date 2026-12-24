@@ -414,6 +414,7 @@ pub fn show_loading(ui: &AppWindow, title: &str, text: &str) -> u64 {
     ps.set_chapters(Default::default());
     ps.set_chapter("".into());
     ps.set_skip_label("".into());
+    ps.set_sync(false);
     activity(ui);
     crate::jvm::immersive(true);
     AWAKE.store(true, Relaxed);
@@ -555,6 +556,11 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
             if away { WAS_PLAYING.store(true, Relaxed); }
             let _ = m.set("pause", if away { "yes" } else { "no" });
             let _ = m.set("speed", "1");
+            // What you put right for one show stays for its next episode, not for something else.
+            static SHOW: Mutex<String> = Mutex::new(String::new());
+            let show = if now.youtube { String::new() } else { s("show") };
+            if show.is_empty() || std::mem::replace(&mut *SHOW.lock(), show.clone()) != show { let _ = m.set("sub-delay", "0"); let _ = m.set("audio-delay", "0"); }
+            set_night(&m, night_sound());
             // the phone's volume is the volume (swipes change it too); the player itself stays at full
             if cfg!(target_os = "android") { let _ = m.set("volume", "100"); }
             // YouTube sends picture and sound as two streams
@@ -764,6 +770,13 @@ fn start_polling(ui: &AppWindow) {
                 ui.global::<crate::YtWatch>().set_skipped(n as i32);
             }
         }
+        // Sideways the panel for putting subtitles right would lie over them: they go up for as long.
+        {
+            static UP: AtomicBool = AtomicBool::new(false);
+            let size = ui.window().size();
+            let up = ps.get_sync() && size.width > size.height;
+            if UP.swap(up, Relaxed) != up { let _ = m.set("sub-pos", if up { "40" } else { "100" }); }
+        }
         // Where the chapters begin on the bar (the length has to be known for that).
         if dur > 0.0 && ps.get_has_chapters() && ps.get_chapters().row_count() == 0 {
             let at: Vec<f32> = NOW.lock().as_ref().map(|n| n.chapters.iter().skip(1).map(|c| (c.0 / dur) as f32).filter(|f| *f < 1.0).collect()).unwrap_or_default();
@@ -946,6 +959,7 @@ fn save_progress(pos: f64, dur: f64) {
 pub fn back(ui: &AppWindow) {
     let ps = ui.global::<PlayerState>();
     if !ps.get_sheet().is_empty() { ps.set_sheet("".into()); return; }
+    if ps.get_sync() { ps.set_sync(false); return; }
     if ps.get_can_shrink() && !ps.get_page() { shrink(ui); return; }
     close(ui);
 }
@@ -1009,6 +1023,7 @@ pub fn close(ui: &AppWindow) {
     ps.set_has_chapters(false);
     ps.set_chapter("".into());
     ps.set_skip_label("".into());
+    ps.set_sync(false);
     layout(ui);
     crate::youtube::closed();
     crate::jvm::immersive(false);
@@ -1067,10 +1082,10 @@ fn tracks(kind: &str) -> Vec<Track> {
     if kind == "more" {
         return [
             ("Subtitles bigger", ""), ("Subtitles smaller", ""),
-            ("Subtitles later (+0.1 s)", ""), ("Subtitles earlier (−0.1 s)", ""),
-            ("Audio later (+0.1 s)", ""), ("Audio earlier (−0.1 s)", ""),
+            ("Subtitles too early or too late?", "Put them right with two taps"), ("Night sound", "Quiet voices louder, loud bangs softer"),
+            ("Sound later (+0.1 s)", ""), ("Sound earlier (−0.1 s)", ""),
             ("Video info", "What's playing and how it's doing"),
-        ].iter().enumerate().map(|(i, (t, d))| Track { id: i as i32, kind: "more".into(), title: (*t).into(), detail: (*d).into(), selected: false }).collect();
+        ].iter().enumerate().map(|(i, (t, d))| Track { id: i as i32, kind: "more".into(), title: (*t).into(), detail: (*d).into(), selected: i == 3 && night_sound() }).collect();
     }
     if kind == "info" { return info(&m); }
     if kind == "chapters" {
@@ -1155,6 +1170,7 @@ fn lang_name(code: &str) -> String {
 }
 
 fn wire(ui: &AppWindow) {
+    wire_sync(ui);
     let ps = ui.global::<PlayerState>();
     let w = ui.as_weak();
     ps.on_close(move || { if let Some(ui) = w.upgrade() { back(&ui); } });
@@ -1244,11 +1260,24 @@ fn wire(ui: &AppWindow) {
                 ps.set_sheet_tracks(ModelRc::from(Rc::new(VecModel::from(tracks("info")))));
                 ps.set_sheet("info".into());
             }
+            "more" if t.id == 2 => {
+                ps.set_sheet("".into());
+                HEARD.with(|h| h.set(None));
+                ps.set_sync_heard(false);
+                show_sync(&ps, &m);
+                ps.set_sync(true);
+            }
+            "more" if t.id == 3 => {
+                let on = !night_sound();
+                let mut l = crate::settings::local(); l["night_sound"] = on.into(); crate::settings::save_local_pub(&l);
+                if set_night(&m, on) { flash(&ui, if on { "Night sound on" } else { "Night sound off" }, "volume"); } else { crate::toast(ui.as_weak(), "This phone's player can't do night sound".into()); }
+                ps.set_sheet("".into());
+            }
             "more" => {
-                let (prop, step) = match t.id { 0 => ("sub-scale", 0.1), 1 => ("sub-scale", -0.1), 2 => ("sub-delay", 0.1), 3 => ("sub-delay", -0.1), 4 => ("audio-delay", 0.1), _ => ("audio-delay", -0.1) };
+                let (prop, step) = match t.id { 0 => ("sub-scale", 0.1), 1 => ("sub-scale", -0.1), 4 => ("audio-delay", 0.1), _ => ("audio-delay", -0.1) };
                 let _ = m.command(&["add", prop, &step.to_string()]);
                 let v = m.get_f64(prop).unwrap_or(0.0);
-                ps.set_hud(match prop { "sub-scale" => format!("Subtitle size {:.0} %", v * 100.0), "sub-delay" => format!("Subtitle delay {v:+.1} s"), _ => format!("Audio delay {v:+.1} s") }.into());
+                ps.set_hud(if prop == "sub-scale" { format!("Subtitle size {:.0} %", v * 100.0) } else { format!("Sound {:.1} s {}", v.abs(), if v < -0.01 { "earlier" } else { "later" }) }.into());
                 ps.set_hud_level(-1.0);
                 ps.set_hud_icon("".into());
                 let w2 = ui.as_weak();
@@ -1305,6 +1334,47 @@ fn set_aspect(ui: &AppWindow, m: &Mpv, n: usize) {
     let ps = ui.global::<PlayerState>();
     ps.set_aspect_label(label.into());
     flash(ui, label, "");
+}
+
+thread_local! { /// When you tapped "I hear it" (the video's time).
+    static HEARD: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) }; }
+fn show_sync(ps: &PlayerState, m: &Mpv) {
+    let v = m.get_f64("sub-delay").unwrap_or(0.0);
+    ps.set_sync_text(if v.abs() < 0.05 { "As they came".into() } else { format!("{:.1} s {}", v.abs(), if v > 0.0 { "later" } else { "earlier" }) }.into());
+}
+fn wire_sync(ui: &AppWindow) {
+    let ps = ui.global::<PlayerState>();
+    let w = ui.as_weak();
+    ps.on_sync_add(move |d| {
+        let (Some(ui), Some(m)) = (w.upgrade(), mpv()) else { return };
+        let v = if d == 0.0 { 0.0 } else { (m.get_f64("sub-delay").unwrap_or(0.0) + d as f64).clamp(-120.0, 120.0) };
+        let _ = m.set("sub-delay", &format!("{v:.2}"));
+        show_sync(&ui.global::<PlayerState>(), &m);
+    });
+    // Two taps: when you hear a line, and when you read that same line. The time between them is how far they're off.
+    let w = ui.as_weak();
+    ps.on_sync_tap(move |read| {
+        let (Some(ui), Some(m)) = (w.upgrade(), mpv()) else { return };
+        let ps = ui.global::<PlayerState>();
+        let now = m.get_f64("time-pos").unwrap_or(0.0);
+        let first = HEARD.with(|h| h.get());
+        match first {
+            None => { HEARD.with(|h| h.set(Some(if read { -now - 1.0 } else { now }))); ps.set_sync_heard(true); ps.set_sync_read_first(read); }
+            Some(t) => {
+                HEARD.with(|h| h.set(None));
+                ps.set_sync_heard(false);
+                let (heard, seen) = if t < 0.0 { (now, -t - 1.0) } else { (t, now) };
+                if (heard - seen).abs() < 60.0 { let v = m.get_f64("sub-delay").unwrap_or(0.0) + heard - seen; let _ = m.set("sub-delay", &format!("{v:.2}")); }
+                show_sync(&ps, &m);
+            }
+        }
+    });
+}
+/// Settled by you in the player's menu, for every video.
+fn night_sound() -> bool { crate::settings::local()["night_sound"] == true }
+fn set_night(m: &Mpv, on: bool) -> bool {
+    // Evens out the loudness over about ten seconds, and never makes silence roar.
+    m.set("af", if on { "lavfi=[dynaudnorm=f=300:g=21:p=0.6:m=6:s=12]" } else { "" }).is_ok()
 }
 
 /// Shows a short message in the middle (e.g. "Fill").

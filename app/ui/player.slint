@@ -586,6 +586,13 @@ export global PlayerState {
     in-out property <string> skip-label;
     in-out property <bool> skip-fresh;
     callback skip-part();
+    /// Putting subtitles right that come too early or too late.
+    in-out property <bool> sync;
+    in-out property <string> sync-text;
+    in-out property <bool> sync-heard;       // one of the two taps was done
+    in-out property <bool> sync-read-first;
+    callback sync-add(float);
+    callback sync-tap(bool);
     callback fullscreen();
     callback touch(string, length, length);
     callback pinch(float);
@@ -600,6 +607,51 @@ export global PlayerState {
     callback pip();
     callback next();
     callback rotate();
+}
+
+component SyncButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> strong;
+    callback clicked;
+    height: 44px;
+    border-radius: 22px;
+    horizontal-stretch: 1;
+    background: root.strong ? Theme.primary : Theme.surface-container-highest;
+    StateLayer { border-radius: 22px; pressed: sba.pressed; }
+    Label { text: root.text; font-size: Type.label-large; font-weight: Type.medium; color: root.strong ? Theme.on-primary : Theme.on-surface; horizontal-alignment: center; }
+    sba := TouchArea { clicked => { root.clicked(); } }
+}
+/// At the bottom without covering the picture, so you see right away whether it fits.
+component SyncPanel inherits Rectangle {
+    in property <length> bottom-inset;
+    height: sp.preferred-height;
+    background: Theme.surface-container-high;
+    border-top-left-radius: Theme.corner-xl;
+    border-top-right-radius: Theme.corner-xl;
+    TouchArea { }
+    sp := VerticalLayout {
+        padding: 20px; padding-top: 10px; padding-bottom: root.bottom-inset + 16px;
+        spacing: 12px;
+        HorizontalLayout {
+            height: 44px;
+            Label { text: "Subtitles: " + PlayerState.sync-text; font-size: Type.title-medium; font-weight: Type.medium; vertical-alignment: center; horizontal-stretch: 1; }
+            IconButton { icon: Icons.close; clicked => { PlayerState.sync = false; } }
+        }
+        Label { text: PlayerState.sync-heard ? (PlayerState.sync-read-first ? "Now tap when you hear that same line." : "Now tap when you read that same line.") : "Tap the first one when someone starts a line, and the other when that line is on the screen. If you read it first, start with that."; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 10px;
+            SyncButton { text: "I hear it"; strong: !(PlayerState.sync-heard && !PlayerState.sync-read-first); clicked => { if !(PlayerState.sync-heard && !PlayerState.sync-read-first) { PlayerState.sync-tap(false); } } }
+            SyncButton { text: "I read it"; strong: !(PlayerState.sync-heard && PlayerState.sync-read-first); clicked => { if !(PlayerState.sync-heard && PlayerState.sync-read-first) { PlayerState.sync-tap(true); } } }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            SyncButton { text: "−0.5 s"; clicked => { PlayerState.sync-add(-0.5); } }
+            SyncButton { text: "−0.1 s"; clicked => { PlayerState.sync-add(-0.1); } }
+            SyncButton { text: "Reset"; clicked => { PlayerState.sync-add(0); } }
+            SyncButton { text: "+0.1 s"; clicked => { PlayerState.sync-add(0.1); } }
+            SyncButton { text: "+0.5 s"; clicked => { PlayerState.sync-add(0.5); } }
+        }
+    }
 }
 
 export component PlayerScreen inherits Rectangle {
@@ -667,6 +719,7 @@ export component PlayerScreen inherits Rectangle {
     // the status bar above the small player
     if PlayerState.page: Rectangle { y: 0; height: root.top-inset; background: #000000; }
     @children
+    if PlayerState.sync: SyncPanel { width: min(root.width, 560px); x: (root.width - self.width) / 2; y: root.height - self.height; bottom-inset: root.bottom-inset; }
     // track sheets over the whole screen on a watch page
     if PlayerState.page && PlayerState.sheet != "": TrackSheet {
         title: PlayerState.sheet == "audio" ? "Audio" : PlayerState.sheet == "sub" ? "Subtitles" : PlayerState.sheet == "speed" ? "Playback speed" : PlayerState.sheet == "quality" ? "Quality" : PlayerState.sheet == "info" ? "Video info" : PlayerState.sheet == "chapters" ? "Chapters" : "More";
