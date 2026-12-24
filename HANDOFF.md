@@ -352,6 +352,10 @@ Try here: `tests/ytmock.py` + `tests/covers.py` (pretend YouTube Music with made
 - The interface is so big now that building the preview needs more than 8 GB: add swap first
   (`fallocate -l 6G /swapf && chmod 600 /swapf && mkswap /swapf && swapon /swapf`).
 
+**Published 24 Dec 23:28** (`13915c2`, groups 2 and 3, every phone check passed). The build's live check asked the real services:
+comments, answers, search filters, subtitles, storyboards, DeArrow, dislikes, AniSkip, Kitsu, SkipDB and Wiktionary all answer as
+expected. TheIntroDB refuses GitHub's machines (403), and YouTube asked for a pause on a translated subtitle there.
+
 ### 24 Dec, late night: the fourth group
 
 - **The phone's libmpv has no filters at all** (`--disable-filters`): anything with `af`/`vf` works on a computer and does nothing on
