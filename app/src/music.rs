@@ -151,7 +151,7 @@ fn q_of_yt(v: &Value) -> Q {
         (!p.is_empty()).then(|| p.iter().fold(0.0, |a, x| a * 60.0 + x))
     }).unwrap_or(0.0);
     Q {
-        id: 0, talk: false, title: v["title"].as_str().unwrap_or("").to_string(), artist: v["artist"].as_str().or(v["channel"].as_str()).unwrap_or("").to_string(),
+        id: 0, talk: false, title: v["title"].as_str().unwrap_or("").to_string(), artist: ["artist", "channel"].iter().filter_map(|k| v[*k].as_str()).find(|a| !a.is_empty()).unwrap_or("").to_string(),
         album: v["album"].as_str().unwrap_or("").to_string(), duration: dur, thumb: v["thumb"].as_str().unwrap_or("").to_string(), offline: false, yt: Some(v.clone()), video: false,
     }
 }
