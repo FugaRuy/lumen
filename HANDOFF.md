@@ -233,7 +233,9 @@ The lesson: a tiny test movie and a friendly pretend YouTube prove nothing. Rehe
   with yt-dlp's solver (once per script version ~5 s, then ~0.5 s per video). Signed out there's a TV client too now.
   The error lists what each kind of client was told, for screenshots.
   Try here: `LUMEN_SIGNIN=file` (its text = cookies), `LUMEN_NODE=node`, the pretend YouTube.
-  Not confirmed: signing in with a real account (can't be done from here).
+  Confirmed on GitHub's machines with the real YouTube (24 Dec): the script of that day is solved, and a video asked for as a
+  TV (signed out) opens up to 2160p. On the emulator QuickJS needs 6 s for a new script; Google's page opens in the app.
+  Not confirmed: signing in with a real account (can't be done from here), and playing with it.
 
 ### The basics of a video player (Ruy asked to study them, 24 Dec; Lumen checked against them)
 
