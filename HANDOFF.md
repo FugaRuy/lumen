@@ -27,6 +27,9 @@ manga, books and novels, with everything playable offline.
 - He tests on his phone and reports with screenshots. Assume he is right that something is
   broken; find the cause in code rather than arguing.
 - Plain-language updates: what changed, what to do, what's not verified.
+- Concrete, never vague (24 Dec): in the app's texts and in messages to him. Say the number, the setting, the name.
+- Everything has to look good on his S24+ in QHD+ (1440 x 3120 = 384 x 832 dp). A colour for each tab. Settings as rows of three
+  icons with captions, grouped by purpose. Music has to feel like music, not like a library.
 
 ## Hard limits (keep these)
 
@@ -47,7 +50,9 @@ manga, books and novels, with everything playable offline.
 | `src/yt.rs` | YouTube and YouTube Music through the InnerTube API, without yt-dlp. Covers search, home, channels, playlists, watch page, streams (your account, VISIONOS, TV, ANDROID, IOS clients), which size to play (`choose`, `device`), SponsorBlock, Music home/browse/radio/search, and the **stream relay** (`proxied` / `proxy_serve`) |
 | `src/ytaccount.rs`, `src/ytjs.rs` | The YouTube sign-ins; YouTube's player script for links with a puzzle (solver in `src/ejs`) |
 | `app/` | `lumen-app`: the Slint 1.19 native app. `app/ui/*.slint` for screens, `app/src/*.rs` for the logic of each screen |
-| `src/taste.rs` | Music → Home: songs that fit what he plays and the artists he likes |
+| `src/taste.rs`, `src/collection.rs` | Music: songs that fit what he plays and the artists he likes; their photos, their albums, moods |
+| `app/src/look.rs` | The colours: a palette for each tab and from any cover, the change between them, the drawn record and wave |
+| `app/src/tunes.rs` | What the Music tab shows (`music.rs` plays) |
 | `app/src/get.rs` | The one-tap download buttons, and the one place that tells how a download stands (`States`) |
 | `app/src/keep.rs`, `KeepAlive.java` | The background service with the progress notification: only while something downloads |
 | `app/src/jvm.rs` | Android calls through JNI (Sys.java). Uses the **real Activity** (`set_activity` in `android.rs`), not the ndk-context Application |
@@ -237,6 +242,22 @@ The lesson: a tiny test movie and a friendly pretend YouTube prove nothing. Rehe
   TV (signed out) opens up to 2160p. On the emulator QuickJS needs 6 s for a new script; Google's page opens in the app.
   Not confirmed: signing in with a real account (can't be done from here), and playing with it.
 
+### 24 Dec, noon: "everything works", now make it beautiful
+
+He found the theme boring and colourless and the Music tab "a boring library". Done (rules and reasons in `android/DESIGN.md`):
+
+- A colour for each tab from OKLCH, colours from covers, a heading font (Gabarito), a light at the top of every page.
+- Music from scratch: `app/ui/music.slint`, `app/src/tunes.rs`, `src/collection.rs`. New: Liked songs (a playlist known by its
+  number, kv `liked_songs`, so it's in backups; the heart does **not** like on the YouTube account), mixes, moods, albums by
+  artists he likes, artists with their pages, playlists and albums of the signed-in account (`yt::music_account`), order and
+  search in Songs, going back page by page (`Spot`), swiping the small player, playlists longer than 100 songs.
+- Watch: the big card and the catalogs (`discover::popular`). Settings: icons in groups, captions with the real values.
+- Covers never had round corners in some places: see the note on `clip` in `DESIGN.md`.
+- Pictures from Google come in the size they're shown (`images::sharp`); lists gave 120 dots, on QHD that was a blur.
+- Not confirmed: the account's playlists, albums and shelves with a real account (only against a pretend YouTube Music).
+
+Try here: `tests/ytmock.py` + `tests/covers.py` (pretend YouTube Music with made-up covers), `tests/catmock.py` (pretend add-on with catalogs).
+
 ### The basics of a video player (Ruy asked to study them, 24 Dec; Lumen checked against them)
 
 | Basic | How it should be | Lumen |
@@ -325,6 +346,5 @@ multimedia app requirements, Chromium's `CodecNeedsFlushWorkaround`.
 
 ## Next steps
 
-1. Ask Ruy: does the picture go on after skipping, does signing in work, does YouTube play with it, is the connection free while
-   he watches. If YouTube still refuses: a screenshot of the error (it lists what each kind of client was told).
+1. Ask Ruy how the new look and Music are on his phone, and whether his YouTube Music playlists and albums show up in them.
 2. Then the open points of the plan, "Get me ready for offline" first.

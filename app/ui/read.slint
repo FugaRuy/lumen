@@ -134,21 +134,22 @@ component Poster inherits Rectangle {
             height: self.width * 1.45;
             border-radius: 14px;
             clip: true;
-            background: Theme.surface-container-highest;
+            background: root.card.has-image ? Theme.surface-container-highest : @linear-gradient(145deg, Theme.primary-container 0%, Theme.secondary-container 100%);
             if root.card.has-image: Image { source: root.card.image; width: parent.width; height: parent.height; image-fit: cover; }
-            if !root.card.has-image: Image { source: Icons.auto-stories; width: 32px; height: 32px; colorize: Theme.on-surface-variant; }
+            if !root.card.has-image: Image { source: Icons.auto-stories; width: 32px; height: 32px; colorize: Theme.on-primary-container.with-alpha(0.75); }
             if root.card.badge != "": Rectangle {
-                x: 4px; y: 4px;
-                height: 20px;
-                width: bl.preferred-width + 12px;
-                border-radius: 4px;
+                // A circle for one digit, a pill for more.
+                x: 7px; y: 7px;
+                height: 26px;
+                width: max(26px, bl.preferred-width + 16px);
+                border-radius: 13px;
                 background: Theme.primary;
-                bl := Label { text: root.card.badge; font-size: 11px; font-weight: Type.medium; color: Theme.on-primary; }
+                bl := Label { text: root.card.badge; font-size: 13px; font-weight: Type.bold; color: Theme.on-primary; }
             }
             if root.card.progress > 0: Rectangle { y: parent.height - 3px; height: 3px; x: 0; width: parent.width * root.card.progress; background: Theme.primary; }
             if root.card.offline: Rectangle {
-                x: parent.width - 24px; y: 4px; width: 20px; height: 20px; border-radius: 10px; background: #000000a0;
-                Image { source: Icons.download-done; width: 14px; height: 14px; colorize: #ffffff; }
+                x: parent.width - 33px; y: 7px; width: 26px; height: 26px; border-radius: 13px; background: #000000a0;
+                Image { source: Icons.download-done; width: 17px; height: 17px; colorize: #ffffff; }
             }
         }
         Label { text: root.card.title; font-size: Type.body-medium; wrap: word-wrap; max-height: 36px; overflow: elide; }
@@ -208,8 +209,8 @@ export component ThumbRow inherits Rectangle {
             Label { text: root.r.sub; font-size: Type.body-small; color: Theme.on-surface-variant.with-alpha(root.r.read ? 0.6 : 1); overflow: elide; }
         }
         if root.r.badge != "": Rectangle {
-            y: (parent.height - 20px) / 2; height: 20px; width: bb.preferred-width + 12px; border-radius: 10px; background: Theme.primary;
-            bb := Label { text: root.r.badge; font-size: 11px; color: Theme.on-primary; font-weight: Type.medium; }
+            y: (parent.height - 26px) / 2; height: 26px; width: max(26px, bb.preferred-width + 16px); border-radius: 13px; background: Theme.primary;
+            bb := Label { text: root.r.badge; font-size: 13px; color: Theme.on-primary; font-weight: Type.medium; }
         }
         if root.r.status != "": GetButton { width: 60px; status: root.r.status; pct: root.r.pct; clicked => { root.act(); } }
         if root.show-more: IconButton { y: (parent.height - self.height) / 2; icon: Icons.more-vert; clicked => { root.more(); } }
@@ -376,11 +377,12 @@ export component ReadPageScreen inherits Page {
     property <bool> dl-menu;
     property <bool> more-menu;
     property <string> new-cat;
+    light: 1.1;
     TouchArea { }
-    Flickable {
+    pfl := Flickable {
         content-height: col.preferred-height;
         col := VerticalLayout {
-            padding-top: root.top-inset + 56px;
+            padding-top: root.top-inset + 60px;
             padding-bottom: root.bottom-inset + 24px;
             HorizontalLayout {
                 padding-left: 16px;
@@ -388,7 +390,7 @@ export component ReadPageScreen inherits Page {
                 spacing: 16px;
                 Rectangle {
                     width: 112px; height: 160px;
-                    border-radius: Theme.corner-s;
+                    border-radius: 16px;
                     clip: true;
                     background: Theme.surface-container-highest;
                     if PageState.has-cover: Image { source: PageState.cover; width: parent.width; height: parent.height; image-fit: cover; }
@@ -438,7 +440,7 @@ export component ReadPageScreen inherits Page {
     Rectangle {
         y: 0;
         height: root.top-inset + 56px;
-        background: Theme.surface.with-alpha(0.94);
+        background: Theme.surface-container.with-alpha(clamp((-pfl.content-y - 20px) / 100px, 0, 0.97));
         IconButton { x: 4px; y: root.top-inset + 4px; icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { PageState.back(); } }
         IconButton { x: parent.width - 52px; y: root.top-inset + 4px; icon: Icons.folder-open; clicked => { PageState.export(-1); } }
         IconButton { x: parent.width - 100px; y: root.top-inset + 4px; icon: Icons.more-vert; clicked => { root.more-menu = true; } }
@@ -645,7 +647,7 @@ export component BookSearchScreen inherits Page {
                         spacing: 16px;
                         Rectangle {
                             width: 44px; height: 64px;
-                            border-radius: Theme.corner-xs;
+                            border-radius: 10px;
                             clip: true;
                             background: Theme.surface-container-highest;
                             if r.has-image: Image { source: r.image; width: parent.width; height: parent.height; image-fit: cover; }

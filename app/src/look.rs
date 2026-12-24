@@ -138,8 +138,9 @@ pub fn tab(n: usize) -> Palette { let t = TABS[n.min(TABS.len() - 1)]; if one_co
 fn one_colour() -> bool { crate::settings::local()["colours"] == "one" }
 fn from_covers() -> bool { crate::settings::local()["cover_colours"] != false }
 
-/// The colours of a picture (RGBA): its strongest hue, the one that goes with it, and how colourful it is.
-pub fn cover(rgba: &[u8]) -> Palette {
+/// The colours of a picture (RGBA): its strongest hue, the one that goes with it, and how colourful it is. None: it's black
+/// and white, and a page in grey would look dead; those get their tab's colours.
+pub fn cover(rgba: &[u8]) -> Option<Palette> {
     const N: usize = 36;
     let mut bins = [0f32; N];
     let (mut all, mut sum) = (0f32, 0f32);
@@ -165,7 +166,8 @@ pub fn cover(rgba: &[u8]) -> Palette {
     // Its second colour, but no further than a neighbour on the wheel: opposite hues side by side look restless.
     let second = other.map(|i| { let d = (i as f32 * 10.0 + 5.0 - hue + 540.0).rem_euclid(360.0) - 180.0; hue + d.clamp(-60.0, 60.0) }).unwrap_or(hue + 30.0);
     let colourful = sum / all.max(1.0);
-    Palette::of(hue, second.rem_euclid(360.0), ((colourful - 0.008) / 0.055).clamp(0.0, 1.0))
+    if colourful < 0.012 { return None; }
+    Some(Palette::of(hue, second.rem_euclid(360.0), ((colourful - 0.004) / 0.05).clamp(0.45, 1.0)))
 }
 
 struct Now { shown: Palette, from: Palette, to: Palette, since: Instant, timer: slint::Timer }
@@ -215,7 +217,7 @@ pub fn refresh(ui: &AppWindow, soft: bool) {
 
 /// A page's cover is there (None: it has none): its colours.
 pub fn page(ui: &AppWindow, which: &'static str, picture: Option<&crate::images::Pixels>) {
-    let p = picture.map(|p| cover(&p.rgba));
+    let p = picture.and_then(|p| cover(&p.rgba));
     PAGES.with(|m| match p { Some(p) => { m.borrow_mut().insert(which, p); } None => { m.borrow_mut().remove(which); } });
     if which == "song" { song(ui, p.filter(|_| from_covers()).unwrap_or_else(|| tab(crate::TAB_MUSIC as usize))); }
     refresh(ui, true);
@@ -330,7 +332,7 @@ pub fn tile(hue: f32, vivid: f32) -> (Color, Color, Color) {
     (of(0.51, 0.17, h), of(0.37, 0.14, h + 34.0), of(0.97, 0.02, h))
 }
 /// The same from a picture.
-pub fn tints(rgba: &[u8]) -> (Color, Color, Color) { let p = cover(rgba); (p.primary_container.color(), p.secondary_container.color(), p.on_primary_container.color()) }
+pub fn tints(rgba: &[u8]) -> (Color, Color, Color) { let p = cover(rgba).unwrap_or_else(|| Palette::of(TABS[0].1, TABS[0].2, 0.45)); (p.primary_container.color(), p.secondary_container.color(), p.on_primary_container.color()) }
 
 /// A page with a hue of its own (a mood); None: Music's.
 pub fn page_hue(ui: &AppWindow, which: &'static str, hue: Option<(f32, f32)>) {
@@ -424,13 +426,12 @@ mod tests {
     fn colours_of_a_cover() {
         let pic = |parts: &[([u8; 3], usize)]| -> Vec<u8> { parts.iter().flat_map(|(c, n)| std::iter::repeat_n([c[0], c[1], c[2], 255], *n)).flatten().collect() };
         // Mostly black with a blue shape: blue, not black.
-        let p = cover(&pic(&[([8, 8, 10], 800), ([30, 90, 220], 200)]));
+        let p = cover(&pic(&[([8, 8, 10], 800), ([30, 90, 220], 200)])).unwrap();
         assert!((p.primary.hue() - Lab::rgb(30, 90, 220).hue()).abs() < 12.0, "{}", p.primary.hue());
-        // Black and white stays quiet.
-        let g = cover(&pic(&[([20, 20, 20], 500), ([230, 230, 230], 500)]));
-        assert!(g.primary.chroma() < 0.02, "{}", g.primary.chroma());
+        // Black and white: the tab's colours.
+        assert!(cover(&pic(&[([20, 20, 20], 500), ([230, 230, 230], 500)])).is_none());
         // Red with orange next to it: both are used.
-        let r = cover(&pic(&[([200, 30, 30], 600), ([240, 170, 40], 400)]));
+        let r = cover(&pic(&[([200, 30, 30], 600), ([240, 170, 40], 400)])).unwrap();
         assert!((20.0..=60.0).contains(&r.primary.hue()) && r.hue2() > r.primary.hue() + 20.0, "{} {}", r.primary.hue(), r.hue2());
         assert_eq!(hue_of("Chill"), hue_of("Chill"));
     }

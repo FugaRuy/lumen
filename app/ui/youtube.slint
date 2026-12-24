@@ -104,9 +104,9 @@ component Thumb inherits Rectangle {
     if root.v.duration != "" || root.v.kind == "live" || root.v.kind == "short": Rectangle {
         x: parent.width - self.width - 6px;
         y: parent.height - self.height - 6px;
-        height: 20px;
-        width: dl.preferred-width + 10px;
-        border-radius: 6px;
+        height: 22px;
+        width: dl.preferred-width + 14px;
+        border-radius: 11px;
         background: root.v.kind == "live" ? #d3202a : #000000cc;
         dl := Label { text: root.v.kind == "live" ? "LIVE" : root.v.kind == "short" ? "SHORT" : root.v.duration; color: #ffffff; font-size: 12px; font-weight: Type.medium; }
     }

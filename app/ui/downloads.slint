@@ -156,7 +156,7 @@ export component DownloadsScreen inherits Page {
                         y: 4px;
                         width: parent.width - 32px;
                         height: 80px;
-                        border-radius: Theme.corner-m;
+                        border-radius: 22px;
                         background: Theme.surface-container;
                         StateLayer { border-radius: parent.border-radius; pressed: sta.pressed; }
                         sta := TouchArea { clicked => { DownloadsState.open-storage(); } }

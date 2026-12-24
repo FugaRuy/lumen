@@ -27,65 +27,74 @@ guides. When something here and a habit from the old web UI disagree, this file 
 
 ## 2. Structure
 
-**Navigation bar** (bottom, Material 3 flexible): 64 dp tall, 4 destinations, 24 dp icons
-(outlined when inactive, filled when active), active pill 56×32 dp (fully rounded, `secondaryContainer`),
-labels in Label Medium (12 sp). Tapping the active tab scrolls to top. Tabs keep their own scroll state.
+**Navigation bar** (bottom): 64 dp tall, 24 dp icons (outlined, filled when active), pill 56×32 dp. Every tab keeps its own
+colour here, also while it isn't open. Order (Ruy's): Music, YouTube, Watch, Read, Settings. Downloads is a page behind the
+button at the top right of every tab.
 
-| Tab | Contains |
-|---|---|
-| **Watch** | Continue watching, shows, movies, channels & podcasts; Discover (search Cinemeta/add-ons) |
-| **Music** | Albums, playlists, songs, artists; search YouTube Music / SoundCloud |
-| **Read** | Books, manga & comics, novels, audiobooks; Mihon-style library / updates / browse |
-| **Downloads** | Active, finished, failed; storage |
-
-Settings open from the ⋮ / avatar in each tab's top bar.
-
-**Top app bar**: 64 dp (small) with title, search, overflow. Detail pages (show, album, book) use the
-large flexible bar (120 dp) that collapses to 64 dp on scroll, over a blurred cover backdrop.
-**Search** is a full-width search bar (56 dp, fully rounded) that expands into a search view.
-
-**Mini player** (music, audiobooks, podcasts): docked above the navigation bar, 64 dp, 48 dp artwork,
-title + artist, play/pause + next, 2 dp progress line along its top. Tap or swipe up → full player.
-
-## 3. Colour (Material 3 dark scheme, seeded from Lumen orange #F0A35E, tonal spot)
-
-| Role | Hex | Use |
+| Tab | Parts (big words under the title, `WordTabs`) | Contains |
 |---|---|---|
-| primary | #F2BC8F | key actions, active slider, progress |
-| onPrimary | #5C3816 | text/icons on primary |
-| primaryContainer / on | #714A26 / #FFDDC3 | FAB, selected chips |
-| secondaryContainer / on | #4D3723 / #DBB99E | nav-bar pill, tonal buttons |
-| tertiary | #FFFADC | rare accents (new badge) |
-| surface | #130D09 | screen background (OLED option: #000000) |
-| surfaceContainerLow | #19120C | cards on surface |
-| surfaceContainer | #201811 | navigation bar, mini player |
-| surfaceContainerHigh | #271E16 | bottom sheets, menus, dialogs |
-| surfaceContainerHighest | #2F241A | text fields, inactive slider track |
-| onSurface / onSurfaceVariant | #F7E2D3 / #BAA89A | primary / secondary text |
-| outline / outlineVariant | #827267 / #53453B | borders / dividers |
-| error / onError | #F97758 / #450900 | failures |
+| **Music** | Home, Songs, Playlists, Albums | §8 |
+| **YouTube** | Home, Subscriptions, History | Feed with wide cards |
+| **Watch** | none | A big card (`Hero`: go on watching, or something popular), your shelves, then the add-ons' catalogs |
+| **Read** | Manga, Books, Novels, Audiobooks | Manga has chips for Library, Updates, History, Browse |
+| **Settings** | none | Rows of three icons in five groups (`tiles` in `app/src/settings.rs`). The caption says what is set now ("1080p, dual audio on"), never a vague description |
 
-State layers on press: onSurface at 10 % (8 % hover, 10 % focus). Scrim behind sheets: black 32 %.
+**Top app bar**: 64 dp, title in the heading font (28 dp, 22 dp with a back arrow), no ground of its own: the tab's light
+shines through. **Search** is a 56 dp field, fully round.
 
-## 4. Type (Roboto, sizes in sp — follow the phone's font-size setting)
+**Mini player**: a 60 dp card above the navigation bar in the colours of the cover. Tap: the big player. Swipe: next, previous.
 
-| Style | Size / line | Use |
-|---|---|---|
-| Headline Small | 24 / 32 | big screen titles |
-| Title Large | 22 / 28 | top-bar titles |
-| Title Medium | 16 / 24, medium weight | card & list titles |
-| Body Large / Medium / Small | 16/24, 14/20, 12/16 | text |
-| Label Large / Medium / Small | 14/20, 12/16, 11/16, medium weight | buttons, nav labels, chips, tags |
+## 3. Colour (`app/src/look.rs`)
+
+Worked out in OKLCH, where the same lightness looks equally bright in every hue (HSL doesn't do that).
+
+| Tab | Hue | Goes with | Why |
+|---|---|---|---|
+| Music | 314 violet | 356 pink | night, a club's lights |
+| YouTube | 25 red | 48 orange | its own colour, warmed |
+| Watch | 80 gold | 52 orange | cinema; Lumen's old orange is next to it |
+| Read | 160 green | 190 teal | the calmest |
+| Settings | 248 blue | 276 | tools |
+
+- The five go once around the wheel in the order of the bar, at least 50° apart (a test checks it). Inside a tab only
+  neighbouring hues (45° at most) with different lightness: people like those pairs best (Schloss & Palmer 2011).
+- About 60 % very dark neutral with a trace of the hue, 30 % deep versions of it, 10 % bright, and only things to press or
+  read are bright.
+- Dark yellow looks like olive, so shades of yellow lean to orange (`shade`).
+- Text has at least 4.5:1 on every ground, headings 7:1, icons 3:1. `readable_in_every_colour` checks all hues.
+- Moods in Music: yellow and orange for joy and energy, red for love, blue for calm, greyish blue for sad. People around the
+  world link these much the same (Jonauskaite et al. 2020).
+- A page about one song, album, playlist, film or book has the colours of its cover (`look::page`, `look::cover`); without
+  one, its tab's. Changing over takes 320 ms.
+- Settings → Colours: one colour for everything (Lumen's orange), colours from covers off, pure black.
+- Screens use the roles in `theme.slint`, never raw values. New: `vivid` / `vivid2` / `on-vivid` for big coloured cards,
+  `glow` / `glow2` for the light at the top (`Page`, `Glow`).
+- Errors are orange-red, a colour no tab has.
+
+## 4. Type
+
+Headings (tab titles, section names, titles of pages and dialogs) in **Gabarito Bold** (OFL, `Theme.display`): 28 titles, 21
+sections, 18 groups. Everything else in Roboto: 16 list titles, 14 text, 13 second lines, 11 to 12 labels.
+
+**Words**: concrete. Say what is there, how many, what it's set to. Not "Colours, pure black" but "One per tab"; not "Your
+songs gather here" but "No songs yet".
+
+**QHD**: the S24+ in QHD+ is 384 × 832 dp at 3.75 dots per dp. Check every screen at that size (`/tmp/w/q.sh` style: Xvfb
+1440x3120, `SLINT_SCALE_FACTOR=3.75`, `LUMEN_BARS=1`); the phone test does it too. Pictures are asked for in the size they're
+shown (`images::sharp`).
 
 ## 5. Shapes, sizes, motion
 
-- Corners: 4 (extra small: snackbars, list highlights) · 8 (chips, thumbnails) · 12 (cards) ·
-  16 (FAB, large cards) · 28 (sheets top, dialogs) · full (buttons, search bar, pills).
+- Corners: 10 (small covers) · 12 to 16 (thumbnails, list highlights) · 20 to 22 (tiles) · 28 to 30 (big cards, sheets, dialogs)
+  · full (buttons, chips, search bar).
+- Badges (new chapters, "3 new", lengths, sizes) are circles or pills, never squares (Ruy, 24 Dec).
+- `clip: true` on a component only cuts round when the component itself sets `border-radius`. A radius given where it's used
+  rounds the ground, not the picture. So covers have their own property (`corner` in `SquareArt` and `Thumb`).
 - Buttons 40 dp tall, label large, 16 dp side padding. Icon buttons 40 dp (48 dp touch area);
   player centre buttons 56–72 dp. FAB 56 dp, corner 16.
 - List items: one line 56 dp, two lines 72 dp, three lines 88 dp; 16 dp side padding; leading
   thumbnail 56×56 (square art) or 114×64 (video).
-- Chips 32 dp. Switch 52×32. Slider track 16 dp (seek bar in player: thin 4 dp line that grows on touch).
+- Chips 36 dp, round, filled. Switch 52×32. Slider track 16 dp (seek bar in player: thin 4 dp line that grows on touch).
   Linear progress 4 dp.
 - Bottom sheets: `surfaceContainerHigh`, 28 dp top corners, drag handle 32×4 dp, dismiss by swipe or back.
 - Snackbars 48 dp, for "Added", "Download failed — Retry".
@@ -97,7 +106,7 @@ State layers on press: onSurface at 10 % (8 % hover, 10 % focus). Scrim behind s
 
 - **Posters** (movies, shows, books, manga): 2:3, corner 12, 3 columns on the phone in portrait
   (≈ 120 dp wide, 12 dp gaps), title under the poster (Title Small, 2 lines max) + one meta line.
-  Progress bar 4 dp at the poster's bottom edge when started; small badges (Downloaded ✓, count of new).
+  Progress bar 4 dp at the poster's bottom edge when started; round badges (Downloaded ✓, count of new).
 - **Video thumbnails** (YouTube, episodes): 16:9, corner 12, duration badge bottom-right.
 - **Album art**: 1:1, corner 12, 2 columns.
 - Covers are the real ones (see `src/covers.rs`); placeholders are a tinted surface with an icon,
@@ -131,9 +140,16 @@ online subtitle search, audio track, speed).
 
 ## 8. Music, reading, downloads
 
-- **Music full player**: big art (blurred art as background), title/artist, seek bar with times,
-  shuffle / previous / play-pause (72 dp) / next / repeat, queue + lyrics as sheets. Media
-  notification and lock-screen controls; Bluetooth/headset buttons.
+- **The record** is Music's own thing, and the only decoration: your mix on Home is a record you put on, albums stand in
+  sleeves with their (coloured) vinyl looking out, an album's record slides out and turns while it plays, moods have its rings.
+  The other one is the sound wave: under the name of the part you're in, and as the played part of the seek bar.
+- What moves only moves while music plays and the app is on the screen (`look::move_with_music`: 30 steps a second, none when
+  no frames are drawn).
+- **Music Home**: the mix (24 songs), Listen again, Songs for you (pages of four), your artists, the account's shelves, moods,
+  New releases and charts. **Songs**: Shuffle, Play, Find, On this phone, three orders. **Playlists**: Liked songs, On this phone,
+  Played lately, a mix for each artist, your own, the account's. **Albums**: yours, the account's, those by artists you like.
+- **Full player**: the cover (steps back when paused) over its own colours, heart, download, seek wave, shuffle / previous /
+  play-pause (84 dp, round when paused) / next / repeat, Up next, Lyrics, sleep timer. Tap the artist for their page.
 - **Reader** (books/manga): full-screen immersive; tap zones (left/right/centre), paged L→R, R→L,
   vertical and webtoon modes, page slider in the bottom bar, brightness and keep-screen-on.
 - **Downloads**: one list item per job (thumbnail, title, state line, 4 dp progress), trailing

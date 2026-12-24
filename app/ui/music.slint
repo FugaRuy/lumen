@@ -76,6 +76,8 @@ export global MusicState {
     in-out property <bool> albums-loading;
     /// A tile was tapped: which list it's in, and where.
     callback open(string, int);
+    /// A tile came into view: its picture is needed.
+    callback tile-seen(string, int);
     callback explore();
     callback new-playlist(string);
     // Songs
@@ -394,40 +396,52 @@ component Head inherits Rectangle {
     }
 }
 
-/// Tiles next to each other, to be pushed sideways.
-component Row inherits VerticalLayout {
+/// Tiles next to each other, to be pushed sideways. Only what's in view (or nearly) exists and has a picture: a mood has
+/// hundreds of playlists.
+component Row inherits Rectangle {
     in property <string> title;
     in property <[Tile]> tiles;
+    in property <string> place;
     in property <length> tile-width: 148px;
     in property <bool> one-line;
-    callback clicked(int);
-    Head { text: root.title; }
-    Flickable {
-        height: root.tile-width + (root.one-line ? 34px : 54px);
-        content-width: r.preferred-width;
-        r := HorizontalLayout {
-            padding-left: 16px;
-            padding-right: 16px;
-            spacing: 14px;
-            alignment: start;
-            for t[i] in root.tiles: Cover { width: root.tile-width; tile: t; clicked => { root.clicked(i); } }
+    // How far the page is scrolled, and how much of it one sees.
+    in property <length> scroll;
+    in property <length> view: 900px;
+    property <length> step: root.tile-width + 14px;
+    property <bool> near: root.y + root.scroll > -400px - root.height && root.y + root.scroll < root.view + 200px;
+    height: 56px + root.tile-width + (root.one-line ? 34px : 54px);
+    Head { y: 0; text: root.title; }
+    fl := Flickable {
+        y: 56px;
+        height: parent.height - 56px;
+        content-width: 18px + root.tiles.length * root.step;
+        for t[i] in root.tiles: Rectangle {
+            x: 16px + i * root.step;
+            y: 0;
+            width: root.tile-width;
+            height: fl.height;
+            if root.near && self.x + fl.content-x > -root.step * 2 && self.x + fl.content-x < root.width + root.step: Cover { y: 0; tile: t; init => { MusicState.tile-seen(root.place, i); } clicked => { MusicState.open(root.place, i); } }
         }
     }
 }
 
 component Grid inherits Rectangle {
     in property <[Tile]> tiles;
+    in property <string> place;
     in property <length> room;               // the page's width
+    in property <length> scroll;
+    in property <length> view: 900px;
     property <int> cols: max(2, floor((root.room - 16px) / 176px));
     property <length> cell: (root.room - 32px - (root.cols - 1) * 16px) / root.cols;
-    callback clicked(int);
-    height: ceil(root.tiles.length / root.cols) * (root.cell + 64px);
-    for t[i] in root.tiles: Cover {
+    property <length> tall: root.cell + 64px;
+    height: ceil(root.tiles.length / root.cols) * root.tall;
+    for t[i] in root.tiles: Rectangle {
         x: 16px + mod(i, root.cols) * (root.cell + 16px);
-        y: floor(i / root.cols) * (root.cell + 64px);
+        y: floor(i / root.cols) * root.tall;
         width: root.cell;
-        tile: t;
-        clicked => { root.clicked(i); }
+        height: root.tall;
+        property <length> at: root.y + self.y + root.scroll;
+        if self.at > -root.tall * 1.5 && self.at < root.view + root.tall / 2: Cover { y: 0; tile: t; init => { MusicState.tile-seen(root.place, i); } clicked => { MusicState.open(root.place, i); } }
     }
 }
 
@@ -476,7 +490,7 @@ component MixCard inherits Rectangle {
         padding-right: 14px;
         spacing: 6px;
         Display { text: root.ready || MusicState.home-loading ? MusicState.mix-name : "Your own mix"; font-size: 27px; color: Theme.on-vivid; wrap: word-wrap; }
-        Label { text: MusicState.home-loading && !root.ready ? "Looking for songs that fit you…" : root.ready ? MusicState.mix-sub : MusicState.home-note != "" ? MusicState.home-note : "Tell Lumen who you like, and it starts here."; font-size: 13px; color: Theme.on-vivid.with-alpha(0.88); wrap: word-wrap; overflow: elide; vertical-stretch: 1; vertical-alignment: top; }
+        Label { text: MusicState.home-loading && !root.ready ? "Looking for songs that fit you…" : root.ready ? MusicState.mix-sub : MusicState.home-note != "" ? MusicState.home-note : "Choose your artists and get 24 songs like theirs."; font-size: 13px; color: Theme.on-vivid.with-alpha(0.88); wrap: word-wrap; overflow: elide; vertical-stretch: 1; vertical-alignment: top; }
         HorizontalLayout {
             spacing: 10px;
             alignment: start;
@@ -570,9 +584,9 @@ component HomePart inherits Flickable {
             }
         }
 
-        for sh[si] in MusicState.shelves: Row { title: sh.title; tiles: sh.items; clicked(i) => { MusicState.open("shelf" + si, i); } }
+        for sh[si] in MusicState.shelves: Row { title: sh.title; tiles: sh.items; place: "shelf" + si; scroll: root.content-y; view: root.height; }
 
-        if MusicState.moods.length > 0: Head { text: "In the mood for"; }
+        if MusicState.moods.length > 0: Head { text: "Moods"; }
         if MusicState.moods.length > 0: Flickable {
             height: 142px;
             content-width: ceil(MusicState.moods.length / 2) * 166px + 22px;
@@ -591,7 +605,7 @@ component HomePart inherits Flickable {
                 HorizontalLayout {
                     padding-left: 20px; padding-right: 16px; spacing: 16px;
                     Image { source: Icons.explore-fill; width: 28px; height: 28px; y: 22px; colorize: Theme.primary; }
-                    VerticalLayout { alignment: center; horizontal-stretch: 1; Display { text: "Something new"; font-size: 17px; color: Theme.on-secondary-container; } Label { text: "New albums, charts and videos"; font-size: 13px; color: Theme.on-secondary-container.with-alpha(0.85); overflow: elide; } }
+                    VerticalLayout { alignment: center; horizontal-stretch: 1; Display { text: "New releases and charts"; font-size: 17px; color: Theme.on-secondary-container; } Label { text: "From YouTube Music's Explore page"; font-size: 13px; color: Theme.on-secondary-container.with-alpha(0.85); overflow: elide; } }
                     Image { source: Icons.chevron-right; width: 24px; height: 24px; y: 24px; colorize: Theme.on-secondary-container; }
                 }
             }
@@ -643,7 +657,9 @@ component AskPart inherits Rectangle {
 
 component SongsPart inherits VerticalLayout {
     property <bool> any: MusicState.songs.length > 0;
-    HorizontalLayout {
+    // (an empty library needs no buttons)
+    property <bool> tools: root.any || MusicState.songs-offline || MusicState.songs-finding;
+    if root.tools: HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
         padding-top: 8px;
@@ -652,7 +668,7 @@ component SongsPart inherits VerticalLayout {
         FilledButton { big: true; horizontal-stretch: 1; text: "Shuffle"; icon: Icons.shuffle; clicked => { MusicState.play-songs(true); } }
         FilledButton { big: true; tonal: true; horizontal-stretch: 1; text: "Play"; icon: Icons.play-arrow-fill; clicked => { MusicState.play-songs(false); } }
     }
-    Flickable {
+    if root.tools: Flickable {
         height: 40px;
         content-width: ch.preferred-width;
         ch := HorizontalLayout {
@@ -673,8 +689,8 @@ component SongsPart inherits VerticalLayout {
     if !root.any && MusicState.songs-query == "" && !MusicState.loading: EmptyState {
         vertical-stretch: 1;
         icon: MusicState.songs-offline ? Icons.download : Icons.music-note;
-        title: MusicState.songs-offline ? "Nothing on this phone yet" : "Your songs gather here";
-        body: MusicState.songs-offline ? "Tap the arrow next to a song to download it." : "Every song you play is kept in this list, so you can find it again.";
+        title: MusicState.songs-offline ? "No downloaded songs" : "No songs yet";
+        body: MusicState.songs-offline ? "Tap the arrow next to a song to download it." : "Every song you play is added to this list.";
     }
     if root.any: HorizontalLayout { padding-left: 16px; height: 36px; Label { text: MusicState.songs-sub; font-size: 13px; color: Theme.on-surface-variant; vertical-alignment: center; } }
     if root.any: fl := Flickable {
@@ -727,7 +743,7 @@ component PlaylistsPart inherits Flickable {
                 }
             }
         }
-        if MusicState.mixes.length > 0: Row { title: "Mixes"; tiles: MusicState.mixes; tile-width: 136px; one-line: true; clicked(i) => { MusicState.open("mixes", i); } }
+        if MusicState.mixes.length > 0: Row { title: "Mixes"; tiles: MusicState.mixes; place: "mixes"; tile-width: 136px; one-line: true; scroll: root.content-y; view: root.height; }
         Head {
             text: "Your playlists";
             TextButton { text: "New playlist"; clicked => { root.new(); } }
@@ -745,9 +761,9 @@ component PlaylistsPart inherits Flickable {
                 }
             }
         }
-        if MusicState.playlists.length > 0: Grid { room: root.width; tiles: MusicState.playlists; clicked(i) => { MusicState.open("playlists", i); } }
+        if MusicState.playlists.length > 0: Grid { room: root.width; tiles: MusicState.playlists; place: "playlists"; scroll: root.content-y; view: root.height; }
         if MusicState.their-playlists.length > 0: Head { text: "From your YouTube Music"; }
-        if MusicState.their-playlists.length > 0: Grid { room: root.width; tiles: MusicState.their-playlists; clicked(i) => { MusicState.open("their-playlists", i); } }
+        if MusicState.their-playlists.length > 0: Grid { room: root.width; tiles: MusicState.their-playlists; place: "their-playlists"; scroll: root.content-y; view: root.height; }
     }
 }
 
@@ -757,14 +773,14 @@ component AlbumsPart inherits Flickable {
         width: root.width;
         padding-bottom: 28px;
         if MusicState.albums.length > 0: Rectangle { height: 8px; }
-        if MusicState.albums.length > 0: Grid { room: root.width; tiles: MusicState.albums; clicked(i) => { MusicState.open("albums", i); } }
+        if MusicState.albums.length > 0: Grid { room: root.width; tiles: MusicState.albums; place: "albums"; scroll: root.content-y; view: root.height; }
         if MusicState.their-albums.length > 0: Head { text: "From your YouTube Music"; }
-        if MusicState.their-albums.length > 0: Grid { room: root.width; tiles: MusicState.their-albums; clicked(i) => { MusicState.open("their-albums", i); } }
+        if MusicState.their-albums.length > 0: Grid { room: root.width; tiles: MusicState.their-albums; place: "their-albums"; scroll: root.content-y; view: root.height; }
         if MusicState.more-albums.length > 0: Head { text: "By artists you like"; }
-        if MusicState.more-albums.length > 0: Grid { room: root.width; tiles: MusicState.more-albums; clicked(i) => { MusicState.open("more-albums", i); } }
+        if MusicState.more-albums.length > 0: Grid { room: root.width; tiles: MusicState.more-albums; place: "more-albums"; scroll: root.content-y; view: root.height; }
         if MusicState.albums.length + MusicState.their-albums.length + MusicState.more-albums.length == 0 && !MusicState.albums-loading: Rectangle {
             height: 480px;
-            EmptyState { icon: Icons.album; title: "No records on the shelf"; body: "Add an artist you like on Home and their albums stand here. With search you find any other, or paste a Spotify or YouTube link there."; }
+            EmptyState { icon: Icons.album; title: "No albums yet"; body: "Choose artists on Home to see their albums here. Or find an album with the search button: a Spotify or YouTube link works there too."; }
         }
     }
 }
@@ -819,17 +835,15 @@ export component MusicPageScreen inherits Page {
         TopBar { title: MusicPage.title; top-inset: root.top-inset; back: true; back-clicked => { MusicPage.back(); } }
         Rectangle { height: 4px; if MusicPage.loading: LinearProgress { track: transparent; } }
         if MusicPage.shelves.length == 0: EmptyState { vertical-stretch: 1; visible: !MusicPage.loading; icon: Icons.music-note; title: MusicPage.note; body: ""; }
-        if MusicPage.shelves.length > 0: Flickable {
+        if MusicPage.shelves.length > 0: pg := Flickable {
             vertical-stretch: 1;
             content-height: col.preferred-height;
             col := VerticalLayout {
                 width: root.width;
                 padding-bottom: root.bottom-inset + 28px;
                 // One shelf: all of it at once. More: next to each other.
-                if MusicPage.shelves.length == 1: Grid { room: root.width; tiles: MusicPage.shelves[0].items; clicked(i) => { MusicState.open("page0", i); } }
-                for sh[si] in MusicPage.shelves: VerticalLayout {
-                    if MusicPage.shelves.length > 1: Row { title: sh.title; tiles: sh.items; clicked(i) => { MusicState.open("page" + si, i); } }
-                }
+                if MusicPage.shelves.length == 1: Grid { room: root.width; tiles: MusicPage.shelves[0].items; place: "page0"; scroll: pg.content-y; view: root.height; }
+                for sh[si] in (MusicPage.shelves.length > 1 ? MusicPage.shelves : []): Row { title: sh.title; tiles: sh.items; place: "page" + si; scroll: pg.content-y; view: root.height; }
             }
         }
     }
@@ -917,8 +931,8 @@ export component ListScreen inherits Page {
                 }
             }
             if ListState.loading: VerticalLayout { padding: 24px; LinearProgress { track: transparent; } }
-            if ListState.songs.length == 0 && !ListState.loading: Label { height: 80px; text: ListState.kind == "liked" ? "Tap the heart on a song and it's kept here." : ListState.kind == "phone" ? "Tap the arrow next to a song to download it." : "No songs here yet"; color: Theme.on-surface-variant; horizontal-alignment: center; vertical-alignment: center; }
-            for sh[si] in ListState.shelves: Row { title: sh.title; tiles: sh.items; clicked(i) => { MusicState.open("list" + si, i); } }
+            if ListState.songs.length == 0 && !ListState.loading: Label { height: 80px; text: ListState.kind == "liked" ? "Tap the heart on a song and it's kept here." : ListState.kind == "phone" ? "Tap the arrow next to a song to download it." : ListState.is-playlist ? "Tap ⋮ next to a song, then “Add to playlist”." : "No songs found"; color: Theme.on-surface-variant; horizontal-alignment: center; vertical-alignment: center; }
+            for sh[si] in ListState.shelves: Row { title: sh.title; tiles: sh.items; place: "list" + si; scroll: fl.content-y; view: root.height; }
             if ListState.is-playlist && ListState.kind == "playlist": HorizontalLayout {
                 padding: 16px;
                 spacing: 8px;
@@ -1006,7 +1020,7 @@ export component MusicSearchScreen inherits Page {
             property <length> cell: (root.width - 42px) / 2;
             vertical-stretch: 1;
             content-height: 56px + ceil(MusicSearchState.browse.length / 2) * 76px + root.bottom-inset + 24px;
-            Head { y: 0; text: "Or look around"; }
+            Head { y: 0; text: "Moods and genres"; }
             for t[i] in MusicSearchState.browse: MoodTile { x: 16px + mod(i, 2) * (parent.cell + 10px); y: 56px + floor(i / 2) * 76px; width: parent.cell; tile: t; clicked => { MusicState.open("browse", i); } }
         }
         if MusicSearchState.results.length == 0 && !MusicSearchState.busy && (MusicSearchState.note != "" || MusicSearchState.browse.length == 0): EmptyState {

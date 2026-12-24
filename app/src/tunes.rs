@@ -1,4 +1,4 @@
-//! The Music tab: what's on Home, Songs, Playlists and Albums, a mood's page and "Something new", and the colours and
+//! The Music tab: what's on Home, Songs, Playlists and Albums, a mood's page and the new releases, and the colours and
 //! pictures of its tiles. (music.rs plays; src/taste.rs and src/collection.rs choose.)
 
 use crate::images::{self, Pixels, Slot};
@@ -7,7 +7,7 @@ use crate::music::*;
 use crate::{AppWindow, ListState, MShelf, MusicPage, MusicSearchState, MusicState, NowState, Song, Tile};
 use lumen::db::Item;
 use serde_json::{json, Value};
-use slint::{ComponentHandle, Image, Model, ModelRc, SharedString};
+use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -49,6 +49,7 @@ fn mood_hue(title: &str) -> Option<(f32, f32)> {
         "sad" => (262.0, 0.35),
         "sleep" => (284.0, 0.8),
         "workout" | "work out" => (30.0, 1.2),
+        "christmas" => (22.0, 1.1),
         _ => return None,
     })
 }
@@ -102,7 +103,8 @@ pub fn show(ui: &AppWindow, place: &str, vals: Vec<Value>, dp: f32) {
         _ => return,
     }
     TILES.with(|t| t.borrow_mut().insert(place.into(), vals.clone()));
-    pictures(ui, place.into(), vals, dp);
+    // The long ones get their pictures when they come into view (tile_seen).
+    if dp > 0.0 { pictures(ui, place.into(), vals, dp); }
 }
 
 /// The same for shelves with a title ("shelf", "page" or "list").
@@ -111,8 +113,7 @@ pub fn show_shelves(ui: &AppWindow, group: &'static str, shelves: Vec<(String, V
     if same { return; }
     let m = model(shelves.iter().map(|(title, l)| MShelf { title: title.as_str().into(), items: model(l.iter().enumerate().map(|(i, v)| tile(i, v)).collect()) }).collect::<Vec<_>>());
     match group { "shelf" => ui.global::<MusicState>().set_shelves(m), "page" => ui.global::<MusicPage>().set_shelves(m), _ => ui.global::<ListState>().set_shelves(m) }
-    TILES.with(|t| { let mut t = t.borrow_mut(); t.retain(|k, _| !(k.starts_with(group) && k[group.len()..].bytes().all(|b| b.is_ascii_digit()) && k.len() > group.len())); for (i, s) in shelves.iter().enumerate() { t.insert(format!("{group}{i}"), s.1.clone()); } });
-    for (i, s) in shelves.into_iter().enumerate() { pictures(ui, format!("{group}{i}"), s.1, 170.0); }
+    TILES.with(|t| { let mut t = t.borrow_mut(); t.retain(|k, _| !(k.starts_with(group) && k[group.len()..].bytes().all(|b| b.is_ascii_digit()) && k.len() > group.len())); for (i, s) in shelves.into_iter().enumerate() { t.insert(format!("{group}{i}"), s.1); } });
 }
 
 /// Four covers as one picture.
@@ -131,7 +132,32 @@ fn mosaic(l: &[Pixels]) -> Option<Pixels> {
     Some(Pixels { w: s, h: s, rgba: Arc::new(out) })
 }
 
-/// Loads the tiles' pictures, a few at a time, and gives each tile the colours of its picture.
+/// A tile's picture and the colours in it.
+async fn picture(engine: &lumen::Embedded, v: &Value, px: u32) -> Option<(Pixels, (Color, Color, Color))> {
+    let mut paths: Vec<String> = v["covers"].as_array().into_iter().flatten().filter_map(|c| c.as_str().map(String::from)).collect();
+    if paths.len() < 4 { paths.truncate(1); }
+    if paths.is_empty() { paths = ["cover", "thumb"].iter().filter_map(|k| v[*k].as_str()).filter(|t| !t.is_empty()).map(String::from).collect(); }
+    let mut l = vec![];
+    for p in &paths {
+        if let Some(p) = images::load(engine, p, px, px, Slot::Square).await { l.push(p); if v["covers"].is_null() { break; } }
+    }
+    tokio::task::spawn_blocking(move || { let p = mosaic(&l)?; let c = look::tints(&p.rgba); Some((p, c)) }).await.ok().flatten()
+}
+
+fn put_picture(ui: &AppWindow, place: &str, i: usize, v: &Value, (p, c): (Pixels, (Color, Color, Color))) {
+    // The list may have changed meanwhile.
+    if !TILES.with(|t| t.borrow().get(place).and_then(|l| l.get(i)) == Some(v)) { return; }
+    let Some(m) = list_of(ui, place) else { return };
+    if let Some(mut t) = m.row_data(i) {
+        t.image = p.to_image();
+        t.has_image = true;
+        // Lumen's own lists keep their colours.
+        if !matches!(v["kind"].as_str(), Some("liked" | "phone" | "lately")) { (t.tint, t.tint2, t.ink) = c; }
+        m.set_row_data(i, t);
+    }
+}
+
+/// Loads all pictures of a short list, a few at a time.
 fn pictures(ui: &AppWindow, place: String, vals: Vec<Value>, dp: f32) {
     let Some(engine) = engine() else { return };
     let w = ui.as_weak();
@@ -139,33 +165,47 @@ fn pictures(ui: &AppWindow, place: String, vals: Vec<Value>, dp: f32) {
     let have: HashSet<usize> = list_of(ui, &place).map(|m| m.iter().enumerate().filter(|(_, t)| t.has_image).map(|x| x.0).collect()).unwrap_or_default();
     crate::rt().spawn(async move {
         use futures::StreamExt;
-        let jobs = vals.into_iter().enumerate().filter(|(i, _)| !have.contains(i)).map(|(i, v)| { let engine = engine.clone(); async move {
-            let mut paths: Vec<String> = v["covers"].as_array().into_iter().flatten().filter_map(|c| c.as_str().map(String::from)).collect();
-            if paths.len() < 4 { paths.truncate(1); }
-            if paths.is_empty() { paths = ["cover", "thumb"].iter().filter_map(|k| v[*k].as_str()).filter(|t| !t.is_empty()).map(String::from).collect(); }
-            let mut l = vec![];
-            for p in &paths {
-                if let Some(p) = images::load(&engine, p, px, px, Slot::Square).await { l.push(p); if v["covers"].is_null() { break; } }
-            }
-            let plain = v["kind"] == "liked" || v["kind"] == "phone" || v["kind"] == "lately";
-            let made = tokio::task::spawn_blocking(move || { let p = mosaic(&l)?; let c = look::tints(&p.rgba); Some((p, c)) }).await.ok().flatten();
-            (i, v, made, plain)
-        } });
+        let jobs = vals.into_iter().enumerate().filter(|(i, _)| !have.contains(i)).map(|(i, v)| { let engine = engine.clone(); async move { let p = picture(&engine, &v, px).await; (i, v, p) } });
         let mut s = futures::stream::iter(jobs).buffer_unordered(4);
-        while let Some((i, v, made, plain)) = s.next().await {
-            let (Some((p, c)), w, place) = (made, w.clone(), place.clone()) else { continue };
-            let _ = slint::invoke_from_event_loop(move || {
-                let Some(ui) = w.upgrade() else { return };
-                // The list may have changed meanwhile.
-                if !TILES.with(|t| t.borrow().get(&place).and_then(|l| l.get(i)) == Some(&v)) { return; }
-                let Some(m) = list_of(&ui, &place) else { return };
-                if let Some(mut t) = m.row_data(i) {
-                    t.image = p.to_image();
-                    t.has_image = true;
-                    if !plain { (t.tint, t.tint2, t.ink) = c; }
-                    m.set_row_data(i, t);
-                }
-            });
+        while let Some((i, v, made)) = s.next().await {
+            let (Some(made), w, place) = (made, w.clone(), place.clone()) else { continue };
+            let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { put_picture(&ui, &place, i, &v, made); } });
+        }
+    });
+}
+
+/// A tile came into view: its picture, the ones asked for last first. Those seen longest ago lose theirs again: on a sharp
+/// screen each takes 1.6 MB.
+fn tile_seen(ui: &AppWindow, place: &str, i: usize) {
+    type Want = (String, usize, Value);
+    static WANTED: parking_lot::Mutex<(Vec<Want>, usize)> = parking_lot::Mutex::new((Vec::new(), 0));
+    thread_local! { static SHOWN: RefCell<Vec<(String, usize)>> = const { RefCell::new(Vec::new()) }; }
+    let Some(engine) = engine() else { return };
+    let Some(v) = TILES.with(|t| t.borrow().get(place).and_then(|l| l.get(i)).cloned()) else { return };
+    let old = SHOWN.with(|s| {
+        let mut s = s.borrow_mut();
+        s.retain(|x| !(x.0 == place && x.1 == i));
+        s.push((place.to_string(), i));
+        let n = s.len().saturating_sub(60);
+        s.drain(..n).collect::<Vec<_>>()
+    });
+    for (p, i) in old { if let Some(m) = list_of(ui, &p) { if let Some(mut t) = m.row_data(i).filter(|t| t.has_image) { t.image = Default::default(); t.has_image = false; m.set_row_data(i, t); } } }
+    if list_of(ui, place).and_then(|m| m.row_data(i)).is_none_or(|t| t.has_image) { return; }
+    {
+        let mut l = WANTED.lock();
+        l.0.retain(|x| !(x.0 == place && x.1 == i));
+        l.0.push((place.to_string(), i, v));
+        if l.0.len() > 40 { l.0.remove(0); }
+        if l.1 >= 4 { return; }
+        l.1 += 1;
+    }
+    let w = ui.as_weak();
+    let px = ((170.0 * ui.window().scale_factor()) as u32).clamp(32, 640);
+    crate::rt().spawn(async move {
+        loop {
+            let (place, i, v) = { let mut l = WANTED.lock(); match l.0.pop() { Some(x) => x, None => { l.1 -= 1; return; } } };
+            let (Some(made), w) = (picture(&engine, &v, px).await, w.clone()) else { continue };
+            let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { put_picture(&ui, &place, i, &v, made); } });
         }
     });
 }
@@ -253,10 +293,10 @@ pub fn load_home(ui: &AppWindow, fresh: bool) {
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = w.upgrade() else { return };
             let l: Vec<Value> = artists.as_array().into_iter().flatten().map(|a| json!({ "kind": "artist", "id": a["id"], "title": a["name"], "thumb": a["thumb"] })).collect();
-            show(&ui, "mixes", l.iter().take(10).map(|a| { let mut a = a.clone(); a["kind"] = json!("mix"); a }).collect(), 150.0);
+            show(&ui, "mixes", l.iter().take(10).map(|a| { let mut a = a.clone(); a["kind"] = json!("mix"); a }).collect(), 0.0);
             show(&ui, "artists", l, 104.0);
-            let all: Vec<Value> = moods.as_array().into_iter().flatten().map(|m| json!({ "kind": "mood", "id": m["params"], "title": m["title"] })).collect();
-            show(&ui, "moods", all.iter().filter(|m| mood_hue(m["title"].as_str().unwrap_or("")).is_some()).cloned().collect(), 0.0);
+            let all: Vec<Value> = moods.as_array().into_iter().flatten().map(|m| json!({ "kind": "mood", "id": m["params"], "title": m["title"], "group": m["group"] })).collect();
+            show(&ui, "moods", all.iter().filter(|m| m["group"] == 0 || mood_hue(m["title"].as_str().unwrap_or("")).is_some()).cloned().collect(), 0.0);
             show(&ui, "browse", all, 0.0);
         });
     });
@@ -276,8 +316,8 @@ pub fn theirs(ui: &AppWindow, now: bool) {
             let Ok(v) = r else { THEIRS.set(None); return };
             let arr = |k: &str| v[k].as_array().cloned().unwrap_or_default();
             let kind = |l: Vec<Value>| l.iter().map(tidied).collect::<Vec<_>>();
-            show(&ui, "their-playlists", kind(arr("playlists")), 170.0);
-            show(&ui, "their-albums", kind(arr("albums")), 170.0);
+            show(&ui, "their-playlists", kind(arr("playlists")), 0.0);
+            show(&ui, "their-albums", kind(arr("albums")), 0.0);
             show_shelves(&ui, "shelf", arr("shelves").into_iter().map(|s| (s["title"].as_str().unwrap_or("").to_string(), kind(s["items"].as_array().cloned().unwrap_or_default()))).filter(|s| s.1.len() >= 2).take(6).collect());
         });
     });
@@ -393,7 +433,7 @@ pub fn refresh(ui: &AppWindow) {
         let phone: Vec<&Q> = songs.iter().map(|s| &s.0).filter(|q| q.offline).collect();
         let lately = lately(&songs);
         let lists = vec![
-            json!({ "kind": "liked", "id": "liked", "title": "Liked songs", "artist": if n_liked == 0 { "Tap the heart on a song you love".to_string() } else { songs_n(n_liked) }, "covers": liked.map(covers).unwrap_or_default() }),
+            json!({ "kind": "liked", "id": "liked", "title": "Liked songs", "artist": if n_liked == 0 { "Tap the heart on a song to add it".to_string() } else { songs_n(n_liked) }, "covers": liked.map(covers).unwrap_or_default() }),
             json!({ "kind": "phone", "id": "phone", "title": "On this phone", "artist": if phone.is_empty() { "Downloaded songs play without internet".to_string() } else { songs_n(phone.len() as i64) }, "covers": four(phone) }),
             json!({ "kind": "lately", "id": "lately", "title": "Played lately", "artist": if lately.is_empty() { "Nothing yet".to_string() } else { songs_n(lately.len() as i64) }, "covers": four(lately) }),
         ];
@@ -401,8 +441,8 @@ pub fn refresh(ui: &AppWindow) {
             let Some(ui) = w.upgrade() else { return };
             LIKED.set(liked);
             ui.global::<MusicState>().set_loading(false);
-            show(&ui, "albums", albums, 170.0);
-            show(&ui, "playlists", playlists, 170.0);
+            show(&ui, "albums", albums, 0.0);
+            show(&ui, "playlists", playlists, 0.0);
             show(&ui, "lists", lists, 180.0);
             SONGS.with(|s| *s.borrow_mut() = songs);
             arrange(&ui);
@@ -428,7 +468,7 @@ fn more_albums(ui: &AppWindow) {
             let Some(ui) = w.upgrade() else { return };
             ui.global::<MusicState>().set_albums_loading(false);
             let Ok(v) = r else { return };
-            show(&ui, "more-albums", v.as_array().into_iter().flatten().map(|a| { let mut a = a.clone(); if let Some(y) = a["year"].as_str().filter(|y| !y.is_empty()) { a["artist"] = json!(format!("{} · {y}", a["artist"].as_str().unwrap_or(""))); } a }).collect(), 170.0);
+            show(&ui, "more-albums", v.as_array().into_iter().flatten().map(|a| { let mut a = a.clone(); if let Some(y) = a["year"].as_str().filter(|y| !y.is_empty()) { a["artist"] = json!(format!("{} · {y}", a["artist"].as_str().unwrap_or(""))); } a }).collect(), 0.0);
         });
     });
 }
@@ -515,9 +555,11 @@ pub fn wire(ui: &AppWindow) {
     let ms = ui.global::<MusicState>();
     macro_rules! on { ($g:expr, $f:ident, |$ui:ident $(, $a:ident)*| $b:expr) => { { let w = ui.as_weak(); $g.$f(move |$($a),*| { let Some($ui) = w.upgrade() else { return }; $b }); } } }
     on!(ms, on_open, |ui, place, i| open(&ui, &place, i as usize));
-    on!(ms, on_explore, |ui| open_page(&ui, "Something new", "/api/ytm/home".into(), None));
+    on!(ms, on_explore, |ui| open_page(&ui, "New releases and charts", "/api/ytm/home".into(), None));
     on!(ui.global::<MusicPage>(), on_back, |ui| { ui.global::<MusicPage>().set_open(false); PAGE.set(PAGE.get() + 1); });
     on!(ms, on_arrange, |ui| arrange(&ui));
+    // (after the lists are drawn: this can change them)
+    on!(ms, on_tile_seen, |ui, place, i| { let w = ui.as_weak(); slint::Timer::single_shot(Duration::ZERO, move || { if let Some(ui) = w.upgrade() { tile_seen(&ui, &place, i as usize); } }); });
     on!(ms, on_seen, |ui, i| seen(&ui, i as usize));
     on!(ms, on_play_song, |ui, i| { play_ids(&ui, SONG_IDS.with(|s| s.borrow().clone()), i as usize, false); });
     on!(ms, on_play_songs, |ui, shuffled| {
