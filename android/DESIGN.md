@@ -1,7 +1,7 @@
 # Lumen for Android — design brief
 
 The Android app is a real Android app: every screen is drawn natively in Rust (Slint), with no web
-pages or WebView. It follows Material 3 (Android's own design system) using the exact sizes from
+pages (section 9 has the two exceptions). It follows Material 3 (Android's own design system) using the exact sizes from
 Google's Material 3 component source (androidx `compose/material3/tokens`) and the Android design
 guides. When something here and a habit from the old web UI disagree, this file wins.
 
@@ -160,4 +160,7 @@ online subtitle search, audio track, speed).
 
 All screens and all app logic are Rust. Android only lets a few system hooks be written in Java, so
 a small Java shim exists only for: the background (foreground) service that keeps downloads alive,
-and the media session for lock-screen/notification controls. No WebView anywhere.
+the media session for lock-screen/notification controls, asking the system things (files, network, headphones), and drawing the
+pages of a PDF. Sources made for Mihon are Android programs in Kotlin, so the part that runs them (`android/sources`) is Kotlin too,
+in a process of its own. Web pages appear in two places only, each in a window of its own: Google's sign-in page, and a site's
+own page when it wants to check that you're a person.

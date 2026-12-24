@@ -1,0 +1,509 @@
+// Adding sources: one box that takes any link, the stores with sources for manga, the filters of a source, and book
+// catalogs. What a link is gets worked out by the engine (src/connect.rs); the app only shows it.
+import { ListView } from "std-widgets.slint";
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Art, IconButton, Label, TopBar, FilledButton, OutlinedButton, TextButton, Chip, Switch, TextField, StateLayer, LinearProgress, EmptyState, Page } from "components.slint";
+
+component Big inherits Label { font-family: Theme.display; font-weight: Type.bold; }
+
+/// The coloured square with an icon, in the colour of the tab it's about.
+component TabIcon inherits Rectangle {
+    in property <int> tab;
+    in property <image> icon;
+    in property <length> size: 44px;
+    width: root.size; height: root.size;
+    border-radius: root.size * 0.34;
+    background: Art.inks[root.tab].pill;
+    Image { source: root.icon; width: root.size * 0.56; height: self.width; colorize: Art.inks[root.tab].ink; }
+}
+
+// ---------------------------------------------------------------- one box for everything
+
+export global ConnectState {
+    in-out property <bool> open;
+    in-out property <string> url;
+    in-out property <bool> busy;
+    in-out property <string> busy-text;
+    in-out property <string> error;
+    in-out property <string> check;          // a site's page to open first ("verify you're human")
+    // what was found ("" = nothing yet)
+    in-out property <string> kind;
+    in-out property <int> tab: 3;
+    in-out property <string> name;
+    in-out property <string> about;
+    in-out property <string> sample;
+    in-out property <string> warning;
+    in-out property <bool> exists;
+    in-out property <bool> login;
+    in-out property <string> user;
+    in-out property <string> pass;
+    in-out property <bool> can-files: true;
+    callback look();
+    callback paste();
+    callback add();
+    callback file();
+    callback open-check();
+    callback back();
+}
+
+component What inherits Rectangle {
+    in property <int> tab;
+    in property <image> icon;
+    in property <string> title;
+    in property <string> body;
+    min-height: wl.preferred-height;
+    wl := HorizontalLayout {
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 14px;
+        VerticalLayout { alignment: start; TabIcon { tab: root.tab; icon: root.icon; } }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Label { text: root.title; font-size: Type.body-large; font-weight: Type.medium; }
+            Label { text: root.body; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; }
+        }
+    }
+}
+
+export component ConnectScreen inherits Page {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    TouchArea { }
+    VerticalLayout {
+        TopBar { title: "Add a source"; top-inset: root.top-inset; back: true; back-clicked => { ConnectState.back(); } }
+        HorizontalLayout {
+            vertical-stretch: 0;
+            padding-left: 16px;
+            padding-right: ConnectState.url != "" ? 16px : 8px;
+            spacing: 4px;
+            field := TextField {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                preferred-width: 100px;
+                placeholder: "Paste any link";
+                text <=> ConnectState.url;
+                input-type: InputType.text;
+                accepted(t) => { ConnectState.look(); }
+            }
+            IconButton { icon: Icons.content-paste; y: (parent.height - self.height) / 2; ink: Theme.on-surface; clicked => { ConnectState.paste(); } }
+            if ConnectState.url != "": IconButton { icon: Icons.arrow-forward; filled: true; ink: Theme.on-primary; y: (parent.height - self.height) / 2; clicked => { ConnectState.look(); } }
+        }
+        Rectangle { vertical-stretch: 0; height: 14px; }
+        fl := Flickable {
+            vertical-stretch: 1;
+            content-height: col.preferred-height;
+            col := VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-bottom: root.bottom-inset + 24px;
+                spacing: 12px;
+                if ConnectState.busy: VerticalLayout { spacing: 10px; LinearProgress { } Label { text: ConnectState.busy-text; color: Theme.on-surface-variant; wrap: word-wrap; } }
+                if ConnectState.error != "" && !ConnectState.busy: Rectangle {
+                    border-radius: 22px;
+                    background: Theme.surface-container-high;
+                    min-height: el.preferred-height;
+                    el := VerticalLayout {
+                        padding: 18px;
+                        spacing: 14px;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout { alignment: start; Image { source: Icons.info; width: 24px; height: 24px; colorize: Theme.error; } }
+                            Label { text: ConnectState.error; font-size: 15px; wrap: word-wrap; horizontal-stretch: 1; }
+                        }
+                        if ConnectState.check != "": FilledButton { text: "Open the site"; icon: Icons.public; clicked => { ConnectState.open-check(); } }
+                    }
+                }
+                // what it is
+                if ConnectState.kind != "" && !ConnectState.busy: Rectangle {
+                    border-radius: 26px;
+                    background: @linear-gradient(150deg, Art.inks[ConnectState.tab].pill 0%, Theme.surface-container-high 62%);
+                    min-height: rl.preferred-height;
+                    rl := VerticalLayout {
+                        padding: 20px;
+                        spacing: 12px;
+                        HorizontalLayout {
+                            spacing: 14px;
+                            TabIcon { size: 52px; tab: ConnectState.tab; icon: ConnectState.kind == "stremio" ? Icons.extension : ConnectState.kind == "store" ? Icons.storage : ConnectState.kind == "catalog" || ConnectState.kind == "book" || ConnectState.kind == "gutenberg" ? Icons.menu-book : ConnectState.kind == "link" ? Icons.link : ConnectState.kind == "novel" ? Icons.auto-stories : Icons.public; }
+                            VerticalLayout { alignment: center; horizontal-stretch: 1; Big { text: ConnectState.name; font-size: 22px; wrap: word-wrap; max-height: 56px; overflow: elide; } }
+                        }
+                        Label { text: ConnectState.about; font-size: 15px; wrap: word-wrap; }
+                        if ConnectState.sample != "": Label { text: ConnectState.sample; color: Theme.on-surface-variant; wrap: word-wrap; }
+                        if ConnectState.warning != "": Rectangle {
+                            border-radius: 16px;
+                            background: Theme.surface.with-alpha(0.55);
+                            min-height: ww.preferred-height;
+                            ww := HorizontalLayout {
+                                padding: 14px;
+                                spacing: 12px;
+                                VerticalLayout { alignment: start; Image { source: Icons.shield; width: 22px; height: 22px; colorize: Theme.on-surface; } }
+                                Label { text: ConnectState.warning; wrap: word-wrap; horizontal-stretch: 1; }
+                            }
+                        }
+                        if ConnectState.login: VerticalLayout {
+                            spacing: 8px;
+                            TextField { label: "Name"; text <=> ConnectState.user; }
+                            TextField { label: "Password"; password: true; text <=> ConnectState.pass; accepted => { ConnectState.add(); } }
+                        }
+                        FilledButton {
+                            big: true;
+                            text: ConnectState.kind == "link" || ConnectState.kind == "gutenberg" ? "Open" : ConnectState.kind == "book" ? "Save the book" : ConnectState.exists ? (ConnectState.kind == "store" ? "Open the store" : "Already added") : "Add";
+                            icon: ConnectState.kind == "link" || ConnectState.kind == "gutenberg" || ConnectState.exists ? Icons.chevron-right : ConnectState.kind == "book" ? Icons.download : Icons.add;
+                            clicked => { ConnectState.add(); }
+                        }
+                    }
+                }
+                if ConnectState.kind == "" && ConnectState.error == "" && !ConnectState.busy: VerticalLayout {
+                    Label { text: "Lumen finds out what it is, tries it, and puts it in the right tab."; font-size: 15px; color: Theme.on-surface-variant; wrap: word-wrap; }
+                    Rectangle { height: 10px; }
+                    What { tab: 2; icon: Icons.extension; title: "Movies and shows"; body: "Stremio add-ons. The link ends in manifest.json."; }
+                    What { tab: 3; icon: Icons.auto-stories; title: "Manga"; body: "Stores with sources for Mihon (index.pb or index.min.json), or the address of a manga site."; }
+                    What { tab: 3; icon: Icons.menu-book; title: "Books, comics and audiobooks"; body: "Catalogs (OPDS), like your own Calibre, Komga or Kavita. Project Gutenberg is built in."; }
+                    What { tab: 3; icon: Icons.toc; title: "Novels"; body: "The page of a web novel with its list of chapters."; }
+                    What { tab: 1; icon: Icons.podcasts; title: "Podcasts and channels"; body: "A podcast's feed, or a YouTube channel or playlist."; }
+                }
+                if ConnectState.can-files && ConnectState.kind == "" && !ConnectState.busy: HorizontalLayout { alignment: start; padding-top: 8px; OutlinedButton { text: "Choose an .apk source on this phone"; clicked => { ConnectState.file(); } } }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- stores with sources for manga
+
+export struct StoreItem {
+    key: string,         // store and package
+    name: string,
+    sub: string,         // language, version, 18+
+    image: image,
+    has-image: bool,
+    letter: string,      // while there's no picture
+    state: string,       // get | update | done | busy | old
+}
+
+export global StoreState {
+    in-out property <bool> open;
+    in-out property <bool> on-top;           // opened from the settings, so it's above them
+    in-out property <string> title;
+    in-out property <string> query;
+    in-out property <bool> busy;
+    in-out property <string> note;
+    in-out property <string> hidden;         // "622 sources with 18+ content are hidden"
+    in-out property <[string]> langs;        // "All" first
+    in-out property <int> lang;
+    in-out property <bool> adult;
+    in-out property <[StoreItem]> items;
+    in-out property <int> updates;
+    in-out property <bool> updating;
+    callback back();
+    callback typed(string);
+    callback pick-lang(int);
+    callback set-adult(bool);
+    callback get(int);
+    callback open-item(int);
+    callback update-all();
+    callback add-store();
+    callback scrolled(int);
+}
+
+component StoreRow inherits Rectangle {
+    in property <StoreItem> s;
+    callback clicked();
+    callback get();
+    height: 72px;
+    StateLayer { pressed: ta.pressed; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: root.s.state == "done" ? 6px : 16px;
+        spacing: 14px;
+        Rectangle {
+            width: 48px; height: 48px; y: 12px; border-radius: 16px; clip: true;
+            background: Theme.primary-container;
+            if root.s.has-image: Image { source: root.s.image; width: parent.width; height: parent.height; image-fit: cover; }
+            if !root.s.has-image: Big { text: root.s.letter; font-size: 22px; color: Theme.on-primary-container; }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Label { text: root.s.name; font-size: Type.body-large; overflow: elide; color: root.s.state == "old" ? Theme.on-surface-variant : Theme.on-surface; }
+            Label { text: root.s.sub; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
+        }
+        if root.s.state != "old": Rectangle {
+            y: 16px;
+            height: 40px;
+            width: root.s.state == "busy" || root.s.state == "done" ? 48px : bl.preferred-width + 34px;
+            border-radius: 20px;
+            background: root.s.state == "get" ? Theme.on-surface.with-alpha(0.1) : root.s.state == "update" ? Theme.primary : transparent;
+            StateLayer { border-radius: 20px; pressed: ga.pressed; }
+            if root.s.state == "done": Image { source: Icons.check; width: 26px; height: 26px; colorize: Theme.primary; }
+            if root.s.state == "busy": LinearProgress { width: 40px; height: 4px; }
+            bl := Label { visible: root.s.state == "get" || root.s.state == "update"; text: root.s.state == "update" ? "Update" : "Install"; font-weight: Type.medium; font-size: 15px; color: root.s.state == "update" ? Theme.on-primary : Theme.on-surface; }
+            ga := TouchArea { clicked => { if root.s.state == "done" { root.clicked(); } else if root.s.state != "busy" { root.get(); } } }
+        }
+    }
+}
+
+export component StoreScreen inherits Page {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    TouchArea { }
+    VerticalLayout {
+        TopBar {
+            title: StoreState.title; top-inset: root.top-inset; back: true; back-clicked => { StoreState.back(); }
+            IconButton { icon: Icons.add; ink: Theme.on-surface; clicked => { StoreState.add-store(); } }
+        }
+        HorizontalLayout {
+            vertical-stretch: 0;
+            padding-left: 16px;
+            padding-right: 16px;
+            TextField { placeholder: "Search by name or site"; text <=> StoreState.query; edited(t) => { StoreState.typed(t); } accepted(t) => { StoreState.typed(t); } }
+        }
+        Flickable {
+            vertical-stretch: 0;
+            height: 56px;
+            content-width: lr.preferred-width;
+            lr := HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 8px;
+                alignment: start;
+                for l[i] in StoreState.langs: Chip { text: l; selected: StoreState.lang == i; clicked => { StoreState.pick-lang(i); } }
+            }
+        }
+        Rectangle { vertical-stretch: 0; height: 4px; if StoreState.busy: LinearProgress { track: transparent; } }
+        if StoreState.updates > 0: Rectangle {
+            vertical-stretch: 0;
+            height: 64px;
+            HorizontalLayout {
+                padding-left: 16px; padding-right: 16px; padding-top: 4px; padding-bottom: 12px;
+                FilledButton { big: false; horizontal-stretch: 1; height: 48px; text: StoreState.updating ? "Updating…" : StoreState.updates == 1 ? "Update 1 source" : "Update " + StoreState.updates + " sources"; icon: Icons.update; clicked => { StoreState.update-all(); } }
+            }
+        }
+        if StoreState.items.length == 0 && !StoreState.busy: EmptyState {
+            vertical-stretch: 1;
+            icon: Icons.storage;
+            title: StoreState.note != "" ? StoreState.note : "No stores yet";
+            body: StoreState.note != "" ? "" : "Tap + and paste a store's link. Its sources show up here.";
+        }
+        if StoreState.items.length > 0: lv := ListView {
+            vertical-stretch: 1;
+            changed content-y => { StoreState.scrolled(floor(-self.content-y / 72px)); }
+            for s[i] in StoreState.items: StoreRow { s: s; clicked => { StoreState.open-item(i); } get => { StoreState.get(i); } }
+        }
+        Rectangle {
+            vertical-stretch: 0;
+            height: 60px + root.bottom-inset;
+            background: Theme.surface-container;
+            TouchArea { clicked => { StoreState.set-adult(!StoreState.adult); } }
+            HorizontalLayout {
+                height: 60px;
+                y: 0;
+                padding-left: 16px;
+                padding-right: 16px;
+                VerticalLayout { alignment: center; horizontal-stretch: 1; Label { text: "Show 18+ sources"; font-size: Type.body-large; } if StoreState.hidden != "": Label { text: StoreState.hidden; font-size: Type.body-small; color: Theme.on-surface-variant; } }
+                Switch { y: (parent.height - self.height) / 2; checked: StoreState.adult; toggled => { StoreState.set-adult(!StoreState.adult); } }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the filters of a source
+
+export struct FilterRow {
+    kind: string,        // header | line | select | text | check | tri | sort | group
+    name: string,
+    state: int,          // select: which · check: 0/1 · tri: 0 any, 1 with, 2 without · sort: which (-1 none) · group: open
+    up: bool,            // sort
+    text: string,
+    options: [string],
+    inside: bool,        // part of a group
+}
+
+export global FilterState {
+    in-out property <bool> open;
+    in-out property <bool> busy;
+    in-out property <[FilterRow]> rows;
+    in-out property <int> choosing: -1;      // the row whose choices are shown
+    callback pick(int, int);
+    callback typed(int, string);
+    callback reset();
+    callback show();
+    callback close();
+}
+
+export component FilterSheet inherits Rectangle {
+    in property <length> bottom-inset;
+    background: #00000099;
+    TouchArea { clicked => { FilterState.close(); } }
+    Rectangle {
+        y: parent.height - self.height;
+        height: min(parent.height * 0.82, rowsl.preferred-height + 72px + 88px + root.bottom-inset);
+        background: Theme.surface-container-high;
+        border-top-left-radius: 28px;
+        border-top-right-radius: 28px;
+        clip: true;
+        TouchArea { }
+        VerticalLayout {
+            HorizontalLayout {
+                vertical-stretch: 0;
+                height: 72px;
+                padding-left: 24px;
+                padding-right: 12px;
+                Big { text: "Filters"; font-size: 24px; vertical-alignment: center; horizontal-stretch: 1; }
+                TextButton { y: (parent.height - self.height) / 2; text: "Reset"; clicked => { FilterState.reset(); } }
+            }
+            Flickable {
+                vertical-stretch: 1;
+                content-height: rowsl.preferred-height;
+                rowsl := VerticalLayout {
+                    padding-bottom: 8px;
+                    if FilterState.busy: VerticalLayout { padding: 24px; LinearProgress { } }
+                    for r[i] in FilterState.rows: Rectangle {
+                        property <length> left: r.inside ? 40px : 24px;
+                        height: r.kind == "header" ? hl.preferred-height + 16px : r.kind == "line" ? 17px : r.kind == "text" ? 72px : (r.kind == "select" || r.kind == "sort") && FilterState.choosing == i ? 56px + ol.preferred-height : 56px;
+                        if r.kind != "header" && r.kind != "line" && r.kind != "text": StateLayer { height: 56px; y: 0; pressed: rt.pressed; }
+                        rt := TouchArea {
+                            height: 56px; y: 0;
+                            enabled: r.kind != "header" && r.kind != "line" && r.kind != "text";
+                            clicked => {
+                                if r.kind == "select" || r.kind == "sort" { FilterState.choosing = FilterState.choosing == i ? -1 : i; }
+                                else if r.kind == "tri" { FilterState.pick(i, mod(r.state + 1, 3)); }
+                                else { FilterState.pick(i, r.state == 0 ? 1 : 0); }
+                            }
+                        }
+                        hl := Label { visible: r.kind == "header"; x: left; y: 8px; width: parent.width - left - 24px; text: r.name; color: Theme.on-surface-variant; wrap: word-wrap; }
+                        if r.kind == "line": Rectangle { x: 24px; y: 8px; height: 1px; width: parent.width - 48px; background: Theme.outline-variant; }
+                        if r.kind == "text": TextField { x: left; y: 8px; width: parent.width - left - 24px; label: r.name; text: r.text; edited(t) => { FilterState.typed(i, t); } }
+                        if r.kind != "header" && r.kind != "line" && r.kind != "text": HorizontalLayout {
+                            y: 0;
+                            height: 56px;
+                            padding-left: left;
+                            padding-right: 24px;
+                            spacing: 14px;
+                            if r.kind == "tri" || r.kind == "check": Rectangle {
+                                width: 24px; height: 24px; y: 16px; border-radius: 12px;
+                                border-width: r.state == 0 ? 2px : 0px;
+                                border-color: Theme.outline;
+                                background: r.state == 0 ? transparent : r.state == 1 ? Theme.primary : Theme.error;
+                                if r.state != 0: Image { source: r.state == 1 ? Icons.check : Icons.remove; width: 18px; height: 18px; colorize: r.state == 1 ? Theme.on-primary : Theme.on-error; }
+                            }
+                            Label { text: r.name; font-size: Type.body-large; font-weight: r.kind == "group" ? Type.medium : Type.regular; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                            if r.kind == "tri" && r.state != 0: Label { text: r.state == 1 ? "with" : "without"; color: Theme.on-surface-variant; vertical-alignment: center; }
+                            if r.kind == "select" || r.kind == "sort": Label { text: r.state >= 0 ? r.options[r.state] : "—"; color: Theme.primary; font-weight: Type.medium; vertical-alignment: center; overflow: elide; }
+                            if r.kind == "sort" && r.state >= 0: Image { source: r.up ? Icons.expand-less : Icons.expand-more; width: 22px; height: 22px; y: 17px; colorize: Theme.primary; }
+                            if r.kind == "group": Image { source: r.state == 1 ? Icons.expand-less : Icons.expand-more; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; }
+                        }
+                        ol := VerticalLayout {
+                            visible: (r.kind == "select" || r.kind == "sort") && FilterState.choosing == i;
+                            y: 56px;
+                            height: self.preferred-height;
+                            if (r.kind == "select" || r.kind == "sort") && FilterState.choosing == i: VerticalLayout {
+                                for o[k] in r.options: Rectangle {
+                                    height: 48px;
+                                    StateLayer { pressed: oa.pressed; }
+                                    oa := TouchArea { clicked => { FilterState.pick(i, k); if r.kind == "select" { FilterState.choosing = -1; } } }
+                                    HorizontalLayout {
+                                        padding-left: left + 16px;
+                                        padding-right: 24px;
+                                        Label { text: o; font-size: 15px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; color: k == r.state ? Theme.primary : Theme.on-surface; }
+                                        if k == r.state: Image { source: r.kind == "sort" ? (r.up ? Icons.expand-less : Icons.expand-more) : Icons.check; width: 22px; height: 22px; y: 13px; colorize: Theme.primary; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                vertical-stretch: 0;
+                padding: 16px;
+                padding-bottom: 16px + root.bottom-inset;
+                FilledButton { big: true; horizontal-stretch: 1; text: "Show results"; icon: Icons.search; clicked => { FilterState.show(); } }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- book catalogs
+
+export struct CatRow {
+    title: string,
+    sub: string,
+    folder: bool,
+    image: image,
+    has-image: bool,
+    state: string,       // a book: get | busy | done
+}
+
+export global CatalogState {
+    in-out property <bool> open;
+    in-out property <string> title;
+    in-out property <string> query;
+    in-out property <bool> can-search;
+    in-out property <bool> busy;
+    in-out property <string> note;
+    in-out property <[CatRow]> rows;
+    callback back();
+    callback search(string);
+    callback open-row(int);
+    callback more();
+    callback scrolled(int);
+}
+
+export component CatalogScreen inherits Page {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    TouchArea { }
+    VerticalLayout {
+        TopBar { title: CatalogState.title; top-inset: root.top-inset; back: true; back-clicked => { CatalogState.back(); } }
+        if CatalogState.can-search: HorizontalLayout {
+            vertical-stretch: 0;
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 8px;
+            TextField { placeholder: "Search this catalog"; text <=> CatalogState.query; accepted(t) => { CatalogState.search(t); } }
+        }
+        Rectangle { vertical-stretch: 0; height: 4px; if CatalogState.busy: LinearProgress { track: transparent; } }
+        if CatalogState.rows.length == 0 && !CatalogState.busy: EmptyState { vertical-stretch: 1; icon: Icons.menu-book; title: CatalogState.note != "" ? CatalogState.note : "Nothing here"; body: ""; }
+        if CatalogState.rows.length > 0: ListView {
+            vertical-stretch: 1;
+            changed content-y => { CatalogState.scrolled(floor(-self.content-y / 84px)); if -self.content-y + self.visible-height > CatalogState.rows.length * 84px - 500px { CatalogState.more(); } }
+            for r[i] in CatalogState.rows: Rectangle {
+                height: 84px;
+                StateLayer { pressed: ca.pressed; }
+                ca := TouchArea { clicked => { CatalogState.open-row(i); } }
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 16px;
+                    Rectangle {
+                        width: 46px; height: 66px; y: 9px; border-radius: 7px; clip: true;
+                        background: r.folder ? Theme.primary-container : Theme.surface-container-highest;
+                        if r.has-image: Image { source: r.image; width: parent.width; height: parent.height; image-fit: cover; }
+                        if !r.has-image: Image { source: r.folder ? Icons.folder : Icons.menu-book; width: 24px; height: 24px; colorize: r.folder ? Theme.on-primary-container : Theme.on-surface-variant; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        Label { text: r.title; font-size: Type.body-large; wrap: word-wrap; max-height: 42px; overflow: elide; }
+                        if r.sub != "": Label { text: r.sub; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
+                    }
+                    if r.folder: Image { source: Icons.chevron-right; width: 24px; height: 24px; y: 30px; colorize: Theme.on-surface-variant; }
+                    if !r.folder: Rectangle {
+                        y: 22px; height: 40px; width: r.state == "get" ? 72px : 48px; border-radius: 20px;
+                        background: r.state == "get" ? Theme.primary : transparent;
+                        if r.state == "get": Label { text: "Read"; font-weight: Type.medium; font-size: 15px; color: Theme.on-primary; }
+                        if r.state == "busy": LinearProgress { width: 40px; height: 4px; }
+                        if r.state == "done": Image { source: Icons.check; width: 26px; height: 26px; colorize: Theme.primary; }
+                    }
+                }
+            }
+        }
+    }
+}

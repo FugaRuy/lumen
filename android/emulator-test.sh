@@ -394,12 +394,31 @@ tap $(DP 232) $YP ; sleep 6 ; shot 34-s24-playlists
 tap $(DP 336) $YP ; sleep 12 ; shot 35-s24-albums
 for t in 3:youtube 5:watch 7:read 9:settings; do tap $((W * ${t%%:*} / 10)) $NAVY ; sleep 9 ; shot 36-s24-${t#*:} ; done
 timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed on the big screen"
+
+# Sources made for Mihon: a store by its link, a made-up source from it, browsing, reading, saving. And a PDF.
+go() { timeout 60 adb shell "am start -W -n $PKG/.LumenActivity -a news --es news '$1'" >/dev/null ; }
+if [ -s "${TEST_SOURCE:-}" ]; then
+  python3 tests/sources_mock.py "$TEST_SOURCE" "$TEST_SOURCE_KEY" </dev/null >/tmp/mock.log 2>&1 & MOCK=$!
+  trap 'kill $WWW ${TOR1:-} ${TOR2:-} $MOCK 2>/dev/null || true' EXIT
+  sleep 2 ; timeout 20 adb forward tcp:8686 tcp:8686 >/dev/null
+  timeout 600 python3 -u android/sources-app-test.py | tee /tmp/sources.txt ; [ "${PIPESTATUS[0]}" = 0 ] || { timeout 30 adb logcat -d | grep -iE "lumen|AndroidRuntime" | tail -60; tail -20 /tmp/sources-mock.log; fail "sources made for Mihon"; }
+  MID=$(sed -n 's/^MANGA //p' /tmp/sources.txt) ; PID=$(sed -n 's/^PDF //p' /tmp/sources.txt)
+  go '{"to":"add-source"}' ; sleep 3 ; shot 40-add-a-source
+  timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
+  go "{\"to\":\"manga\",\"id\":$MID}" ; sleep 5 ; shot 41-source-manga
+  tap $((W * 3 / 10)) $(DP 302) ; sleep 6 ; shot 42-source-reading
+  timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1 ; timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
+  go "{\"to\":\"read\",\"id\":$PID}" ; sleep 6 ; shot 43-pdf
+  timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
+  timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while reading from a source"
+  ok "sources made for Mihon and PDFs"
+fi
 timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|JNI ERROR" | head -10
 timeout 30 adb shell wm size reset ; timeout 30 adb shell wm density reset
 if timeout 30 adb shell dumpsys window | grep mCurrentFocus | grep -q "$PKG"; then ok "every tab looked at with the room of an S24+"; else warn "Lumen wasn't in front when its tabs were looked at (see screenshots 33 to 36)"; fi
 echo "ALL GOOD"
 # The emulator can hang while shutting down (seen on GitHub's servers) — stop it hard ourselves.
-kill $WWW ${TOR1:-} ${TOR2:-} 2>/dev/null || true
+kill $WWW ${TOR1:-} ${TOR2:-} ${MOCK:-} 2>/dev/null || true
 adb emu kill >/dev/null 2>&1 || true
 sleep 5
 pkill -9 -f qemu-system >/dev/null 2>&1 || true

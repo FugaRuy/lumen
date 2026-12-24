@@ -998,6 +998,16 @@ pub fn music_recent(app: &App, n: usize) -> Vec<Value> {
     history_of(app, n, "https://music.youtube.com/watch?v=%").into_iter().map(|mut v| { v["kind"] = json!("song"); v["artist"] = v["channel"].clone(); v }).collect()
 }
 
+/// Once: videos that were listened to counted as songs in Lumen before 24 Dec 2026. A song has its cover from YouTube
+/// Music; these have a video's picture, and were opened as a video first.
+pub fn videos_out_of_music(app: &App) {
+    if app.db.kv("videos_out_of_music").is_some() { return; }
+    let _ = app.db.conn().execute(
+        "UPDATE items SET last_played=0 WHERE last_played>0 AND status!='done' AND url LIKE 'https://music.youtube.com/watch?v=%' AND album='' AND thumb LIKE '%i.ytimg.com%'
+           AND EXISTS(SELECT 1 FROM items v WHERE v.url='https://www.youtube.com/watch?v=' || substr(items.url, 35) AND v.added_at<=items.added_at)", []);
+    app.db.set_kv("videos_out_of_music", "1");
+}
+
 fn history_of(app: &App, n: usize, pattern: &str) -> Vec<Value> {
     let c = app.db.conn();
     let Ok(mut st) = c.prepare("SELECT id, url, title, uploader, duration, thumb, position, watched FROM items WHERE url LIKE ?2 AND last_played>0 ORDER BY last_played DESC LIMIT ?1") else { return vec![] };
@@ -1222,6 +1232,21 @@ fn _keep(_: Map<String, Value>) {}
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn listening_to_a_video_is_not_music() {
+        let app = crate::test_app();
+        let add = |v: Value| { let i = item_for(&app, &v).unwrap(); app.db.touch_played(i); i };
+        add(json!({ "id": "vid00000001", "title": "A talk", "channel": "C", "thumb": "https://i.ytimg.com/vi/vid00000001/hq.jpg" }));
+        add(json!({ "id": "vid00000001", "title": "A talk", "channel": "C", "thumb": "https://i.ytimg.com/vi/vid00000001/hq.jpg", "audio": true }));
+        add(json!({ "id": "song0000001", "title": "A song", "artist": "S", "album": "", "thumb": "https://lh3.googleusercontent.com/x", "audio": true }));
+        add(json!({ "id": "song0000002", "title": "A music video", "artist": "S", "thumb": "https://i.ytimg.com/vi/song0000002/hq.jpg", "audio": true }));
+        videos_out_of_music(&app);
+        let mut l: Vec<String> = music_recent(&app, 10).iter().map(|v| v["title"].as_str().unwrap().to_string()).collect();
+        l.sort();
+        assert_eq!(l, ["A music video", "A song"]);
+        assert_eq!(history(&app, 10).len(), 1, "it stays in YouTube's history");
+    }
+
     #[test]
     fn picks_a_size_that_fits() {
         let v: Vec<serde_json::Value> = [(2160, 12_000_000u64), (1080, 3_000_000), (720, 1_500_000), (480, 700_000), (360, 400_000), (144, 80_000)].iter().map(|(h, r)| serde_json::json!({ "h": h, "rate": r })).collect();

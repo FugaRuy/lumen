@@ -15,6 +15,8 @@ pub mod news;
 pub mod own;
 pub mod msrc;
 pub mod manga;
+pub mod ext;
+pub mod connect;
 pub mod mihon;
 pub mod reader;
 pub mod books;
@@ -194,6 +196,14 @@ fn make(db: db::Db, tools: tools::Tools, data: PathBuf, port: u16, settings: db:
 /// An engine with an empty library and nothing running, for tests.
 #[cfg(test)]
 pub fn test_app() -> App {
+    let app = bare_test_app();
+    app.db.init_reading();
+    manga::init(&app);
+    ext::init(&app);
+    app
+}
+#[cfg(test)]
+fn bare_test_app() -> App {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let data = std::env::temp_dir().join(format!("lumen-t{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let _ = std::fs::remove_dir_all(&data);
@@ -215,6 +225,8 @@ pub async fn open_light(data: PathBuf) -> Option<App> {
     let app = make(db, tools, data, 0, settings).ok()?;
     msrc::load_passed(app.data.join("site-checks.json"));
     manga::init(&app);
+    ext::init(&app);
+    yt::videos_out_of_music(&app);
     news::init(&app);
     Some(app)
 }
@@ -261,9 +273,12 @@ pub async fn boot(data: PathBuf, port: u16) -> anyhow::Result<(App, axum::Router
     if !cfg!(test) { let _ = reader::CONVERTED.set(app.data.join("converted")); }
     msrc::load_passed(app.data.join("site-checks.json"));
     manga::init(&app);
+    ext::init(&app);
+    yt::videos_out_of_music(&app);
     track::init(&app);
     tokio::spawn(track::sync_loop(app.clone()));
     tokio::spawn(manga::update_loop(app.clone()));
+    tokio::spawn(ext::care(app.clone()));
     let router = api::router(app.clone());
     Ok((app, router))
 }

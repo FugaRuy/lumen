@@ -32,9 +32,10 @@ pub async fn fetch(at: &str) -> Value {
     let Some(e) = engine() else { return Value::Null };
     let get = |p: &'static str| { let e = e.clone(); async move { e.call("GET", p, None).await.unwrap_or(Value::Null) } };
     if at.starts_with("manga-cat") { return json!({ "cats": get("/api/manga/cats").await }); }
+    if at.starts_with("manga-ext:") || at.starts_with("manga-store:") { return crate::stores::fetch(at).await; }
     if at == "manga-sources" || at.starts_with("manga-src") {
-        let (a, b) = tokio::join!(get("/api/manga/sources"), get("/api/manga/repos"));
-        return json!({ "sources": a["sources"], "repos": b["repos"], "available": b["available"] });
+        let (a, b, x) = tokio::join!(get("/api/manga/sources"), get("/api/manga/repos"), get("/api/ext"));
+        return json!({ "sources": a["sources"], "repos": b["repos"], "available": b["available"], "ext": x });
     }
     Value::Null
 }
@@ -42,6 +43,8 @@ pub async fn fetch(at: &str) -> Value {
 /// The rows of a "manga-…" page; returns its title.
 pub fn rows(at: &str, d: &Value, ic: &crate::Icons, v: &mut Vec<SetRow>) -> String {
     let list = |k: &str| d[k].as_array().cloned().unwrap_or_default();
+    if at.starts_with("manga-ext:") || at.starts_with("manga-store:") { return crate::stores::page(at, d, v); }
+    if at == "manga-many" { return crate::stores::many_rows(v); }
     if let Some(id) = at.strip_prefix("manga-src:") {
         let Some(x) = list("sources").into_iter().find(|x| s(x, "id") == id) else { v.push(info("This source is gone", "")); return "Source".into() };
         let k = |what: &str| format!("manga-src-{what}:{id}");
@@ -68,16 +71,15 @@ pub fn rows(at: &str, d: &Value, ic: &crate::Icons, v: &mut Vec<SetRow>) -> Stri
         v.push(info("To put a manga in a category", "Open it, then tap ⋮ and Categories."));
         return "Categories".into();
     }
-    v.push(header("Add"));
-    v.push(text("manga-site", "Add a site", "Type its address. Lumen looks whether it can read it.", ""));
-    v.push(text("manga-repo", "Add a source list", "A link to a Lumen source or a list of them", ""));
+    v.push(SetRow { icon: ic.get_add(), kind: "big".into(), key: "connect".into(), title: "Add a source".into(), sub: "A store with sources for Mihon, a manga site's address, or a source file".into(), ..info("", "") });
+    crate::stores::rows(&d["ext"], ic, v);
     let avail = list("available");
     for r in list("repos") {
         let name = if s(&r, "name").is_empty() { s(&r, "url") } else { s(&r, "name") }.to_string();
         v.push(header(&name));
         for a in avail.iter().filter(|a| a["repo"] == r["url"]) {
             let mut sub: Vec<String> = vec![];
-            if !s(a, "lang").is_empty() { sub.push(s(a, "lang").to_uppercase()); }
+            if !s(a, "lang").is_empty() { sub.push(crate::stores::language(s(a, "lang"))); }
             if a["nsfw"] == true { sub.push("18+".into()); }
             if !s(a, "about").is_empty() { sub.push(s(a, "about").chars().take(80).collect()); }
             if a["installed"] == true && a["update"] != true { sub.push("Installed".into()); v.push(info(s(a, "name"), &sub.join(" · "))); continue; }
@@ -85,14 +87,15 @@ pub fn rows(at: &str, d: &Value, ic: &crate::Icons, v: &mut Vec<SetRow>) -> Stri
         }
         v.push(action(&format!("manga-repo-del:{}", s(&r, "url")), "Remove this list", "Sources you added from it stay", "Remove", true));
     }
-    v.push(header("Your sources"));
-    let mut srcs = list("sources");
+    v.push(header("Lumen's own"));
+    // (those from a store have a place of their own above)
+    let mut srcs: Vec<Value> = list("sources").into_iter().filter(|x| x["kind"] != "apk").collect();
     srcs.sort_by_key(|x| (x["enabled"] == false, x["pinned"] != true, s(x, "name").to_lowercase()));
     for x in srcs {
         let mut sub = vec![];
         if x["enabled"] == false { sub.push("Off".to_string()); }
         if x["pinned"] == true { sub.push("At the top".into()); }
-        if !s(&x, "lang").is_empty() { sub.push(s(&x, "lang").to_uppercase()); }
+        if !s(&x, "lang").is_empty() { sub.push(crate::stores::language(s(&x, "lang"))); }
         if x["kind"] == "local" { sub.push("Manga in Lumen's own folder".into()); } else { sub.push(s(&x, "base").trim_start_matches("https://").trim_start_matches("http://").to_string()); }
         v.push(page_row(&format!("manga-src:{}", s(&x, "id")), ic.get_public(), s(&x, "name"), &sub.join(" · ")));
     }
@@ -114,7 +117,9 @@ fn go(ui: &AppWindow, method: &'static str, path: String, body: Value, ok: impl 
     });
 }
 /// "400 The address must…" → "The address must…"
-fn plain(e: &str) -> String { e.split_once(' ').filter(|x| x.0.len() == 3 && x.0.parse::<u16>().is_ok()).map(|x| x.1.to_string()).unwrap_or(e.to_string()) }
+/// An error of the engine as words for the screen: without its number, and without the note for the "Open the site" button (check.rs).
+pub fn plain(e: &str) -> String { crate::check::split(e).0 }
+pub fn no_number(e: &str) -> String { e.split_once(' ').filter(|x| x.0.len() == 3 && x.0.parse::<u16>().is_ok()).map(|x| x.1.to_string()).unwrap_or(e.to_string()) }
 
 pub fn set_switch(ui: &AppWindow, key: &str, on: bool) {
     let Some((what, id)) = key.split_once(':') else { return };

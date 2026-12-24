@@ -12,6 +12,8 @@ thread_local! {
     /// Open pages, innermost last ("" = the list of categories).
     static DIRECT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static STACK: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// Settings pages underneath one that was opened from a screen on top of them: (pages, opened directly, over another tab).
+    static OUTER: RefCell<Vec<(Vec<String>, bool, bool)>> = const { RefCell::new(Vec::new()) };
 }
 
 fn at() -> String { STACK.with(|s| s.borrow().last().cloned().unwrap_or_default()) }
@@ -46,6 +48,7 @@ pub fn switch(key: &str, title: &str, sub: &str, on: bool) -> SetRow { SetRow { 
 fn choice(key: &str, title: &str, sub: &str, value: &str, options: &[&str]) -> SetRow {
     SetRow { value: value.into(), options: ModelRc::from(Rc::new(VecModel::from(options.iter().map(|o| SharedString::from(*o)).collect::<Vec<_>>()))), ..r(key, "choice", title, sub) }
 }
+pub fn choice_row(key: &str, title: &str, sub: &str, value: &str, options: &[String]) -> SetRow { let o: Vec<&str> = options.iter().map(|x| x.as_str()).collect(); choice(key, title, sub, value, &o) }
 fn number(key: &str, title: &str, sub: &str, value: f64, min: i32, max: i32) -> SetRow {
     let v = if value.fract() == 0.0 { format!("{}", value as i64) } else { format!("{value}") };
     SetRow { value: v.into(), min, max, ..r(key, "number", title, sub) }
@@ -99,10 +102,11 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             let on = |k: &str| if b(k) { "on" } else { "off" };
             let langs = st("sub_langs").split(',').map(|l| l.trim().trim_end_matches(".*").to_uppercase()).filter(|l| !l.is_empty()).fold(Vec::<String>::new(), |mut v, l| { if !v.contains(&l) { v.push(l); } v }).join(", ");
             let kept = engine().map(|e| e.app.db.storage_bytes()).unwrap_or(0);
-            let sites = engine().and_then(|e| e.app.db.conn().query_row("SELECT COUNT(*) FROM msources", [], |r| r.get::<_, i64>(0)).ok()).unwrap_or(0);
+            let sites = engine().and_then(|e| e.app.db.conn().query_row("SELECT (SELECT COUNT(*) FROM msources) + (SELECT COUNT(*) FROM xapks)", [], |r| r.get::<_, i64>(0)).ok()).unwrap_or(0);
             let connected: Vec<String> = track.as_array().into_iter().flatten().filter(|t| t["connected"] == true).filter_map(|t| t["name"].as_str().map(String::from)).collect();
             let alerts: Vec<&str> = [("notify_shows", "shows"), ("notify_podcasts", "podcasts"), ("notify_videos", "videos"), ("notify_chapters", "manga")].iter().filter(|k| b(k.0)).map(|k| k.1).collect();
             let alerts = alerts.join(", ");
+            v.push(SetRow { icon: ic.get_add(), ..r("connect", "big", "Add a source", "Paste any link: add-ons, manga stores, book catalogs, sites, feeds") });
             v.push(tiles("Movies and shows", vec![
                 page("playback", ic.get_play_arrow_fill(), "Playback", &format!("Autoplay {}, loads {} ahead", on("autoplay_next"), l["ahead"].as_str().unwrap_or(crate::player::AHEAD[1].0).replace("minutes", "min").replace("minute", "min"))),
                 page("sources", ic.get_hd_fill(), "Quality", &format!("{}, dual audio {}", label(QUALITY, &quality), on("prefer_dual"))),
@@ -111,10 +115,10 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(tiles("YouTube, music, manga", vec![
                 page("youtube", ic.get_smart_display_fill(), "YouTube", if b("sponsorblock") { "Skips sponsors" } else { "Plays sponsors too" }),
                 page("music", ic.get_music_note_fill(), "Music", &format!("Downloads as {}", label(MUSIC, &st("music_format")).split(' ').next().unwrap_or(""))),
-                page("reading", ic.get_menu_book_fill(), "Manga", &match sites { 0 => "No sites added yet".to_string(), 1 => "1 site".to_string(), n => format!("{n} sites") }),
+                page("reading", ic.get_menu_book_fill(), "Manga", &match sites { 0 => "No sources added yet".to_string(), 1 => "1 source".to_string(), n => format!("{n} sources") }),
             ]));
             v.push(tiles("Sources and accounts", vec![
-                page("addons", ic.get_extension_fill(), "Add-ons", &if streams_from.is_empty() { "None. Add Torrentio".to_string() } else { streams_from.join(", ") }),
+                page("addons", ic.get_extension_fill(), "Add-ons", &if streams_from.is_empty() { "None yet".to_string() } else { streams_from.join(", ") }),
                 page("own", ic.get_folder_fill(), "My files", "Add videos, songs and books"),
                 page("accounts", ic.get_sync_fill(), "Accounts", &if connected.is_empty() { "Trakt, AniList, MyAnimeList".to_string() } else { format!("{} connected", connected.join(", ")) }),
             ]));
@@ -317,6 +321,14 @@ pub fn wire(ui: &AppWindow) {
         let page = STACK.with(|s| s.borrow_mut().pop().is_some());
         // Opened from another screen: Back goes there, not to the list of settings.
         if page && !(DIRECT.get() && at().is_empty()) { load(&ui); return; }
+        if let Some((pages, direct, open)) = OUTER.with(|o| o.borrow_mut().pop()) {
+            STACK.with(|s| *s.borrow_mut() = pages);
+            DIRECT.set(direct);
+            ui.global::<SettingsState>().set_open(open);
+            ui.global::<crate::StoreState>().set_on_top(true);
+            load(&ui);
+            return;
+        }
         ui.global::<SettingsState>().set_open(false);
         ui.invoke_focus_keys();
         if ui.get_tab() == crate::TAB_SETTINGS { show(&ui); } // the tab underneath showed that page too
@@ -339,6 +351,8 @@ pub fn wire(ui: &AppWindow) {
             return;
         }
         if k.starts_with("manga-") { crate::manga::set_switch(&ui, &k, on); return; }
+        if k.starts_with("xpref:") { crate::stores::set_pref(&ui, &k, json!(on)); return; }
+        if let Some(i) = k.strip_prefix("xmany:").and_then(|i| i.parse().ok()) { crate::stores::many_set(&ui, i, on); return; }
         if k == "auto_backup" {
             let mut l = local(); l["auto_backup"] = json!(on); save_local(&l);
             if on { crate::backup::auto(); }
@@ -353,6 +367,7 @@ pub fn wire(ui: &AppWindow) {
     ss.on_set_value(move |k, val| {
         let Some(ui) = w.upgrade() else { return };
         let k = k.to_string();
+        if k.starts_with("xpref:") { crate::stores::set_pref(&ui, &k, json!(val.as_str())); return; }
         let val = val.trim().to_string();
         if let Some(svc) = k.strip_prefix("track-key:").or_else(|| k.strip_prefix("track-secret:")) {
             let (svc, secret) = (svc.to_string(), k.starts_with("track-secret:"));
@@ -415,6 +430,7 @@ pub fn wire(ui: &AppWindow) {
         let Some(engine) = engine() else { return };
         let k = k.to_string();
         let w = w.clone();
+        if !k.starts_with("page:") && crate::stores::act(&ui, &k) { return; }
         if k.starts_with("page:") {
             let p = k.trim_start_matches("page:").to_string();
             if p == "storage" { crate::storage::open(&ui); return; }
@@ -589,12 +605,19 @@ fn change(ui: &AppWindow, f: impl FnOnce(&mut Value) -> Result<(), String> + Sen
 /// The Settings tab, at its start.
 pub fn show(ui: &AppWindow) {
     STACK.with(|s| s.borrow_mut().clear());
+    OUTER.with(|o| o.borrow_mut().clear());
     DIRECT.set(false);
     load(ui);
 }
 
+/// One page further in.
+pub fn push_page(ui: &AppWindow, p: &str) { STACK.with(|s| s.borrow_mut().push(p.to_string())); load(ui); }
+
 /// Opens one page straight away (from another screen); Back returns there.
 pub fn open_page(ui: &AppWindow, p: &str) {
+    let ss = ui.global::<SettingsState>();
+    // From a page that itself came from the settings (a store): those are there again afterwards.
+    if ss.get_open() || ui.get_tab() == crate::TAB_SETTINGS { let now = (STACK.with(|s| s.borrow().clone()), DIRECT.get(), ss.get_open()); if !now.0.is_empty() { OUTER.with(|o| o.borrow_mut().push(now)); } }
     STACK.with(|s| *s.borrow_mut() = vec![p.to_string()]);
     DIRECT.set(true);
     ui.global::<SettingsState>().set_open(true);

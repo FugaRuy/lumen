@@ -136,7 +136,7 @@ pub fn wire(ui: &AppWindow) {
         });
     });
     let w = ui.as_weak();
-    ds.on_add_link(move || { if let Some(ui) = w.upgrade() { crate::addlink::open(&ui, String::new()); } });
+    ds.on_add_link(move || { if let Some(ui) = w.upgrade() { crate::addlink::open(&ui, "", String::new()); } });
     let w = ui.as_weak();
     ds.on_open_storage(move || { if let Some(ui) = w.upgrade() { crate::storage::open(&ui); } });
 

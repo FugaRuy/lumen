@@ -158,6 +158,43 @@ fn sys_string(name: &str) -> Option<String> {
     }).ok().filter(|s| !s.trim().is_empty())
 }
 
+/// PDFs are drawn by Android (Pdf.java), as pages for the reader. (The preview on a computer uses pdftoppm.)
+pub fn draw_pdfs() { let _ = lumen::reader::PDF.set(lumen::reader::PdfPages { count: pdf_pages, page: pdf_page }); }
+fn pdf_class<'a>(env: &mut jni::JNIEnv<'a>, act: &JObject) -> jni::errors::Result<jni::objects::JClass<'a>> {
+    let cl = env.call_method(act, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+    let name = env.new_string("io.github.fugaruy.lumen.Pdf")?;
+    Ok(jni::objects::JClass::from(env.call_method(&cl, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?))
+}
+fn pdf_pages(f: &Path) -> anyhow::Result<usize> {
+    let n = if cfg!(target_os = "android") {
+        with_activity(|env, act| {
+            let cls = pdf_class(env, act)?;
+            let p = env.new_string(f.to_string_lossy())?;
+            env.call_static_method(&cls, "pages", "(Ljava/lang/String;)I", &[JValue::Object(&p)])?.i()
+        })?
+    } else {
+        let o = std::process::Command::new("pdfinfo").arg(f).output()?;
+        String::from_utf8_lossy(&o.stdout).lines().find_map(|l| l.strip_prefix("Pages:")).and_then(|n| n.trim().parse().ok()).unwrap_or(-2)
+    };
+    match n { -1 => anyhow::bail!("This PDF is locked with a password, so Lumen can't open it"), n if n < 1 => anyhow::bail!("This PDF is damaged, or isn't really a PDF"), n => Ok(n as usize) }
+}
+fn pdf_page(f: &Path, n: usize) -> anyhow::Result<Vec<u8>> {
+    const WIDTH: i32 = 1600; // as wide as the reader shows pages
+    if cfg!(target_os = "android") {
+        with_activity(|env, act| {
+            let cls = pdf_class(env, act)?;
+            let p = env.new_string(f.to_string_lossy())?;
+            let r = env.call_static_method(&cls, "page", "(Ljava/lang/String;II)[B", &[JValue::Object(&p), JValue::Int(n as i32), JValue::Int(WIDTH)])?.l()?;
+            if r.is_null() { return Ok(vec![]); }
+            env.convert_byte_array(jni::objects::JByteArray::from(r))
+        }).and_then(|b| if b.is_empty() { Err(anyhow::anyhow!("This page can't be shown")) } else { Ok(b) })
+    } else {
+        let p = (n + 1).to_string();
+        let o = std::process::Command::new("pdftoppm").args(["-jpeg", "-f", &p, "-l", &p, "-scale-to-x", &WIDTH.to_string(), "-scale-to-y", "-1"]).arg(f).output()?;
+        if o.stdout.is_empty() { anyhow::bail!("This page can't be shown") } else { Ok(o.stdout) }
+    }
+}
+
 /// Opens Google's sign-in page for YouTube (SignIn.java). (Desktop preview: LUMEN_SIGNIN names a file with cookies.)
 pub fn sign_in() -> bool { if cfg!(target_os = "android") { sys("signIn", "(Landroid/app/Activity;)V", &[]).is_some() } else { std::env::var_os("LUMEN_SIGNIN").is_some() } }
 /// What came of it: YouTube's cookies, "" = closed without signing in; None = the page is still open.
@@ -165,6 +202,29 @@ pub fn signed_in() -> Option<String> {
     if !cfg!(target_os = "android") { let p = std::env::var("LUMEN_SIGNIN").ok()?; let s = std::fs::read_to_string(&p).ok()?; let _ = std::fs::remove_file(p); return Some(s.trim().to_string()); }
     sys_string("signedIn").map(|s| if s == "!" { String::new() } else { s })
 }
+
+/// Starts (and later stops) the process that runs sources made for Mihon (android/sources, Link.java).
+pub fn sources_start() -> bool { link("start").unwrap_or(false) }
+pub fn sources_stop() { let _ = link("stop"); }
+fn link(what: &str) -> Option<bool> {
+    if !cfg!(target_os = "android") { return Some(true); } // (the preview talks to a pretend one: tests/sources_phone.py)
+    with_activity(|env, act| {
+        let cl = env.call_method(act, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let name = env.new_string("io.github.fugaruy.lumen.sources.Link")?;
+        let cls = jni::objects::JClass::from(env.call_method(&cl, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?);
+        let r = env.call_static_method(&cls, what, if what == "start" { "(Landroid/content/Context;)Z" } else { "(Landroid/content/Context;)V" }, &[JValue::Object(act)])?;
+        Ok(if what == "start" { r.z()? } else { true })
+    }).ok()
+}
+/// Shows a site's own page, for its "verify you're human" (SiteCheck.kt). (Desktop preview: LUMEN_CHECK names a file.)
+pub fn site_check(url: &str) -> bool {
+    if !cfg!(target_os = "android") { return std::env::var("LUMEN_CHECK").is_ok_and(|p| std::fs::write(p, url).is_ok()); }
+    let _ = std::fs::remove_file(std::env::temp_dir().join("site-checked"));
+    sys_text("siteCheck", url);
+    true
+}
+/// It was closed (it leaves a file behind).
+pub fn site_checked() -> bool { std::fs::remove_file(if cfg!(target_os = "android") { std::env::temp_dir().join("site-checked") } else { std::path::PathBuf::from(std::env::var("LUMEN_CHECK").map(|p| p + ".done").unwrap_or_default()) }).is_ok() }
 
 /// Text on the clipboard.
 pub fn clipboard() -> Option<String> { sys_string("clipboard") }
@@ -187,6 +247,8 @@ pub fn pick_files(purpose: &str, many: bool) {
     sys("pickFile", "(Landroid/app/Activity;Z)V", &[JValue::Bool(many as u8)]);
     *PICKING.lock() = Some(purpose.to_string());
 }
+/// Files another app opened with Lumen are on their way (the same copies as chosen files).
+pub fn expect_files() { *PICKING.lock() = Some("open".into()); }
 static PICKING: parking_lot::Mutex<Option<String>> = parking_lot::Mutex::new(None);
 pub enum Picked { Copying, Files(String, Vec<PathBuf>), Failed(String) }
 pub fn picked_files() -> Option<Picked> {

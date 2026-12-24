@@ -11,7 +11,7 @@ use std::collections::HashMap;
 // ---------------- a tiny protobuf reader ----------------
 
 #[derive(Debug, Clone)]
-enum F<'a> { Var(u64), Bytes(&'a [u8]), F32(u32), F64(u64) }
+pub enum F<'a> { Var(u64), Bytes(&'a [u8]), F32(u32), F64(u64) }
 
 fn varint(b: &[u8], i: &mut usize) -> Option<u64> {
     let mut x = 0u64;
@@ -47,16 +47,16 @@ fn fields(b: &[u8]) -> Vec<(u64, F<'_>)> {
     out
 }
 
-struct Msg<'a>(Vec<(u64, F<'a>)>);
+pub struct Msg<'a>(Vec<(u64, F<'a>)>);
 impl<'a> Msg<'a> {
-    fn new(b: &'a [u8]) -> Self { Msg(fields(b)) }
+    pub fn new(b: &'a [u8]) -> Self { Msg(fields(b)) }
     fn all(&self, n: u64) -> impl Iterator<Item = &F<'a>> { self.0.iter().filter(move |x| x.0 == n).map(|x| &x.1) }
-    fn str(&self, n: u64) -> String { self.all(n).find_map(|f| if let F::Bytes(b) = f { Some(String::from_utf8_lossy(b).into_owned()) } else { None }).unwrap_or_default() }
+    pub fn str(&self, n: u64) -> String { self.all(n).find_map(|f| if let F::Bytes(b) = f { Some(String::from_utf8_lossy(b).into_owned()) } else { None }).unwrap_or_default() }
     fn strs(&self, n: u64) -> Vec<String> { self.all(n).filter_map(|f| if let F::Bytes(b) = f { Some(String::from_utf8_lossy(b).into_owned()) } else { None }).collect() }
-    fn int(&self, n: u64) -> i64 { self.all(n).find_map(|f| match f { F::Var(v) => Some(*v as i64), F::F64(v) => Some(*v as i64), F::F32(v) => Some(*v as i64), _ => None }).unwrap_or(0) }
+    pub fn int(&self, n: u64) -> i64 { self.all(n).find_map(|f| match f { F::Var(v) => Some(*v as i64), F::F64(v) => Some(*v as i64), F::F32(v) => Some(*v as i64), _ => None }).unwrap_or(0) }
     fn float(&self, n: u64) -> f32 { self.all(n).find_map(|f| match f { F::F32(v) => Some(f32::from_bits(*v)), F::Var(v) => Some(*v as f32), _ => None }).unwrap_or(0.0) }
     fn bool(&self, n: u64) -> bool { self.int(n) != 0 }
-    fn msgs(&self, n: u64) -> Vec<Msg<'a>> { self.all(n).filter_map(|f| if let F::Bytes(b) = f { Some(Msg::new(b)) } else { None }).collect() }
+    pub fn msgs(&self, n: u64) -> Vec<Msg<'a>> { self.all(n).filter_map(|f| if let F::Bytes(b) = f { Some(Msg::new(b)) } else { None }).collect() }
     /// Repeated numbers, written one by one or packed together.
     fn ints(&self, n: u64) -> Vec<i64> {
         let mut v = vec![];
@@ -125,7 +125,7 @@ fn norm(s: &str) -> String {
 }
 
 /// Mihon's status numbers → words Lumen shows.
-fn status_word(n: i64) -> &'static str {
+pub fn status_word(n: i64) -> &'static str {
     match n { 1 => "Ongoing", 2 => "Completed", 3 => "Licensed", 4 => "Publishing finished", 5 => "Cancelled", 6 => "On hiatus", _ => "" }
 }
 
@@ -134,7 +134,7 @@ fn status_word(n: i64) -> &'static str {
 pub fn import(app: &App, data: &[u8]) -> Result<Value> {
     let b = parse(data)?;
     let srcs = crate::manga::all_sources(app);
-    let by_name: HashMap<String, (String, String)> = srcs.iter().filter(|s| !s.base.is_empty()).map(|s| (norm(&s.name), (s.id.clone(), s.base.clone()))).collect();
+    let by_name: HashMap<String, (String, String)> = srcs.iter().filter(|s| !s.base.is_empty() && !crate::ext::is(s)).map(|s| (norm(&s.name), (s.id.clone(), s.base.clone()))).collect();
     // categories: by name; Mihon refers to them by their position ("order")
     let mut cat_ids: HashMap<i64, i64> = HashMap::new();
     {
@@ -154,17 +154,24 @@ pub fn import(app: &App, data: &[u8]) -> Result<Value> {
     let mut unmatched: HashMap<String, usize> = HashMap::new();
     for m in b.manga.iter().filter(|m| m.favorite) {
         let sname = b.sources.get(&m.source).cloned().unwrap_or_else(|| if m.source == 0 { "Local source".into() } else { format!("Source {}", m.source) });
-        let hit = by_name.get(&norm(&sname)).cloned();
+        // An installed source made for Mihon has the very number from the backup; otherwise Lumen's own source of that name.
+        let own = format!("x{}", m.source);
+        let apk = srcs.iter().any(|s| s.id == own);
+        let hit = if apk { Some((own.clone(), String::new())) } else { by_name.get(&norm(&sname)).cloned() };
         let (src, url) = match &hit {
+            Some((id, _)) if apk => (id.clone(), format!("{id}:{}", m.url)),
             Some((id, base)) => (id.clone(), if m.url.starts_with("http") { m.url.clone() } else { format!("{}{}", base.trim_end_matches('/'), if m.url.starts_with('/') { m.url.clone() } else { format!("/{}", m.url) }) }),
             None => { *unmatched.entry(sname.clone()).or_default() += 1; (String::new(), format!("mihon:{}:{}", sname, m.url)) }
         };
         let abs = |u: &str| -> String {
+            if apk { return format!("{own}:{u}"); }
             if u.starts_with("http") || hit.is_none() { if hit.is_none() { format!("mihon:{}:{u}", sname) } else { u.to_string() } }
             else { format!("{}{}", hit.as_ref().map(|h| h.1.trim_end_matches('/')).unwrap_or(""), if u.starts_with('/') { u.to_string() } else { format!("/{u}") }) }
         };
         let id = crate::manga::open(app, &src, &url, &m.title, &m.cover)?;
         let c = app.db.conn();
+        // Waits for its source: once that's installed, it works by itself (src/ext.rs, adopt).
+        if hit.is_none() && m.source != 0 { let _ = c.execute("INSERT OR REPLACE INTO xmemo(url, memo) VALUES(?1, ?2)", params![url, m.source.to_string()]); }
         let was_in: i64 = c.query_row("SELECT in_library FROM sources WHERE id=?1", params![id], |r| r.get(0)).unwrap_or(0);
         if was_in == 0 { added += 1; }
         if hit.is_some() { matched += 1; }

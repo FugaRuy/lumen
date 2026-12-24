@@ -80,17 +80,17 @@ pub fn init(app: &App) {
     }
 }
 
-fn q_rows(app: &App, sql: &str, args: &[&dyn rusqlite::ToSql], f: impl Fn(&rusqlite::Row) -> rusqlite::Result<Value>) -> Vec<Value> {
+pub fn q_rows(app: &App, sql: &str, args: &[&dyn rusqlite::ToSql], f: impl Fn(&rusqlite::Row) -> rusqlite::Result<Value>) -> Vec<Value> {
     let c = app.db.conn();
     let Ok(mut st) = c.prepare(sql) else { return vec![] };
     st.query_map(args, |r| f(r)).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
 }
 
-fn exec(app: &App, sql: &str, args: &[&dyn rusqlite::ToSql]) -> usize {
+pub fn exec(app: &App, sql: &str, args: &[&dyn rusqlite::ToSql]) -> usize {
     app.db.conn().execute(sql, args).unwrap_or(0)
 }
 
-fn one<T: rusqlite::types::FromSql>(app: &App, sql: &str, args: &[&dyn rusqlite::ToSql]) -> Option<T> {
+pub fn one<T: rusqlite::types::FromSql>(app: &App, sql: &str, args: &[&dyn rusqlite::ToSql]) -> Option<T> {
     app.db.conn().query_row(sql, args, |r| r.get(0)).optional().ok().flatten()
 }
 
@@ -123,18 +123,19 @@ pub fn manga(app: &App, id: i64) -> Option<Manga> {
 // ======================= sources =======================
 
 static GEN: AtomicU64 = AtomicU64::new(1);
-fn src_cache() -> &'static Mutex<(u64, Vec<Src>)> {
-    static C: OnceLock<Mutex<(u64, Vec<Src>)>> = OnceLock::new();
-    C.get_or_init(|| Mutex::new((0, vec![])))
+/// (which library it's of: tests have several in one process)
+fn src_cache() -> &'static Mutex<(u64, PathBuf, Vec<Src>)> {
+    static C: OnceLock<Mutex<(u64, PathBuf, Vec<Src>)>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new((0, PathBuf::new(), vec![])))
 }
-fn sources_changed() { GEN.fetch_add(1, Ordering::SeqCst); }
+pub fn sources_changed() { GEN.fetch_add(1, Ordering::SeqCst); }
 
 /// Built-in sources plus the ones you installed (yours win if the id is the same).
 pub fn all_sources(app: &App) -> Vec<Src> {
     let gen = GEN.load(Ordering::SeqCst);
     {
         let c = src_cache().lock();
-        if c.0 == gen { return c.1.clone(); }
+        if c.0 == gen && c.1 == app.data { return c.2.clone(); }
     }
     let mut out: Vec<Src> = msrc::builtins().iter().filter_map(|d| msrc::build(d, "builtin").ok()).collect();
     let rows: Vec<(String, String)> = {
@@ -150,13 +151,14 @@ pub fn all_sources(app: &App) -> Vec<Src> {
             Err(e) => eprintln!("source {origin}: {e}"),
         }
     }
+    out.extend(crate::ext::sources(app));
     let prefs = prefs(app);
-    for s in out.iter_mut() {
+    for s in out.iter_mut().filter(|s| !crate::ext::is(s)) {
         if let Some((_, _, base)) = prefs.get(&s.id) {
             if base.starts_with("http") { s.base = base.trim_end_matches('/').to_string(); s.def["base"] = json!(s.base); }
         }
     }
-    *src_cache().lock() = (gen, out.clone());
+    *src_cache().lock() = (gen, app.data.clone(), out.clone());
     out
 }
 
@@ -171,7 +173,7 @@ pub fn get_source(app: &App, id: &str) -> Result<Src> {
     all_sources(app).into_iter().find(|s| s.id == id).ok_or_else(|| anyhow!("The source “{id}” isn't installed any more — install it again from Browse → Sources, or migrate this manga"))
 }
 
-fn install(app: &App, def: &Value, origin: &str) -> Result<Src> {
+pub fn install(app: &App, def: &Value, origin: &str) -> Result<Src> {
     msrc::check(def)?;
     let s = msrc::build(def, origin)?;
     exec(app, "INSERT INTO msources(id, def, origin, installed_at) VALUES(?1, ?2, ?3, ?4) ON CONFLICT(id) DO UPDATE SET def=excluded.def, origin=excluded.origin",
@@ -184,6 +186,11 @@ fn install(app: &App, def: &Value, origin: &str) -> Result<Src> {
 
 /// Find (or create) the entry for a manga from a source. New ones aren't in the library yet.
 pub fn open(app: &App, src: &str, url: &str, title: &str, cover: &str) -> Result<i64> {
+    // Lists hand out covers as links into Lumen that end with the app: the picture's own address is what's kept.
+    let real = cover.strip_prefix("/api/manga/img/").map(|k| registry().lock().get(k).map(|r| r.1.clone()).unwrap_or_default());
+    let cover = real.as_deref().unwrap_or(cover);
+    // Earlier versions kept such a link, which is no use later.
+    exec(app, "UPDATE sources SET thumb='' WHERE url=?1 AND thumb LIKE '/api/manga/img/%'", &[&url]);
     if let Some(id) = one::<i64>(app, "SELECT id FROM sources WHERE url=?1", &[&url]) {
         if !title.is_empty() { exec(app, "UPDATE sources SET title=?2 WHERE id=?1 AND title=''", &[&id, &title]); }
         if !cover.is_empty() { exec(app, "UPDATE sources SET thumb=?2 WHERE id=?1 AND thumb=''", &[&id, &cover]); }
@@ -209,15 +216,18 @@ pub async fn refresh(app: &App, id: i64, details: bool, chapters: bool) -> Resul
         _ => {}
     }
     let src = get_source(app, &m.msrc)?;
-    msrc::forget(&m.url);
-    if details || m.fetched_at == 0 {
-        let info = msrc::details(&src, &m.url).await?;
+    let details = details || m.fetched_at == 0;
+    // A source made for Mihon gives both at once; Lumen's own are asked one by one.
+    let (mut info, mut ready) = (None, None);
+    if crate::ext::is(&src) { let (i, l) = crate::ext::update(app, &src, &m, details, chapters).await?; info = i; ready = Some(l); } else { msrc::forget(&m.url); }
+    if details {
+        let info = match info { Some(i) => i, None if crate::ext::is(&src) => bail!("The source didn't say anything about this manga"), None => msrc::details(&src, &m.url).await? };
         exec(app, "UPDATE sources SET title=CASE WHEN ?2='' THEN title ELSE ?2 END, thumb=CASE WHEN ?3='' THEN thumb ELSE ?3 END, author=?4, artist=?5, summary=?6, genres=?7, mstatus=?8 WHERE id=?1",
             &[&id, &info.title, &info.cover, &info.author, &info.artist, &info.description, &info.genres.join(", "), &info.status]);
         if !info.cover.is_empty() && info.cover != m.thumb { let _ = std::fs::remove_file(cover_cache(app, id)); }
     }
     if !chapters { return Ok(Refreshed { new: vec![], total: 0 }); }
-    let list = msrc::chapters(&src, &m.url).await?;
+    let list = match ready { Some(l) => l, None => msrc::chapters(&src, &m.url).await? };
     if list.is_empty() { bail!("No chapters were found — the site may have changed, or this title has none yet"); }
     let first_time = one::<i64>(app, "SELECT COUNT(*) FROM items WHERE source_id=?1", &[&id]).unwrap_or(0) == 0;
     let mark_new = !first_time && m.in_library;
@@ -417,6 +427,7 @@ async fn get_picture(app: &App, src_id: &str, url: &str, referer: &str) -> Resul
         return Ok((b, mime));
     }
     let headers = match get_source(app, src_id) {
+        Ok(s) if crate::ext::is(&s) => return crate::ext::picture(&s, url).await,
         Ok(s) => msrc::image_headers(&s, if referer.is_empty() { &s.base } else { referer }),
         Err(_) => vec![("Referer".to_string(), referer.to_string())],
     };
@@ -488,6 +499,10 @@ async fn cover_handler(State(app): State<App>, Path(id): Path<i64>) -> Response 
 
 fn xml(s: &str) -> String { s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;") }
 
+async fn pages_of(app: &App, src: &Src, url: &str) -> Result<Vec<String>> {
+    if crate::ext::is(src) { crate::ext::pages(app, src, url).await } else { msrc::pages(src, url).await }
+}
+
 /// Save one chapter for offline reading (a CBZ like Mihon's, or a folder of pictures).
 pub async fn download_chapter(app: &App, job: &Job, it: &crate::db::Item, dir: &FsPath, mut cancel: oneshot::Receiver<()>) -> Result<PathBuf> {
     use futures::StreamExt;
@@ -495,7 +510,7 @@ pub async fn download_chapter(app: &App, job: &Job, it: &crate::db::Item, dir: &
     let m = manga(app, mid).ok_or_else(|| anyhow!("The manga was removed"))?;
     let src = get_source(app, &m.msrc)?;
     app.jobs.update(job.id, |j| { j.stage = "finding pages".into(); j.progress = 1.0; });
-    let pages = tokio::select! { p = msrc::pages(&src, &it.url) => p?, _ = &mut cancel => bail!("Cancelled") };
+    let pages = tokio::select! { p = pages_of(app, &src, &it.url) => p?, _ = &mut cancel => bail!("Cancelled") };
     let headers = msrc::image_headers(&src, &it.url);
     let num = one::<f64>(app, "SELECT chap_num FROM items WHERE id=?1", &[&it.id]);
     let name = {
@@ -512,12 +527,13 @@ pub async fn download_chapter(app: &App, job: &Job, it: &crate::db::Item, dir: &
     let width = 4.max(total.to_string().len());
     let started = Instant::now();
     let todo: Vec<(usize, String)> = pages.iter().cloned().enumerate().filter(|(i, _)| !have.contains(&format!("{:0width$}", i + 1, width = width))).collect();
-    let (h_all, tmp_all) = (headers.clone(), tmp.clone());
+    let (h_all, tmp_all, src_all) = (headers.clone(), tmp.clone(), src.clone());
     let jobs_iter = todo.into_iter().map(move |(i, u)| {
         let headers = h_all.clone();
+        let src = src_all.clone();
         let tmp = tmp_all.clone();
         async move {
-            let r = msrc::fetch_image(&headers, &u).await;
+            let r = if crate::ext::is(&src) { crate::ext::picture(&src, &u).await } else { msrc::fetch_image(&headers, &u).await };
             match r {
                 Ok((b, mime)) => {
                     let path = tmp.join(format!("{:0width$}.{}", i + 1, msrc::ext_for(&mime), width = width));
@@ -735,7 +751,7 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/manga/sources", get(sources_list))
         .route("/api/manga/sources/{id}", post(source_set).delete(source_remove))
-        .route("/api/manga/src/{id}/browse", get(browse))
+        .route("/api/manga/src/{id}/browse", get(browse_get).post(browse))
         .route("/api/manga/open", post(open_h))
         .route("/api/manga/link", post(link_h))
         .route("/api/manga/m/{id}", get(manga_get))
@@ -763,6 +779,8 @@ pub fn routes() -> Router<App> {
         .route("/api/manga/sites/detect", post(site_detect))
         .route("/api/manga/sites/add", post(site_add))
         .route("/api/manga/migrate", post(migrate))
+        .route("/api/manga/{id}/address", get(address_h))
+        .route("/api/manga/checked", post(checked_h))
         .route("/api/manga/export-source/{id}", get(export_source))
 }
 
@@ -770,10 +788,10 @@ fn src_json(s: &Src, prefs: &HashMap<String, (bool, bool, String)>) -> Value {
     let p = prefs.get(&s.id).cloned().unwrap_or((true, false, String::new()));
     json!({
         "id": s.id, "name": s.name, "lang": s.lang, "base": s.base, "nsfw": s.nsfw, "version": s.version,
-        "origin": s.origin, "template": s.template, "reading": s.reading, "icon": s.icon,
+        "origin": s.origin, "home": s.def["home"].as_str().unwrap_or(""), "template": s.template, "reading": s.reading, "icon": s.icon,
         "about": s.def["about"].as_str().unwrap_or(""),
         "has_popular": s.has_popular, "has_latest": s.has_latest, "has_search": s.has_search,
-        "enabled": p.0, "pinned": p.1, "custom_base": !p.2.is_empty(), "kind": "rules",
+        "enabled": p.0, "pinned": p.1, "custom_base": !p.2.is_empty(), "kind": if crate::ext::is(s) { "apk" } else { "rules" }, "settings": s.def["settings"] == true,
     })
 }
 
@@ -810,7 +828,7 @@ async fn source_remove(State(app): State<App>, Path(id): Path<String>) -> R {
 }
 
 #[derive(Deserialize)]
-struct BrowseQ { #[serde(default)] mode: String, #[serde(default)] q: String, #[serde(default)] page: Option<u32> }
+struct BrowseQ { #[serde(default)] filters: Value, #[serde(default)] mode: String, #[serde(default)] q: String, #[serde(default)] page: Option<u32> }
 
 fn in_library_map(app: &App, urls: &[String]) -> HashMap<String, (i64, bool)> {
     let mut out = HashMap::new();
@@ -822,7 +840,8 @@ fn in_library_map(app: &App, urls: &[String]) -> HashMap<String, (i64, bool)> {
     out
 }
 
-async fn browse(State(app): State<App>, Path(id): Path<String>, Query(q): Query<BrowseQ>) -> R {
+async fn browse_get(s: State<App>, id: Path<String>, Query(q): Query<BrowseQ>) -> R { browse(s, id, Json(q)).await }
+async fn browse(State(app): State<App>, Path(id): Path<String>, Json(q): Json<BrowseQ>) -> R {
     let page = q.page.unwrap_or(1).max(1);
     if id == LOCAL {
         let all = local_list(&app, &q.q);
@@ -837,7 +856,7 @@ async fn browse(State(app): State<App>, Path(id): Path<String>, Query(q): Query<
     }
     let src = get_source(&app, &id)?;
     let mode = if q.mode.is_empty() { "popular" } else { q.mode.as_str() };
-    let (cards, next) = msrc::browse(&src, mode, &q.q, page).await?;
+    let (cards, next) = if crate::ext::is(&src) { crate::ext::browse(&app, &src, mode, &q.q, page, &q.filters).await? } else { msrc::browse(&src, mode, &q.q, page).await? };
     let urls: Vec<String> = cards.iter().map(|c| c.url.clone()).collect();
     let lib = in_library_map(&app, &urls);
     let items: Vec<Value> = cards.iter().map(|c| json!({
@@ -862,7 +881,7 @@ async fn link_h(State(app): State<App>, Json(b): Json<Value>) -> R {
     let url = b["url"].as_str().unwrap_or("").trim().to_string();
     if !url.starts_with("http") { return Err(anyhow!("Paste a web link (https://…)").into()); }
     let here = msrc::site_id(&url);
-    if let Some(src) = all_sources(&app).into_iter().find(|s| msrc::site_id(&s.base) == here) {
+    if let Some(src) = all_sources(&app).into_iter().find(|s| !crate::ext::is(s) && msrc::site_id(&s.base) == here) {
         let id = open(&app, &src.id, &url, "", "")?;
         match refresh(&app, id, true, true).await {
             Ok(_) => return Ok(Json(json!({ "id": id, "src": src.id }))),
@@ -981,6 +1000,16 @@ async fn manga_set(State(app): State<App>, Path(id): Path<i64>, Json(b): Json<Va
     if let Some(t) = b["title"].as_str().filter(|t| !t.trim().is_empty()) { exec(&app, "UPDATE sources SET title=?2 WHERE id=?1", &[&id, &t.trim()]); }
     Ok(Json(json!({ "ok": true })))
 }
+
+/// The manga's page on the site itself, to open or share.
+async fn address_h(State(app): State<App>, Path(id): Path<i64>) -> R {
+    let m = manga(&app, id).ok_or_else(|| anyhow!("That manga isn't in Lumen any more"))?;
+    let url = match get_source(&app, &m.msrc) { Ok(s) if crate::ext::is(&s) => crate::ext::address(&app, &s, Some(&m.url), None).await?, _ => m.url.clone() };
+    if !url.starts_with("http") { return Err(anyhow!("This manga has no page on the web").into()); }
+    Ok(Json(json!({ "url": url })))
+}
+/// You passed a site's "are you a person" check on the phone.
+async fn checked_h(Json(b): Json<Value>) -> R { crate::ext::passed_check(b["url"].as_str().unwrap_or("")).await?; Ok(Json(json!({ "ok": true }))) }
 
 /// "Download next 5", "unread", "all"…
 async fn manga_download(State(app): State<App>, Path(id): Path<i64>, Json(b): Json<Value>) -> R {
@@ -1101,7 +1130,7 @@ async fn chapter_pages(State(app): State<App>, Path(id): Path<i64>) -> R {
         return Err(anyhow!("Download this chapter first — it can't be read online").into());
     }
     let src = get_source(&app, &m.msrc)?;
-    let pages = msrc::pages(&src, &it.url).await?;
+    let pages = pages_of(&app, &src, &it.url).await?;
     exec(&app, "UPDATE items SET pages=?2 WHERE id=?1", &[&id, &(pages.len() as i64)]);
     let mut v = base;
     v["type"] = json!("images");
@@ -1340,10 +1369,14 @@ async fn repo_add(State(app): State<App>, Extension(Local(local)): Extension<Loc
         let s = install(&app, &v, &url)?;
         return Ok(Json(json!({ "installed": s.id, "name": s.name })));
     }
-    if !v["sources"].is_array() { return Err(anyhow!("That isn't a Lumen source list").into()); }
-    exec(&app, "INSERT INTO mrepos(url, name, added_at, index_json, checked_at) VALUES(?1, ?2, ?3, ?4, ?3) ON CONFLICT(url) DO UPDATE SET index_json=excluded.index_json, checked_at=excluded.checked_at",
+    Ok(Json(repo_keep(&app, &url, &v)?))
+}
+pub async fn repo_save(app: &App, url: &str) -> Result<Value> { let v = fetch_json(url).await?; repo_keep(app, url, &v) }
+fn repo_keep(app: &App, url: &str, v: &Value) -> Result<Value> {
+    if !v["sources"].is_array() { bail!("That isn't a Lumen source list"); }
+    exec(app, "INSERT INTO mrepos(url, name, added_at, index_json, checked_at) VALUES(?1, ?2, ?3, ?4, ?3) ON CONFLICT(url) DO UPDATE SET index_json=excluded.index_json, checked_at=excluded.checked_at",
         &[&url, &v["name"].as_str().unwrap_or(""), &now(), &v.to_string()]);
-    Ok(Json(json!({ "repo": url, "count": repo_entries(&url, &v).len() })))
+    Ok(json!({ "repo": url, "count": repo_entries(url, v).len() }))
 }
 
 async fn repo_remove(State(app): State<App>, Json(b): Json<Value>) -> R {

@@ -71,7 +71,6 @@
                 <data android:scheme="content" />
                 <data android:mimeType="application/epub+zip" />
                 <data android:mimeType="application/pdf" />
-                <data android:mimeType="application/x-mobipocket-ebook" />
                 <data android:mimeType="application/vnd.comicbook+zip" />
                 <data android:mimeType="application/vnd.comicbook-rar" />
                 <data android:mimeType="application/x-cbz" />
@@ -79,7 +78,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Google's sign-in page for YouTube (the only web page Lumen ever shows). -->
+        <!-- Google's sign-in page for YouTube. The only other web page Lumen shows is a site's own check (sources: SiteCheck). -->
         <activity
             android:name=".SignIn"
             android:exported="false"

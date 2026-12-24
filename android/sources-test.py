@@ -67,7 +67,7 @@ a = ask(op='browse', path=paths['test'], code=3, id=O, mode='popular', page=1); 
 # You pass the check yourself, on the site's own page; after that the source works.
 import re
 def shot(n):
-    subprocess.run(f'mkdir -p dist/shots; adb exec-out screencap -p > dist/shots/{n}.png; ffmpeg -loglevel error -y -i dist/shots/{n}.png -vf scale=360:-1 -q:v 7 dist/shots/{n}.jpg && echo "SHOT-BEGIN {n} $(base64 -w0 dist/shots/{n}.jpg) SHOT-END"', shell=True)
+    subprocess.run(f"mkdir -p dist/shots; adb exec-out screencap -p > dist/shots/{n}.png; echo SHOT-BEGIN {n} $(base64 -w0 dist/shots/{n}.png) SHOT-END", shell=True)
 adb('shell', f"am start -n {PKG}/.sources.SiteCheck --es url '{a['check']}'")
 at = None
 for i in range(30):

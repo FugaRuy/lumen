@@ -608,7 +608,7 @@ fn sel(s: &str) -> scraper::Selector { scraper::Selector::parse(s).unwrap() }
 
 fn clean(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().join(" ") }
 
-fn is_chapter_text(t: &str) -> bool {
+pub fn is_chapter_text(t: &str) -> bool {
     let l = t.to_lowercase();
     (l.contains("chapter") || l.starts_with("ch.") || l.starts_with("ch ") || l.contains("episode") || l.starts_with("prologue") || l.starts_with("epilogue")
         || l.split_whitespace().next().map_or(false, |w| w.trim_end_matches(['.', ':']).chars().all(|c| c.is_ascii_digit()) && !w.is_empty()))

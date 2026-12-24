@@ -299,8 +299,7 @@ async fn fetch(src: &Src, r: &Req) -> Result<(String, String)> {
     let text = res.text().await.unwrap_or_default();
     if !status.is_success() {
         if (status.as_u16() == 403 || status.as_u16() == 503 || status.as_u16() == 429) && (cf || text.contains("challenge-platform") || text.contains("Just a moment")) {
-            if has_passed(&r.url) { bail!("{host} wants the “are you human?” check (Cloudflare) again — press Pass the check once more [check:{}]", origin_of(&r.url)); }
-            bail!("{host} is behind an “are you human?” check (Cloudflare). On the PC, press Pass the check: the site opens in a Lumen window, you pass it once, and Lumen can read the site after that [check:{}]", origin_of(&r.url));
+            bail!("{host} wants to check {}that you're a person. Open its page, pass the check there, and come back [check:{}]", if has_passed(&r.url) { "again " } else { "" }, origin_of(&r.url));
         }
         if status.as_u16() == 404 { bail!("{host} says this page doesn't exist (404) — the site may have moved it"); }
         bail!("{host} answered with an error ({status})");

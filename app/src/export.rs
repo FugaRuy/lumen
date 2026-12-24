@@ -41,7 +41,7 @@ pub fn open(ui: &AppWindow, items: Vec<Item>, title: &str) {
         let kind = |k: &str| items.iter().all(|i| lumen::reader::kind_of(std::path::Path::new(&i.file)) == k);
         let one = if n == 1 { "One file" } else { "One file per title, with everything in it" };
         let mut v = vec![];
-        if kind("images") { v.push(("cbz", "CBZ (comic file)", one)); v.push(("pdf", "PDF", one)); }
+        if kind("images") { v.push(("cbz", "CBZ (comic file)", one)); if !items.iter().all(|i| i.file.to_lowercase().ends_with(".pdf")) { v.push(("pdf", "PDF", one)); } }
         else if items.iter().all(|i| matches!(lumen::reader::kind_of(std::path::Path::new(&i.file)), "html" | "text")) { v.push(("epub", "EPUB (e-book)", one)); }
         v.push(("original", "Original files", "Exactly as downloaded"));
         v

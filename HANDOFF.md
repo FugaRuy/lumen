@@ -1,6 +1,6 @@
 # Lumen — handoff
 
-Last updated: 23 Dec 2026. For the next person (or Claude session) picking this up. Read this
+Last updated: 24 Dec 2026. For the next person (or Claude session) picking this up. Read this
 before touching anything.
 
 ## What Lumen is
@@ -11,7 +11,8 @@ manga, books and novels, with everything playable offline.
 
 - Repo: `FugaRuy/lumen` (**public** since 23 Dec 2026: never commit anything personal). Pushing to `main` builds the Android app on GitHub Actions.
 - **Android is the focus right now.** It must be a 100% native Rust app: Slint UI, no WebView,
-  no web pages (one exception, because Ruy asked for it: Google's sign-in page), Material 3 / Android look. The phone is a Samsung Galaxy S24+ (notes said Android 14; his screenshots look like 15 or 16).
+  no web pages (two exceptions, both because Ruy asked for what needs them: Google's sign-in page, and a site's own page when it
+  wants to check that he's a person, `SiteCheck.kt`), Material 3 / Android look. The phone is a Samsung Galaxy S24+ (notes said Android 14; his screenshots look like 15 or 16).
 - The Windows app keeps its web-UI window for now. Don't work on it unless asked.
 - One thing at a time: finish and verify before starting something else.
 
@@ -38,9 +39,14 @@ manga, books and novels, with everything playable offline.
 - Don't use or commit his YouTube cookies file. The app may send his YouTube cookies (from signing in on the phone, or
   stored by the PC sign-in) to YouTube only.
 - No live testing against piracy or manga sites. Use mock servers.
-- Manga sources are rule files only and never run code.
+- Lumen comes without any store or source filled in, and nothing for pirate sites goes in the app or the repo: no links, no
+  rules, no tuning. Ruy adds sources himself. (He agrees: "not something that should be added to the app or repo".)
+- Lumen's own manga sources are rule files that never run code. Since 24 Dec 2026 Ruy wants sources made for Mihon (.apk) too:
+  those are programs, so they run in a process of their own (`android/sources`), only when he installed them, only when signed by
+  the store they come from. The app warns that they can reach what Lumen has saved. Never install one without him asking.
+- A "verify you're human" page is shown to him and passed by him. Never solved, skipped or faked.
 - Only Lumen's own downloads may be deleted, never imported files.
-- Tracker keys and tokens are never returned to the UI.
+- Tracker keys, tokens and passwords typed in a source's settings are never returned to the UI.
 
 ## Layout
 
@@ -56,6 +62,10 @@ manga, books and novels, with everything playable offline.
 | `app/src/get.rs` | The one-tap download buttons, and the one place that tells how a download stands (`States`) |
 | `app/src/keep.rs`, `KeepAlive.java` | The background service with the progress notification: only while something downloads |
 | `app/src/jvm.rs` | Android calls through JNI (Sys.java). Uses the **real Activity** (`set_activity` in `android.rs`), not the ndk-context Application |
+| `src/ext.rs`, `android/sources` | Sources made for Mihon: stores, installing with the signature checked, updates (engine); the Kotlin part that loads and runs the .apk files in the process `:sources` and answers over a unix socket (`README.md` there) |
+| `src/connect.rs`, `app/src/connect.rs`, `app/ui/sources.slint` | "Add a source": tells what any link is, tries it, adds it in the right place |
+| `app/src/check.rs`, `SiteCheck.kt` | A site that wants to see a person: errors end with `[check:URL]`, the screen offers "Open the site" |
+| `android/testsource`, `tests/sources_mock.py`, `tests/sources_phone.py` | A made-up source, its made-up site and store, and a pretend `:sources` process for the preview |
 | `android/` | Gradle project. Java helpers: `LumenActivity`, `Sys`, `Playback` (MediaSession), `KeepAlive`. Also `emulator-test.sh` |
 | `.github/workflows/build.yml` | Three jobs: Linux tests (plus a live YouTube check), Windows, and Android (build, emulator test on API 34, publish) |
 
@@ -69,7 +79,7 @@ second mpv instance with no video.
 
 ## Build and test
 
-- Engine tests: `cargo test --release --no-default-features` (72 pass); app tests: `cd app && cargo test --lib`.
+- Engine tests: `cargo test --release --no-default-features` (84 pass); app tests: `cd app && cargo test --lib`.
 - Desktop preview of the phone UI:
   - Start a virtual screen: `Xvfb :9 -screen 0 1080x1300x24`
   - Run: `SLINT_SCALE_FACTOR=1 target/debug/lumen-preview --data /tmp/sdata`
@@ -265,6 +275,24 @@ He found the theme boring and colourless and the Music tab "a boring library". D
 
 Try here: `tests/ytmock.py` + `tests/covers.py` (pretend YouTube Music with made-up covers), `tests/catmock.py` (pretend add-on with catalogs).
 
+### 24 Dec, afternoon: sources like in Mihon, any link, and videos apart from music
+
+- **Sources made for Mihon** (his words: "Make it so i can add sources that are like apk like in mihon"). Mihon's interface 1.6;
+  older ones (1.4) are refused with the reason. Stores: `index.pb` (the new form), `index.min.json` with `repo.json`,
+  `tachiyomi://` and `mihon://` links. Installed files are read-only in `lumen/exts`; an update must have the same signature or it
+  isn't taken, and a failing one puts the old one back. A backup holds the list, `ext::bring_back` gets the files again.
+  Checked on a test phone with the made-up source, and with the real Suwayomi and Kavita sources (they load, with filters and
+  settings; no server was connected). Quick test without the app: push to the branch `sources-test` (~8 min).
+- **Kotlin needs Google's and Maven's servers, which the workspace can't reach**: it only compiles on GitHub.
+- **Add a source**: one box for any link (`src/connect.rs`, test `every_kind`). Refused with the reason: Aniyomi, CloudStream and
+  LNReader lists, magnet searches, add-ons that need setting up first, things that need a password.
+- **Books from catalogs** (OPDS) have screens now: Read → Books → Browse. **PDFs open in the reader** (`Pdf.java`: Android draws
+  the pages; the engine treats a PDF as a stack of pages, `reader::PDF`). Kindle files (MOBI, AZW) can't be opened.
+- **Open with Lumen** for EPUB, PDF, CBZ and CBR in any app of the phone.
+- **Listening to a video, podcast or audiobook** has its own screen in the colour of its tab, with "Back to the video"
+  (`app/ui/listen.slint`). A video he listens to stays a video: not in Music's "Listen again", and the music he had on waits
+  (`music::WAITING`). Those listed wrongly before are taken out once (`yt::videos_out_of_music`).
+
 ### The basics of a video player (Ruy asked to study them, 24 Dec; Lumen checked against them)
 
 | Basic | How it should be | Lumen |
@@ -299,7 +327,7 @@ multimedia app requirements, Chromium's `CodecNeedsFlushWorkaround`.
 
 - The library on the device is the truth; screens read that, never the network directly. The app opens and works offline.
 - Sources are separate add-ons or rule files, so one that breaks doesn't take the app along.
-- Ads: don't ask for them, and don't load trackers. Lumen opens no web pages (except Google's sign-in), so there's nothing to filter afterwards.
+- Ads: don't ask for them, and don't load trackers. Lumen opens no web pages (except Google's sign-in and a site's own check), so there's nothing to filter afterwards.
 - Start playing with a few seconds in store, get the next one ready early, prefer formats the phone's chip decodes.
 - Long downloads: a notification with progress, only while needed. Android's "user-initiated data transfer" jobs are the
   successor of the current service (no 6-hour limit); worth doing if Ruy's phone moves to Android 15.
@@ -337,7 +365,7 @@ multimedia app requirements, Chromium's `CodecNeedsFlushWorkaround`.
      checks need no yt-dlp (other followed sites still do, only while Lumen is open). Test: `lumen-preview --check`,
      `LUMEN_NEWS`, `LUMEN_TAP`, `LUMEN_YT_FEED`
    - [ ] "Get me ready for offline": next episodes, chapters and songs, up to a chosen size
-3. Comfort: [ ] one search for everything, [ ] PDF reader, [ ] equalizer and smoother song changes,
+3. Comfort: [ ] one search for everything, [x] PDF reader (pages as pictures), [ ] equalizer and smoother song changes,
    [ ] release calendar, [ ] statistics
 4. Bigger: [ ] cast to TV, [ ] widgets, [ ] read aloud for novels, [ ] phone and PC sync,
    [ ] new Windows app that matches the phone app
@@ -353,5 +381,7 @@ multimedia app requirements, Chromium's `CodecNeedsFlushWorkaround`.
 
 ## Next steps
 
-1. Ask Ruy how the new look and Music are on his phone, and whether his YouTube Music playlists and albums show up in them.
-2. Then the open points of the plan, "Get me ready for offline" first.
+1. Ask Ruy how adding his own sources went. He said some "dont work" but hasn't sent which; ask for the link and a screenshot.
+2. Promised, one at a time: light novel plugins (LNReader, JavaScript: QuickJS is already in the app), then Aniyomi, then
+   CloudStream. And Standard Ebooks and the Internet Archive next to Project Gutenberg, with Read and Download.
+3. Then the open points of the plan, "Get me ready for offline" first.

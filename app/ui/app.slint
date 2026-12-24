@@ -1,5 +1,5 @@
 // Lumen — the Android app's window: four tabs over a Material 3 navigation bar, edge to edge.
-import { AppKeys, Art, Glow, TabInk, Hero, HeroCard } from "components.slint";
+import { Dialog, AppKeys, Art, Glow, TabInk, Hero, HeroCard } from "components.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Card, Shelf, NavDest, NavBar, TopBar, IconButton, ShelfRow, EmptyState, Label } from "components.slint";
@@ -17,9 +17,10 @@ import { ReaderScreen, ReaderState, PageImg, Block } from "reader.slint";
 import { YouTubeTab, YtState, YtPage, YtWatch, Vid, YtPageScreen, YtWatchPanel } from "youtube.slint";
 import { AccountState, Acc, AccountSheet, SignInQuestion } from "account.slint";
 import { ListenScreen } from "listen.slint";
+import { ConnectState, ConnectScreen, StoreState, StoreScreen, StoreItem, FilterState, FilterSheet, FilterRow, CatalogState, CatalogScreen, CatRow } from "sources.slint";
 import { MusicTab, MusicState, MusicPage, MusicPageScreen, Tile, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ListScreen, MusicSearchScreen, MiniPlayer, FullPlayer, SongSheet } from "music.slint";
 
-export { Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block , YtState, YtPage, YtWatch, Vid , AppKeys, Icons }
+export { ConnectState, StoreState, StoreItem, FilterState, FilterRow, CatalogState, CatRow, Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block , YtState, YtPage, YtWatch, Vid , AppKeys, Icons }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;
@@ -211,10 +212,15 @@ export component AppWindow inherits Window {
         top-inset: root.top; bottom-inset: root.bottom;
         visible: !PlayerState.open && !DetailState.open;
     }
+    if StoreState.open: StoreScreen {
+        width: parent.width; height: parent.height;
+        top-inset: root.top; bottom-inset: root.bottom;
+        visible: !PlayerState.open && (StoreState.on-top || !SettingsState.open) && !ConnectState.open;
+    }
     if SettingsState.open: SettingsScreen {
         width: parent.width; height: parent.height;
         top-inset: root.top; bottom-inset: root.bottom;
-        visible: !PlayerState.open;
+        visible: !PlayerState.open && !(StoreState.open && StoreState.on-top);
     }
 
     // A show / movie / channel page over the tabs.
@@ -222,6 +228,11 @@ export component AppWindow inherits Window {
         width: parent.width; height: parent.height;
         top-inset: root.top; bottom-inset: root.bottom;
         visible: !PlayerState.open && !NowState.full && !ReaderState.open;
+    }
+    if CatalogState.open: CatalogScreen {
+        width: parent.width; height: parent.height;
+        top-inset: root.top; bottom-inset: root.bottom;
+        visible: !PlayerState.open && !PageState.open && !ReaderState.open && !NowState.full;
     }
     if BrowseState.open: BrowseScreen {
         width: parent.width; height: parent.height;
@@ -301,6 +312,12 @@ export component AppWindow inherits Window {
         top-inset: root.top; bottom-inset: root.bottom;
     }
 
+    if FilterState.open && BrowseState.open && !PageState.open: FilterSheet { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
+    if ConnectState.open && !PlayerState.open: ConnectScreen {
+        width: parent.width; height: parent.height;
+        top-inset: root.top; bottom-inset: root.bottom;
+    }
+
     // The video player covers everything while open.
     if PlayerState.open: PlayerScreen {
         width: parent.width;
@@ -318,6 +335,17 @@ export component AppWindow inherits Window {
 
     if AccountState.open != "": AccountSheet { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
     if AccountState.ask != "": SignInQuestion { width: parent.width; height: parent.height; }
+
+    // A question asked from another screen than the settings (they show it themselves).
+    if SettingsState.confirm-key != "" && !(SettingsState.open && !(StoreState.open && StoreState.on-top)) && !(root.tab == 4 && !StoreState.open): Dialog {
+        width: parent.width; height: parent.height;
+        title: SettingsState.confirm-title;
+        body: SettingsState.confirm-body;
+        confirm: SettingsState.confirm-yes;
+        dismiss: SettingsState.confirm-yes == "OK" ? "" : "Cancel";
+        confirmed => { SettingsState.action(SettingsState.confirm-key); SettingsState.confirm-key = ""; }
+        dismissed => { SettingsState.confirm-key = ""; }
+    }
 
     // Snackbar
     if root.toast != "": Rectangle {

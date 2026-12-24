@@ -535,7 +535,7 @@ component HomePart inherits Flickable {
                 clip: true;
                 background: @linear-gradient(100deg, t.tint 0%, t.tint2 100%);
                 SquareArt { x: 0; width: 56px; height: 56px; image: t.image; has-image: t.has-image; paper: transparent; ink: t.ink; }
-                Label { x: 66px; width: parent.width - 74px; text: t.title; color: t.ink; font-weight: Type.medium; wrap: word-wrap; overflow: elide; max-height: 36px; }
+                Label { x: 66px; width: parent.width - 74px; height: min(self.preferred-height, 36px); y: (parent.height - self.height) / 2; text: t.title; color: t.ink; font-weight: Type.medium; wrap: word-wrap; overflow: elide; vertical-alignment: center; }
                 StateLayer { pressed: rta.pressed; tint: t.ink; }
                 rta := TouchArea { clicked => { MusicState.open("recent", i); } }
             }

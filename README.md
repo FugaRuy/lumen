@@ -60,22 +60,24 @@ Open **Music** in the sidebar.
 Open **Read** in the sidebar. Each kind has its own tab.
 
 - **Books:** search Project Gutenberg and Open Library's free books, or paste a link to an EPUB/PDF. **Catalogs** adds any OPDS catalog (Calibre, Standard Ebooks with your Patrons Circle email, Komga, Kavita…) — they work like addons for books.
-- **Manga & comics** work like Mihon, built into Lumen (no Java, no Android extensions):
+- **Manga & comics** work like Mihon, built into Lumen:
   - **Library** with your own categories as tabs, filters (unread, downloaded, started, completed), sorting, unread/downloaded badges, a "continue reading" button on every cover, and long-press / right-click to select several.
   - **Updates** checks your library for new chapters on a timer (or when you press Update) and can download them by themselves. **History** lists what you read with "Continue" / "Next" buttons.
   - **Browse** has the sources: the built-in **Webtoons** (official, free), the **Local folder** (one folder per manga in `Local manga` in your download folder), and any site you add. **Search every source** at once, or paste a link to a manga from any site.
-  - **Add a site:** paste a manga site's address. Lumen recognises the common site layouts (Madara, MangaThemesia) and turns it into a source with Popular, Latest, Search, chapters and downloads. Sources are rule files, not programs, so they can't run code on your PC. You can also add **source lists** or paste rules for a site Lumen doesn't know (see [sources/README.md](sources/README.md)).
+  - **Sources made for Mihon** (phone app): *Add a source*, paste the link of a store (it ends in `index.pb` or `index.min.json`) or pick an .apk file, and install the sources you want. Lumen runs them itself, with their filters, settings and updates; Mihon isn't needed. Lumen comes without any store. These are small programs by other people that can reach what Lumen has saved, so only add stores you trust.
+  - **Add a site:** paste a manga site's address. Lumen recognises the common site layouts (Madara, MangaThemesia) and turns it into a source with Popular, Latest, Search, chapters and downloads. These are rule files, not programs, so they can't run code. You can also add **source lists** or paste rules for a site Lumen doesn't know (see [sources/README.md](sources/README.md)).
   - **Manga page:** chapters with read / bookmark / download state, filter and sort, select (shift-click for a range), "Download next 5 / 10 / 25 / unread / all", mark everything before as read, auto-download new chapters for that manga, and **Migrate** to another source (read chapters, bookmarks and categories come along).
   - **Downloads** are CBZ files with ComicInfo.xml (like Mihon's), saved under `Manga & comics`, with pause / resume / cancel / retry in Downloads. Options: download ahead while reading, delete after reading (bookmarks are kept), folders instead of CBZ.
   - **Reader:** right-to-left, left-to-right, vertical pages, long strip, long strip with gaps (saved per manga; tall webtoon pages pick long strip automatically). Two pages side by side on wide screens, split wide pages on phones, fit screen / width / height / original, crop borders, tap zones (L-shaped, Kindle-ish, edges, left & right, off, inverted), swipe, double-tap or Ctrl+wheel to zoom, page number, keep screen on, chapter list, bookmark. Chapters you haven't downloaded are read online through a picture cache.
   - Old manga added by pasting a link (gallery-dl) or by importing folders are in the library too.
 - **Novels:** paste a web novel's chapter list or its first chapter. Lumen saves each chapter (just the story text), follows "Next chapter" links, and with **Follow** picks up new chapters by itself. Export the whole thing as one EPUB.
 - **Audiobooks:** search LibriVox's free audiobooks, or paste a link (YouTube, a podcast, an MP3). They play with speed control and remember where you stopped.
+- **Add a source** (phone app): one box for any link. Lumen tells what it is (Stremio add-on, Mihon store, manga site, book catalog, podcast, web novel, book), tries it, and puts it in the right place. When it can't be used, it says why.
 - **Import my files** (on the PC) brings in what you already have; files stay where they are.
 - **Book reader:** EPUB, PDF, TXT and HTML. Dark / black / sepia / light, text size, font, spacing, width. Your place is saved and shows under "Continue reading".
 - **Export:** comics → CBZ or PDF, novels → EPUB, anything → its original file or a ZIP. Saved to `Exports` in your download folder.
 
-CBR/RAR comics and Kindle (MOBI/AZW) files can't be opened yet — convert them to CBZ/EPUB first.
+Kindle files (MOBI/AZW) can't be opened yet: get or make an EPUB first.
 
 ## Android app (phone)
 
@@ -84,7 +86,7 @@ The same Lumen, running on the phone itself: download, watch, listen and read of
 - It runs Lumen's engine in the background (a small "Lumen" notification; *Quit* there stops it). Downloads go to `Android/media/io.github.fugaruy.lumen/Lumen`, which the Files app can see.
 - Tools come along: Python with yt-dlp and gallery-dl, ffmpeg/ffprobe, and QuickJS for YouTube — pinned versions, see `android/fetch-tools.sh`.
 - Share a link from any app to Lumen, or tap a magnet link, and it opens on *Add*.
-- *Pass the check* works on the phone too (the site opens in a Lumen screen).
+- Open an EPUB, PDF, CBZ or CBR from any app with *Open with Lumen*.
 - To import music or videos already on the phone, Lumen asks for "all files" access the first time.
 - Built and tested on an Android emulator by the GitHub build (download through yt-dlp, export through ffmpeg).
 
@@ -92,7 +94,7 @@ The same Lumen, running on the phone itself: download, watch, listen and read of
 
 - **Coming from Mihon / Tachiyomi?** Manga → ⋯ → *Import a Mihon backup* (or Settings → Manga & comics): your library, categories, read and bookmarked chapters, history and AniList/MyAnimeList links. Manga from a site Lumen already has a source for work right away; the rest keep their read marks and show a *Migrate now* button once you've added that site.
 - **CBR and CB7 comics** open like CBZ (a readable copy is made once; your file is never changed).
-- **Sites with an “are you human?” check (Cloudflare):** press *Pass the check* in the error. The site opens in a small Lumen window; pass it once and Lumen reads the site with the same browser identity afterwards. PC app only.
+- **Sites with an “are you human?” check (Cloudflare):** press *Pass the check* in the error. The site opens in a small Lumen window; pass it once and Lumen reads the site with the same browser identity afterwards. On the phone the button is *Open the site*.
 - **Site layouts recognised by “Add a site”:** Madara, MangaThemesia, FoOlSlide and My Manga Reader CMS.
 
 ## Export, storage and your own files

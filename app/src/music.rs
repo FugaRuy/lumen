@@ -156,8 +156,40 @@ fn q_of_yt(v: &Value) -> Q {
     }
 }
 
+thread_local! {
+    /// The music that was on when you started listening to a video: (songs, order, place in it, shuffle, repeat, second).
+    static WAITING: RefCell<Option<(Vec<Q>, Vec<usize>, usize, bool, i32, f64)>> = const { RefCell::new(None) };
+}
+/// Your music is back where it was, paused.
+fn music_back(ui: &AppWindow) {
+    let Some((queue, order, at, shuffle, repeat, pos)) = WAITING.with(|w| w.borrow_mut().take()) else { return };
+    with(|p| { p.queue = queue; p.order = order; p.at = at; p.shuffle = shuffle; p.repeat = repeat; p.start_at = pos; p.loaded = None; });
+    let Some(q) = with(|p| current(p)) else { return };
+    if let Some(m) = AUDIO.get() { let _ = m.set("pause", "yes"); } // (the next tap on Play loads it, from its place)
+    let (ns, turn) = (ui.global::<NowState>(), with(|p| p.turn));
+    ns.set_kind(kind_of(&q).into());
+    ns.set_talk(q.talk);
+    ns.set_title(q.title.as_str().into());
+    ns.set_artist(q.artist.as_str().into());
+    ns.set_album(q.album.as_str().into());
+    ns.set_has_cover(false);
+    ns.set_speed(1.0);
+    ns.set_position(pos as f32);
+    ns.set_duration(q.duration as f32);
+    ns.set_playing(false);
+    ns.set_loading(false);
+    ns.set_view("".into());
+    ns.set_has(true);
+    crate::look::small(ui);
+    show_queue(ui);
+    if let Some(e) = engine() { crate::rt().spawn(show_cover(e, ui.as_weak(), q, ui.window().scale_factor(), turn)); }
+}
+
 /// Goes on with a video's sound only, from second `at`.
 pub fn play_video_sound(ui: &AppWindow, v: Value, at: f64) {
+    // Music that was on waits, and is there again once you close this.
+    let old = with(|p| if p.queue.is_empty() || p.queue.iter().any(|q| q.video) { None } else { Some((p.queue.clone(), p.order.clone(), p.at, p.shuffle, p.repeat, 0.0)) });
+    if let Some(mut o) = old { o.5 = AUDIO.get().and_then(|m| m.get_f64("time-pos")).unwrap_or(0.0); WAITING.with(|w| *w.borrow_mut() = Some(o)); }
     ui.global::<NowState>().set_from("".into());
     with(|p| { p.queue = vec![Q { talk: true, video: true, ..q_of_yt(&v) }]; p.shuffle = false; p.repeat = 0; p.start_at = at; reorder(p, 0); });
     crate::player::pause_if_open(ui);
@@ -702,6 +734,7 @@ pub fn pause() {
 pub fn stop_if(ui: &AppWindow, ids: &[i64]) { if with(|p| p.loaded).is_some_and(|l| ids.contains(&l)) { stop(ui); } }
 
 fn stop(ui: &AppWindow) {
+    let video = with(|p| current(p).is_some_and(|q| q.video));
     if let Some(m) = AUDIO.get() { let _ = m.command(&["stop"]); }
     with(|p| { *p = Player { turn: p.turn + 1, ..Default::default() }; });
     let ns = ui.global::<NowState>();
@@ -710,6 +743,7 @@ fn stop(ui: &AppWindow) {
     ns.set_playing(false);
     crate::jvm::media_stop();
     mark_current(ui);
+    if video { music_back(ui); }
 }
 
 /// Events from the audio mpv (end of song → next) — runs on its own thread.

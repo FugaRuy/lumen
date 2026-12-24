@@ -22,6 +22,7 @@ struct St {
     // page
     page_rows: Vec<Value>,     // chapters / items in display order
     page_newest: bool,
+    catalogs: Vec<Value>,
     // browse
     browse_src: String,
     browse_page: u32,
@@ -83,7 +84,7 @@ fn load_rows(ui: &AppWindow, which: &'static str, paths: Vec<String>) {
     let Some(engine) = engine() else { return };
     let w = ui.as_weak();
     let scale = ui.window().scale_factor();
-    let (pw, ph) = ((40.0 * scale) as u32, (56.0 * scale) as u32);
+    let (pw, ph) = if which == "sources" { ((46.0 * scale) as u32, (46.0 * scale) as u32) } else { ((40.0 * scale) as u32, (56.0 * scale) as u32) };
     crate::rt().spawn(async move {
         for (i, p) in paths.into_iter().enumerate() {
             if p.is_empty() { continue; }
@@ -94,6 +95,7 @@ fn load_rows(ui: &AppWindow, which: &'static str, paths: Vec<String>) {
                 let m = match which {
                     "updates" => ui.global::<ReadState>().get_updates(),
                     "history" => ui.global::<ReadState>().get_history(),
+                    "sources" => ui.global::<ReadState>().get_sources(),
                     _ => ui.global::<BookSearchState>().get_results(),
                 };
                 if let Some(mut r) = m.row_data(i) { r.image = img.to_image(); r.has_image = true; m.set_row_data(i, r); }
@@ -109,6 +111,7 @@ pub fn refresh(ui: &AppWindow) {
     let rs = ui.global::<ReadState>();
     let section = rs.get_section().clamp(0, 3) as usize;
     let view = rs.get_manga_view();
+    let book_view = rs.get_book_view();
     rs.set_loading(true);
     let w = ui.as_weak();
     crate::rt().spawn(async move {
@@ -172,27 +175,44 @@ pub fn refresh(ui: &AppWindow) {
                 }
                 _ => {
                     let s = engine.call("GET", "/api/manga/sources", None).await.unwrap_or(Value::Null);
+                    let newer = engine.call("GET", "/api/ext", None).await.ok().and_then(|v| v["updates"].as_array().map(|u| u.len())).unwrap_or(0);
                     let _ = slint::invoke_from_event_loop(move || {
                         let Some(ui) = w.upgrade() else { return };
                         let rs = ui.global::<ReadState>();
+                        rs.set_store_updates(newer as i32);
                         rs.set_loading(false);
                         let mut list: Vec<Value> = s["sources"].as_array().cloned().unwrap_or_default().into_iter().filter(|x| x["enabled"] != false).collect();
                         list.sort_by_key(|x| (x["pinned"] != true, x["name"].as_str().unwrap_or("").to_lowercase()));
                         let rows: Vec<Row> = list.iter().map(|x| {
                             let mut sub = vec![];
-                            if let Some(l) = x["lang"].as_str().filter(|l| !l.is_empty()) { sub.push(l.to_uppercase()); }
+                            if let Some(l) = x["lang"].as_str().filter(|l| !l.is_empty()) { sub.push(crate::stores::language(l)); }
                             if let Some(a) = x["about"].as_str().filter(|a| !a.is_empty()) { sub.push(a.chars().take(80).collect()); }
+                            if x["kind"] == "apk" { sub = vec![crate::stores::language(x["lang"].as_str().unwrap_or(""))]; if x["nsfw"] == true { sub.push("18+".into()); } }
                             let mut r = row(0, x["name"].as_str().unwrap_or(""), sub.join(" · "));
                             r.bookmark = x["pinned"] == true;
                             r
                         }).collect();
+                        let icons: Vec<String> = list.iter().map(|x| x["icon"].as_str().unwrap_or("").to_string()).collect();
                         with(|st| st.sources = list);
                         rs.set_sources(model(rows));
+                        load_rows(&ui, "sources", icons);
                     });
                 }
             }
         } else {
             let sec = SECTIONS[section];
+            if book_view == 1 && section != 2 {
+                let l = engine.call("GET", "/api/catalogs", None).await.unwrap_or(Value::Null);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = w.upgrade() else { return };
+                    let rs = ui.global::<ReadState>();
+                    rs.set_loading(false);
+                    let l = l.as_array().cloned().unwrap_or_default();
+                    rs.set_catalogs(model(l.iter().map(|c| { let mut r = row(c["id"].as_i64().unwrap_or(0), c["title"].as_str().unwrap_or(""), if c["builtin"] == true { "Built in, more than 75,000 free books".into() } else { c["url"].as_str().unwrap_or("").split("://").last().unwrap_or("").to_string() }); r.read = c["builtin"] == true; r }).collect()));
+                    with(|s| s.catalogs = l);
+                });
+                return;
+            }
             let home = engine.call("GET", &format!("/api/read/home?section={sec}"), None).await.unwrap_or(Value::Null);
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(ui) = w.upgrade() else { return };
@@ -259,6 +279,7 @@ pub fn open_page(ui: &AppWindow, manga: bool, id: i64) {
     ps.set_sub("".into());
     ps.set_summary("".into());
     ps.set_warning("".into());
+    ps.set_check("".into());
     load_page(ui, true);
     // keep download states fresh while open
     let t = slint::Timer::default();
@@ -288,7 +309,7 @@ fn load_page(ui: &AppWindow, full: bool) {
             let ps = ui.global::<PageState>();
             if ps.get_id() as i64 != id { return; }
             ps.set_loading(false);
-            let v = match v { Ok(v) => v, Err(e) => { ps.set_warning(format!("{e}").into()); return; } };
+            let v = match v { Ok(v) => v, Err(e) => { ps.set_warning(format!("{}", crate::manga::plain(&e.to_string())).into()); return; } };
             let rows: Vec<Value>;
             if manga {
                 ps.set_title(v["title"].as_str().unwrap_or("").into());
@@ -302,7 +323,7 @@ fn load_page(ui: &AppWindow, full: bool) {
                 ps.set_summary(summary.into());
                 ps.set_in_library(v["in_library"] == true);
                 if let Some(site) = v["mihon_site"].as_str() { ps.set_warning(format!("From your Mihon backup. Lumen doesn't have its site, “{site}”, yet. Tap ⋮ → Move to another source: what you've read comes along.").into()); }
-                else if let Some(wn) = v["warning"].as_str() { ps.set_warning(wn.into()); }
+                else if let Some(wn) = v["warning"].as_str() { let (words, check) = crate::check::split(wn); ps.set_warning(words.into()); ps.set_check(check.unwrap_or_default().into()); }
                 rows = v["chapters"].as_array().cloned().unwrap_or_default();
             } else {
                 ps.set_title(v["source"]["title"].as_str().unwrap_or("").into());
@@ -393,7 +414,7 @@ fn open_item(ui: &AppWindow, id: i64) {
     crate::rt().spawn(async move {
         match engine.call("POST", "/api/read/download", Some(json!({ "ids": [id] }))).await {
             Ok(_) => crate::toast(w, "Downloading — it opens when you tap it again once it's saved".into()),
-            Err(e) => crate::toast(w, format!("Couldn't download it: {e}")),
+            Err(e) => crate::toast(w, format!("Couldn't download it: {}", crate::manga::plain(&e.to_string()))),
         }
     });
 }
@@ -408,6 +429,10 @@ fn open_source(ui: &AppWindow, i: usize) {
     bs.set_has_latest(src["has_latest"] == true);
     bs.set_query("".into());
     bs.set_mode(0);
+    bs.set_has_filters(src["kind"] == "apk");
+    bs.set_filtering(false);
+    bs.set_check("".into());
+    crate::filters::forget();
     with(|s| { s.browse_src = src["id"].as_str().unwrap_or("").to_string(); s.browse_page = 0; s.browse_items.clear(); });
     browse(ui, true);
 }
@@ -423,12 +448,13 @@ fn browse(ui: &AppWindow, fresh: bool) {
         (s.browse_src.clone(), s.browse_page, s.browse_gen)
     });
     if fresh { bs.set_results(ModelRc::default()); }
+    let filters = if mode == "search" { crate::filters::chosen(&src) } else { Value::Null };
     bs.set_busy(true);
     bs.set_note("".into());
+    bs.set_check("".into());
     let w = ui.as_weak();
     crate::rt().spawn(async move {
-        let enc = |s: &str| s.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
-        let r = engine.call("GET", &format!("/api/manga/src/{}/browse?mode={mode}&page={page}&q={}", enc(&src), enc(&q)), None).await;
+        let r = engine.call("POST", &format!("/api/manga/src/{src}/browse"), Some(json!({ "mode": mode, "page": page, "q": q, "filters": filters }))).await;
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = w.upgrade() else { return };
             if with(|s| s.browse_gen) != gen { return; }
@@ -456,11 +482,22 @@ fn browse(ui: &AppWindow, fresh: bool) {
                     let g = gen;
                     load_cards(&ui, "browse", paths, move |_| with(|s| s.browse_gen) == g);
                 }
-                Err(e) => bs.set_note(format!("Couldn't load this source: {e}").into()),
+                Err(e) => { let (words, check) = crate::check::split(&e.to_string()); bs.set_note(words.into()); bs.set_check(check.unwrap_or_default().into()); with(|s| s.browse_page = s.browse_page.saturating_sub(1)); }
             }
         });
     });
 }
+
+/// "Show results" in the filters: a search with them (and the words, when there are any).
+pub fn filtered(ui: &AppWindow, on: bool) {
+    let bs = ui.global::<BrowseState>();
+    bs.set_filtering(on);
+    bs.set_mode(if on || !bs.get_query().trim().is_empty() { 2 } else { 0 });
+    browse(ui, true);
+}
+
+/// Read → Manga → Browse.
+pub fn show_browse(ui: &AppWindow) { ui.global::<ReadState>().set_manga_view(3); show(ui, "manga"); }
 
 /// Opens a manga found by the search over all sources.
 pub fn open_found(ui: &AppWindow, src: String, it: Value) {
@@ -480,7 +517,7 @@ fn open_result(ui: &AppWindow, i: usize) {
             let Some(ui) = w.upgrade() else { return };
             match r {
                 Ok(v) => { if let Some(id) = v["id"].as_i64() { with(|s| if let Some(x) = s.browse_items.get_mut(i) { x["id"] = json!(id); }); open_page(&ui, true, id); } }
-                Err(e) => crate::toast(ui.as_weak(), format!("Couldn't open it: {e}")),
+                Err(e) => crate::toast(ui.as_weak(), format!("Couldn't open it: {}", crate::manga::plain(&e.to_string()))),
             }
         });
     });
@@ -517,7 +554,7 @@ fn book_search(ui: &AppWindow, q: String) {
                     load_rows(&ui, "search", list.iter().map(|x| x["thumb"].as_str().or(x["cover"].as_str()).unwrap_or("").to_string()).collect());
                     with(|s| s.results = list);
                 }
-                Err(e) => bs.set_note(format!("Couldn't search: {e}").into()),
+                Err(e) => bs.set_note(format!("Couldn't search: {}", crate::manga::plain(&e.to_string())).into()),
             }
         });
     });
@@ -541,7 +578,7 @@ fn book_add(ui: &AppWindow, i: usize, download: bool) {
                     if let Some(sid) = v["source_id"].as_i64() { ui.global::<BookSearchState>().set_open(false); open_page(&ui, false, sid); }
                 });
             }
-            Err(e) => crate::toast(w, format!("Couldn't add it: {e}")),
+            Err(e) => crate::toast(w, format!("Couldn't add it: {}", crate::manga::plain(&e.to_string()))),
         }
     });
 }
@@ -591,6 +628,16 @@ pub fn wire(ui: &AppWindow) {
         } else { find_books(&ui); }
     });
     let w = ui.as_weak();
+    rs.on_add_source(move || { if let Some(ui) = w.upgrade() { crate::connect::open(&ui, ""); } });
+    let w = ui.as_weak();
+    rs.on_open_stores(move || { if let Some(ui) = w.upgrade() { crate::stores::open(&ui, ""); } });
+    let w = ui.as_weak();
+    rs.on_source_settings(move |i| { if let (Some(ui), Some(x)) = (w.upgrade(), with(|s| s.sources.get(i as usize).cloned())) { crate::settings::open_page(&ui, &if x["kind"] == "apk" { format!("manga-ext:{}", x["origin"].as_str().unwrap_or("")) } else { format!("manga-src:{}", x["id"].as_str().unwrap_or("")) }); } });
+    let w = ui.as_weak();
+    rs.on_open_catalog(move |i| { if let (Some(ui), Some(c)) = (w.upgrade(), with(|s| s.catalogs.get(i as usize).cloned())) { crate::catalogs::open(&ui, c["url"].as_str().unwrap_or(""), c["title"].as_str().unwrap_or("")); } });
+    let w = ui.as_weak();
+    rs.on_remove_catalog(move |i| { if let (Some(ui), Some(c)) = (w.upgrade(), with(|s| s.catalogs.get(i as usize).cloned())) { crate::backup::ask(&ui, &format!("catalog-del:{}", c["id"]), &format!("Remove {}?", c["title"].as_str().unwrap_or("this catalog")), "Books you saved from it stay.", "Remove"); } });
+    let w = ui.as_weak();
     rs.on_manage_sources(move || { if let Some(ui) = w.upgrade() { crate::settings::open_page(&ui, "manga-sources"); } });
     let w = ui.as_weak();
     rs.on_check_updates(move || {
@@ -601,7 +648,7 @@ pub fn wire(ui: &AppWindow) {
         crate::rt().spawn(async move {
             match engine.call("POST", "/api/manga/updates/run", Some(json!({}))).await {
                 Ok(_) => crate::toast(w.clone(), "Checking your library for new chapters…".into()),
-                Err(e) => crate::toast(w.clone(), format!("Couldn't check: {e}")),
+                Err(e) => crate::toast(w.clone(), format!("Couldn't check: {}", crate::manga::plain(&e.to_string()))),
             }
             // look again a few times while it runs
             for _ in 0..20 {
@@ -617,6 +664,14 @@ pub fn wire(ui: &AppWindow) {
 
     let ps = ui.global::<PageState>();
     let w = ui.as_weak();
+    ps.on_open_check(move || { if let Some(ui) = w.upgrade() { crate::check::open(&ui, ui.global::<PageState>().get_check().to_string(), |ui| { let ps = ui.global::<PageState>(); if ps.get_open() { ps.set_warning("".into()); ps.set_check("".into()); ps.invoke_refresh(); } }); } });
+    let w = ui.as_weak();
+    ps.on_open_site(move || {
+        let (Some(ui), Some(engine)) = (w.upgrade(), engine()) else { return };
+        let (id, w) = (ui.global::<PageState>().get_id(), w.clone());
+        crate::rt().spawn(async move { match engine.call("GET", &format!("/api/manga/{id}/address"), None).await { Ok(v) => crate::jvm::open_url(v["url"].as_str().unwrap_or("")), Err(e) => crate::toast(w, crate::check::split(&e.to_string()).0) } });
+    });
+    let w = ui.as_weak();
     ps.on_back(move || { if let Some(ui) = w.upgrade() { close_page(&ui); } });
     let w = ui.as_weak();
     ps.on_refresh(move || {
@@ -628,7 +683,7 @@ pub fn wire(ui: &AppWindow) {
         let w = w.clone();
         crate::rt().spawn(async move {
             let r = if manga { engine.call("POST", &format!("/api/manga/m/{id}/refresh"), None).await } else { engine.call("POST", &format!("/api/sources/{id}/check"), None).await };
-            if let Err(e) = r { crate::toast(w.clone(), format!("Couldn't refresh: {e}")); }
+            if let Err(e) = r { crate::toast(w.clone(), format!("Couldn't refresh: {}", crate::manga::plain(&e.to_string()))); }
             let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { load_page(&ui, false); } });
         });
     });
@@ -656,7 +711,7 @@ pub fn wire(ui: &AppWindow) {
         crate::rt().spawn(async move {
             let res = if manga { engine.call("POST", "/api/manga/chapters", Some(json!({ "ids": [id], "action": "download" }))).await }
             else { engine.call("POST", "/api/read/download", Some(json!({ "ids": [id] }))).await };
-            if let Err(e) = res { crate::toast(w.clone(), format!("{e}")); }
+            if let Err(e) = res { crate::toast(w.clone(), format!("{}", crate::manga::plain(&e.to_string()))); }
             let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { load_page(&ui, false); } });
         });
     });
@@ -672,7 +727,7 @@ pub fn wire(ui: &AppWindow) {
                     else { engine.call("POST", "/api/read/download", Some(json!({ "source": id }))).await };
             match r {
                 Ok(v) => crate::toast(w.clone(), match v["queued"].as_i64() { Some(0) => "Nothing new to download".into(), Some(n) => format!("Downloading {n} — see Downloads"), None => "Downloading — see Downloads".into() }),
-                Err(e) => crate::toast(w.clone(), format!("Couldn't download: {e}")),
+                Err(e) => crate::toast(w.clone(), format!("Couldn't download: {}", crate::manga::plain(&e.to_string()))),
             }
             let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { load_page(&ui, false); } });
         });
@@ -717,7 +772,7 @@ pub fn wire(ui: &AppWindow) {
                 "bookmark" => engine.call("POST", "/api/manga/chapters", Some(json!({ "ids": [id], "action": if r.bookmark { "unbookmark" } else { "bookmark" } }))).await,
                 a => engine.call("POST", "/api/manga/chapters", Some(json!({ "ids": [id], "action": a }))).await,
             };
-            if let Err(e) = res { crate::toast(w.clone(), format!("{e}")); }
+            if let Err(e) = res { crate::toast(w.clone(), format!("{}", crate::manga::plain(&e.to_string()))); }
             let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { load_page(&ui, false); } });
         });
     });
@@ -734,9 +789,13 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     bs.on_back(move || { if let Some(ui) = w.upgrade() { ui.global::<BrowseState>().set_open(false); ui.invoke_focus_keys(); } });
     let w = ui.as_weak();
-    bs.on_search(move |q| { if let Some(ui) = w.upgrade() { let bs = ui.global::<BrowseState>(); bs.set_mode(if q.trim().is_empty() { 0 } else { 2 }); ui.invoke_focus_keys(); browse(&ui, true); } });
+    bs.on_search(move |q| { if let Some(ui) = w.upgrade() { let bs = ui.global::<BrowseState>(); bs.set_mode(if q.trim().is_empty() && !bs.get_filtering() { 0 } else { 2 }); ui.invoke_focus_keys(); browse(&ui, true); } });
     let w = ui.as_weak();
     bs.on_set_mode(move |m| { if let Some(ui) = w.upgrade() { ui.global::<BrowseState>().set_mode(m); browse(&ui, true); } });
+    let w = ui.as_weak();
+    bs.on_filters(move || { if let Some(ui) = w.upgrade() { let src = with(|s| s.browse_src.clone()); ui.invoke_focus_keys(); crate::filters::open(&ui, &src); } });
+    let w = ui.as_weak();
+    bs.on_open_check(move || { if let Some(ui) = w.upgrade() { crate::check::open(&ui, ui.global::<BrowseState>().get_check().to_string(), |ui| if ui.global::<BrowseState>().get_open() { browse(ui, true); }); } });
     let w = ui.as_weak();
     bs.on_more(move || { if let Some(ui) = w.upgrade() { browse(&ui, false); } });
     let w = ui.as_weak();

@@ -14,6 +14,9 @@ fn android_main(app: AndroidApp) {
     crate::jvm::set_activity(app.activity_as_ptr());
     slint::android::init(app.clone()).expect("Slint Android backend");
     let files = app.internal_data_path().unwrap_or_else(|| "/data/local/tmp/lumen".into());
+    // Sources made for Mihon: started when one is needed.
+    let cache = files.parent().unwrap_or(&files).join("cache");
+    lumen::ext::set_host(lumen::ext::Host { socket: cache.join("sources.sock"), start: Box::new(crate::jvm::sources_start), stop: Box::new(crate::jvm::sources_stop) });
     match prepare(&app, &files) {
         Ok(()) => log("tools ready"),
         Err(e) => log(&format!("tools not ready: {e:#}")), // the app still opens; downloads say what's missing

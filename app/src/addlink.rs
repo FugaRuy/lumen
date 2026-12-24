@@ -34,8 +34,8 @@ fn dur(s: f64) -> String {
 }
 
 /// Finds a link in shared text ("Look at this https://…").
-fn pick_link(t: &str) -> String {
-    t.split_whitespace().find(|w| w.starts_with("http://") || w.starts_with("https://") || w.starts_with("magnet:") || w.starts_with("stremio://")).unwrap_or(t.trim()).to_string()
+pub fn pick_link(t: &str) -> String {
+    t.split_whitespace().find(|w| w.starts_with("http://") || w.starts_with("https://") || w.starts_with("magnet:") || w.starts_with("stremio://") || w.starts_with("tachiyomi://") || w.starts_with("mihon://")).unwrap_or(t.trim()).to_string()
 }
 
 pub fn wire(ui: &AppWindow) {
@@ -90,10 +90,7 @@ pub fn wire(ui: &AppWindow) {
 }
 
 /// Opens the screen from Read: the link is a manga, book, novel or audiobook.
-pub fn open_reading(ui: &AppWindow, section: &str) {
-    open(ui, String::new());
-    ui.global::<AddState>().set_section(section.into());
-}
+pub fn open_reading(ui: &AppWindow, section: &str) { open(ui, section, String::new()); }
 
 /// Links that go to the Read tab. True when this was one.
 fn reading(ui: &AppWindow, url: &str) -> bool {
@@ -146,9 +143,9 @@ fn reading(ui: &AppWindow, url: &str) -> bool {
 }
 
 /// Opens the screen, optionally with a link (shared from another app) that's looked up at once.
-pub fn open(ui: &AppWindow, url: String) {
+pub fn open(ui: &AppWindow, section: &str, url: String) {
     let a = ui.global::<AddState>();
-    a.set_section("".into());
+    a.set_section(section.into());
     a.set_open(true);
     if !url.is_empty() {
         let l = pick_link(&url);
@@ -176,32 +173,15 @@ fn look_up(ui: &AppWindow, url: String) {
     let a = ui.global::<AddState>();
     reset_result(&a);
     if url.is_empty() { return; }
-    if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("magnet:") || url.starts_with("stremio://")) {
+    if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("magnet:") || url.starts_with("stremio://") || url.starts_with("tachiyomi://") || url.starts_with("mihon://")) {
         a.set_error("That doesn't look like a link. Links start with https:// or magnet:".into());
         return;
     }
-    // A Stremio add-on (Torrentio and the like): install it as a source.
-    if url.starts_with("stremio://") || url.split(['?', '#']).next().unwrap_or("").ends_with("/manifest.json") {
-        a.set_busy(true);
-        a.set_busy_text("Adding the add-on…".into());
-        let w = ui.as_weak();
-        crate::rt().spawn(async move {
-            let r = engine.call("POST", "/api/addons", Some(json!({ "url": url }))).await;
-            let _ = slint::invoke_from_event_loop(move || {
-                let Some(ui) = w.upgrade() else { return };
-                let a = ui.global::<AddState>();
-                a.set_busy(false);
-                match r {
-                    Ok(m) => {
-                        a.set_url("".into());
-                        a.set_open(false);
-                        ui.invoke_focus_keys();
-                        crate::toast(ui.as_weak(), format!("Added {} — movies and episodes now list its sources", m["name"].as_str().unwrap_or("the add-on")));
-                    }
-                    Err(e) => a.set_error(format!("Couldn't add it: {e}").into()),
-                }
-            });
-        });
+    // A source (an add-on for Stremio, a store for Mihon): that has a screen of its own.
+    if url.starts_with("stremio://") || url.starts_with("tachiyomi://") || url.starts_with("mihon://") || url.split(['?', '#']).next().unwrap_or("").ends_with("/manifest.json") || lumen::ext::looks_like_store(&url) {
+        a.set_url("".into());
+        a.set_open(false);
+        crate::connect::open(ui, &url);
         return;
     }
     if url.contains("open.spotify.com") {

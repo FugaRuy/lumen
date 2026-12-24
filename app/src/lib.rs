@@ -5,6 +5,11 @@ slint::include_modules!();
 
 pub mod account;
 pub mod addlink;
+mod catalogs;
+mod check;
+mod connect;
+mod filters;
+mod stores;
 pub mod backup;
 pub mod detail;
 pub mod discover;
@@ -98,10 +103,15 @@ fn note_problems(data: &std::path::Path) {
 /// Builds the window, wires it to the engine and runs until the app is closed.
 pub fn run(data: PathBuf) -> anyhow::Result<()> {
     note_problems(&data);
+    jvm::draw_pdfs();
     let ui = AppWindow::new()?;
     *WINDOW.lock() = Some(ui.as_weak());
     // The preview on a computer: a phone's status and gesture bars.
     if std::env::var("LUMEN_BARS").is_ok() { ui.set_fake_top(36.0); ui.set_fake_bottom(24.0); }
+    // … and its process for sources made for Mihon (tests/sources_phone.py).
+    if let (false, Ok(s)) = (cfg!(target_os = "android"), std::env::var("LUMEN_SOURCES_SOCKET")) {
+        lumen::ext::set_host(lumen::ext::Host { socket: s.into(), start: Box::new(jvm::sources_start), stop: Box::new(jvm::sources_stop) });
+    }
     wire(&ui);
     look::start(&ui);
     jvm::give_ffmpeg_java_vm();
@@ -113,6 +123,10 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     storage::wire(&ui);
     export::wire(&ui);
     addlink::wire(&ui);
+    connect::wire(&ui);
+    stores::wire(&ui);
+    filters::wire(&ui);
+    catalogs::wire(&ui);
     account::wire(&ui);
     settings::wire(&ui);
     music::wire(&ui);
@@ -155,7 +169,13 @@ fn wire(ui: &AppWindow) {
         let ps = ui.global::<PlayerState>();
         if ps.get_open() { player::back(&ui); return true; }
         if ui.global::<ExportState>().get_open() { ui.global::<ExportState>().set_open(false); return true; }
+        if ui.global::<FilterState>().get_open() { ui.global::<FilterState>().invoke_close(); return true; }
+        // (what's on top of the settings, of a catalog…: the newest first)
+        if ui.global::<ConnectState>().get_open() { ui.global::<ConnectState>().invoke_back(); return true; }
+        if ui.global::<SettingsState>().get_open() && ui.global::<StoreState>().get_open() && !ui.global::<StoreState>().get_on_top() && ui.global::<SettingsState>().get_confirm_key() == "" { ui.global::<SettingsState>().invoke_back(); return true; }
+        if ui.global::<StoreState>().get_open() && ui.global::<SettingsState>().get_confirm_key() == "" { ui.global::<StoreState>().invoke_back(); return true; }
         if read::back(&ui) { return true; }
+        if ui.global::<CatalogState>().get_open() { ui.global::<CatalogState>().invoke_back(); return true; }
         if youtube::back(&ui) { return true; }
         if music::back(&ui) { return true; }
         if ui.global::<DetailState>().get_open() { detail::close(&ui); return true; }
@@ -211,11 +231,16 @@ fn wire(ui: &AppWindow) {
     let t = slint::Timer::default();
     t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1500), move || {
         let Some(ui) = weak.upgrade() else { return };
-        if let Some(link) = jvm::shared_link() { addlink::open(&ui, link); }
+        if let Some(link) = jvm::shared_link() {
+            let l = link.trim();
+            if l.starts_with("lumen-file:") { jvm::expect_files(); }
+            else if l.starts_with("tachiyomi:") || l.starts_with("mihon:") || lumen::ext::looks_like_store(l) || l.starts_with("stremio:") { connect::open(&ui, l); }
+            else { addlink::open(&ui, "", link); }
+        }
         match jvm::picked_files() {
             Some(jvm::Picked::Copying) => toast(ui.as_weak(), "Getting the files…".into()),
             Some(jvm::Picked::Failed(e)) => toast(ui.as_weak(), e),
-            Some(jvm::Picked::Files(what, files)) => if what == "mihon" { if let Some(f) = files.into_iter().next() { manga::mihon(&ui, f); } } else if what == "backup" { if let Some(f) = files.into_iter().next() { backup::chosen(&ui, f); } } else { own::chosen(&ui, what, files); },
+            Some(jvm::Picked::Files(what, files)) => if what == "mihon" { if let Some(f) = files.into_iter().next() { manga::mihon(&ui, f); } } else if what == "backup" { if let Some(f) = files.into_iter().next() { backup::chosen(&ui, f); } } else if what == "source" { if let Some(f) = files.into_iter().next() { connect::file(&ui, f); } } else if what == "open" { opened(&ui, files); } else { own::chosen(&ui, what, files); },
             None => {}
         }
         own::poll(&ui);
@@ -244,6 +269,16 @@ fn wire(ui: &AppWindow) {
 }
 
 /// Opens a library item the right way for what it is.
+/// A book, comic or source opened with Lumen from another app.
+fn opened(ui: &AppWindow, files: Vec<PathBuf>) {
+    let ext = |f: &PathBuf| f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let (apk, files): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().partition(|f| ext(f) == "apk");
+    if let Some(f) = apk.into_iter().next() { connect::file(ui, f); return; }
+    let Some(section) = files.first().map(|f| if ["cbz", "cbr", "cb7", "cbt"].contains(&ext(f).as_str()) { "manga" } else { "book" }) else { return };
+    read::show(ui, section);
+    own::chosen(ui, section.into(), files);
+}
+
 pub fn open_item(ui: &AppWindow, id: i64) {
     let Some(engine) = ENGINE.get() else { return };
     let Some(it) = engine.app.db.item(id) else { return };

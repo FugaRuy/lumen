@@ -26,6 +26,9 @@ export global ReaderState {
     in-out property <string> chapter;     // chapter title
     in-out property <bool> loading;
     in-out property <string> error;
+    in-out property <string> check;       // the site's page to open first ("are you a person?")
+    callback try-again();
+    callback open-site();
     in-out property <bool> controls: true;
     // images
     in-out property <[PageImg]> pages;
@@ -160,7 +163,13 @@ export component ReaderScreen inherits Rectangle {
             padding: 32px;
             spacing: 16px;
             Label { text: ReaderState.error; color: root.kind-error-color(); wrap: word-wrap; horizontal-alignment: center; }
-            HorizontalLayout { alignment: center; TextButton { text: "Close"; clicked => { ReaderState.close(); } } }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                TextButton { text: "Close"; clicked => { ReaderState.close(); } }
+                if ReaderState.check == "": TextButton { text: "Try again"; clicked => { ReaderState.try-again(); } }
+                if ReaderState.check != "": TextButton { text: "Open the site"; clicked => { ReaderState.open-site(); } }
+            }
         }
     }
 

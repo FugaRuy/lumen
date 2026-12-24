@@ -183,6 +183,8 @@ pub fn router(app: App) -> Router {
         .route("/api/tools/ytdlp/update", post(ytdlp_update))
         .route("/api/tools/ytdlp/builtin", post(ytdlp_builtin))
         .merge(crate::manga::routes())
+        .merge(crate::ext::routes())
+        .merge(crate::connect::routes())
         .layer(axum::middleware::from_fn_with_state(app.clone(), auth::guard))
         .with_state(app)
 }
@@ -1772,19 +1774,21 @@ async fn catalogs_list(State(app): State<App>) -> R {
 
 async fn catalogs_add(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(b): Json<Value>) -> R {
     pc_only(local)?;
-    let url = b["url"].as_str().unwrap_or("").trim().to_string();
-    if !url.starts_with("http") { return Err(anyhow::anyhow!("Paste the catalog's address (starts with http)").into()); }
-    let user = b["username"].as_str().unwrap_or("").trim().to_string();
-    let pass = b["password"].as_str().unwrap_or("").to_string();
+    let t = |k: &str| b[k].as_str().unwrap_or("").to_string();
+    Ok(Json(catalog_save(&app, t("url").trim(), &t("title"), t("username").trim(), &t("password")).await?))
+}
+pub async fn catalog_save(app: &App, url: &str, title: &str, user: &str, pass: &str) -> anyhow::Result<Value> {
+    if !url.starts_with("http") { anyhow::bail!("Paste the catalog's address (starts with http)"); }
+    let had = app.db.catalogs().into_iter().find(|c| c.url == url);
     // Save first (so the login is used), then check it opens.
-    let id = app.db.catalog_add(&url, b["title"].as_str().unwrap_or(""), &user, &pass, false)?;
-    match crate::books::opds_open(&app, &url).await {
+    let id = app.db.catalog_add(url, title, user, pass, false)?;
+    match crate::books::opds_open(app, url).await {
         Ok(feed) => {
-            let title = b["title"].as_str().filter(|t| !t.is_empty()).map(String::from).or(feed["title"].as_str().map(String::from)).unwrap_or_else(|| crate::books::host_of(&url));
-            app.db.catalog_add(&url, &title, &user, &pass, false)?;
-            Ok(Json(json!({ "id": id, "title": title, "entries": feed["entries"].as_array().map(|a| a.len()).unwrap_or(0) })))
+            let title = Some(title).filter(|t| !t.is_empty()).map(String::from).or(feed["title"].as_str().filter(|t| !t.is_empty()).map(String::from)).unwrap_or_else(|| crate::books::host_of(url));
+            app.db.catalog_add(url, &title, user, pass, false)?;
+            Ok(json!({ "id": id, "title": title, "entries": feed["entries"].as_array().map(|a| a.len()).unwrap_or(0) }))
         }
-        Err(e) => { app.db.catalog_remove(id); Err(e.into()) }
+        Err(e) => { match had { Some(o) => { let _ = app.db.catalog_add(url, &o.title, &o.username, &o.password, false); } None => app.db.catalog_remove(id) } Err(e) }
     }
 }
 

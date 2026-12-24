@@ -35,12 +35,19 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     key(a).cmp(&key(b))
 }
 
+/// Who draws the pages of a PDF. On the phone that's Android (app/src/jvm.rs), and a PDF is read like a comic: a stack of
+/// pages. The PC leaves PDFs to the browser.
+pub struct PdfPages { pub count: fn(&Path) -> Result<usize>, pub page: fn(&Path, usize) -> Result<Vec<u8>> }
+pub static PDF: std::sync::OnceLock<PdfPages> = std::sync::OnceLock::new();
+
+fn is_pdf(p: &Path) -> bool { ext_of(p) == "pdf" && p.is_file() }
+
 /// What kind of thing a file (or folder) is, for the reader.
 pub fn kind_of(path: &Path) -> &'static str {
     if path.is_dir() { return "images"; }
     match ext_of(path).as_str() {
         "epub" => "epub",
-        "pdf" => "pdf",
+        "pdf" => if PDF.get().is_some() { "images" } else { "pdf" },
         "cbz" | "zip" | "cbr" | "rar" | "cb7" | "7z" => "images",
         "txt" | "md" => "text",
         "html" | "htm" | "xhtml" => "html",
@@ -240,6 +247,7 @@ pub fn as_zip(path: &Path) -> Result<PathBuf> {
 }
 
 pub fn image_list(path: &Path) -> Result<Vec<String>> {
+    if let Some(p) = PDF.get().filter(|_| is_pdf(path)) { return Ok((0..(p.count)(path)?).map(|n| format!("{n}.jpg")).collect()); }
     let conv = as_zip(path)?;
     let path = conv.as_path();
     let mut names: Vec<String> = if path.is_dir() {
@@ -268,6 +276,7 @@ pub fn image_list(path: &Path) -> Result<Vec<String>> {
 
 pub fn read_page(path: &Path, name: &str) -> Result<Vec<u8>> {
     if name.split(['/', '\\']).any(|s| s == "..") { bail!("bad page"); }
+    if let Some(p) = PDF.get().filter(|_| is_pdf(path)) { return (p.page)(path, name.trim_end_matches(".jpg").parse()?); }
     if path.is_dir() { Ok(std::fs::read(path.join(name))?) } else { zip_read(&as_zip(path)?, name) }
 }
 

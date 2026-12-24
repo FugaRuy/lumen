@@ -47,6 +47,7 @@ pub fn open(ui: &AppWindow, item: i64) {
     rs.set_open(true);
     rs.set_loading(true);
     rs.set_error("".into());
+    rs.set_check("".into());
     rs.set_controls(false);
     rs.set_settings_open(false);
     rs.set_pages(ModelRc::default());
@@ -55,8 +56,10 @@ pub fn open(ui: &AppWindow, item: i64) {
     rs.set_zoom(1.0);
     rs.set_scroll(0.0);
     rs.set_restore_frac(-1.0);
-    rs.set_chapter(it.title.as_str().into());
-    rs.set_title(it.source_title.as_str().into());
+    // A book on its own: its shelf ("Books") says nothing.
+    let alone = it.section != "manga" && it.source_id.and_then(|s| engine.app.db.source(s)).is_none_or(|s| s.url.starts_with("lumen:"));
+    rs.set_chapter(if alone { "".into() } else { it.title.as_str().into() });
+    rs.set_title(if alone { it.title.as_str() } else { it.source_title.as_str() }.into());
     let look = crate::settings::local();
     rs.set_font_size(look["reader_font"].as_f64().unwrap_or(18.0) as f32);
     rs.set_theme(look["reader_theme"].as_i64().unwrap_or(0) as i32);
@@ -80,7 +83,7 @@ pub fn open(ui: &AppWindow, item: i64) {
             let rs = ui.global::<ReaderState>();
             let v = match r {
                 Ok(v) => v,
-                Err(e) => { rs.set_loading(false); rs.set_error(format!("{e}").into()); return; }
+                Err(e) => { rs.set_loading(false); let (words, check) = crate::check::split(&e.to_string()); rs.set_error(words.into()); rs.set_check(check.unwrap_or_default().into()); return; }
             };
             if let Some(t) = v["manga"]["title"].as_str() { rs.set_title(t.into()); }
             let prev = v["prev"]["id"].as_i64();
@@ -120,7 +123,7 @@ pub fn open(ui: &AppWindow, item: i64) {
                     rs.set_kind("text".into());
                     load_chapter(&ui);
                 }
-                "pdf" => { rs.set_loading(false); rs.set_error("PDFs can't be shown in Lumen yet. Download it and open it with a PDF app.".into()); }
+                "pdf" => { rs.set_loading(false); rs.set_error("This PDF can't be shown here. Open it with a PDF app.".into()); }
                 "audio" => { rs.set_open(false); crate::music::play_ids(&ui, vec![item], 0, false); }
                 t => { rs.set_loading(false); rs.set_error(format!("Lumen can't open this ({t})").into()); }
             }
@@ -227,7 +230,7 @@ fn load_chapter(ui: &AppWindow) {
             if with(|o| o.gen) != gen { return; }
             let rs = ui.global::<ReaderState>();
             rs.set_loading(false);
-            if let Some(e) = err { rs.set_error(format!("Couldn't open this chapter: {e}").into()); return; }
+            if let Some(e) = err { rs.set_error(format!("Couldn't open this chapter: {}", crate::manga::plain(&e)).into()); return; }
             if !title.is_empty() && n > 1 { rs.set_chapter(title.as_str().into()); }
             let restore = with(|o| std::mem::take(&mut o.restore));
             rs.set_blocks(ModelRc::from(Rc::new(VecModel::from(blocks.into_iter().map(|(k, t)| Block {
@@ -336,6 +339,11 @@ pub fn wire(ui: &AppWindow) {
     let rs = ui.global::<ReaderState>();
     let w = ui.as_weak();
     rs.on_close(move || { if let Some(ui) = w.upgrade() { close(&ui); } });
+    let again = |ui: &AppWindow| if ui.global::<ReaderState>().get_open() { open(ui, with(|o| o.item)); };
+    let w = ui.as_weak();
+    rs.on_try_again(move || { if let Some(ui) = w.upgrade() { again(&ui); } });
+    let w = ui.as_weak();
+    rs.on_open_site(move || { if let Some(ui) = w.upgrade() { crate::check::open(&ui, ui.global::<ReaderState>().get_check().to_string(), again); } });
     let w = ui.as_weak();
     rs.on_go(move |p| {
         let Some(ui) = w.upgrade() else { return };

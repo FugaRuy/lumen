@@ -362,7 +362,7 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.11.1"
+          gradle-version: "9.9.4"
 
       - name: mpv for Android (libmpv-android 1.0.0 from Maven Central, checked)
         run: |
@@ -424,8 +424,14 @@ jobs:
           fi
           export LUMEN_VERSION_CODE=$(( $(git rev-list --count HEAD) ))
           export LUMEN_VERSION_NAME="0.1.$LUMEN_VERSION_CODE"
-          gradle -p android --no-daemon assembleRelease
-          mkdir -p dist && cp android/app/build/outputs/apk/release/app-release.apk dist/Lumen.apk
+          # The made-up manga source for the test on the emulator has a key of its own, like the ones from other people.
+          mkdir -p ~/.android dist
+          keytool -genkeypair -keystore ~/.android/debug.keystore -storetype PKCS12 -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -storepass android -keypass android -dname "CN=Test"
+          gradle -p android --no-daemon :app:assembleRelease :testsource:assembleRelease
+          cp android/app/build/outputs/apk/release/app-release.apk dist/Lumen.apk
+          cp android/testsource/build/outputs/apk/release/testsource-release.apk "$RUNNER_TEMP/testsource.apk"
+          echo "TEST_SOURCE=$RUNNER_TEMP/testsource.apk" >> "$GITHUB_ENV"
+          echo "TEST_SOURCE_KEY=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android 2>/dev/null | sed -n 's/^.*SHA256: //p' | head -1 | tr -d ': ' | tr A-F a-f)" >> "$GITHUB_ENV"
           ls -la dist
 
       - name: Enable the emulator's fast mode (KVM)
