@@ -119,7 +119,7 @@ pub fn meanings(v: &Value, word: &str, lang: &str) -> Vec<Value> {
     for k in keys.into_iter().take(3) {
         for u in v[k].as_array().into_iter().flatten().take(5) {
             let defs: Vec<&str> = u["definitions"].as_array().into_iter().flatten().filter_map(|d| d["definition"].as_str()).collect();
-            let means: Vec<String> = defs.iter().map(|d| clean(d)).filter(|d| !d.is_empty()).take(4).collect();
+            let means: Vec<String> = defs.iter().map(|d| clean(d)).map(|d| d.trim_end_matches(':').to_string()).filter(|d| !d.is_empty()).take(4).collect();
             if means.is_empty() { continue; }
             out.push(json!({ "word": word, "code": k, "lang": u["language"], "kind": u["partOfSpeech"], "means": means, "of": defs.iter().find_map(|d| whose(d)) }));
         }
