@@ -327,13 +327,29 @@ Try here: `tests/ytmock.py` + `tests/covers.py` (pretend YouTube Music with made
 - **Picture while dragging** (`player::peek`): YouTube's own sheets, or ffmpeg for a file on the phone.
 - Autoplay doesn't go back to what was just played (two finished videos could keep starting each other). When something ends
   earlier than its length said, that length is corrected, else it would go on at its end next time.
-- **Slow scrolling** (his words: "slugging… doesn't work well with my 120 hz display"). What was behind it: nothing asked Android for
-  120 Hz (`app/src/smooth.rs` does, while you touch or something moves); the background was drawn in see-through layers (`Glow`);
-  the database and the phone were asked things on the drawing thread every second (`lib.rs`, `downloads::refresh`: now away from it);
-  Slint drew every icon again for every row (`patches/slint.py` changes a copy of its Skia part in the Android build).
-  Measured on a computer: a frame costs 2 to 3 ms while scrolling, now and then 10 to 30 ms the first time something new is drawn.
-  Not measured on his phone yet: a report (shake) has the numbers. To look for slow frames: preview with `LUMEN_FRAMES=1`, built with
-  the `renderer-skia-opengl` feature (don't commit that) and `SLINT_BACKEND=winit-skia-opengl`.
+- **Scrolling** (his words, 23 Dec: "slugging… doesn't work well with my 120 hz display"; 25 Dec: "There is stil scrolling lag! you really
+  havent fixed anything"). He was right: the first round (120 Hz asked for, cheaper background, shared icons) made drawing lighter, and
+  drawing wasn't it. **It was the touch.** Slint holds a press back for 100 ms from whatever is inside a part that scrolls or can be
+  pulled; pull to refresh around every tab made that all lists, a shelf in a page always had it. Measured with a thumb in a test
+  (`patches/touch-test`), before → after: a flick under 0.1 s: nothing → scrolls from the first 8 ms; a longer one: 108 ms nothing, then a
+  jump of 57 to 154 dp → no jump; sideways on a shelf with the arc of a thumb: nothing → scrolls; a tap on a gliding list: opened what
+  passed by → stops it; a finger that rested half a second: stuck → scrolls. The preview never showed it: a mouse isn't a finger to Slint
+  (a `ListView` doesn't even move for one), so **test scrolling with real touches** (below).
+  - `patches/slint.py` makes changed copies of three Slint crates for the Android build (`touch`, `beat`, icons and list edges), each change
+    with its reason. `android/beat.rs`: one picture per beat of the screen (Choreographer), with the beat's time for everything that moves;
+    before, every touch message, timer and answer gave its own picture. It also puts the drawing thread first in line (Android does that only
+    for an app's own two threads) and tells Android how much work a picture is (Performance Hint), for a fast core. `android/fingers.rs`:
+    where the finger is at that moment (a finger that moves evenly gave steps of 5 to 10 dp, now 10.0 each); `Sys.quickTouch` asks for every
+    measurement. Background threads: `smooth::calm`.
+  - A list's edge between two pixels gave everything that crosses it a shader of its own, compiled while scrolling: on whole pixels now. The
+    other kinds are drawn once at the start, behind the bottom bar (`warm.slint`). He uninstalls for every update, so his phone learns them
+    each time.
+  - Pictures go to the screen without a copy (`images::Pixels`): a webtoon page was copied (up to 60 MB) on the drawing thread.
+  - To check `patches/android/*` without the NDK: copies of android-activity/ndk/the backend with `target_os = "android"` replaced by
+    `"linux"`, `cargo check`. To look for slow pictures: the preview with `LUMEN_FRAMES=1`, `--features slint/renderer-skia-opengl`,
+    `SLINT_BACKEND=winit-skia-opengl`, the copies of `patches/slint.py` as `[patch]`, and `is_from_touch` in i-slint-core made to always say
+    true (then the mouse is a finger). `GALLIUM_NOOP=1` leaves out the drawing itself, so only our own work is measured.
+  - Not measured on his phone. After a scroll the log (and a shake report) says: Drawing: … pictures, … % late.
 - **Icon**: `design/crew.py` (flat, his final choice: "perfect thats the logo") on the iris of `design/mk.py`. `design/phone.py` makes everything from it: `ic_lumen` (background, foreground, one-colour for "Apply palette to app icons"), `ic_notif`, and `Icons.lumen` inside the app (start screen, About). A new drawing needs a new resource name, else launchers keep the old one.
 - Don't have the preview open while building: together they run out of memory.
 

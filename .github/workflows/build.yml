@@ -407,9 +407,13 @@ jobs:
           flags="-L $stub -C link-arg=-lc++_static -C link-arg=-lc++abi"
           # …and libmpv (the video player) from the step above.
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="$flags -L $MPV_LIBS/arm64-v8a" CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="$flags -L $MPV_LIBS/x86_64"
-          # Smoother scrolling: icons are made once instead of for every row (a small change to Slint's drawing part, made here).
-          python3 patches/slint.py "$RUNNER_TEMP/slint-skia"
-          mkdir -p .cargo && printf '[patch.crates-io]\ni-slint-renderer-skia = { path = "%s" }\n' "$RUNNER_TEMP/slint-skia" >> .cargo/config.toml
+          # Scrolling: lists follow the finger from its first movement, one picture for every beat of the screen, icons made
+          # once (small changes to Slint, made here; patches/slint.py says why). First a thumb that swipes, in a test.
+          rustc --edition 2024 --test patches/android/fingers.rs -o "$RUNNER_TEMP/fingers" && "$RUNNER_TEMP/fingers"
+          python3 patches/slint.py "$RUNNER_TEMP/slint" > "$RUNNER_TEMP/slint.toml"; cat "$RUNNER_TEMP/slint.toml"
+          (cd patches/touch-test && CARGO_TARGET_DIR="$RUNNER_TEMP/touch-test" cargo run -q --config "$RUNNER_TEMP/slint.toml")
+          rm -rf "$RUNNER_TEMP/touch-test"
+          mkdir -p .cargo && cat "$RUNNER_TEMP/slint.toml" >> .cargo/config.toml
           for abi in $ANDROID_ABIS; do
             cargo ndk -t "$abi" --platform 26 -o android/app/src/main/jniLibs build --release -p lumen-app --lib
           done

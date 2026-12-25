@@ -256,6 +256,9 @@ fn bar(ui: &AppWindow) {
 pub fn start(ui: &AppWindow) {
     let art = ui.global::<crate::Art>();
     art.set_glow(slint::Image::from_rgba8(light(220)));
+    let mut grey = Dots::new(8, 8);
+    grey.make_mut_slice().fill(slint::Rgba8Pixel { r: 40, g: 40, b: 40, a: 255 });
+    art.set_solid(slint::Image::from_rgba8(grey));
     // The bigger ones take a moment: not while the app opens.
     let w = ui.as_weak();
     std::thread::spawn(move || {

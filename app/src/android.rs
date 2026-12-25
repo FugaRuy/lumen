@@ -13,6 +13,7 @@ fn android_main(app: AndroidApp) {
     log("Lumen starting");
     crate::jvm::set_activity(app.activity_as_ptr());
     let _ = crate::smooth::APP.set(app.clone());
+    crate::jvm::quick_touch();
     slint::android::init_with_event_listener(app.clone(), |e| {
         use slint::android::android_activity::{MainEvent, PollEvent};
         match e { PollEvent::Main(MainEvent::InputAvailable) => crate::smooth::moving(), PollEvent::Main(MainEvent::Stop) => crate::space::left(), PollEvent::Main(MainEvent::Start) => crate::space::returned(), _ => {} }

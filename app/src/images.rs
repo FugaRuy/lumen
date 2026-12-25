@@ -5,21 +5,27 @@
 use image::{imageops::FilterType, DynamicImage, GenericImageView, RgbaImage};
 use std::collections::HashMap;
 use parking_lot::Mutex;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
-/// Decoded pixels, safe to send between threads; turned into a `slint::Image` on the UI thread.
+/// Decoded pixels, safe to send between threads; turned into a `slint::Image` on the UI thread. That costs nothing there:
+/// both use the same memory (a wide picture is 4 MB, a page of a webtoon up to 60: copied while you scroll, that's a hitch).
 #[derive(Clone)]
 pub struct Pixels {
     pub w: u32,
     pub h: u32,
-    pub rgba: Arc<Vec<u8>>,
+    pub rgba: Rgba,
+}
+#[derive(Clone)]
+pub struct Rgba(slint::SharedPixelBuffer<slint::Rgba8Pixel>);
+impl std::ops::Deref for Rgba {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] { self.0.as_bytes() }
 }
 
 impl Pixels {
-    pub fn to_image(&self) -> slint::Image {
-        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&self.rgba, self.w, self.h);
-        slint::Image::from_rgba8(buf)
-    }
+    /// (not on the UI thread: this does copy)
+    pub fn new(w: u32, h: u32, rgba: &[u8]) -> Self { Pixels { w, h, rgba: Rgba(slint::SharedPixelBuffer::clone_from_slice(rgba, w, h)) } }
+    pub fn to_image(&self) -> slint::Image { slint::Image::from_rgba8(self.rgba.0.clone()) }
     /// Cut out as a circle, for the label of a record.
     pub fn round(&self) -> Pixels {
         let mut v = self.rgba.to_vec();
@@ -29,7 +35,7 @@ impl Pixels {
             let (x, y) = ((i as u32 % self.w) as f32 + 0.5 - cx, (i as u32 / self.w) as f32 + 0.5 - cy);
             p[3] = (p[3] as f32 * (r - x.hypot(y) + 0.5).clamp(0.0, 1.0)) as u8;
         }
-        Pixels { w: self.w, h: self.h, rgba: Arc::new(v) }
+        Pixels::new(self.w, self.h, &v)
     }
     /// Only its colours, softly flowing into each other: small, the screen makes it big.
     pub fn blurred(&self) -> Pixels {
@@ -39,7 +45,7 @@ impl Pixels {
         let mut out = image::imageops::resize(&soft, 144, 144, FilterType::CatmullRom);
         // Mixing colours makes mud: they get their strength back, and none is so light that the text on it can't be read.
         for p in out.pixels_mut() { let c = crate::look::lively(p[0], p[1], p[2]); (p[0], p[1], p[2]) = (c[0], c[1], c[2]); }
-        Pixels { w: 144, h: 144, rgba: Arc::new(out.into_raw()) }
+        Pixels::new(144, 144, &out)
     }
 }
 
@@ -116,7 +122,7 @@ pub async fn load(engine: &lumen::Embedded, path: &str, w: u32, h: u32, slot: Sl
 pub fn prepare(bytes: &[u8], w: u32, h: u32, slot: Slot) -> Option<Pixels> {
     let img = image::load_from_memory(bytes).ok()?;
     let out = fit(&img, w.max(1), h.max(1), slot);
-    Some(Pixels { w: out.width(), h: out.height(), rgba: Arc::new(out.into_raw()) })
+    Some(Pixels::new(out.width(), out.height(), &out))
 }
 
 fn fit(img: &DynamicImage, w: u32, h: u32, slot: Slot) -> RgbaImage {
@@ -171,7 +177,7 @@ mod tests {
     #[test]
     fn cache_stays_small() {
         let (mut c, k) = (Cache::default(), |n: usize| (n.to_string(), 1, 1));
-        let pic = || Pixels { w: 5, h: 5, rgba: Arc::new(vec![0; 100]) };
+        let pic = || Pixels::new(5, 5, &[0; 100]);
         for n in 0..10 { c.put(k(n), pic(), 1000); }
         assert_eq!((c.all.len(), c.bytes), (10, 1000));
         assert!(c.get(&k(0)).is_some());

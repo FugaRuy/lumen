@@ -296,7 +296,7 @@ pub fn decode_page(b: &[u8], width: u32, cut: bool) -> Option<(crate::images::Pi
     let th = ((tw as f32 * ratio) as u32).clamp(1, 8192); // what the graphics chip of a simple phone still shows
     let img = if tw != w0 { img.resize_exact(tw, th, image::imageops::FilterType::Triangle) } else { img };
     let rgba = img.to_rgba8();
-    Some((crate::images::Pixels { w: rgba.width(), h: rgba.height(), rgba: Arc::new(rgba.into_raw()) }, ratio))
+    Some((crate::images::Pixels::new(rgba.width(), rgba.height(), &rgba), ratio))
 }
 
 fn save_progress(position: f64, duration: f64, watched: bool) {

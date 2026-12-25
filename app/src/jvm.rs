@@ -361,6 +361,8 @@ pub fn online() -> u8 {
     sys("online", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).map(|f| f as u8).unwrap_or(2)
 }
 /// The little tick you feel when holding something did something.
+/// Touches come as soon as they're measured (patches/android/fingers.rs makes even steps of them).
+pub fn quick_touch() { sys("quickTouch", "(Landroid/app/Activity;)V", &[]); }
 pub fn felt() { sys("felt", "(Landroid/app/Activity;)V", &[]); }
 /// Shaking the phone opens "Something wrong?" (Settings → About).
 pub fn watch_shaking(on: bool) { sys("watchShaking", "(Landroid/app/Activity;Z)V", &[JValue::Bool(on as u8)]); }

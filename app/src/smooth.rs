@@ -30,6 +30,14 @@ fn want(rate: f32) {
     let _ = rate;
 }
 
+/// Work in the background comes after the thread that draws. (That one goes first in line: patches/android/beat.rs. What it
+/// starts would inherit that.)
+pub fn calm(by: i32) {
+    #[cfg(target_os = "android")]
+    unsafe { libc::setpriority(libc::PRIO_PROCESS as _, 0, by); }
+    let _ = by;
+}
+
 /// A finger on the screen, or something that moves.
 pub fn moving() {
     *MOVED.lock() = Some(Instant::now());
@@ -40,7 +48,14 @@ pub fn moving() {
 }
 /// Every second: nothing moved for a while, so the screen may slow down (it saves battery).
 pub fn rest() {
-    if ON.load(Relaxed) && MOVED.lock().is_none_or(|m| m.elapsed() > Duration::from_secs(4)) { ON.store(false, Relaxed); want(0.0); }
+    if ON.load(Relaxed) && MOVED.lock().is_none_or(|m| m.elapsed() > Duration::from_secs(4)) {
+        ON.store(false, Relaxed);
+        want(0.0);
+        // (how it went, for the phone's log)
+        static TOLD: AtomicU64 = AtomicU64::new(0);
+        let n = DRAWN.load(Relaxed);
+        if cfg!(target_os = "android") && n > TOLD.load(Relaxed) + 100 { TOLD.store(n, Relaxed); eprintln!("{}", told()); }
+    }
 }
 /// Android made a new window: it knows nothing yet.
 pub fn new_window() { ON.store(false, Relaxed); moving(); }

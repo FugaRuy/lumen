@@ -1,0 +1,58 @@
+// The graphics chip learns a way of drawing the first time it's asked for it: 5 to 30 ms each on a phone, once after installing.
+// Left alone, that's a hitch every time something new scrolls into view, just when you look at the app for the first time.
+// So every way Lumen uses is drawn once while the app opens, a few per picture, where nobody sees it: behind the bottom bar.
+// (patches/slint.py logs what's learned: LUMEN_FRAMES=1 on a computer.)
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+
+/// The kinds of things drawn: `k` says which.
+component Kind inherits Rectangle {
+    in property <int> k;
+    in property <image> solid;
+    in property <image> soft;
+    property <length> s: 24px;
+    width: root.s;
+    height: root.s;
+    if root.k == 0: Rectangle { background: #203040; }
+    if root.k == 1: Rectangle { background: #20304080; }
+    if root.k == 2: Rectangle { border-radius: 8px; background: #203040; }
+    if root.k == 3: Rectangle { border-radius: 12px; background: #20304080; }
+    if root.k == 4: Rectangle { border-radius: 8px; border-width: 2px; border-color: #405060; }
+    if root.k == 5: Rectangle { border-radius: 12px; border-width: 2px; border-color: #40506080; }
+    if root.k == 6: Rectangle { background: @linear-gradient(100deg, #203040 0%, #405060 100%); }
+    if root.k == 7: Rectangle { border-radius: 8px; background: @linear-gradient(100deg, #203040 0%, #405060 100%); }
+    if root.k == 8: Rectangle { background: @linear-gradient(180deg, #20304000 0%, #203040 100%); }
+    if root.k == 9: Image { source: root.solid; width: 100%; height: 100%; image-fit: fill; }
+    if root.k == 10: Image { source: root.soft; width: 100%; height: 100%; image-fit: fill; }
+    if root.k == 11: Image { source: Icons.search; width: 20px; height: 20px; colorize: #d0e0f0; }
+    if root.k == 12: Text { text: "Lumen"; font-size: Type.body-medium; font-family: Theme.font; color: #d0e0f0; }
+    if root.k == 13: Text { text: "Lu"; font-size: 27px; font-family: Theme.display; color: #d0e0f080; }
+    if root.k == 14: Rectangle { border-radius: 8px; background: #203040; drop-shadow-blur: 12px; drop-shadow-color: #00000066; }
+    if root.k == 15: Rectangle { border-radius: 4px; height: 6px; background: #203040; }
+    if root.k == 17: Image { source: root.solid; width: 100%; height: 100%; image-fit: fill; opacity: 0.5; }
+    if root.k == 18: Rectangle { background: @linear-gradient(180deg, #20304000 0%, #20304080 60%, #203040 100%); }
+    if root.k == 19: Rectangle { background: @linear-gradient(135deg, #203040 0%, #304050 30%, #405060 60%, #506070 100%); }
+    if root.k == 20: Rectangle { border-radius: 12px; background: @linear-gradient(135deg, #203040 0%, #304050 50%, #405060 100%); }
+    if root.k == 21: Rectangle { border-radius: 12px; border-width: 1px; border-color: #405060; background: #203040; }
+    if root.k == 22: Rectangle { border-radius: 12px; background: #203040; drop-shadow-blur: 16px; drop-shadow-color: #00000080; }
+    if root.k == 23: Rectangle { border-radius: 6px; background: #203040; drop-shadow-blur: 8px; drop-shadow-offset-y: 4px; drop-shadow-color: #00000080; }
+    if root.k == 24: Rectangle { border-radius: 12px; clip: true; transform-rotation: 20deg; Image { source: root.solid; width: 100%; height: 100%; image-fit: fill; } }
+    if root.k == 25: Rectangle { width: 18px; border-radius: 12px; clip: true; Image { source: root.solid; width: 100%; height: 100%; image-fit: fill; } }
+    if root.k == 26: Image { source: root.solid; width: 100%; height: 100%; transform-rotation: 30deg; }
+    if root.k == 27: Rectangle { border-radius: 12px; background: @linear-gradient(135deg, #203040 0%, #405060 100%); }
+    if root.k == 16: Image { source: root.soft; width: 100%; height: 100%; transform-rotation: 30deg; }
+}
+
+/// Everything plain; what also comes inside round corners, there too; and pictures in a circle.
+export component Warm inherits Rectangle {
+    in property <image> soft;
+    in property <image> solid;
+    in property <bool> ready;
+    property <int> step;
+    property <bool> now: root.ready && root.step < 28;
+    clip: true;
+    Timer { interval: 20ms; running: root.now; triggered => { root.step += 1; } }
+    if root.now: Kind { x: 2px; y: 2px; k: root.step; solid: root.solid; soft: root.soft; }
+    if root.now && (root.step < 4 || root.step == 5 || root.step == 6 || root.step == 9 || root.step == 10 || root.step == 12 || root.step == 15 || root.step == 18 || root.step == 19): Rectangle { x: 32px; y: 2px; width: 24px; height: 24px; border-radius: 8px; clip: true; Kind { x: 0; y: 0; k: root.step; solid: root.solid; soft: root.soft; } }
+    if root.now && (root.step == 9 || root.step == 10): Rectangle { x: 62px; y: 2px; width: 24px; height: 24px; border-radius: 12px; clip: true; Kind { x: 0; y: 0; k: root.step; solid: root.solid; soft: root.soft; } }
+}

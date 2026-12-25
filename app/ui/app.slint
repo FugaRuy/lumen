@@ -1,6 +1,7 @@
 // Lumen — the Android app's window: four tabs over a Material 3 navigation bar, edge to edge.
 import { SpaceState, Dialog, AppKeys, Art, Glow, TabInk, Hero, HeroCard, Tops, Scroller, Pull, Past, Net, NetLine, TextButton, Touch } from "components.slint";
 import { MenuState, MenuRow, MenuSheet } from "menu.slint";
+import { Warm } from "warm.slint";
 import { ReportState, ReportScreen } from "report.slint";
 import { WelcomeState, WelcomeScreen, BackRow } from "welcome.slint";
 import { TestState, TestRow, TestStep, TesterScreen } from "tester.slint";
@@ -166,6 +167,9 @@ export component AppWindow inherits Window {
     in property <length> fake-bottom: -1px;
     property <length> top: root.fake-top >= 0 ? root.fake-top : self.safe-area-insets.top;
     property <length> bottom: root.fake-bottom >= 0 ? root.fake-bottom : self.safe-area-insets.bottom;
+
+    // (behind the bottom bar: see there)
+    Warm { x: 0; y: root.height - root.bottom - 64px; width: 100%; height: 64px; soft: Art.glow; solid: Art.solid; ready: !PlayerState.open && !WelcomeState.open; }
 
     // While the player is open nothing else is drawn: the video is underneath it.
     if !PlayerState.open: Glow { }

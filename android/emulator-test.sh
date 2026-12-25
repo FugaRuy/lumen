@@ -170,6 +170,16 @@ tap $((W - $(DP 55))) $(DP 172) ; sleep 5
 shot 10f-own-added
 if curl -s -m 20 "$B/api/items?limit=50" | grep -q "Movies/Mine/holiday.mp4"; then ok "a video already on the phone was added"; else echo "::warning::the phone's own video wasn't added (see screenshots 10d to 10f)"; timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E | tail -20; fi
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
+# A thumb's quick swipe scrolls (one of less than 0.1 s once did nothing at all, on every tab).
+look() { timeout 30 adb exec-out screencap -p > /tmp/look.png; ffmpeg -loglevel error -y -i /tmp/look.png -vf "crop=iw:ih*0.6:0:ih*0.2,scale=120:-1,format=gray" -f rawvideo "$1"; }
+moved() { python3 -c "a,b=(open(f,'rb').read() for f in ('/tmp/look1','/tmp/look2')); d=sum(abs(x-y) for x,y in zip(a,b))/len(a); print(f'moved: {d:.1f}'); raise SystemExit(d<2)"; }
+look /tmp/look1
+timeout 30 adb shell input touchscreen swipe $((W / 2)) $((H * 6 / 10)) $((W / 2)) $((H * 4 / 10)) 70 ; sleep 3
+look /tmp/look2
+if moved; then ok "a swipe of 0.07 s scrolls the page"; else fail "a swipe of 0.07 s does nothing"; fi
+timeout 30 adb shell input touchscreen swipe $((W / 2)) $((H * 4 / 10)) $((W / 2)) $((H * 6 / 10)) 70 ; sleep 3
+for i in 1 2 3; do timeout 30 adb shell input touchscreen swipe $((W / 2)) $((H * 7 / 10)) $((W / 2)) $((H * 3 / 10)) 300 ; timeout 30 adb shell input touchscreen swipe $((W / 2)) $((H * 3 / 10)) $((W / 2)) $((H * 7 / 10)) 300 ; done
+sleep 7 ; timeout 30 adb logcat -d -s Lumen:* | grep "Drawing:" | tail -2
 # Settings → Backup → "Back up": the file must land in the phone's Downloads.
 timeout 30 adb shell input swipe $((W / 2)) $((H * 7 / 10)) $((W / 2)) $((H * 2 / 10)) 200 ; sleep 2
 shot 10b-settings-end

@@ -70,7 +70,7 @@ pub static ENGINE: OnceLock<Arc<lumen::Embedded>> = OnceLock::new();
 static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
 pub fn rt() -> &'static tokio::runtime::Runtime {
-    RT.get_or_init(|| tokio::runtime::Builder::new_multi_thread().enable_all().thread_name("lumen").build().expect("tokio"))
+    RT.get_or_init(|| tokio::runtime::Builder::new_multi_thread().enable_all().thread_name("lumen").on_thread_start(|| smooth::calm(5)).build().expect("tokio"))
 }
 
 /// Starts the engine (if not yet) and waits for it.

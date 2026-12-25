@@ -493,6 +493,11 @@ public final class Sys {
         } catch (Exception e) { return 2f; }
     }
 
+    /** Every touch comes when the glass measures it (some 240 times a second), instead of all at once for the next picture. */
+    public static void quickTouch(Activity a) {
+        if (Build.VERSION.SDK_INT >= 30) a.runOnUiThread(() -> a.getWindow().getDecorView().requestUnbufferedDispatch(android.view.InputDevice.SOURCE_CLASS_POINTER));
+    }
+
     /** The phone's own short tick for "held long enough". */
     public static void felt(Activity a) {
         a.runOnUiThread(() -> a.getWindow().getDecorView().performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS));

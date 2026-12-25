@@ -1,0 +1,10 @@
+[package]
+name = "touch-test"
+version = "0.1.0"
+publish = false
+edition = "2021"
+[dependencies]
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }
+i-slint-core = "=1.19.1"
+i-slint-backend-testing = "=1.19.1"
+[workspace]

@@ -25,7 +25,13 @@ pub fn open(ui: &AppWindow, title: &str, sub: &str, rows: Vec<MenuRow>, pick: im
 pub fn close(ui: &AppWindow) { ui.global::<MenuState>().set_open(false); PICK.with(|p| *p.borrow_mut() = None); }
 
 pub fn wire(ui: &AppWindow) {
-    ui.global::<Touch>().on_felt(crate::jvm::felt);
+    let w = ui.as_weak();
+    ui.global::<Touch>().on_felt(move || {
+        crate::jvm::felt();
+        // This touch did its thing: moving on with the same finger scrolls nothing behind what opened.
+        let w = w.clone();
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || { if let Some(ui) = w.upgrade() { ui.window().dispatch_event(slint::platform::WindowEvent::PointerExited); } });
+    });
     let m = ui.global::<MenuState>();
     let w = ui.as_weak();
     m.on_close(move || { if let Some(ui) = w.upgrade() { close(&ui); } });

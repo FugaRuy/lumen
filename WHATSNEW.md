@@ -1,5 +1,8 @@
 What's new in Lumen, for the screen after an update and for the download page. One line each, newest version only.
 
+- Scrolling: a list follows your finger from its first movement. Quick swipes did nothing before, longer ones stood still for a tenth of a second and then jumped
+- A tap on a list that still glides only stops it (it opened what was passing by). Rows of covers follow the curve of your thumb. A finger that rested on a list can scroll it
+- One picture for every beat of your 120 Hz screen, with even steps, and what makes the first scroll after installing stutter is done while Lumen opens
 - Every Lumen has its own number now, also in the name of its file. Your phone kept showing the old logo because it couldn't tell them apart
 - The new logo everywhere: also when your phone gives icons its own colours, in notifications, and inside the app
 - A big clean-up: dozens of bugs fixed, and fewer buttons, typed numbers and technical words
@@ -13,7 +16,6 @@ What's new in Lumen, for the screen after an update and for the download page. O
 - Manga in English: Japanese pages turn English while you read (English, at the bottom of the reader). Your phone reads the bubbles and writes the English in them. The first time it gets 612 MB; after that it works without internet
 - Make a clip: the three dots in the player → a piece of any video as a video, a GIF or only the sound, no bigger than 10, 25 or 50 MB if you want, with a button to share it
 - Fit in so many MB: tap the ✓ of a downloaded video → Fit in so many MB
-- Scrolling: Lumen now uses your phone's full 120 Hz and has much less to draw. Still not smooth? Shake your phone: the report now says how fast the screen draws
 - YouTube: subtitles, translated to English when there are none
 - YouTube: comments with their answers, Watch later (its own tab), Play next (hold a video), and search by order, date and length
 - YouTube: calmer titles and pictures without the shouting, and about how many dislikes. Both can be turned off in Settings → YouTube

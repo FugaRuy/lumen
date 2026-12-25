@@ -10,7 +10,6 @@ use serde_json::{json, Value};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 thread_local! {
@@ -129,7 +128,7 @@ fn mosaic(l: &[Pixels]) -> Option<Pixels> {
             out[b..b + 4].copy_from_slice(&p.rgba[a..a + 4]);
         } }
     }
-    Some(Pixels { w: s, h: s, rgba: Arc::new(out) })
+    Some(Pixels::new(s, s, &out))
 }
 
 /// A tile's picture and the colours in it.
@@ -606,7 +605,7 @@ mod tests {
 
     #[test]
     fn four_covers_make_one() {
-        let p = |c: u8| Pixels { w: 8, h: 8, rgba: Arc::new([c, 0, 0, 255].repeat(64)) };
+        let p = |c: u8| Pixels::new(8, 8, &[c, 0, 0, 255].repeat(64));
         let m = mosaic(&[p(10), p(20), p(30), p(40)]).unwrap();
         let at = |x: usize, y: usize| m.rgba[(y * 8 + x) * 4];
         assert_eq!((m.w, at(0, 0), at(7, 0), at(0, 7), at(7, 7)), (8, 10, 20, 30, 40));
