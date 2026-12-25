@@ -411,6 +411,7 @@ jobs:
           # once (small changes to Slint, made here; patches/slint.py says why). First a thumb that swipes, in a test.
           rustc --edition 2024 --test patches/android/fingers.rs -o "$RUNNER_TEMP/fingers" && "$RUNNER_TEMP/fingers"
           python3 patches/slint.py "$RUNNER_TEMP/slint" > "$RUNNER_TEMP/slint.toml"; cat "$RUNNER_TEMP/slint.toml"
+          sudo apt-get update -q >/dev/null && sudo apt-get install -y -q libfontconfig-dev >/dev/null
           (cd patches/touch-test && CARGO_TARGET_DIR="$RUNNER_TEMP/touch-test" cargo run -q --config "$RUNNER_TEMP/slint.toml")
           rm -rf "$RUNNER_TEMP/touch-test"
           mkdir -p .cargo && cat "$RUNNER_TEMP/slint.toml" >> .cargo/config.toml
