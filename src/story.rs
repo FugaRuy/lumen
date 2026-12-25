@@ -56,40 +56,27 @@ fn printed(m: &Value) -> Vec<Value> {
 /// Its opening and ending songs.
 fn songs(v: &Value) -> Vec<Value> {
     let mut out: Vec<Value> = vec![];
-    for t in v["anime"][0]["animethemes"].as_array().into_iter().flatten() {
+    for t in v["data"]["findAnimeByExternalSite"][0]["animethemes"].as_array().into_iter().flatten() {
         let (kind, song) = (s(t, "type"), &t["song"]);
-        let title = s(song, "title");
+        let title = [s(&song["title"], "romaji"), s(&song["title"], "native")].into_iter().find(|x| !x.is_empty()).unwrap_or("");
         if title.is_empty() || !matches!(kind, "OP" | "ED") { continue; }
-        let by = song["artists"].as_array().into_iter().flatten().filter_map(|a| a["name"].as_str()).collect::<Vec<_>>().join(", ");
+        // (the name on the record, when the artist goes by another one there)
+        let by = song["performances"].as_array().into_iter().flatten().map(|p| if s(p, "alias").is_empty() { s(&p["artist"]["name"], "main") } else { s(p, "alias") }).filter(|n| !n.is_empty()).collect::<Vec<_>>().join(", ");
         let n = t["sequence"].as_i64().unwrap_or(1).max(1);
+        // The same song in another version isn't another song.
+        if out.iter().any(|o| o["title"] == title && o["op"] == (kind == "OP")) { continue; }
         out.push(json!({ "kind": "song", "title": title, "artist": by, "sub": format!("{}{}{}", if kind == "OP" { "Opening" } else { "Ending" }, if n > 1 { format!(" {n}") } else { String::new() }, if by.is_empty() { String::new() } else { format!(" by {by}") }), "cover": "", "op": kind == "OP" }));
     }
     out.sort_by_key(|o| o["op"] != true);
     out.truncate(4);
     out
 }
-/// The same from MyAnimeList, for when AnimeThemes doesn't answer: `1: "Guren no Yumiya (…)" by Linked Horizon (eps 1-13)`.
-fn songs_mal(v: &Value) -> Vec<Value> {
-    let mut out: Vec<Value> = vec![];
-    for (key, name) in [("openings", "Opening"), ("endings", "Ending")] {
-        let l = v["data"][key].as_array().cloned().unwrap_or_default();
-        for (i, t) in l.iter().filter_map(|t| t.as_str()).enumerate() {
-            let Some((title, rest)) = t.split_once('"').and_then(|x| x.1.split_once('"')) else { continue };
-            let title = title.split(" (").next().unwrap_or(title).trim();
-            let by = rest.trim().strip_prefix("by ").unwrap_or("").split(" (").next().unwrap_or("").trim();
-            if title.is_empty() { continue; }
-            out.push(json!({ "kind": "song", "title": title, "artist": by, "sub": format!("{name}{}{}", if i > 0 { format!(" {}", i + 1) } else { String::new() }, if by.is_empty() { String::new() } else { format!(" by {by}") }), "cover": "", "op": key == "openings" }));
-        }
-    }
-    out.truncate(4);
-    out
-}
+/// (AnimeThemes' older address, api.animethemes.moe, only says 503 since December 2026.)
 async fn songs_of(app: &App, mal: i64) -> Result<Vec<Value>> {
-    let url = format!("{}/anime?filter[has]=resources&filter[site]=MyAnimeList&filter[external_id]={mal}&include=animethemes.song.artists&fields[anime]=name&fields[animetheme]=type,sequence&fields[song]=title&fields[artist]=name", base("animethemes", "https://api.animethemes.moe"));
-    match json_of(app.http.get(url)).await {
-        Ok(v) => Ok(songs(&v)),
-        Err(_) => Ok(songs_mal(&json_of(app.http.get(format!("{}/v4/anime/{mal}/themes", base("jikan", "https://api.jikan.moe")))).await?)),
-    }
+    let q = format!("{{ findAnimeByExternalSite(site: MAL, id: [{mal}]) {{ animethemes {{ type sequence song {{ title {{ romaji native }} performances {{ alias artist {{ name {{ main }} }} }} }} }} }} }}");
+    let v = json_of(app.http.post(base("animethemes", "https://graphql.animethemes.moe")).json(&json!({ "query": q }))).await?;
+    if let Some(e) = v["errors"][0]["message"].as_str() { anyhow::bail!("{e}"); }
+    Ok(songs(&v))
 }
 /// The book a film or series was made from.
 fn books(v: &Value) -> Vec<Value> {
@@ -155,14 +142,7 @@ pub async fn live(app: &App) {
     let show = |v: Vec<Value>| v.iter().map(|x| format!("{}: {} ({})", s(x, "kind"), s(x, "title"), s(x, "sub"))).collect::<Vec<_>>().join(" | ");
     match anime(app, Some(40028), "", 0).await { Some(m) => println!("YT-LIVE story manga: {}", show(printed(&m))), None => println!("YT-LIVE story manga: nothing") }
     println!("YT-LIVE story by name: {}", anime(app, None, "Attack on Titan", 2013).await.map(|m| m["idMal"].to_string()).unwrap_or("nothing".into()));
-    // (which of its two doors answers, and with what)
-    let get = |r: reqwest::RequestBuilder| async move { match r.header("User-Agent", UA).header("Accept", "application/json").timeout(Duration::from_secs(20)).send().await { Ok(r) => { let s = r.status(); format!("{s} {}", r.text().await.unwrap_or_default().chars().take(700).collect::<String>().replace('\n', " ")) } Err(e) => format!("{e:?}") } };
-    println!("YT-LIVE animethemes list: {}", get(app.http.get("https://api.animethemes.moe/anime?filter[has]=resources&filter[site]=MyAnimeList&filter[external_id]=16498&include=animethemes.song.artists")).await);
-    println!("YT-LIVE animethemes plain: {}", get(app.http.get("https://api.animethemes.moe/anime/shingeki_no_kyojin?include=animethemes.song.artists")).await);
-    println!("YT-LIVE animethemes graphql: {}", get(app.http.post("https://graphql.animethemes.moe").json(&json!({ "query": "{ __type(name:\"Query\") { fields { name args { name type { name kind ofType { name } } } } } }" }))).await);
-    println!("YT-LIVE animethemes by number: {}", get(app.http.post("https://graphql.animethemes.moe").json(&json!({ "query": "{ findAnimeByExternalSite(site: MAL, id: [16498]) { name animethemes { type sequence song { title performances { artist { ... on Artist { name } } } } } } }" }))).await);
     match songs_of(app, 16498).await { Ok(v) => println!("YT-LIVE story songs: {}", show(v)), Err(e) => println!("YT-LIVE story songs: {e}") }
-    match json_of(app.http.get("https://api.jikan.moe/v4/anime/16498/themes")).await { Ok(v) => println!("YT-LIVE story songs (MyAnimeList): {}", show(songs_mal(&v))), Err(e) => println!("YT-LIVE story songs (MyAnimeList): {e}") }
     let q = "SELECT ?bLabel ?aLabel ?kLabel WHERE { ?f wdt:P345 \"tt0111161\"; wdt:P144 ?b. OPTIONAL { ?b wdt:P50 ?a. } OPTIONAL { ?b wdt:P31 ?k. } SERVICE wikibase:label { bd:serviceParam wikibase:language \"en,mul\". } } LIMIT 20";
     match json_of(app.http.get("https://query.wikidata.org/sparql").query(&[("format", "json"), ("query", q)])).await { Ok(v) => println!("YT-LIVE story book: {} from {}", show(books(&v)), v["results"]["bindings"].to_string().chars().take(300).collect::<String>()), Err(e) => println!("YT-LIVE story book: {e}") }
     match crate::yt::music_search(app, "Interstellar soundtrack", "albums").await { Ok(l) => println!("YT-LIVE story music: {:?}", l.iter().take(3).map(|a| s(a, "title").to_string()).collect::<Vec<_>>()), Err(e) => println!("YT-LIVE story music: {e}") }
@@ -179,9 +159,7 @@ mod tests {
             { "relationType": "SOURCE", "node": { "type": "MANGA", "format": "NOVEL", "title": { "romaji": "Z" }, "staff": { "edges": [] } } }] } });
         let p = printed(&m);
         assert_eq!((p.len(), p[0]["kind"].as_str(), p[0]["sub"].as_str(), p[1]["title"].as_str(), p[1]["sub"].as_str()), (2, Some("novel"), Some("Light novel"), Some("Why"), Some("Manga by A B")));
-        let j = json!({ "data": { "openings": ["1: \"Red (赤)\" by Band (eps 1-13)", "2: \"Blue\" by Other"], "endings": ["\"Slow\""] } });
-        assert_eq!(songs_mal(&j).iter().map(|x| format!("{}/{}", s(x, "title"), s(x, "sub"))).collect::<Vec<_>>(), ["Red/Opening by Band", "Blue/Opening 2 by Other", "Slow/Ending"]);
-        let t = json!({ "anime": [{ "animethemes": [{ "type": "ED", "sequence": null, "song": { "title": "Slow", "artists": [] } }, { "type": "OP", "sequence": 2, "song": { "title": "Fast", "artists": [{ "name": "Band" }] } }] }] });
+        let t = json!({ "data": { "findAnimeByExternalSite": [{ "animethemes": [{ "type": "ED", "sequence": null, "song": { "title": { "romaji": "Slow", "native": null }, "performances": [] } }, { "type": "OP", "sequence": 2, "song": { "title": { "romaji": "Fast" }, "performances": [{ "alias": null, "artist": { "name": { "main": "Band" } } }] } }] }] } });
         assert_eq!((songs(&t)[0]["sub"].as_str(), songs(&t)[1]["sub"].as_str()), (Some("Opening 2 by Band"), Some("Ending")));
         let b = |t: &str, k: &str| json!({ "bLabel": { "value": t }, "aLabel": { "value": "Some One" }, "kLabel": { "value": k } });
         let w = json!({ "results": { "bindings": [b("The Novel", "literary work"), b("The Novel", "novella"), b("Q123", "novel"), b("Old Film", "film")] } });

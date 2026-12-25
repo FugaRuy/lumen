@@ -3,7 +3,7 @@ What's new in Lumen, for the screen after an update and for the download page. O
 - Private space: a second Lumen behind a code or your fingerprint, with its own library, history, searches and downloads. Settings → Private space. It locks after a minute away and goes along in your backup, locked. The lock on a title's page moves it there
 - English subtitles for a video that has none: in the player, subtitles → Write English subtitles. Your phone listens and writes them, whatever language it is. The first time it gets 375 MB for that; after that it works without internet
 - Manga in English: Japanese pages turn English while you read (English, at the bottom of the reader). Your phone reads the bubbles and writes the English in them. The first time it gets 612 MB; after that it works without internet
-- Make a clip: ⋮ in the player → a piece of any video as a video, a GIF or only the sound, no bigger than 10, 25 or 50 MB if you want, with a button to share it
+- Make a clip: the three dots in the player → a piece of any video as a video, a GIF or only the sound, no bigger than 10, 25 or 50 MB if you want, with a button to share it
 - Fit in so many MB: tap the ✓ of a downloaded video → Fit in so many MB
 - Scrolling: Lumen now uses your phone's full 120 Hz and has much less to draw. Still not smooth? Shake your phone: the report now says how fast the screen draws
 - A new icon
@@ -12,8 +12,8 @@ What's new in Lumen, for the screen after an update and for the download page. O
 - YouTube: calmer titles and pictures without the shouting, and about how many dislikes. Both can be turned off in Settings → YouTube
 - Skip intro and Skip ending buttons for shows and anime, when someone has noted where they are. Settings → Playback can make it skip by itself
 - Chapters show as gaps in the bar, with a list, and a small picture shows where you are while you drag
-- Night sound in the player's ⋮ menu: speech louder, explosions softer (your phone's own sound does it)
-- Subtitles too early or too late? The ⋮ menu puts them right with two taps
+- Night sound under the three dots in the player: speech louder, explosions softer (your phone's own sound does it)
+- Subtitles too early or too late? The three dots in the player put them right with two taps
 - Books: hold a word to see what it means, mark the sentence in a colour, or write a note
 - Books: contents, bookmarks, all your notes together (you can share them), and finding a word in the whole book
 - Books: a real book letter, more or less room between lines, and Kindle files (MOBI, AZW3) that aren't locked by Amazon
@@ -22,4 +22,4 @@ What's new in Lumen, for the screen after an update and for the download page. O
 - Pick for me (the dice at the top of Watch, Read and Music): spins through things that are yours, that fit you, or pure chance. Say how much time you have
 - Same story: a title's page shows its manga, light novel, book, opening songs or soundtrack
 - Songs: slowed + reverb, sped up, or your own mix (the sound button in the player)
-- Songs: change a song's title, artist, album and cover (⋮ → Edit)
+- Songs: change a song's title, artist, album and cover (three dots → Edit)

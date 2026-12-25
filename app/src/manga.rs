@@ -68,7 +68,7 @@ pub fn rows(at: &str, d: &Value, ic: &crate::Icons, v: &mut Vec<SetRow>) -> Stri
     if at == "manga-cats" {
         v.push(text("manga-cat-new", "New category", "For example Reading, Finished or Favourites", ""));
         for c in list("cats") { v.push(page_row(&format!("manga-cat:{}", c["id"]), ic.get_label(), s(&c, "name"), &format!("{} manga", c["count"].as_i64().unwrap_or(0)))); }
-        v.push(info("To put a manga in a category", "Open it, then tap ⋮ and Categories."));
+        v.push(info("To put a manga in a category", "Open it, then tap the three dots and Categories."));
         return "Categories".into();
     }
     v.push(SetRow { icon: ic.get_add(), kind: "big".into(), key: "connect".into(), title: "Add a source".into(), sub: "A store with sources for Mihon, a manga site's address, or a source file".into(), ..info("", "") });
@@ -209,7 +209,7 @@ pub fn mihon(ui: &AppWindow, file: PathBuf) {
                 Ok(v) => {
                     let un: Vec<String> = v["unmatched"].as_array().into_iter().flatten().map(|u| format!("{} ({})", s(u, "source"), u["count"])).collect();
                     let mut body = format!("{} manga, {} read chapters and {}.", v["manga"], v["read"], if v["categories"] == 1 { "1 category".to_string() } else { format!("{} categories", v["categories"]) });
-                    if !un.is_empty() { body += &format!("\n\nThese came from sites Lumen doesn't have: {}. Add the site, or open a manga and tap ⋮ → Move to another source. What you've read comes along.", un.join(", ")); }
+                    if !un.is_empty() { body += &format!("\n\nThese came from sites Lumen doesn't have: {}. Add the site, or open a manga and tap the three dots → Move to another source. What you've read comes along.", un.join(", ")); }
                     crate::backup::ask(&ui, "manga-done", "Your Mihon library is here", &body, "OK");
                     crate::read::refresh(&ui);
                 }

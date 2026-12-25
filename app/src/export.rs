@@ -68,7 +68,7 @@ fn sizes(ui: &AppWindow) {
         Some(ExportKind { key: format!("fit:{k}").into(), name: (*name).into(), hint: format!("{}About {h}p{}", if what.is_empty() { String::new() } else { format!("{what} · ") }, if h <= 240 { ", so quite blurry" } else { "" }).into() })
     }).collect();
     let es = ui.global::<ExportState>();
-    es.set_sub(if kinds.is_empty() { "It's too long for a small file. A clip of the best part does fit: ⋮ in the player → Make a clip.".into() } else { format!("It's {} now. Converting can take a while.", crate::downloads::size((now * 1e6) as u64)).into() });
+    es.set_sub(if kinds.is_empty() { "It's too long for a small file. A clip of the best part does fit: three dots in the player → Make a clip.".into() } else { format!("It's {} now. Converting can take a while.", crate::downloads::size((now * 1e6) as u64)).into() });
     es.set_kinds(ModelRc::from(Rc::new(VecModel::from(kinds))));
     es.set_open(true);
 }

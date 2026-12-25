@@ -331,7 +331,7 @@ fn load_page(ui: &AppWindow, full: bool) {
                 if let Some(g) = v["genres"].as_str().filter(|g| !g.is_empty()) { summary = if summary.is_empty() { g.to_string() } else { format!("{summary}\n\n{g}") }; }
                 ps.set_summary(summary.into());
                 ps.set_in_library(v["in_library"] == true);
-                if let Some(site) = v["mihon_site"].as_str() { ps.set_warning(format!("From your Mihon backup. Lumen doesn't have its site, “{site}”, yet. Tap ⋮ → Move to another source: what you've read comes along.").into()); }
+                if let Some(site) = v["mihon_site"].as_str() { ps.set_warning(format!("From your Mihon backup. Lumen doesn't have its site, “{site}”, yet. Tap the three dots → Move to another source: what you've read comes along.").into()); }
                 else if let Some(wn) = v["warning"].as_str() { let (words, check) = crate::check::split(wn); ps.set_warning(words.into()); ps.set_check(check.unwrap_or_default().into()); }
                 rows = v["chapters"].as_array().cloned().unwrap_or_default();
                 ps.set_unit("chapter".into());

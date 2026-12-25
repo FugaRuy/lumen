@@ -355,6 +355,8 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(action("github", "Lumen on GitHub", "Updates and source code", "", false));
             v.push(header("New in this version"));
             for x in lumen::update::news() { v.push(note(&x)); }
+            v.push(header("With thanks to"));
+            v.push(note("AniList, AnimeThemes and Wikidata (same story), AniSkip and TheIntroDB (intros), SponsorBlock, DeArrow and Return YouTube Dislike, LRCLIB (lyrics), Wiktionary, Whisper with sherpa-onnx (subtitles), Baberu OCR, ascon-bubble and LFM2 by Liquid AI (manga in English), and Comic Neue."));
             "About"
         }
         _ => "Settings",

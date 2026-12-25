@@ -374,7 +374,7 @@ expected. TheIntroDB refuses GitHub's machines (403), and YouTube asked for a pa
   - Backups: `create` puts it in as `private.json` + `private.bin` (sealed). After restoring it waits as `private.bin` in the space's folder until the code is given once (`unpack`).
   - Moving titles: `carry` copies rows and files to the other side in one transaction, `forget` takes away what else mentions them, then the normal removal. **What removal would delete must have been copied**: a download saved outside the media folder counts too (that lost a test file once; it's in the test).
   - In it: no notifications, "Lumen" instead of titles on the lock screen, no picture in recent apps (`hideRecents`), no automatic backup, no question to sign in, covered the moment Lumen leaves the screen and the code again after 60 s (`left`/`returned`, from Stop/Start in android.rs).
-- Same story: AniList's staff has to be asked by relevance and picked by role (it called an assistant the author); MyAnimeList (Jikan) fills in when AnimeThemes doesn't answer.
+- Same story: AniList's staff has to be asked by relevance and picked by role (it called an assistant the author); songs come from graphql.animethemes.moe (its older address and Jikan are gone).
 - The white haze at the top of title pages: a picture coloured with something fully see-through is drawn in its own colours. `Glow` hides itself at strength 0.
 
 ### 25 Dec, night: English subtitles written by the phone (first of the sixth group)

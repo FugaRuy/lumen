@@ -483,7 +483,7 @@ if [[ "$IN" == *private* ]]; then
   timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 66
   timeout 60 adb shell am start -n $PKG/.LumenActivity >/dev/null ; sleep 3 ; shot 47-locked ; key 1 ; key 1 ; key 1 ; key 1 ; key ok ; sleep 4 ; shot 47-wrong-code
   code ; sleep 4 ; shot 48-unlocked
-  go '{"to":"settings","page":"private"}' ; sleep 3 ; shot 49-private-settings ; tap $(DP 341) $(DP 150) ; sleep 12
+  go '{"to":"private"}' ; sleep 3 ; shot 49-private-settings ; tap $(DP 341) $(DP 150) ; sleep 12
   OUT=$(where) ; echo "outside: $OUT"
   case "$OUT" in *private*|"") warn "leaving the private space didn't work ($OUT)";; *) ok "and out again";; esac
   sleep 5 ; shot 49-outside
