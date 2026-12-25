@@ -12,6 +12,7 @@ thread_local! {
     static TIMER: RefCell<Option<slint::Timer>> = const { RefCell::new(None) };
     /// Torrent hashes and their library source, by row.
     static TORRENTS: RefCell<Vec<(String, Option<i64>, bool)>> = const { RefCell::new(Vec::new()) };
+    static ABOUT: RefCell<String> = const { RefCell::new(String::new()) };
     static TICK: RefCell<u32> = const { RefCell::new(0) };
 }
 
@@ -133,8 +134,10 @@ pub fn wire(ui: &AppWindow) {
         soon(&w);
     });
     let w = ui.as_weak();
-    ds.on_torrent_remove(move |i, files| {
-        let Some((hash, _, _)) = TORRENTS.with(|t| t.borrow().get(i as usize).cloned()) else { return };
+    ds.on_torrent_about(|i| ABOUT.with(|a| *a.borrow_mut() = TORRENTS.with(|t| t.borrow().get(i as usize).map(|t| t.0.clone())).unwrap_or_default()));
+    ds.on_torrent_remove(move |files| {
+        let hash = ABOUT.with(|a| std::mem::take(&mut *a.borrow_mut()));
+        if hash.is_empty() { return; }
         let Some(engine) = engine() else { return };
         let w = w.clone();
         crate::rt().spawn(async move {
@@ -209,7 +212,7 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                 let finished = t["finished"] == true;
                 let paused = state == "paused";
                 let err = t["error"].as_str().unwrap_or("");
-                let status = if no_vpn && !finished { "paused" } else if !err.is_empty() || state == "error" || state == "missing" { "error" } else if paused { "paused" } else if finished { "done" } else { "running" };
+                let status = if no_vpn && !finished { "paused" } else if !err.is_empty() || state == "error" || state == "missing" { "error" } else if finished { "done" } else if paused { "paused" } else { "running" };
                 // A movie or episode that was only watched: what you've seen of it stays, the rest isn't fetched.
                 let (kept, of) = (t["kept"].as_u64().unwrap_or(0), t["kept_of"].as_u64().unwrap_or(0));
                 let status = if total == 0 && of > 0 && status != "error" { "kept" } else { status };
@@ -225,11 +228,12 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                     "paused" if waits => format!("{} · {} of {}. Tap the arrow to start now", night.as_deref().unwrap_or(""), size(done), size(total)),
                     "paused" if held && t["auto_paused"] == true => format!("Waiting for Wi-Fi · {} of {}", size(done), size(total)),
                     "paused" => format!("Paused · {} of {}", size(done), size(total)),
-                    "done" => format!("{} · seeding {:.1} MB/s up", size(total), t["up_mbps"].as_f64().unwrap_or(0.0)),
+                    "done" if paused => format!("Finished · {}", size(total)),
+                    "done" => format!("{} · sharing back {:.1} MB/s", size(total), t["up_mbps"].as_f64().unwrap_or(0.0)),
                     _ => {
                         let mut p = vec![format!("{} of {}", size(done), size(total))];
                         p.push(format!("{:.1} MB/s", t["down_mbps"].as_f64().unwrap_or(0.0)));
-                        p.push(format!("{} peers", t["peers"].as_u64().unwrap_or(0)));
+                        p.push(match t["peers"].as_u64().unwrap_or(0) { 0 => "looking for people who share it".into(), 1 => "from 1 person".into(), n => format!("from {n} people") });
                         if let Some(e) = t["eta"].as_str() { p.push(format!("{e} left")); }
                         p.join(" · ")
                     }

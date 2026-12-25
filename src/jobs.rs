@@ -73,6 +73,8 @@ pub fn night_words(app: &App, from: u32) -> String {
 pub struct Jobs {
     list: Mutex<Vec<Job>>,
     cancels: Mutex<HashMap<u64, oneshot::Sender<()>>>,
+    /// At work, or still stopping: one that's resumed meanwhile waits until it's done with the file.
+    going: Mutex<std::collections::HashSet<u64>>,
     next: AtomicU64,
 }
 
@@ -308,21 +310,28 @@ pub async fn dispatcher(app: App) {
         if !night.is_empty() { app.jobs.hold_running(big, NIGHT); }
         let start: Vec<u64> = {
             let mut l = app.jobs.lock();
+            let mut going = app.jobs.going.lock();
             let mut ids = vec![];
-            for j in l.iter_mut().filter(|j| j.status == "queued" && is_now(j)) { j.status = "running".into(); ids.push(j.id); }
+            for j in l.iter_mut().filter(|j| j.status == "queued" && is_now(j) && !going.contains(&j.id)) { j.status = "running".into(); ids.push(j.id); }
             let running = l.iter().filter(|j| j.status == "running" && !is_now(j)).count();
             let now = ids.len();
-            for j in l.iter_mut().filter(|j| j.status == "queued" && !(held && uses_data(j)) && !big(j)) {
+            for j in l.iter_mut().filter(|j| j.status == "queued" && !(held && uses_data(j)) && !big(j) && !going.contains(&j.id)) {
                 if running + ids.len() - now >= limit {
                     break;
                 }
                 j.status = "running".into();
                 ids.push(j.id);
             }
+            going.extend(&ids);
             ids
         };
         for id in start {
-            tokio::spawn(run(app.clone(), id));
+            let app = app.clone();
+            tokio::spawn(async move {
+                // (whatever happens in there, it's never "at work" for ever)
+                let _ = tokio::spawn(run(app.clone(), id)).await;
+                app.jobs.going.lock().remove(&id);
+            });
         }
     }
 }
@@ -332,6 +341,8 @@ async fn run(app: App, id: u64) {
     app.jobs.update(id, |j| { j.progress = 0.0; j.stage.clear(); }); // a resumed job reports afresh
     let (tx, rx) = oneshot::channel();
     app.jobs.cancels.lock().insert(id, tx);
+    // Paused or cancelled in the moment before this.
+    if app.jobs.get(id).is_none_or(|j| j.status != "running") { app.jobs.cancels.lock().remove(&id); return; }
     let res = match job.kind.as_str() {
         "gallery" => run_gallery(&app, &job, rx).await,
         "export" if job.preset == crate::eyes::TAG => crate::eyes::run(&app, job.id, rx).await,
@@ -340,6 +351,8 @@ async fn run(app: App, id: u64) {
     };
     app.jobs.cancels.lock().remove(&id);
     if let Some(i) = job.item_id { NOW.lock().remove(&i); }
+    // Paused and resumed again while it was still stopping: it's in the queue, and goes on from there.
+    if app.jobs.get(id).is_some_and(|j| j.status == "queued") { return; }
     let paused = app.jobs.get(id).is_some_and(|j| j.status == "paused");
     if paused && app.jobs.get(id).is_some_and(|j| j.stage == WIFI || j.stage == NIGHT) {
         if let Some(item) = job.item_id {

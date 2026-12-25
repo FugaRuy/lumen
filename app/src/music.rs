@@ -53,6 +53,12 @@ struct Player {
     turn: u64,
     /// Came here by itself (the song before it ended): one that can't play is passed over.
     by_itself: bool,
+    /// The song playing now came by itself, and how many in a row wouldn't play (five: something else is wrong).
+    came: bool,
+    fails: u32,
+    /// Songs like these keep coming after the last one, and some are being looked up now.
+    radio: bool,
+    more_coming: bool,
     lyrics: Vec<(f64, String)>,
     synced: bool,
     sleep_until: Option<Instant>,
@@ -222,7 +228,7 @@ pub fn play_video_sound(ui: &AppWindow, v: Value, at: f64) {
     let old = with(|p| if p.queue.is_empty() || p.queue.iter().any(|q| q.video) { None } else { Some((p.queue.clone(), p.order.clone(), p.at, p.shuffle, p.repeat, 0.0)) });
     if let Some(mut o) = old { o.5 = AUDIO.get().and_then(|m| m.get_f64("time-pos")).unwrap_or(0.0); WAITING.with(|w| *w.borrow_mut() = Some(o)); }
     ui.global::<NowState>().set_from("".into());
-    with(|p| { p.queue = vec![Q { talk: true, video: true, ..q_of_yt(&v) }]; p.shuffle = false; p.repeat = 0; p.start_at = at; reorder(p, 0); });
+    with(|p| { p.queue = vec![Q { talk: true, video: true, ..q_of_yt(&v) }]; p.shuffle = false; p.radio = false; p.repeat = 0; p.start_at = at; reorder(p, 0); });
     crate::player::pause_if_open(ui);
     load_current(ui);
     let ns = ui.global::<NowState>();
@@ -253,6 +259,7 @@ pub fn play_yt(ui: &AppWindow, songs: Vec<Value>, start: usize, at: f64, radio: 
     with(|p| {
         p.queue = songs.iter().map(q_of_yt).collect();
         p.shuffle = false;
+        p.radio = radio;
         p.start_at = at;
         reorder(p, start.min(p.queue.len() - 1));
     });
@@ -264,19 +271,25 @@ pub fn play_yt(ui: &AppWindow, songs: Vec<Value>, start: usize, at: f64, radio: 
 /// Fills the queue with YouTube Music's radio for a song.
 fn add_radio(ui: &AppWindow, video_id: String) {
     let Some(engine) = engine() else { return };
+    if with(|p| std::mem::replace(&mut p.more_coming, true)) { return; }
     let w = ui.as_weak();
     crate::rt().spawn(async move {
-        let Ok(r) = engine.call("GET", &format!("/api/ytm/radio/{video_id}"), None).await else { return };
+        let r = engine.call("GET", &format!("/api/ytm/radio/{video_id}"), None).await;
+        with(|p| p.more_coming = false);
+        let Ok(r) = r else { return };
         let list: Vec<Value> = r.as_array().cloned().unwrap_or_default();
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = w.upgrade() else { return };
             with(|p| {
                 let have: std::collections::HashSet<String> = p.queue.iter().filter_map(|q| q.yt.as_ref().and_then(|y| y["id"].as_str()).map(String::from)).collect();
+                if !p.radio || !have.contains(&video_id) { return; } // (something else plays by now)
+                let before = p.queue.len();
                 for v in list.iter().filter(|v| !have.contains(v["id"].as_str().unwrap_or(""))) {
                     p.queue.push(q_of_yt(v));
                     let i = p.queue.len() - 1;
                     p.order.push(i);
                 }
+                if p.queue.len() == before { p.radio = false; } // nothing it didn't have yet
             });
             show_queue(&ui);
         });
@@ -492,8 +505,8 @@ pub fn play_ids(ui: &AppWindow, ids: Vec<i64>, start: usize, shuffle: bool) {
     ui.global::<NowState>().set_from("".into());
     with(|p| {
         p.queue = queue;
-        p.shuffle = shuffle || (p.shuffle && start == 0 && shuffle);
         p.shuffle = shuffle;
+        p.radio = false;
         reorder(p, start.min(p.queue.len() - 1));
     });
     crate::player::pause_if_open(ui);
@@ -530,7 +543,10 @@ fn load_current(ui: &AppWindow) {
     let Some(q) = with(|p| current(p)) else { return };
     let turn = with(|p| { p.turn += 1; p.loaded = Some(q.id); p.lyrics.clear(); p.synced = false; p.turn });
     let is_turn = move || with(|p| p.turn) == turn;
-    let by_itself = with(|p| std::mem::take(&mut p.by_itself));
+    let by_itself = with(|p| { p.came = std::mem::take(&mut p.by_itself); if !p.came { p.fails = 0; } p.came });
+    // Nearly at the end of the mix: more of it.
+    let last = with(|p| (p.radio && p.order.len().saturating_sub(p.at) <= 3).then(|| p.order.last().and_then(|i| p.queue.get(*i)).and_then(|q| q.yt.as_ref()).and_then(|y| y["id"].as_str()).map(String::from)).flatten());
+    if let Some(v) = last.filter(|_| q.yt.is_some()) { add_radio(ui, v); }
     // The song before it stops now, not when the new one is ready.
     let _ = m.command(&["stop"]);
     let mut start_at = with(|p| std::mem::take(&mut p.start_at));
@@ -625,7 +641,7 @@ fn load_current(ui: &AppWindow) {
                     });
                     return;
                 }
-                if by_itself {
+                if by_itself && passes_over() {
                     let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { if is_turn() { step(&ui, true, false); } } });
                     return;
                 }
@@ -654,6 +670,9 @@ fn load_current(ui: &AppWindow) {
         });
     });
 }
+
+/// One that won't play is passed over, but not a whole list of them: then it isn't the song.
+fn passes_over() -> bool { with(|p| { p.fails += 1; p.fails < 5 && p.repeat != 2 && p.order.len() > 1 }) }
 
 fn parse_lyrics(v: &Value) -> (Vec<(f64, String)>, bool) {
     if let Some(s) = v["synced"].as_str().filter(|s| !s.trim().is_empty()) {
@@ -817,12 +836,14 @@ fn events(w: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                     }
                     let why = if vid.is_some() { "YouTube didn't hand it over".to_string() } else { error.map(|e| crate::player::plainly(&e)).unwrap_or_default() };
                     crate::toast(ui.as_weak(), format!("Couldn't play “{}”{}{why}", q.title, if why.is_empty() { "" } else { ": " }));
+                    if with(|p| p.came) && passes_over() { return step(&ui, true, false); }
                     ui.global::<NowState>().set_loading(false);
                     ui.global::<NowState>().set_playing(false);
                 });
             }
             Some(Event::FileLoaded) => {
                 let _ = m.set("start", "none");
+                with(|p| p.fails = 0);
                 let w = w.clone();
                 let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { ui.global::<NowState>().set_loading(false); } });
             }
@@ -843,7 +864,7 @@ fn tick(ui: &AppWindow) {
     while let Some(press) = crate::jvm::media_poll() {
         match press.as_str() {
             "play" => { let _ = m.set("pause", "no"); with(|p| p.focus_paused = false); }
-            "pause" => { let _ = m.set("pause", "yes"); }
+            "pause" => { let _ = m.set("pause", "yes"); with(|p| p.focus_paused = false); }
             // a call or another app's sound: pause, and carry on when it's over (if we were playing)
             "focus-pause" => { if m.get_flag("pause") == Some(false) { let _ = m.set("pause", "yes"); with(|p| p.focus_paused = true); } }
             "resume-after-focus" => { if with(|p| std::mem::take(&mut p.focus_paused)) { let _ = m.set("pause", "no"); } }
@@ -1347,7 +1368,10 @@ pub fn wire(ui: &AppWindow) {
         let row = row as usize;
         let reload = with(|p| {
             if row >= p.order.len() || p.order.len() == 1 { return false; }
-            p.order.remove(row);
+            // (out of the list itself too: turning shuffle on or off makes the order again, and it would be back)
+            let i = p.order.remove(row);
+            p.queue.remove(i);
+            for o in p.order.iter_mut().filter(|o| **o > i) { *o -= 1; }
             if row < p.at { p.at -= 1; false } else if row == p.at { p.at = p.at.min(p.order.len() - 1); true } else { false }
         });
         if reload { load_current(&ui); } else { show_queue(&ui); }

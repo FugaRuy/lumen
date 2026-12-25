@@ -170,6 +170,7 @@ pub fn setup(ui: &AppWindow) {
         Err(e) => { eprintln!("player: {e:#}"); return; }
     };
     own_sound(&m, 1);
+    if let Some(size) = crate::settings::local()["sub_scale"].as_f64() { let _ = m.set("sub-scale", &size.to_string()); }
     let _ = MPV.set(m.clone());
     crate::video::install(ui, m.clone());
     events_thread(ui.as_weak(), m);
@@ -278,6 +279,8 @@ fn keep_moving(ui: &AppWindow, m: &Mpv, playing: bool, pos: f64, dur: f64) {
         if !playing { s.moving_since = None; return; }
         let since = *s.moving_since.get_or_insert_with(Instant::now);
         if since.elapsed() > Duration::from_secs(5) { s.tries = 0; }
+        // It has been going fine: YouTube may be asked for new links again when these stop working too (they last a few hours).
+        if since.elapsed() > Duration::from_secs(60) { AGAIN.store(0, Relaxed); }
         return;
     }
     s.still += passed;
@@ -490,7 +493,7 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
                 ps.set_error("".into());
                 ps.set_loading_slow(false);
                 ps.set_elsewhere("".into());
-    ps.set_can_sign_in(false);
+                ps.set_can_sign_in(false);
                 ps.set_can_retry(true);
                 if from.is_none() { ps.set_position(0.0); ps.set_duration(0.0); }
                 ps.set_controls(true);
@@ -510,7 +513,6 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
             Err(_) if !is_turn(turn) => return,
             Err(e) => {
                 let msg = e.to_string();
-                let msg = msg.splitn(2, ' ').nth(1).unwrap_or(&msg).to_string();
                 let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { show_error(&ui, &msg); } });
                 return;
             }
@@ -567,11 +569,24 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
             let away = AWAY.load(Relaxed);
             if away { WAS_PLAYING.store(true, Relaxed); }
             let _ = m.set("pause", if away { "yes" } else { "no" });
-            let _ = m.set("speed", "1");
-            // What you put right for one show stays for its next episode, not for something else.
-            static SHOW: Mutex<String> = Mutex::new(String::new());
-            let show = if now.youtube { String::new() } else { s("show") };
-            if show.is_empty() || std::mem::replace(&mut *SHOW.lock(), show.clone()) != show { let _ = m.set("sub-delay", "0"); let _ = m.set("audio-delay", "0"); }
+            // What you put right or chose for one show stays for its next episode, not for something else.
+            // (`from`: the same video again, in another size: everything stays)
+            if from.is_none() {
+                static SHOW: Mutex<String> = Mutex::new(String::new());
+                let show = if now.youtube { String::new() } else { s("show") };
+                if show.is_empty() || std::mem::replace(&mut *SHOW.lock(), show.clone()) != show {
+                    for (k, v) in [("sub-delay", "0"), ("audio-delay", "0"), ("speed", "1")] { let _ = m.set(k, v); }
+                    *CHOSEN.lock() = Chosen::default();
+                    let ui = ui.clone();
+                    let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { ui.global::<PlayerState>().set_speed_label("1×".into()); } });
+                }
+                // By language, not by number: track 3 of one movie is something else in the next, or isn't there.
+                let c = CHOSEN.lock().clone();
+                let _ = m.set("alang", &lang_list(&c.audio, "en,ja"));
+                let _ = m.set("slang", &lang_list(&c.sub, &engine.app.settings().sub_langs));
+                let _ = m.set("aid", "auto");
+                let _ = m.set("sid", if c.no_subs { "no" } else { "auto" });
+            }
             set_night(&m, night_sound());
             // the phone's volume is the volume (swipes change it too); the player itself stays at full
             if cfg!(target_os = "android") { let _ = m.set("volume", "100"); }
@@ -618,6 +633,26 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
             }
         });
     });
+}
+
+/// The sound and subtitles you chose for what's playing, by language.
+#[derive(Clone, Default)]
+struct Chosen { audio: String, sub: String, no_subs: bool }
+static CHOSEN: Mutex<Chosen> = Mutex::new(Chosen { audio: String::new(), sub: String::new(), no_subs: false });
+fn track_lang(m: &Mpv, kind: &str, id: i32) -> String {
+    let list: serde_json::Value = m.get_string("track-list").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    list.as_array().into_iter().flatten().find(|t| t["type"] == kind && t["id"].as_i64() == Some(id as i64)).and_then(|t| t["lang"].as_str()).unwrap_or("").to_string()
+}
+/// Languages in order, each in all the ways files write it: "en" → "en,eng".
+fn lang_list(first: &str, then: &str) -> String {
+    const LONG: &[(&str, &str)] = &[("en", "eng"), ("nl", "nld,dut"), ("de", "deu,ger"), ("fr", "fra,fre"), ("es", "spa"), ("it", "ita"), ("pt", "por"), ("pl", "pol"), ("sv", "swe"), ("da", "dan"), ("no", "nor,nob"), ("fi", "fin"),
+        ("cs", "ces,cze"), ("hu", "hun"), ("ro", "ron,rum"), ("el", "ell,gre"), ("tr", "tur"), ("ru", "rus"), ("uk", "ukr"), ("ar", "ara"), ("he", "heb"), ("hi", "hin"), ("id", "ind"), ("vi", "vie"), ("th", "tha"), ("ja", "jpn"), ("ko", "kor"), ("zh", "zho,chi")];
+    let mut out: Vec<String> = vec![];
+    for l in first.split(',').chain(then.split(',')).map(|l| l.trim().trim_end_matches(".*").to_lowercase()).filter(|l| !l.is_empty()) {
+        let all = LONG.iter().find(|x| x.0 == l || x.1.split(',').any(|y| y == l)).map(|x| format!("{},{}", x.0, x.1)).unwrap_or(l);
+        for x in all.split(',') { if !out.iter().any(|o| o == x) { out.push(x.to_string()); } }
+    }
+    out.join(",")
 }
 
 /// Reads mpv's events (file loaded, ended, errors) on a thread of its own.
@@ -1101,13 +1136,16 @@ fn tracks(kind: &str) -> Vec<Track> {
         return v;
     }
     if kind == "more" {
+        let late = m.get_f64("audio-delay").unwrap_or(0.0);
+        let sound = if late.abs() < 0.05 { "Sound and picture together".to_string() } else { format!("Sound {:.1} s {}", late.abs(), if late < 0.0 { "earlier" } else { "later" }) };
         return [
-            (7, "Make a clip", "A piece of this as a video, a GIF or sound"),
-            (0, "Subtitles bigger", ""), (1, "Subtitles smaller", ""),
-            (2, "Subtitles too early or too late?", "Put them right with two taps"), (3, "Night sound", "Quiet voices louder, loud bangs softer"),
-            (4, "Sound later (+0.1 s)", ""), (5, "Sound earlier (−0.1 s)", ""),
-            (6, "Video info", "What's playing and how it's doing"),
-        ].iter().map(|(i, t, d)| Track { id: *i, kind: "more".into(), title: (*t).into(), detail: (*d).into(), selected: *i == 3 && night_sound() }).collect();
+            (7, "Make a clip", "A piece of this as a video, a GIF or sound".to_string()),
+            (0, "Subtitle size", format!("{:.0} %", m.get_f64("sub-scale").unwrap_or(1.0) * 100.0)),
+            (2, "Subtitles too early or too late?", "Put them right with two taps".into()),
+            (4, "Lips don't match the sound?", sound),
+            (3, "Night sound", "Quiet voices louder, loud bangs softer".into()),
+            (6, "Video info", "What's playing and how it's doing".into()),
+        ].into_iter().map(|(i, t, d)| Track { id: i, kind: if matches!(i, 0 | 4) { "step" } else { "more" }.into(), title: t.into(), detail: d.into(), selected: i == 3 && night_sound() }).collect();
     }
     if kind == "info" { return info(&m); }
     if kind == "chapters" {
@@ -1305,7 +1343,7 @@ fn wire(ui: &AppWindow) {
         let (Some(ui), Some(m)) = (w.upgrade(), mpv()) else { return };
         let ps = ui.global::<PlayerState>();
         match t.kind.as_str() {
-            "audio" => { let _ = m.set("aid", &t.id.to_string()); ps.set_sheet("".into()); }
+            "audio" => { let _ = m.set("aid", &t.id.to_string()); CHOSEN.lock().audio = track_lang(&m, "audio", t.id); ps.set_sheet("".into()); }
             "chapter" => {
                 let Some(at) = NOW.lock().as_ref().and_then(|n| n.chapters.get(t.id as usize).map(|c| c.0)) else { return };
                 jumped();
@@ -1321,7 +1359,11 @@ fn wire(ui: &AppWindow) {
                 ps.set_sheet("".into());
             }
             "sub" if NOW.lock().as_mut().is_some_and(|n| { n.cap.clear(); !n.caps.is_empty() }) => { let _ = m.set("sid", "no"); remember_caption(""); ps.set_sheet("".into()); }
-            "sub" => { let _ = m.set("sid", &if t.id == 0 { "no".into() } else { t.id.to_string() }); ps.set_sheet("".into()); }
+            "sub" => {
+                let _ = m.set("sid", &if t.id == 0 { "no".into() } else { t.id.to_string() });
+                { let mut c = CHOSEN.lock(); c.no_subs = t.id == 0; c.sub = track_lang(&m, "sub", t.id); }
+                ps.set_sheet("".into());
+            }
             "quality" => {
                 PICKED.store(t.id as u64, Relaxed);
                 *LIMIT.lock() = None;
@@ -1353,18 +1395,21 @@ fn wire(ui: &AppWindow) {
                 if set_night(&m, on) { flash(&ui, if on { "Night sound on" } else { "Night sound off" }, "volume"); } else { crate::toast(ui.as_weak(), "This phone's player can't do night sound".into()); }
                 ps.set_sheet("".into());
             }
-            "more" => {
-                let (prop, step) = match t.id { 0 => ("sub-scale", 0.1), 1 => ("sub-scale", -0.1), 4 => ("audio-delay", 0.1), _ => ("audio-delay", -0.1) };
-                let _ = m.command(&["add", prop, &step.to_string()]);
-                let v = m.get_f64(prop).unwrap_or(0.0);
-                ps.set_hud(if prop == "sub-scale" { format!("Subtitle size {:.0} %", v * 100.0) } else { format!("Sound {:.1} s {}", v.abs(), if v < -0.01 { "earlier" } else { "later" }) }.into());
-                ps.set_hud_level(-1.0);
-                ps.set_hud_icon("".into());
-                let w2 = ui.as_weak();
-                slint::Timer::single_shot(Duration::from_millis(1200), move || { if let Some(ui) = w2.upgrade() { ui.global::<PlayerState>().set_hud("".into()); } });
-            }
             _ => {}
         }
+        activity(&ui);
+    });
+    let w = ui.as_weak();
+    ps.on_step(move |i, more| {
+        let (Some(ui), Some(m)) = (w.upgrade(), mpv()) else { return };
+        let by = if more { 0.1 } else { -0.1 };
+        if i == 0 {
+            // (stays for everything you watch)
+            let size = ((m.get_f64("sub-scale").unwrap_or(1.0) + by) * 10.0).round().clamp(4.0, 30.0) / 10.0;
+            let _ = m.set("sub-scale", &size.to_string());
+            let mut l = crate::settings::local(); l["sub_scale"] = size.into(); crate::settings::save_local_pub(&l);
+        } else { let _ = m.command(&["add", "audio-delay", &by.to_string()]); }
+        ui.global::<PlayerState>().set_sheet_tracks(ModelRc::from(Rc::new(VecModel::from(tracks("more")))));
         activity(&ui);
     });
     let w = ui.as_weak();

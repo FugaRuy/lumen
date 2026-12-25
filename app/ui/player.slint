@@ -7,7 +7,7 @@ import { ClipState, ClipPanel } from "clip.slint";
 
 export struct Track {
     id: int,
-    kind: string,      // "audio" | "sub"
+    kind: string,      // "audio" | "sub" | … ("step": with − and +)
     title: string,
     detail: string,    // "English · 5.1 · DTS"
     selected: bool,
@@ -92,6 +92,7 @@ export component TrackSheet inherits Rectangle {
     in property <length> bottom-inset;
     callback pick(Track);
     callback close();
+    callback step(int, bool);      // which, more
     background: Theme.scrim;
     TouchArea { clicked => { root.close(); } }
     Rectangle {
@@ -132,11 +133,22 @@ export component TrackSheet inherits Rectangle {
                             }
                             VerticalLayout {
                                 alignment: center;
+                                horizontal-stretch: 1;
                                 Label { text: t.title; font-size: Type.body-large; color: t.selected ? Theme.primary : Theme.on-surface; overflow: elide; }
                                 if t.detail != "": Label { text: t.detail; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
                             }
                         }
-                        rta := TouchArea { clicked => { root.pick(t); } }
+                        rta := TouchArea { enabled: t.kind != "step"; clicked => { root.pick(t); } }
+                        if t.kind == "step": HorizontalLayout {
+                            alignment: end;
+                            padding-right: 16px;
+                            spacing: 8px;
+                            for more in [false, true]: Rectangle {
+                                width: 48px;
+                                Rectangle { width: 40px; height: 40px; border-radius: 20px; background: Theme.surface-container-highest; Image { source: more ? Icons.add : Icons.remove; width: 22px; height: 22px; colorize: Theme.on-surface; } StateLayer { border-radius: 20px; pressed: sta.pressed; } }
+                                sta := TouchArea { clicked => { root.step(t.id, more); } }
+                            }
+                        }
                     }
                 }
             }
@@ -543,6 +555,7 @@ component Player inherits Rectangle {
         tracks: root.sheet-tracks;
         bottom-inset: root.bottom-inset;
         pick(t) => { root.pick(t); }
+        step(i, more) => { PlayerState.step(i, more); }
         close => { root.open-sheet(""); }
     }
 
@@ -623,6 +636,7 @@ export global PlayerState {
     in-out property <bool> sync-heard;       // one of the two taps was done
     in-out property <bool> sync-read-first;
     callback sync-add(float);
+    callback step(int, bool);
     callback sync-tap(bool);
     callback fullscreen();
     callback touch(string, length, length);
@@ -771,6 +785,7 @@ export component PlayerScreen inherits Rectangle {
         tracks: PlayerState.sheet-tracks;
         bottom-inset: root.bottom-inset;
         pick(t) => { PlayerState.pick(t); }
+        step(i, more) => { PlayerState.step(i, more); }
         close => { PlayerState.open-sheet(""); }
     }
 }

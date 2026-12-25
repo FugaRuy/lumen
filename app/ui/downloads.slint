@@ -41,7 +41,8 @@ export global DownloadsState {
     callback clear-finished();
     callback torrent-toggle(int);
     callback torrent-rest(int);           // download the rest of something that was only watched
-    callback torrent-remove(int, bool);   // index, also delete files
+    callback torrent-about(int);            // the one the question is about
+    callback torrent-remove(bool);           // its files too
     callback add-link();
     callback open-storage();
 }
@@ -140,6 +141,8 @@ export component DownloadsScreen inherits Page {
     in property <length> bottom-inset;
     TouchArea { }
     property <int> remove-torrent: -1;
+    property <string> remove-name;
+    property <bool> remove-kept;
 
     VerticalLayout {
         TopBar {
@@ -210,8 +213,8 @@ export component DownloadsScreen inherits Page {
                     torrent: true;
                     pause => { DownloadsState.torrent-toggle(i); }
                     resume => { DownloadsState.torrent-toggle(i); }
-                    cancel => { root.remove-torrent = i; }
-                    remove => { root.remove-torrent = i; }
+                    // (kept by name: the list can change while the question is open)
+                    remove => { DownloadsState.torrent-about(i); root.remove-name = t.title; root.remove-kept = t.status == "kept"; root.remove-torrent = i; }
                     rest => { DownloadsState.torrent-rest(i); }
                     retry => { DownloadsState.torrent-toggle(i); }
                     open => { DownloadsState.open(t.id); }
@@ -242,20 +245,20 @@ export component DownloadsScreen inherits Page {
         }
     }
 
-    if root.remove-torrent >= 0 && DownloadsState.torrents[root.remove-torrent].status == "kept": Dialog {
+    if root.remove-torrent >= 0 && root.remove-kept: Dialog {
         title: "Remove what you watched?";
-        body: "The part that's on this phone goes. The movie or show stays in your library, and you can watch it again any time.";
+        body: root.remove-name + "\n\nThe part that's on this phone goes. The movie or show stays in your library, and you can watch it again any time.";
         confirm: "Remove";
-        confirmed => { DownloadsState.torrent-remove(root.remove-torrent, true); root.remove-torrent = -1; }
+        confirmed => { DownloadsState.torrent-remove(true); root.remove-torrent = -1; }
         dismissed => { root.remove-torrent = -1; }
     }
-    if root.remove-torrent >= 0 && DownloadsState.torrents[root.remove-torrent].status != "kept": Dialog {
+    if root.remove-torrent >= 0 && !root.remove-kept: Dialog {
         title: "Remove this torrent?";
-        body: "Stops it and takes it out of Lumen. Choose whether to keep what it downloaded.";
+        body: root.remove-name + "\n\nStops it and takes it out of Lumen. Choose whether to keep what it downloaded.";
         confirm: "Delete files too";
         dismiss: "Keep files";
-        confirmed => { DownloadsState.torrent-remove(root.remove-torrent, true); root.remove-torrent = -1; }
-        dismissed => { DownloadsState.torrent-remove(root.remove-torrent, false); root.remove-torrent = -1; }
+        confirmed => { DownloadsState.torrent-remove(true); root.remove-torrent = -1; }
+        dismissed => { DownloadsState.torrent-remove(false); root.remove-torrent = -1; }
         closed => { root.remove-torrent = -1; }
     }
 }
