@@ -69,41 +69,43 @@ pub fn ready(app: &App) -> bool { let d = folder(app); FILES.iter().all(|f| std:
 pub fn size() -> u64 { FILES.iter().map(|f| f.2).sum() }
 pub fn delete(app: &App) { let _ = std::fs::remove_dir_all(folder(app)); }
 
-/// Gets what isn't there yet, going on where it stopped, and checks that it's the real thing.
 async fn get(app: &App, say: &(dyn Fn(u64) + Send + Sync)) -> Result<()> {
+    let files: Vec<(&str, String, u64, &str)> = FILES.iter().map(|f| (f.0, if f.1.is_empty() { format!("{HF}/{}", f.0) } else { f.1.to_string() }, f.2, f.3)).collect();
+    fetch(app, &folder(app), &files, say).await
+}
+/// Gets what isn't there yet, going on where it stopped, and checks that it's the real thing (name, address, size, SHA-256).
+pub(crate) async fn fetch(app: &App, dir: &Path, files: &[(&str, String, u64, &str)], say: &(dyn Fn(u64) + Send + Sync)) -> Result<()> {
     use sha2::{Digest, Sha256};
     use tokio::io::AsyncWriteExt;
-    let dir = folder(app);
-    std::fs::create_dir_all(&dir)?;
+    std::fs::create_dir_all(dir)?;
     let mut before = 0;
-    for (name, url, size, sha) in FILES {
-        let (to, part) = (dir.join(name), dir.join(format!("{name}.part")));
-        if std::fs::metadata(&to).is_ok_and(|m| m.len() == size) { before += size; say(before); continue; }
-        let url = if url.is_empty() { format!("{HF}/{name}") } else { url.to_string() };
+    for (name, url, size, sha) in files {
+        let (to, part, size) = (dir.join(name), dir.join(format!("{name}.part")), *size);
+        if std::fs::metadata(&to).is_ok_and(|m| m.len() == size || size == 0 && m.len() > 0) { before += size; say(before); continue; }
         for turn in 0..4 {
             let have = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-            if have > size { let _ = std::fs::remove_file(&part); continue; }
-            if have < size {
+            if size > 0 && have > size { let _ = std::fs::remove_file(&part); continue; }
+            if size == 0 || have < size {
                 let r = async {
-                    let mut q = app.http.get(&url).timeout(Duration::from_secs(3600));
-                    if have > 0 { q = q.header("Range", format!("bytes={have}-")); }
+                    let mut q = app.http.get(url).timeout(Duration::from_secs(3600));
+                    if have > 0 && size > 0 { q = q.header("Range", format!("bytes={have}-")); }
                     let mut r = q.send().await?.error_for_status()?;
-                    let on = have > 0 && r.status().as_u16() == 206;
+                    let on = have > 0 && size > 0 && r.status().as_u16() == 206;
                     let mut f = tokio::fs::OpenOptions::new().create(true).write(true).append(on).truncate(!on).open(&part).await?;
                     let mut n = if on { have } else { 0 };
-                    while let Some(b) = tokio::time::timeout(Duration::from_secs(40), r.chunk()).await.map_err(|_| anyhow!("the connection stopped"))?? { f.write_all(&b).await?; n += b.len() as u64; if n > size { bail!("it isn't the file Lumen knows"); } say(before + n); }
+                    while let Some(b) = tokio::time::timeout(Duration::from_secs(40), r.chunk()).await.map_err(|_| anyhow!("the connection stopped"))?? { f.write_all(&b).await?; n += b.len() as u64; if size > 0 && n > size { bail!("it isn't the file Lumen knows"); } say(before + n); }
                     f.flush().await?;
                     anyhow::Ok(())
                 }.await;
-                if let Err(e) = r { if turn == 3 { bail!("Couldn't get what Lumen needs to listen: {e}"); } tokio::time::sleep(Duration::from_secs(3)).await; continue; }
+                if let Err(e) = r { if turn == 3 { bail!("Couldn't get what Lumen needs for this: {e}"); } tokio::time::sleep(Duration::from_secs(3)).await; continue; }
             }
             let p2 = part.clone();
             let got = tokio::task::spawn_blocking(move || -> Result<String> { let mut h = Sha256::new(); let mut f = std::fs::File::open(p2)?; let mut b = vec![0u8; 1 << 20]; loop { let n = f.read(&mut b)?; if n == 0 { break; } h.update(&b[..n]); } Ok(h.finalize().iter().map(|x| format!("{x:02x}")).collect()) }).await??;
-            if got == sha { std::fs::rename(&part, &to)?; break; }
+            if got == *sha || sha.is_empty() { std::fs::rename(&part, &to)?; break; }
             let _ = std::fs::remove_file(&part);
-            if turn == 3 { bail!("What Lumen needs to listen came in damaged. Try again later"); }
+            if turn == 3 { bail!("What Lumen needs for this came in damaged. Try again later"); }
         }
-        if !to.exists() { bail!("Couldn't get what Lumen needs to listen"); }
+        if !to.exists() { bail!("Couldn't get what Lumen needs for this"); }
         before += size;
     }
     Ok(())

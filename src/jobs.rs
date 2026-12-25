@@ -334,6 +334,7 @@ async fn run(app: App, id: u64) {
     app.jobs.cancels.lock().insert(id, tx);
     let res = match job.kind.as_str() {
         "gallery" => run_gallery(&app, &job, rx).await,
+        "export" if job.preset == crate::eyes::TAG => crate::eyes::run(&app, job.id, rx).await,
         "export" => crate::export::run(&app, &job, rx).await,
         _ => run_download(&app, &job, rx).await,
     };

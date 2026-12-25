@@ -34,6 +34,12 @@ base64 = "0.23.1"
 bytes = "1.12.2"
 sha2 = "0.11.3"
 ring = "0.17"
+# Translating manga pages (src/eyes.rs). ONNX Runtime itself comes with the app (libonnxruntime.so) and is opened when it's needed.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "half", "api-22"] }
+tokenizers = { version = "1", default-features = false, features = ["bpe", "regex", "normalizers", "convert"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+ab_glyph = "0.2"
+half = "2"
 sha1 = "0.11"
 getrandom = "0.3"
 wry = { version = "0.58.2", optional = true }

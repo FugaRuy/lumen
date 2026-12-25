@@ -1,0 +1,21 @@
+# Tries the page translator (src/eyes.rs) with the real models on a made-up page. By hand: Actions > Manga > Run workflow.
+name: Manga
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq fonts-noto-cjk ffmpeg
+          python3 -m pip install -q --break-system-packages pillow || pip install -q pillow
+          curl -fsSL -o /tmp/s.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-v2.0.3-linux-x64-shared.tar.bz2
+          mkdir -p /tmp/s && tar -C /tmp/s --strip-components=1 -xjf /tmp/s.tar.bz2
+          python3 tests/manga_page.py /tmp/page.png
+          LUMEN_EYES=/tmp/eyes LUMEN_ORT_LIB=/tmp/s/lib/libonnxruntime.so LUMEN_EYES_PAGE=/tmp/page.png cargo test --release --no-default-features --lib eyes::tests::really -- --nocapture
+      - if: always()
+        run: ffmpeg -loglevel error -y -i /tmp/page.png.en.jpg -vf scale=800:-1 -q:v 4 /tmp/small.jpg && echo "SHOT-BEGIN page $(base64 -w0 /tmp/small.jpg) SHOT-END"
