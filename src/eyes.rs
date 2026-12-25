@@ -260,15 +260,19 @@ pub fn draw(img: &mut RgbImage, said: &[Said]) {
     let (w, h) = (img.width() as f32, img.height() as f32);
     for s in said {
         let a = s.words;
-        // The colour behind the words: what's most common around them.
-        let mut around: Vec<[u8; 3]> = vec![];
-        for i in 0..40 { let k = i as f32 / 39.0; around.extend([at(img, a.x + a.w * k, a.y), at(img, a.x + a.w * k, a.bottom()), at(img, a.x, a.y + a.h * k), at(img, a.right(), a.y + a.h * k)]); }
-        around.sort_by_key(|p| light(*p));
-        let paper = around[around.len() / 2];
-        let even = around.iter().filter(|p| (light(**p) - light(paper)).abs() < 26).count() * 10 > around.len() * 6;
+        // The colour behind the words is the most common one there. Hardly any is the same: words over a drawing.
+        let mut shades = [0u32; 256];
+        let mut kinds: HashMap<[u8; 3], u32> = HashMap::new();
+        for y in a.y as u32..a.bottom() as u32 { for x in a.x as u32..a.right() as u32 { let p = at(img, x as f32, y as f32); shades[light(p) as usize] += 1; *kinds.entry(p.map(|v| v & 0xf8)).or_default() += 1; } }
+        let main = kinds.into_iter().max_by_key(|k| k.1).map(|k| k.0).unwrap_or([255; 3]);
+        // (the exact shade, not the rounded one)
+        let paper = (a.y as u32..a.bottom() as u32).flat_map(|y| (a.x as u32..a.right() as u32).map(move |x| (x, y))).map(|(x, y)| at(img, x as f32, y as f32)).filter(|p| p.map(|v| v & 0xf8) == main).fold(([0u64; 3], 0u64), |(t, n), p| ([t[0] + p[0] as u64, t[1] + p[1] as u64, t[2] + p[2] as u64], n + 1));
+        let paper = paper.0.map(|t| (t / paper.1.max(1)) as u8);
+        let near: u32 = shades.iter().enumerate().filter(|(l, _)| (*l as i32 - light(paper)).abs() < 12).map(|x| x.1).sum();
+        let even = near as f32 > a.size() * 0.45;
         let (paper, ink) = if !even { ([255; 3], [0u8; 3]) } else if light(paper) > 120 { (paper, [0; 3]) } else { (paper, [255; 3]) };
         // Room: a bubble is round, so not up to its corners.
-        let room = match s.bubble { Some(b) => { let i = Area { x: b.x + b.w * 0.12, y: b.y + b.h * 0.12, w: b.w * 0.76, h: b.h * 0.76 }; if i.size() > a.size() { i } else { a } } None => a };
+        let room = match s.bubble { Some(b) => Area { x: b.x + b.w * 0.12, y: b.y + b.h * 0.12, w: b.w * 0.76, h: b.h * 0.76 }, None => a };
         let text = s.english.to_uppercase();
         // Vertical words are narrow: without a bubble around them the English may be a bit wider.
         let room = if s.bubble.is_none() && room.w < h * 0.12 { let by = (h * 0.12 - room.w) / 2.0; let x = (room.x - by).max(0.0); Area { x, w: (room.right() + by).min(w) - x, ..room } } else { room };
