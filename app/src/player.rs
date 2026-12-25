@@ -586,7 +586,8 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
                 let _ = m.set("alang", &lang_list(&c.audio, "en,ja"));
                 let _ = m.set("slang", &lang_list(&c.sub, &engine.app.settings().sub_langs));
                 let _ = m.set("aid", "auto");
-                let _ = m.set("sid", if c.no_subs { "no" } else { "auto" });
+                // (switched off stays off, until you choose some again)
+                let _ = m.set("sid", if crate::settings::local()["subs_off"] == true { "no" } else { "auto" });
             }
             set_night(&m, night_sound());
             // the phone's volume is the volume (swipes change it too); the player itself stays at full
@@ -642,8 +643,8 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
 
 /// The sound and subtitles you chose for what's playing, by language.
 #[derive(Clone, Default)]
-struct Chosen { audio: String, sub: String, no_subs: bool }
-static CHOSEN: Mutex<Chosen> = Mutex::new(Chosen { audio: String::new(), sub: String::new(), no_subs: false });
+struct Chosen { audio: String, sub: String }
+static CHOSEN: Mutex<Chosen> = Mutex::new(Chosen { audio: String::new(), sub: String::new() });
 fn track_lang(m: &Mpv, kind: &str, id: i32) -> String {
     let list: serde_json::Value = m.get_string("track-list").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     list.as_array().into_iter().flatten().find(|t| t["type"] == kind && t["id"].as_i64() == Some(id as i64)).and_then(|t| t["lang"].as_str()).unwrap_or("").to_string()
@@ -1366,7 +1367,8 @@ fn wire(ui: &AppWindow) {
             "sub" if NOW.lock().as_mut().is_some_and(|n| { n.cap.clear(); !n.caps.is_empty() }) => { let _ = m.set("sid", "no"); remember_caption(""); ps.set_sheet("".into()); }
             "sub" => {
                 let _ = m.set("sid", &if t.id == 0 { "no".into() } else { t.id.to_string() });
-                { let mut c = CHOSEN.lock(); c.no_subs = t.id == 0; c.sub = track_lang(&m, "sub", t.id); }
+                CHOSEN.lock().sub = track_lang(&m, "sub", t.id);
+                let mut l = crate::settings::local(); l["subs_off"] = (t.id == 0).into(); crate::settings::save_local_pub(&l);
                 ps.set_sheet("".into());
             }
             "quality" => {

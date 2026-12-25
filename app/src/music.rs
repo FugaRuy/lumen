@@ -56,9 +56,9 @@ struct Player {
     /// The song playing now came by itself, and how many in a row wouldn't play (five: something else is wrong).
     came: bool,
     fails: u32,
-    /// Songs like these keep coming after the last one, and some are being looked up now.
+    /// Songs like these keep coming after the last one; the song whose like are being looked up now.
     radio: bool,
-    more_coming: bool,
+    more_like: String,
     lyrics: Vec<(f64, String)>,
     synced: bool,
     sleep_until: Option<Instant>,
@@ -271,11 +271,12 @@ pub fn play_yt(ui: &AppWindow, songs: Vec<Value>, start: usize, at: f64, radio: 
 /// Fills the queue with YouTube Music's radio for a song.
 fn add_radio(ui: &AppWindow, video_id: String) {
     let Some(engine) = engine() else { return };
-    if with(|p| std::mem::replace(&mut p.more_coming, true)) { return; }
+    // (not twice the same; another song goes first: you tapped it after that)
+    if with(|p| std::mem::replace(&mut p.more_like, video_id.clone()) == video_id) { return; }
     let w = ui.as_weak();
     crate::rt().spawn(async move {
         let r = engine.call("GET", &format!("/api/ytm/radio/{video_id}"), None).await;
-        with(|p| p.more_coming = false);
+        with(|p| if p.more_like == video_id { p.more_like.clear(); });
         let Ok(r) = r else { return };
         let list: Vec<Value> = r.as_array().cloned().unwrap_or_default();
         let _ = slint::invoke_from_event_loop(move || {
