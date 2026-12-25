@@ -41,7 +41,7 @@ pub fn apply_look(ui: &AppWindow) {
 }
 
 fn r(key: &str, kind: &str, title: &str, sub: &str) -> SetRow {
-    SetRow { key: key.into(), kind: kind.into(), title: title.into(), sub: sub.into(), on: false, value: "".into(), options: ModelRc::default(), min: 0, max: 0, action: "".into(), danger: false, icon: Default::default(), tab: 4, tiles: ModelRc::default() }
+    SetRow { key: key.into(), kind: kind.into(), title: title.into(), sub: sub.into(), on: false, value: "".into(), options: ModelRc::default(), action: "".into(), danger: false, icon: Default::default(), tab: 4, tiles: ModelRc::default() }
 }
 pub fn header(t: &str) -> SetRow { r("", "header", t, "") }
 pub fn switch(key: &str, title: &str, sub: &str, on: bool) -> SetRow { SetRow { on, ..r(key, "switch", title, sub) } }
@@ -49,10 +49,48 @@ fn choice(key: &str, title: &str, sub: &str, value: &str, options: &[&str]) -> S
     SetRow { value: value.into(), options: ModelRc::from(Rc::new(VecModel::from(options.iter().map(|o| SharedString::from(*o)).collect::<Vec<_>>()))), ..r(key, "choice", title, sub) }
 }
 pub fn choice_row(key: &str, title: &str, sub: &str, value: &str, options: &[String]) -> SetRow { let o: Vec<&str> = options.iter().map(|x| x.as_str()).collect(); choice(key, title, sub, value, &o) }
-fn number(key: &str, title: &str, sub: &str, value: f64, min: i32, max: i32) -> SetRow {
-    let v = if value.fract() == 0.0 { format!("{}", value as i64) } else { format!("{value}") };
-    SetRow { value: v.into(), min, max, ..r(key, "number", title, sub) }
+/// Amounts you choose from a list instead of typing them: what there is to choose, and how one reads.
+const AMOUNTS: &[(&str, &[f64])] = &[
+    ("watched_at", &[60.0, 70.0, 80.0, 90.0, 95.0]),
+    ("max_size_gb", &[0.0, 2.0, 5.0, 10.0, 20.0, 40.0, 80.0]),
+    ("concurrency", &[1.0, 2.0, 3.0, 4.0, 6.0, 8.0]),
+    ("manga_update_hours", &[0.0, 1.0, 3.0, 6.0, 12.0, 24.0, 72.0, 168.0]),
+    ("manga_ahead", &[0.0, 1.0, 2.0, 3.0, 5.0, 10.0]),
+    ("check_hours", &[1.0, 3.0, 6.0, 12.0, 24.0]),
+    ("seed_ratio", &[1.0, 1.5, 2.0, 3.0, 5.0, 10.0]),
+    ("dl_limit_kb", &[0.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0]),
+    ("ul_limit_kb", &[0.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2000.0]),
+];
+fn amount_words(key: &str, x: f64) -> String {
+    let hours = |h: f64| match h as i64 { 1 => "Every hour".into(), 24 => "Every day".into(), 168 => "Every week".into(), h if h % 24 == 0 => format!("Every {} days", h / 24), h => format!("Every {h} hours") };
+    match key {
+        "watched_at" => format!("{x}%"),
+        "max_size_gb" => if x <= 0.0 { "No limit".into() } else { format!("{x} GB") },
+        "manga_update_hours" => if x <= 0.0 { "Only when I ask".into() } else { hours(x) },
+        "check_hours" => hours(x),
+        "manga_ahead" => match x as i64 { 0 => "Off".into(), 1 => "1 chapter".into(), n => format!("{n} chapters") },
+        "seed_ratio" => format!("{x} times"),
+        "dl_limit_kb" | "ul_limit_kb" => if x <= 0.0 { "No limit".into() } else if x >= 1000.0 { format!("{} MB/s", x / 1000.0) } else { format!("{x} KB/s") },
+        _ => format!("{x}"),
+    }
 }
+/// The list for one amount; what it's now is always in it, also when it was typed in an older Lumen.
+fn amounts(key: &str, now: f64) -> Vec<f64> {
+    let mut l: Vec<f64> = AMOUNTS.iter().find(|a| a.0 == key).map(|a| a.1.to_vec()).unwrap_or_default();
+    if !l.contains(&now) { l.push(now); l.sort_by(f64::total_cmp); }
+    l
+}
+fn amount(key: &str, title: &str, sub: &str, now: f64) -> SetRow {
+    choice_row(key, title, sub, &amount_words(key, now), &amounts(key, now).into_iter().map(|x| amount_words(key, x)).collect::<Vec<_>>())
+}
+/// Speed on websites, as yt-dlp writes it.
+const WEB_SPEED: &[(&str, &str)] = &[("", "No limit"), ("500K", "500 KB/s"), ("1M", "1 MB/s"), ("2M", "2 MB/s"), ("5M", "5 MB/s"), ("10M", "10 MB/s")];
+/// Languages for subtitles.
+const LANGS: &[&str] = &["en", "nl", "de", "fr", "es", "it", "pt", "pl", "sv", "da", "no", "fi", "cs", "hu", "ro", "el", "tr", "ru", "uk", "ar", "he", "hi", "id", "vi", "th", "ja", "ko", "zh"];
+/// "en.*,en,nl.*,nl" → ["en", "nl"]
+fn languages(s: &str) -> Vec<String> { let mut v: Vec<String> = vec![]; for l in s.split(',') { let l = l.trim().trim_end_matches(".*").to_lowercase(); if !l.is_empty() && !v.contains(&l) { v.push(l); } } v }
+fn languages_line(l: &[String]) -> String { l.iter().map(|x| format!("{x}.*,{x}")).collect::<Vec<_>>().join(",") }
+
 pub fn text(key: &str, title: &str, sub: &str, value: &str) -> SetRow { SetRow { value: value.into(), ..r(key, "text", title, sub) } }
 pub fn action(key: &str, title: &str, sub: &str, button: &str, danger: bool) -> SetRow { SetRow { action: button.into(), danger, ..r(key, "action", title, sub) } }
 /// A line of text.
@@ -148,7 +186,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
         }
         "playback" => {
             v.push(switch("autoplay_next", "Play the next episode", "Starts the next one when an episode ends", b("autoplay_next")));
-            v.push(number("watched_at", "Counts as watched at", "Percent of a video you've seen. You can also hold your finger on an episode to mark it.", n("watched_at"), 50, 98));
+            v.push(amount("watched_at", "Counts as watched at", "Or hold your finger on an episode to mark it", n("watched_at")));
             let ahead: Vec<&str> = crate::player::AHEAD.iter().map(|d| d.0).collect();
             v.push(choice("skip_parts", "Skip intros and endings", "Of series and anime, when others have noted where they are", crate::player::SKIP.iter().find(|x| Some(x.0) == l["skip_parts"].as_str()).unwrap_or(&crate::player::SKIP[0]).1, &crate::player::SKIP.map(|x| x.1)));
             v.push(choice("ahead", "Load movies and shows ahead", "Only this much is fetched past where you are, and what you've watched stays on the phone. More helps on a shaky connection, less saves data.", l["ahead"].as_str().unwrap_or(ahead[1]), &ahead));
@@ -158,21 +196,18 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             "Playback"
         }
         "sources" => {
-            v.push(header("Picking a stream"));
             let opts = labels(QUALITY);
             v.push(choice("pref_quality", "Preferred quality", "What Play picks first, and the best match in the sources list", label(QUALITY, &quality), &opts.iter().map(String::as_str).collect::<Vec<_>>()));
-            v.push(number("max_size_gb", "Largest file", "In GB — bigger ones are ranked last (0 = no limit)", n("max_size_gb"), 0, 200));
+            v.push(amount("max_size_gb", "Largest file", "Bigger ones go to the end of the list", n("max_size_gb")));
             v.push(switch("prefer_dual", "Prefer dual audio", "Ranks streams with two languages higher", b("prefer_dual")));
             v.push(switch("prefer_dub", "Prefer dubbed anime", "", b("prefer_dub")));
             "Quality"
         }
         "addons" => {
-            v.push(header("Add a source"));
-            if !addon_list.iter().any(|a| a["url"].as_str().is_some_and(|u| u.contains("torrentio"))) {
-                v.push(action("add-torrentio", "Torrentio", "Torrents for movies, shows and anime — one tap", "Add", false));
+            v.push(SetRow { icon: ic.get_add(), ..r("connect", "big", "Add an add-on", "Paste its link: Lumen sees what it is") });
+            if !addon_list.iter().any(|a| a["name"] == "Torrentio" || a["url"].as_str().is_some_and(|u| u.contains("torrentio"))) {
+                v.push(action("add-torrentio", "Torrentio", "Torrents for movies, shows and anime", "Add", false));
             }
-            v.push(action("addon-paste", "Paste a link", "Copy an add-on's link (manifest.json or stremio://) in your browser, then tap here", "Paste", false));
-            v.push(text("addon-url", "Type a link", "The add-on's manifest.json link", ""));
             v.push(header("Your add-ons"));
             if !addon_list.is_empty() { v.push(action("test-addons", "Do they work?", "Tests each one and says how fast it is, or why it doesn't work", "Test", false)); }
             if addon_list.is_empty() { v.push(info("None yet", "")); }
@@ -184,7 +219,13 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             "Add-ons"
         }
         "subtitles" => {
-            v.push(text("sub_langs", "Languages", "In order, e.g. en,de", &st("sub_langs")));
+            let mine = languages(&st("sub_langs"));
+            let mut names: Vec<String> = LANGS.iter().map(|l| crate::player::lang_name(l)).collect();
+            names[1..].sort();
+            let name = |i: usize| mine.get(i).map(|l| crate::player::lang_name(l));
+            v.push(choice_row("sub_lang_1", "Language", "", &name(0).unwrap_or_else(|| "English".into()), &names));
+            names.insert(0, "None".into());
+            v.push(choice_row("sub_lang_2", "Second language", "For when there are none in the first", &name(1).unwrap_or_else(|| "None".into()), &names));
             v.push(switch("auto_subs", "Find subtitles online", "Searches OpenSubtitles when a video has none in your language", b("auto_subs")));
             v.push(switch("subtitles", "Save subtitles with downloads", "Keeps them next to downloaded videos", b("subtitles")));
             if let Some(e) = engine() {
@@ -201,7 +242,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             let cur = presets.iter().find(|p| p["id"].as_str() == Some(&st("default_preset"))).and_then(|p| p["name"].as_str()).unwrap_or("");
             v.push(choice("default_preset", "Video quality", "For YouTube and other sites", cur, &names.iter().map(String::as_str).collect::<Vec<_>>()));
             v.push(switch("wifi_only", "Only on Wi-Fi", "Downloads wait while you're on mobile data. Watching and listening still work.", b("wifi_only")));
-            v.push(number("concurrency", "Downloads at once", "", n("concurrency"), 1, 8));
+            v.push(amount("concurrency", "Downloads at once", "", n("concurrency")));
             v.push(header("Movies and shows"));
             v.push(switch("night_only", "Only at night", &if b("night_only") { format!("From {} until {}, on Wi-Fi, also when Lumen is closed. Leave the phone on its charger. Songs, books and chapters don't wait.", hour(n("night_from")), hour(n("night_to"))) } else { "Big downloads wait for the night and for Wi-Fi".to_string() }, b("night_only")));
             if b("night_only") {
@@ -234,14 +275,14 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(page("manga-cats", ic.get_label(), "Manga categories", "Order your library"));
             v.push(action("manga-mihon", "Mihon backup", "Brings your library, categories and what you've read (.tachibk)", "Choose", false));
             v.push(header("New chapters"));
-            v.push(number("manga_update_hours", "Check manga for new chapters", "Every this many hours (0 = only when you ask)", n("manga_update_hours"), 0, 168));
-            v.push(switch("manga_auto_dl", "Download new chapters", "Of manga in your library", b("manga_auto_dl")));
-            v.push(number("manga_ahead", "Download ahead while reading", "Chapters (0 = off)", n("manga_ahead"), 0, 20));
+            v.push(amount("manga_update_hours", "Check for new chapters", "Of manga in your library", n("manga_update_hours")));
+            v.push(switch("manga_auto_dl", "Download new chapters", "By itself, as soon as they're found", b("manga_auto_dl")));
+            v.push(amount("manga_ahead", "Download ahead while reading", "", n("manga_ahead")));
             v.push(switch("manga_skip_completed", "Skip finished series when checking", "", b("manga_skip_completed")));
             if let Some(e) = engine() {
                 let mb = lumen::eyes::size() / 1_000_000;
                 v.push(header("Japanese pages in English"));
-                v.push(info("English, at the bottom of the reader", &format!("The phone reads the speech bubbles and writes English in them. It gets {mb} MB for that, once. With Baberu OCR, ascon-bubble and LFM2 by Liquid AI.")));
+                v.push(info("English, at the bottom of the reader", &format!("The phone reads the speech bubbles and writes English in them. It gets {mb} MB for that, once.")));
                 if lumen::eyes::ready(&e.app) { v.push(action("eyes-delete", "What it needs to translate", &format!("{mb} MB, and the pages it translated"), "Delete", true)); }
             }
             "Manga"
@@ -251,31 +292,41 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             let yt = engine().map(|e| lumen::ytaccount::list(&e.app)).unwrap_or_default();
             let names: Vec<&str> = yt["accounts"].as_array().into_iter().flatten().filter_map(|a| a["name"].as_str()).collect();
             v.push(action("yt-account", "YouTube and Music", &if names.is_empty() { "Not signed in".to_string() } else { format!("Signed in: {}", names.join(", ")) }, if names.is_empty() { "Sign in" } else { "Manage" }, false));
+            v.push(header("Keeps track of what you watch and read"));
             for t in track.as_array().into_iter().flatten() {
-                let id = t["id"].as_str().unwrap_or("");
+                let (id, user, err) = (t["id"].as_str().unwrap_or(""), t["user"].as_str().unwrap_or(""), t["error"].as_str().unwrap_or(""));
                 let name = t["name"].as_str().unwrap_or(id);
-                v.push(header(name));
-                if t["connected"] == true {
-                    let user = t["user"].as_str().unwrap_or("");
-                    v.push(action(&format!("track-off:{id}"), name, &format!("Connected{}", if user.is_empty() { String::new() } else { format!(" as {user}") }), "Disconnect", false));
-                } else if t["has_keys"] == true {
-                    let err = t["error"].as_str().unwrap_or("");
-                    v.push(action(&format!("track-on:{id}"), name, if err.is_empty() { "Not connected" } else { err }, "Connect", false));
-                } else {
-                    v.push(text(&format!("track-key:{id}"), "App key", &format!("Your own {name} app's client ID (redirect: {})", t["redirect"].as_str().unwrap_or("")), ""));
-                }
-                if t["has_keys"] == true && t["has_secret"] != true && id != "anilist" {
-                    v.push(text(&format!("track-secret:{id}"), "Client secret", "", ""));
-                }
+                if t["connected"] == true { v.push(action(&format!("track-off:{id}"), name, &format!("Connected{}", if user.is_empty() { String::new() } else { format!(" as {user}") }), "Disconnect", false)); }
+                else { v.push(action(&format!("page:track-{id}"), name, if !err.is_empty() { err } else { match id { "trakt" => "Movies and shows", _ => "Anime and manga" } }, "Connect", false)); }
             }
             if track.as_array().is_some_and(|a| a.iter().any(|t| t["connected"] == true)) {
-                v.push(header(""));
                 v.push(action("track-sync", "Sync now", "Sends what you've watched and read", "Sync", false));
             }
             "Accounts"
         }
+        // Connecting a tracker: it wants a key of your own, once.
+        _ if at.starts_with("track-") => {
+            let id = &at[6..];
+            let none = Value::Null;
+            let t = track.as_array().into_iter().flatten().find(|t| t["id"] == id).unwrap_or(&none);
+            let name = t["name"].as_str().unwrap_or(id).to_string();
+            if t["connected"] == true {
+                v.push(info("Connected", t["user"].as_str().unwrap_or("")));
+                v.push(action(&format!("track-off:{id}"), "Disconnect", "", "Disconnect", false));
+                return (name, v);
+            }
+            let redirect = t["redirect"].as_str().unwrap_or("");
+            v.push(note(&format!("{name} only lets an app in with a key you make yourself. That's free and you do it once.")));
+            v.push(action(&format!("track-site:{id}"), "1. Make an app there", "Any name will do", "Open", false));
+            v.push(action(&format!("copy:{redirect}"), "2. Give it this address", redirect, "Copy", false));
+            let secret = id != "anilist";
+            v.push(text(&format!("track-key:{id}"), if secret { "3. Type its Client ID here" } else { "3. Type its ID here" }, if t["has_keys"] == true { "Done. Tap to change it" } else { "" }, ""));
+            if secret && t["has_keys"] == true { v.push(text(&format!("track-secret:{id}"), "4. And its Client Secret", if t["has_secret"] == true { "Done. Tap to change it" } else if id == "mal" { "Leave it if there is none" } else { "" }, "")); }
+            if t["has_keys"] == true && (id != "trakt" || t["has_secret"] == true) { v.push(big(&format!("track-on:{id}"), &format!("Connect {name}"), t["error"].as_str().filter(|e| !e.is_empty()).unwrap_or("Opens its page in your browser"))); }
+            return (name, v);
+        }
         "own" => { crate::own::rows(&mut v); "My files" }
-        "notify" => { crate::news::rows(s, number("check_hours", "How often", "Every this many hours. Manga has its own under Settings → Manga.", n("check_hours"), 1, 168), ic, &mut v); "Notifications" }
+        "notify" => { crate::news::rows(s, amount("check_hours", "How often", "Manga has its own: Settings → Manga", n("check_hours")), ic, &mut v); "Notifications" }
         "news" => { crate::news::list(ic, &mut v); "What's new" }
         "update" => { crate::welcome::update_rows(&mut v); "New version" }
         "private" => { crate::space::rows(&mut v); "Private space" }
@@ -295,17 +346,15 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             "Backup"
         }
         "look" => {
-            v.push(header("Colours"));
             v.push(switch("tab_colours", "A colour for each tab", "Violet for music, red for YouTube, gold for films, green for reading, blue for settings. Off: Lumen's orange everywhere.", l["colours"] != "one"));
             v.push(switch("cover_colours", "Colours from covers", "A song, album, film or book gives its page the colours of its picture", l["cover_colours"] != false));
-            v.push(header("Background"));
-            v.push(switch("oled", "Pure black", "Black background — saves battery on OLED screens", l["oled"] == true));
+            v.push(switch("oled", "Pure black", "A black background. Saves battery on your kind of screen (OLED)", l["oled"] == true));
             "Colours"
         }
         "advanced" => {
             v.push(tiles("", vec![
                 page("torrents", ic.get_swap_horiz_fill(), "Torrents", if b("killswitch") { "Only with a VPN" } else { "Work without a VPN" }),
-                page("network", ic.get_speed_fill(), "Speed limits", &if n("dl_limit_kb") > 0.0 { format!("{} KB/s down", n("dl_limit_kb") as i64) } else { "No limit".to_string() }),
+                page("network", ic.get_speed_fill(), "Speed limits", &if n("dl_limit_kb") > 0.0 { format!("{} down", amount_words("dl_limit_kb", n("dl_limit_kb"))) } else { "No limit".to_string() }),
                 page("tools", ic.get_update_fill(), "yt-dlp", &info_v["tools"]["ytdlp"].as_str().map(|x| format!("Version {x}")).unwrap_or_else(|| "Update it here".into())),
             ]));
             v.push(header("Privacy"));
@@ -327,23 +376,26 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(header("Downloading"));
             let opts = labels(SEED);
             v.push(choice("seed_mode", "After downloading", "Share back, or stop when it's done", label(SEED, &st("seed_mode")), &opts.iter().map(String::as_str).collect::<Vec<_>>()));
-            if st("seed_mode") == "ratio" { v.push(number("seed_ratio", "Seed until ratio", "", n("seed_ratio"), 0, 10)); }
+            if st("seed_mode") == "ratio" { v.push(amount("seed_ratio", "Share back", "How many times what you downloaded", n("seed_ratio"))); }
             v.push(switch("block_risky", "Skip risky files", "Never downloads programs and scripts from torrents", b("block_risky")));
             "Torrents"
         }
         "network" => {
             v.push(header("Torrents"));
-            v.push(number("dl_limit_kb", "Download limit", "KB/s (0 = no limit)", n("dl_limit_kb"), 0, 1_000_000));
-            v.push(number("ul_limit_kb", "Upload limit", "KB/s (0 = no limit)", n("ul_limit_kb"), 0, 1_000_000));
-            v.push(header("Websites"));
-            v.push(text("rate_limit", "Download limit", "e.g. 2M for 2 MB/s — empty for no limit", &st("rate_limit")));
+            v.push(amount("dl_limit_kb", "Downloading", "", n("dl_limit_kb")));
+            v.push(amount("ul_limit_kb", "Sharing back", "", n("ul_limit_kb")));
+            v.push(header("YouTube and other sites"));
+            let now = st("rate_limit");
+            let mut opts = labels(WEB_SPEED);
+            let shown = match WEB_SPEED.iter().find(|x| x.0 == now) { Some(x) => x.1.to_string(), None => { opts.push(now.clone()); now } };
+            v.push(choice_row("rate_limit", "Downloading", "", &shown, &opts));
             "Speed limits"
         }
         "tools" => {
             let tools = &info_v["tools"];
-            v.push(info("yt-dlp", tools["ytdlp"].as_str().unwrap_or("?")));
-            v.push(info("ffmpeg", tools["ffmpeg"].as_str().unwrap_or("?").split_whitespace().next().unwrap_or("?")));
-            v.push(action("ytdlp-update", "Update yt-dlp", "Gets the newest version (fixes sites that stopped working)", "Update", false));
+            // (only used for downloads)
+            v.push(info("Downloads from websites", &tools["ytdlp"].as_str().map(|x| format!("With yt-dlp, version {x}")).unwrap_or_else(|| "With yt-dlp".into())));
+            v.push(action("ytdlp-update", "A site stopped working?", "The newest version often fixes it", "Update", false));
             "yt-dlp"
         }
         "about" => {
@@ -451,19 +503,6 @@ pub fn wire(ui: &AppWindow) {
             return;
         }
         if k.starts_with("manga-") && !matches!(k.as_str(), "manga-done") { crate::manga::set_text(&ui, &k, val); return; }
-        if k == "addon-url" {
-            let Some(engine) = engine() else { return };
-            ui.global::<SettingsState>().set_busy(true);
-            let w = w.clone();
-            crate::rt().spawn(async move {
-                match engine.call("POST", "/api/addons", Some(json!({ "url": val }))).await {
-                    Ok(m) => crate::toast(w.clone(), format!("Added {}", m["name"].as_str().unwrap_or("the add-on"))),
-                    Err(e) => crate::toast(w.clone(), format!("Couldn't add it: {e}")),
-                }
-                reload(w);
-            });
-            return;
-        }
         change(&ui, move |s| {
             match k.as_str() {
                 "pref_quality" => s[k.as_str()] = json!(value_of(QUALITY, &val).unwrap_or(val.clone())),
@@ -475,12 +514,19 @@ pub fn wire(ui: &AppWindow) {
                 }
                 "delete_watched_days" => s[k.as_str()] = json!(TIDY.iter().find(|d| d.1 == val).map(|d| d.0).unwrap_or(0)),
                 "night_from" | "night_to" => s[k.as_str()] = json!(val.split(':').next().and_then(|h| h.parse::<u32>().ok()).unwrap_or(0)),
-                "watched_at" => s[k.as_str()] = json!(val.trim_end_matches('%').trim().parse::<u32>().map_err(|_| "Type a number".to_string())?.clamp(50, 98)),
-                "sub_langs" | "rate_limit" => s[k.as_str()] = json!(val),
-                "max_size_gb" | "seed_ratio" => s[k.as_str()] = json!(val.replace(',', ".").parse::<f64>().map_err(|_| "Type a number".to_string())?.max(0.0)),
+                "rate_limit" => s[k.as_str()] = json!(value_of(WEB_SPEED, &val).unwrap_or(val.clone())),
+                "sub_lang_1" | "sub_lang_2" => {
+                    let mut l = languages(s["sub_langs"].as_str().unwrap_or(""));
+                    let code = LANGS.iter().find(|c| crate::player::lang_name(c) == val).map(|c| c.to_string());
+                    if l.is_empty() { l.push("en".into()); }
+                    if k == "sub_lang_1" { if let Some(c) = code { l[0] = c; } } else { l.truncate(1); l.extend(code); }
+                    l.dedup();
+                    s["sub_langs"] = json!(languages_line(&l));
+                }
                 _ => {
-                    let x: i64 = val.parse().map_err(|_| "Type a whole number".to_string())?;
-                    s[k.as_str()] = json!(x.max(0));
+                    let now = s[k.as_str()].as_f64().unwrap_or(0.0);
+                    let Some(x) = amounts(&k, now).into_iter().find(|x| amount_words(&k, *x) == val) else { return Err("That isn't in the list".into()) };
+                    s[k.as_str()] = if matches!(k.as_str(), "max_size_gb" | "seed_ratio") { json!(x) } else { json!(x as i64) };
                 }
             }
             Ok(())
@@ -504,18 +550,6 @@ pub fn wire(ui: &AppWindow) {
         }
         match k.as_str() {
             "test-addons" => { crate::tester::open(&ui); }
-            "addon-paste" => {
-                let Some(link) = crate::jvm::clipboard().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) else { crate::toast(w, "The clipboard is empty — copy the add-on's link first".into()); return };
-                let link = link.split_whitespace().find(|x| x.starts_with("http") || x.starts_with("stremio://")).unwrap_or(&link).to_string();
-                ui.global::<SettingsState>().set_busy(true);
-                crate::rt().spawn(async move {
-                    match engine.call("POST", "/api/addons", Some(json!({ "url": link }))).await {
-                        Ok(m) => crate::toast(w.clone(), format!("Added {}", m["name"].as_str().unwrap_or("the add-on"))),
-                        Err(e) => crate::toast(w.clone(), format!("Couldn't add it: {e}")),
-                    }
-                    reload(w);
-                });
-            }
             "add-torrentio" => {
                 ui.global::<SettingsState>().set_busy(true);
                 crate::rt().spawn(async move {
@@ -602,13 +636,16 @@ pub fn wire(ui: &AppWindow) {
                 let id = k.trim_start_matches("addon-remove:").to_string();
                 crate::rt().spawn(async move { crate::undo::call(w, "DELETE", &format!("/api/addons/{id}"), None, |_| "Add-on removed".into(), |ui| reload(ui.as_weak())).await; });
             }
+            _ if k.starts_with("copy:") => { crate::jvm::set_clipboard(&k[5..]); crate::toast(w, "Copied".into()); }
+            _ if k.starts_with("track-site:") => crate::jvm::open_url(match &k[11..] { "anilist" => "https://anilist.co/settings/developer", "mal" => "https://myanimelist.net/apiconfig", _ => "https://trakt.tv/oauth/applications" }),
             _ if k.starts_with("track-on:") => {
                 let svc = k.trim_start_matches("track-on:").to_string();
                 crate::rt().spawn(async move {
                     match engine.call("POST", &format!("/api/track/{svc}/connect"), None).await {
                         Ok(r) => {
                             if let Some(code) = r["code"].as_str() {
-                                crate::toast(w.clone(), format!("Enter the code {code} on the page that opens"));
+                                crate::jvm::set_clipboard(code); // (the browser hides this message)
+                                crate::toast(w.clone(), format!("Your code is {code}. It's copied: paste it on the page that opens"));
                             }
                             if let Some(u) = r["url"].as_str() { crate::jvm::open_url(u); }
                         }

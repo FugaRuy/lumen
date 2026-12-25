@@ -79,9 +79,11 @@ export component HoldArea inherits TouchArea {
     callback tapped();
     callback held();
     property <bool> done;
-    changed pressed => { if self.pressed { root.done = false; } }
+    property <int> ticks;
+    changed pressed => { if self.pressed { root.done = false; root.ticks = 0; } }
     clicked => { if !root.done { root.tapped(); } }
-    Timer { interval: 420ms; running: root.pressed && root.can-hold && !root.done; triggered => { root.done = true; Touch.felt(); root.held(); } }
+    // (in small steps: after a hiccup of the screen, one long wait would be over before the finger's movement is known)
+    Timer { interval: 70ms; running: root.pressed && root.can-hold && !root.done; triggered => { root.ticks += 1; if root.ticks >= 6 { root.done = true; Touch.felt(); root.held(); } } }
 }
 
 /// 40 dp icon button with a 48 dp touch area.
@@ -586,39 +588,6 @@ export component ShelfRow inherits VerticalLayout {
     }
 }
 
-/// Centred message for empty screens.
-export component EmptyState inherits VerticalLayout {
-    in property <image> icon;
-    in property <string> title;
-    in property <string> body;
-    alignment: center;
-    spacing: 12px;
-    padding: 32px;
-    HorizontalLayout {
-        alignment: center;
-        Rectangle {
-            width: 96px; height: 96px; border-radius: 48px;
-            background: @linear-gradient(145deg, Theme.primary-container 0%, Theme.tertiary-container 100%);
-            Image { source: root.icon; width: 44px; height: 44px; colorize: Theme.on-primary-container; }
-        }
-    }
-    Label {
-        text: root.title;
-        font-family: Theme.display;
-        font-weight: Type.bold;
-        font-size: Type.title-large;
-        horizontal-alignment: center;
-        wrap: word-wrap;
-    }
-    Label {
-        text: root.body;
-        font-size: Type.body-medium;
-        color: Theme.on-surface-variant;
-        horizontal-alignment: center;
-        wrap: word-wrap;
-    }
-}
-
 /// One tap downloads it: a big round button (the whole 64 dp square reacts, so a thumb can't miss) that then shows
 /// how far the download is, and a check when it's on the phone.
 export component GetButton inherits Rectangle {
@@ -678,6 +647,42 @@ export component FilledButton inherits Rectangle {
         }
     }
     ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+/// Centred message for empty screens.
+export component EmptyState inherits VerticalLayout {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> body;
+    in property <string> action;        // a button for what the words tell you to do
+    callback clicked();
+    alignment: center;
+    spacing: 12px;
+    padding: 32px;
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 96px; height: 96px; border-radius: 48px;
+            background: @linear-gradient(145deg, Theme.primary-container 0%, Theme.tertiary-container 100%);
+            Image { source: root.icon; width: 44px; height: 44px; colorize: Theme.on-primary-container; }
+        }
+    }
+    Label {
+        text: root.title;
+        font-family: Theme.display;
+        font-weight: Type.bold;
+        font-size: root.title.character-count > 70 ? Type.body-large : Type.title-large;     // (a whole explanation isn't a title)
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if root.body != "": Label {
+        text: root.body;
+        font-size: Type.body-medium;
+        color: Theme.on-surface-variant;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if root.action != "": HorizontalLayout { alignment: center; padding-top: 8px; FilledButton { height: 48px; text: root.action; clicked => { root.clicked(); } } }
 }
 
 export component Chip inherits Rectangle {
@@ -930,9 +935,19 @@ export component Dialog inherits Rectangle {
         col := VerticalLayout {
             padding: 24px;
             spacing: 16px;
-            Label { text: root.title; font-family: Theme.display; font-weight: Type.bold; font-size: Type.headline-small; wrap: word-wrap; }
-            if root.body != "": Label { text: root.body; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; }
-            @children
+            // (longer than the screen: it scrolls, and the buttons stay in sight)
+            Flickable {
+                height: min(all.preferred-height, root.height - 220px);
+                content-height: all.preferred-height;
+                interactive: all.preferred-height > self.height;
+                all := VerticalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    Label { text: root.title; font-family: Theme.display; font-weight: Type.bold; font-size: Type.headline-small; wrap: word-wrap; }
+                    if root.body != "": Label { text: root.body; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; }
+                    @children
+                }
+            }
             HorizontalLayout {
                 alignment: end;
                 spacing: 8px;

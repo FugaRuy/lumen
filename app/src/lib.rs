@@ -392,7 +392,7 @@ thread_local! {
 /// A short message at the bottom (Material snackbar), gone after 3 s.
 pub fn toast(ui: slint::Weak<AppWindow>, msg: String) {
     if msg.is_empty() { return; }
-    let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { show_toast(&ui, &msg, "", None, 3000); } });
+    let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { let msg = lumen::words::once(&msg); show_toast(&ui, &msg, "", None, lumen::words::time_to_read(&msg)); } });
 }
 /// A message with a button in it ("Undo"). It stays a bit longer.
 pub fn toast_with(ui: slint::Weak<AppWindow>, msg: String, button: &'static str, act: impl FnOnce(&AppWindow) + Send + 'static) {

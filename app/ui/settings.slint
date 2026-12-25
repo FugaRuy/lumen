@@ -17,14 +17,12 @@ export struct SetTile {
 
 export struct SetRow {
     key: string,
-    kind: string,        // tiles | foot | header | switch | choice | number | text | action | info
+    kind: string,        // tiles | foot | header | switch | choice | text | action | info
     title: string,
     sub: string,
     on: bool,            // switch
-    value: string,       // choice / number / text current value (shown on the right for choice/number)
+    value: string,       // what it is now (on the right)
     options: [string],   // choice
-    min: int,
-    max: int,
     action: string,      // action button text ("" = whole row is the action)
     danger: bool,
     icon: image,         // page rows
@@ -186,7 +184,7 @@ component Row inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 toggled(v) => { SettingsState.set-switch(root.r.key, v); }
             }
-            if root.r.kind == "choice" || root.r.kind == "number" || (root.r.kind == "text" && root.r.value != ""): Label {
+            if root.r.kind == "choice" || (root.r.kind == "text" && root.r.value != ""): Label {
                 text: root.r.value;
                 color: Theme.primary;
                 font-size: Type.body-medium;
@@ -242,34 +240,34 @@ export component SettingsScreen inherits Page {
         dismiss: "";
         confirmed => { root.choosing = false; }
         dismissed => { root.choosing = false; }
-        for o in root.editing.options: Rectangle {
-            height: 48px;
-            StateLayer { pressed: ota.pressed; border-radius: 24px; }
-            ota := TouchArea { clicked => { SettingsState.set-value(root.editing.key, o); root.choosing = false; } }
-            HorizontalLayout {
-                spacing: 16px;
-                Rectangle {
-                    width: 20px; height: 20px; y: (parent.height - 20px) / 2;
-                    border-radius: 10px;
-                    border-width: 2px;
-                    border-color: o == root.editing.value ? Theme.primary : Theme.on-surface-variant;
-                    if o == root.editing.value: Rectangle { width: 10px; height: 10px; border-radius: 5px; background: Theme.primary; }
+        VerticalLayout {
+            for o in root.editing.options: Rectangle {
+                height: 48px;
+                StateLayer { pressed: ota.pressed; border-radius: 24px; }
+                ota := TouchArea { clicked => { SettingsState.set-value(root.editing.key, o); root.choosing = false; } }
+                HorizontalLayout {
+                    spacing: 16px;
+                    Rectangle {
+                        width: 20px; height: 20px; y: (parent.height - 20px) / 2;
+                        border-radius: 10px;
+                        border-width: 2px;
+                        border-color: o == root.editing.value ? Theme.primary : Theme.on-surface-variant;
+                        if o == root.editing.value: Rectangle { width: 10px; height: 10px; border-radius: 5px; background: Theme.primary; }
+                    }
+                    Label { text: o; font-size: Type.body-large; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                 }
-                Label { text: o; font-size: Type.body-large; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
             }
         }
     }
 
-    // A number or text.
+    // Text.
     if root.typing: Dialog {
         title: root.editing.title;
-        body: root.editing.kind == "number" ? "From " + root.editing.min + " to " + root.editing.max : "";
         confirm: "Save";
         confirmed => { SettingsState.set-value(root.editing.key, root.draft); root.typing = false; }
         dismissed => { root.typing = false; }
         TextField {
             text <=> root.draft;
-            input-type: root.editing.kind == "number" ? InputType.decimal : InputType.text;
             accepted(t) => { SettingsState.set-value(root.editing.key, t); root.typing = false; }
             init => { self.focus-input(); }
         }

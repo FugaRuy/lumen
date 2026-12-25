@@ -121,7 +121,6 @@ fn go(ui: &AppWindow, method: &'static str, path: String, body: Value, ok: impl 
 /// "400 The address must…" → "The address must…"
 /// An error of the engine as words for the screen: without its number, and without the note for the "Open the site" button (check.rs).
 pub fn plain(e: &str) -> String { crate::check::split(e).0 }
-pub fn no_number(e: &str) -> String { e.split_once(' ').filter(|x| x.0.len() == 3 && x.0.parse::<u16>().is_ok()).map(|x| x.1.to_string()).unwrap_or(e.to_string()) }
 
 pub fn set_switch(ui: &AppWindow, key: &str, on: bool) {
     let Some((what, id)) = key.split_once(':') else { return };

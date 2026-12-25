@@ -365,7 +365,7 @@ async fn run(app: App, id: u64) {
         }),
         Ok(()) => {}
         Err(e) => {
-            let msg = crate::ytdlp::friendly(&e.to_string());
+            let msg = crate::words::clear(&crate::ytdlp::friendly(&e.to_string()));
             if let Some(item) = job.item_id {
                 if cancelled {
                     app.db.set_status(item, "remote", None, "");

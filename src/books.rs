@@ -32,9 +32,9 @@ pub fn section_ok(s: &str) -> Result<&str> {
 async fn get_text(app: &App, url: &str, auth: Option<(&str, &str)>) -> Result<String> {
     let mut r = app.http.get(url).header("User-Agent", UA).timeout(Duration::from_secs(30));
     if let Some((u, p)) = auth { r = r.basic_auth(u, Some(p)); }
-    let res = r.send().await.map_err(|e| anyhow!("Couldn't reach {}: {e}", host_of(url)))?;
+    let res = r.send().await.map_err(|e| anyhow!("{}", crate::words::clear(&format!("Couldn't reach {}: {e}", host_of(url)))))?;
     if res.status() == reqwest::StatusCode::UNAUTHORIZED { bail!("{} wants a login (add your username in the catalog settings)", host_of(url)); }
-    let res = res.error_for_status().map_err(|e| anyhow!("{}: {e}", host_of(url)))?;
+    let res = res.error_for_status().map_err(|e| anyhow!("{}", crate::words::clear(&format!("{}: {e}", host_of(url)))))?;
     Ok(res.text().await?)
 }
 
@@ -56,7 +56,8 @@ fn join_url(base: &str, href: &str) -> String {
 /// Audiobooks: LibriVox. Manga & comics: your catalogs (paste links for everything else).
 pub async fn search(app: &App, section: &str, q: &str) -> Result<Value> {
     let q = q.trim();
-    if q.is_empty() { return Ok(json!([])); }
+    // (nothing typed: the free audiobooks people listen to most)
+    if q.is_empty() && section != "audiobook" { return Ok(json!({ "results": [], "errors": [] })); }
     let mut out: Vec<Value> = vec![];
     let mut errors: Vec<String> = vec![];
     match section {
@@ -68,8 +69,11 @@ pub async fn search(app: &App, section: &str, q: &str) -> Result<Value> {
         "audiobook" => match librivox_search(app, q).await { Ok(v) => out.extend(v), Err(e) => errors.push(format!("LibriVox: {e}")) },
         _ => {}
     }
-    for c in app.db.catalogs().into_iter().filter(|c| !c.builtin) {
-        match opds_search(app, &c, q).await {
+    // All of your own at once: one that doesn't answer holds nothing up.
+    let own: Vec<_> = app.db.catalogs().into_iter().filter(|c| !c.builtin && !q.is_empty()).collect();
+    let found = futures::future::join_all(own.iter().map(|c| async move { tokio::time::timeout(Duration::from_secs(20), opds_search(app, c, q)).await.unwrap_or_else(|_| Err(anyhow!("it doesn't answer"))) })).await;
+    for (c, r) in own.into_iter().zip(found) {
+        match r {
             Ok(feed) => out.extend(feed["entries"].as_array().cloned().unwrap_or_default().into_iter().map(|mut e| { e["from"] = json!(c.title); e })),
             Err(e) => errors.push(format!("{}: {e}", c.title)),
         }
@@ -134,7 +138,7 @@ async fn ia_file(app: &App, ia: &str) -> Result<(String, String)> {
 /// LibriVox's own API can only match titles from the first word, so search its recordings on
 /// the Internet Archive (where LibriVox keeps them) by any words in the title or author.
 async fn librivox_search(app: &App, q: &str) -> Result<Vec<Value>> {
-    let query = format!("collection:(librivoxaudio) AND ({})", q.replace(['(', ')', ':', '"'], " "));
+    let query = if q.is_empty() { "collection:(librivoxaudio)".to_string() } else { format!("collection:(librivoxaudio) AND ({})", q.replace(['(', ')', ':', '"'], " ")) };
     let url = format!("https://archive.org/advancedsearch.php?q={}&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=runtime&sort[]=downloads+desc&rows=24&output=json", enc(&query));
     let v = get_json(app, &url).await?;
     Ok(v["response"]["docs"].as_array().cloned().unwrap_or_default().iter().filter_map(|d| {
@@ -222,9 +226,14 @@ pub async fn opds_open(app: &App, url: &str) -> Result<Value> {
 
 async fn opds_search(app: &App, c: &crate::db::Catalog, q: &str) -> Result<Value> {
     let root = opds_open(app, &c.url).await?;
-    let tpl = root["search"].as_str().ok_or_else(|| anyhow!("no search"))?;
-    let url = tpl.replace("{searchTerms}", &enc(q)).replace("{?query}", &format!("?query={}", enc(q)));
-    opds_open(app, &url).await
+    let tpl = root["search"].as_str().ok_or_else(|| anyhow!("it can't be searched"))?;
+    opds_open(app, &fill(tpl, q)).await
+}
+
+/// The words in a catalog's search address. Its other blanks ("{startPage?}") stay empty.
+pub fn fill(tpl: &str, q: &str) -> String {
+    let t = tpl.replace("{searchTerms}", &enc(q)).replace("{?query}", &format!("?query={}", enc(q)));
+    crate::re!(r"\{[^{}]*\}").replace_all(&t, "").into_owned()
 }
 
 /// An OPDS 1.x (Atom) feed: navigation links, books with their download links, next page, search.

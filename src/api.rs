@@ -17,7 +17,7 @@ use tower_http::services::ServeFile;
 pub struct ApiErr(anyhow::Error);
 impl IntoResponse for ApiErr {
     fn into_response(self) -> Response {
-        (StatusCode::BAD_REQUEST, Json(json!({ "error": self.0.to_string() }))).into_response()
+        (StatusCode::BAD_REQUEST, Json(json!({ "error": crate::words::clear(&self.0.to_string()) }))).into_response()
     }
 }
 impl<E: Into<anyhow::Error>> From<E> for ApiErr {
@@ -1845,7 +1845,7 @@ async fn catalogs_open(State(app): State<App>, Query(q): Query<HashMap<String, S
         Some(term) => {
             let root = crate::books::opds_open(&app, &url).await?;
             let tpl = root["search"].as_str().ok_or_else(|| anyhow::anyhow!("This catalog has no search"))?;
-            tpl.replace("{searchTerms}", &crate::jobs::urlenc(term))
+            crate::books::fill(tpl, term)
         }
         None => url,
     };

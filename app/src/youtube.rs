@@ -208,7 +208,7 @@ fn load_feed(ui: &AppWindow, more: bool) {
                     let next = if view == 0 { v["next"].as_str().map(String::from) } else { None };
                     fill(&ui, Which::Feed, items, next, more);
                 }
-                Err(e) => { list(Which::Feed, |l| l.busy = false); if !more { ys.set_note(format!("Couldn't reach YouTube: {e}").into()); } }
+                Err(e) => { list(Which::Feed, |l| l.busy = false); if !more { ys.set_note(lumen::words::once(&format!("Couldn't reach YouTube: {e}")).into()); } }
             }
         });
     });
@@ -276,7 +276,7 @@ fn load_page(ui: &AppWindow, more: bool) {
                     if !more && items.is_empty() { yp.set_note("Nothing found".into()); }
                     fill(&ui, Which::Page, items, v["next"].as_str().map(String::from), more);
                 }
-                Err(e) => { list(Which::Page, |l| l.busy = false); if !more { yp.set_note(if crate::net::off() { "No internet".into() } else { format!("Couldn't reach YouTube: {e}").into() }); } }
+                Err(e) => { list(Which::Page, |l| l.busy = false); if !more { yp.set_note(if crate::net::off() { "No internet".into() } else { lumen::words::once(&format!("Couldn't reach YouTube: {e}")).into() }); } }
             }
         });
         if let (Some(a), Some(engine)) = (avatar, crate::ENGINE.get().cloned()) {
@@ -758,7 +758,7 @@ fn load_comments(ui: &AppWindow) {
                     let n = with(|s| s.comments.len());
                     put_comments(&ui, n, v["items"].as_array().cloned().unwrap_or_default());
                 }
-                Err(e) => { with(|s| s.com_next = Some(next)); if first { yw.set_comments_note(format!("Couldn't get the comments: {e}").into()); } }
+                Err(e) => { with(|s| s.com_next = Some(next)); if first { yw.set_comments_note(lumen::words::once(&format!("Couldn't get the comments: {e}")).into()); } }
             }
         });
     });

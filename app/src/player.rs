@@ -7,7 +7,7 @@ use crate::{AppWindow, PlayerState, Track};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::Relaxed};
 use parking_lot::Mutex;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -179,7 +179,7 @@ pub fn setup(ui: &AppWindow) {
 // ---------------------------------------------------------------- the sound, and the screen
 
 /// 0 = nothing plays, 1 = plays, 2 = paused: what Android was told last.
-static TOLD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static TOLD: AtomicU8 = AtomicU8::new(0);
 /// Paused for a call or another app: goes on when that's over.
 static WAITING: AtomicBool = AtomicBool::new(false);
 /// The screen is kept on (not while it's paused: a forgotten video would empty the battery).
@@ -785,12 +785,14 @@ fn start_polling(ui: &AppWindow) {
                 ui.global::<crate::YtWatch>().set_skipped(n as i32);
             }
         }
-        // Sideways the panel for putting subtitles right would lie over them: they go up for as long.
+        // Subtitles go up for as long as something lies over them: the bar with the time, or the panel for putting them right.
         {
-            static UP: AtomicBool = AtomicBool::new(false);
+            static UP: AtomicU8 = AtomicU8::new(100);
             let size = ui.window().size();
-            let up = ps.get_sync() && size.width > size.height;
-            if UP.swap(up, Relaxed) != up { let _ = m.set("sub-pos", if up { "40" } else { "100" }); }
+            let wide = size.width > size.height;
+            let bar = ps.get_controls() && !ps.get_locked();
+            let to = if ps.get_sync() && wide { 40 } else if bar && ps.get_page() { 80 } else if bar && wide { 72 } else { 100 };
+            if UP.swap(to, Relaxed) != to { let _ = m.set("sub-pos", &to.to_string()); }
         }
         // Where the chapters begin on the bar (the length has to be known for that).
         if dur > 0.0 && ps.get_has_chapters() && ps.get_chapters().row_count() == 0 {
@@ -1173,7 +1175,7 @@ fn cap_detail(c: &(String, String, String, bool)) -> String {
     if !c.2.is_empty() { format!("Translated by YouTube from {}", lang_name(&c.2)) } else if c.3 { "Made by YouTube from the sound".into() } else { "From the maker of the video".into() }
 }
 
-fn lang_name(code: &str) -> String {
+pub fn lang_name(code: &str) -> String {
     let low = code.to_lowercase();
     let known = match low.split(['-', '_']).next().unwrap_or("") {
         "id" => "Indonesian", "vi" => "Vietnamese", "th" => "Thai", "uk" => "Ukrainian", "el" => "Greek", "ro" => "Romanian", "hu" => "Hungarian", "cs" => "Czech",

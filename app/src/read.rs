@@ -208,7 +208,10 @@ pub fn refresh(ui: &AppWindow) {
                     let rs = ui.global::<ReadState>();
                     rs.set_loading(false);
                     let l = l.as_array().cloned().unwrap_or_default();
-                    rs.set_catalogs(model(l.iter().map(|c| { let mut r = row(c["id"].as_i64().unwrap_or(0), c["title"].as_str().unwrap_or(""), if c["builtin"] == true { "Built in, more than 75,000 free books".into() } else { c["url"].as_str().unwrap_or("").split("://").last().unwrap_or("").to_string() }); r.read = c["builtin"] == true; r }).collect()));
+                    // (listening has its own: LibriVox)
+                    let mut l: Vec<Value> = if section == 3 { l.into_iter().filter(|c| c["builtin"] != true).collect() } else { l };
+                    if section == 3 { l.insert(0, json!({ "id": 0, "title": "LibriVox", "builtin": true, "listen": true })); }
+                    rs.set_catalogs(model(l.iter().map(|c| { let mut r = row(c["id"].as_i64().unwrap_or(0), c["title"].as_str().unwrap_or(""), if c["listen"] == true { "Built in, thousands of free audiobooks".into() } else if c["builtin"] == true { "Built in, more than 75,000 free books".into() } else { c["url"].as_str().unwrap_or("").split("://").last().unwrap_or("").to_string() }); r.read = c["builtin"] == true; r }).collect()));
                     with(|s| s.catalogs = l);
                 });
                 return;
@@ -542,11 +545,14 @@ fn book_search(ui: &AppWindow, q: String) {
     bs.set_note("".into());
     ui.invoke_focus_keys();
     let w = ui.as_weak();
+    static NOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let gen = NOW.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     crate::rt().spawn(async move {
         let enc = |s: &str| s.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
         let r = engine.call("GET", &format!("/api/read/search?section={section}&q={}", enc(&q)), None).await;
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = w.upgrade() else { return };
+            if NOW.load(std::sync::atomic::Ordering::Relaxed) != gen { return; } // (something else was typed since)
             let bs = ui.global::<BookSearchState>();
             bs.set_busy(false);
             match r {
@@ -594,7 +600,10 @@ fn book_add(ui: &AppWindow, i: usize, download: bool) {
 
 fn find_books(ui: &AppWindow) {
     let bs = ui.global::<BookSearchState>();
-    bs.set_hint(match ui.global::<ReadState>().get_section() { 3 => "LibriVox (free audiobooks) and your catalogs", _ => "Project Gutenberg, Open Library and your catalogs — all free" }.into());
+    let listen = ui.global::<ReadState>().get_section() == 3;
+    bs.set_hint(if listen { "In LibriVox and your own sources" } else { "In Project Gutenberg, Open Library and your own sources" }.into());
+    // (what was found among the books isn't something to listen to, and the other way round)
+    if bs.get_listen() != listen { bs.set_listen(listen); bs.set_query("".into()); bs.set_note("".into()); bs.set_results(Default::default()); with(|s| s.results.clear()); }
     bs.set_open(true);
 }
 
@@ -643,7 +652,7 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     rs.on_source_settings(move |i| { if let (Some(ui), Some(x)) = (w.upgrade(), with(|s| s.sources.get(i as usize).cloned())) { crate::settings::open_page(&ui, &if x["kind"] == "apk" { format!("manga-ext:{}", x["origin"].as_str().unwrap_or("")) } else { format!("manga-src:{}", x["id"].as_str().unwrap_or("")) }); } });
     let w = ui.as_weak();
-    rs.on_open_catalog(move |i| { if let (Some(ui), Some(c)) = (w.upgrade(), with(|s| s.catalogs.get(i as usize).cloned())) { crate::catalogs::open(&ui, c["url"].as_str().unwrap_or(""), c["title"].as_str().unwrap_or("")); } });
+    rs.on_open_catalog(move |i| { if let (Some(ui), Some(c)) = (w.upgrade(), with(|s| s.catalogs.get(i as usize).cloned())) { if c["listen"] == true { find_books(&ui); return book_search(&ui, String::new()); } crate::catalogs::open(&ui, c["url"].as_str().unwrap_or(""), c["title"].as_str().unwrap_or("")); } });
     let w = ui.as_weak();
     rs.on_remove_catalog(move |i| { if let (Some(ui), Some(c)) = (w.upgrade(), with(|s| s.catalogs.get(i as usize).cloned())) { crate::backup::ask(&ui, &format!("catalog-del:{}", c["id"]), &format!("Remove {}?", c["title"].as_str().unwrap_or("this catalog")), "Books you saved from it stay.", "Remove"); } });
     let w = ui.as_weak();

@@ -610,7 +610,6 @@ fn load_current(ui: &AppWindow) {
             Err(_) if !is_turn() => return,
             Err(e) => {
                 let why = e.to_string();
-                let why = why.split_once(' ').filter(|(n, _)| n.parse::<u16>().is_ok()).map(|x| x.1.to_string()).unwrap_or(why);
                 // An account would help: asks for it, and goes on with this song afterwards.
                 let sign_in = lumen::yt::wants_sign_in(&why);
                 let why = why.split('\n').next().unwrap_or("").to_string();
@@ -910,7 +909,7 @@ fn search(ui: &AppWindow, q: String, kind: i32) {
                         refresh(&ui);
                         if let Some(sid) = v["source_id"].as_i64() { open_list(&ui, false, sid); }
                     }
-                    Err(e) => ss.set_note(format!("Couldn't add that link: {e}").into()),
+                    Err(e) => ss.set_note(lumen::words::once(&format!("Couldn't add that link: {e}")).into()),
                 }
             });
         });
@@ -920,7 +919,7 @@ fn search(ui: &AppWindow, q: String, kind: i32) {
     crate::rt().spawn(async move {
         let r = engine.call("GET", &format!("/api/ytm/search?q={}&filter={}", enc(&q), ["songs", "albums", "artists", "playlists"][kind.clamp(0, 3) as usize]), None).await;
         let list: Vec<Value> = r.as_ref().ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
-        let note = match &r { Err(e) => format!("Couldn't search: {e}"), Ok(_) if list.is_empty() => format!("Nothing found for “{q}”"), _ => String::new() };
+        let note = match &r { Err(e) => lumen::words::once(&format!("Couldn't search: {e}")), Ok(_) if list.is_empty() => format!("Nothing found for “{q}”"), _ => String::new() };
         let l2 = list.clone();
         let w2 = w.clone();
         let _ = slint::invoke_from_event_loop(move || {
@@ -1125,7 +1124,7 @@ fn open_remote(ui: &AppWindow, id: String, title: String, thumb: String) {
                     if kind != "album" { if let Some(e) = self::engine() { let px = (50.0 * ui.window().scale_factor()) as u32; thumbs(ui.as_weak(), e, songs.clone(), px, |ui| ui.global::<ListState>().get_songs(), |s: &mut Song, img| { s.image = img.to_image(); s.has_image = true; }); } }
                     REMOTE.with(|r| *r.borrow_mut() = songs);
                 }
-                Err(e) => ls.set_sub(format!("Couldn't load it: {e}").into()),
+                Err(e) => ls.set_sub(lumen::words::once(&format!("Couldn't load it: {e}")).into()),
             }
         });
         if let Ok(b) = images::bytes(&engine, &cover, px).await {

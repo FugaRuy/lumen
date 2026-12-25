@@ -217,7 +217,7 @@ fn search(ui: &AppWindow, q: String) {
                 podcasts(&mut groups, &pods);
                 if groups.is_empty() { note = if q.is_empty() { "Nothing to show yet — add a source in Settings → Add-ons".into() } else { format!("Nothing found for “{q}”{}", if pods.is_err() { ". Podcasts couldn't be searched just now." } else { "" }) }; }
             }
-            Err(e) => { podcasts(&mut groups, &pods); if groups.is_empty() { note = if crate::net::off() { "No internet".into() } else { format!("Couldn't search: {e}") }; } }
+            Err(e) => { podcasts(&mut groups, &pods); if groups.is_empty() { note = if crate::net::off() { "No internet".into() } else { lumen::words::once(&format!("Couldn't search: {e}")) }; } }
         }
         if !mine.is_empty() { groups.insert(0, (YOURS.into(), mine)); note.clear(); }
         show_found(&w, n, groups.clone(), note, true);
@@ -579,7 +579,6 @@ fn play_best(ui: &AppWindow, typ: String, vid: String, title: String) {
         }
         asking.abort_all();
         let Some(best) = best else {
-            let why = why.split_once(' ').filter(|(n, _)| n.parse::<u16>().is_ok()).map(|x| x.1.to_string()).unwrap_or(why);
             crate::player::fail_turn(w, if why.contains("active peers") { "None of the best sources answered. Hardly anyone is sharing this right now.".into() } else { format!("Couldn't start it: {why}") }, turn);
             return;
         };
@@ -812,7 +811,7 @@ fn load_sources(ui: &AppWindow, typ: String, vid: String, name: String, label: S
             let ds = ui.global::<DetailState>();
             if streams.is_empty() {
                 let (state, note) = if no_addon { ("no-addon", String::new()) }
-                    else if let Err(e) = &r { ("error", format!("Couldn't look for sources: {e}")) }
+                    else if let Err(e) = &r { ("error", lumen::words::once(&format!("Couldn't look for sources: {e}"))) }
                     else if let Some(e) = errors.first() { ("error", format!("{} didn't answer: {}", e["addon"].as_str().unwrap_or("An add-on"), e["error"].as_str().unwrap_or(""))) }
                     else { ("empty", "No sources found for this yet.".to_string()) };
                 ds.set_src_state(state.into());

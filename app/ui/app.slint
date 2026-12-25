@@ -61,7 +61,8 @@ component WatchTab inherits Rectangle {
             vertical-stretch: 1;
             icon: Icons.movie;
             title: "Nothing to watch yet";
-            body: "Search for a movie or show, or add a YouTube channel, playlist or podcast.";
+            body: "Movies, shows, anime and podcasts you add or start show up here.";
+            action: "Search"; clicked => { root.search(); }
         }
         if root.shelves.length > 0 || root.popular.length > 0 || root.has-hero: Scroller {
             vertical-stretch: 1;

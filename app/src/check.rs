@@ -5,10 +5,9 @@ use slint::ComponentHandle;
 
 /// "…words [check:https://site/page]" → the words, and the page to open.
 pub fn split(e: &str) -> (String, Option<String>) {
-    let e = crate::manga::no_number(e);
     match e.split_once("[check:") {
         Some((a, b)) => { let u = b.split(']').next().unwrap_or("").to_string(); (a.trim().trim_end_matches(['.', ' ']).to_string(), Some(u).filter(|u| u.starts_with("http"))) }
-        None => (e, None),
+        None => (e.to_string(), None),
     }
 }
 

@@ -24,6 +24,7 @@ pub mod ext;
 pub mod connect;
 pub mod probe;
 pub mod undo;
+pub mod words;
 pub mod update;
 pub mod mihon;
 pub mod reader;
@@ -343,13 +344,15 @@ impl Embedded {
         req.extensions_mut().insert(axum::extract::ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))));
         // A failure inside the engine becomes a message, not a screen that waits for ever.
         let run = std::panic::AssertUnwindSafe(self.router.clone().oneshot(req));
-        let res = futures::FutureExt::catch_unwind(run).await.map_err(|_| anyhow::anyhow!("500 Something went wrong in Lumen (Settings → About → Last problem)"))??;
+        let res = futures::FutureExt::catch_unwind(run).await.map_err(|_| anyhow::anyhow!("something went wrong in Lumen (Settings → About → Last problem)"))??;
         let status = res.status();
         let bytes = axum::body::to_bytes(res.into_body(), 64 << 20).await?;
         let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()));
         if !status.is_success() {
             let msg = v.get("error").and_then(|e| e.as_str()).map(String::from).unwrap_or_else(|| v.as_str().unwrap_or("").to_string());
-            anyhow::bail!("{} {}", status.as_u16(), msg);
+            // (without the number: these words are shown to you)
+            if msg.trim().is_empty() { anyhow::bail!("that didn't work ({})", status.as_u16()); }
+            anyhow::bail!("{}", words::clear(&msg));
         }
         Ok(v)
     }

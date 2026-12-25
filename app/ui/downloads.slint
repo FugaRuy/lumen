@@ -187,7 +187,8 @@ export component DownloadsScreen inherits Page {
                     height: 360px;
                     icon: Icons.download;
                     title: "No downloads";
-                    body: "Download episodes, movies, songs and chapters from their pages, or tap + to paste a link (YouTube, podcasts, magnet links and more).";
+                    body: "Tap the arrow on an episode, movie, song or chapter. Or paste a link: YouTube, podcasts, magnet links and more.";
+                    action: "Paste a link"; clicked => { DownloadsState.add-link(); }
                 }
 
                 if DownloadsState.active.length > 0: ListHeader {

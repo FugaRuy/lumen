@@ -263,7 +263,7 @@ pub fn load_home(ui: &AppWindow, fresh: bool) {
             let Some(ui) = w2.upgrade() else { return };
             let ms = ui.global::<MusicState>();
             ms.set_home_loading(false);
-            let v = match r { Ok(v) => v, Err(e) => { ms.set_home_note(format!("Couldn't reach YouTube Music: {e}").into()); return; } };
+            let v = match r { Ok(v) => v, Err(e) => { ms.set_home_note(lumen::words::once(&format!("Couldn't reach YouTube Music: {e}")).into()); return; } };
             let arr = |k: &str| v[k].as_array().cloned().unwrap_or_default();
             let (songs, recent, likes) = (arr("songs"), arr("recent"), arr("likes"));
             ms.set_home_note(if songs.is_empty() && v["empty"] != true { "Couldn't find songs for you right now. Is there internet?".into() } else { "".into() });
@@ -399,7 +399,7 @@ fn open_page(ui: &AppWindow, title: &str, path: String, hue: Option<(f32, f32)>)
                     if l.is_empty() { mp.set_note("Nothing here right now".into()); }
                     show_shelves(&ui, "page", l);
                 }
-                Err(e) => mp.set_note(format!("Couldn't reach YouTube Music: {e}").into()),
+                Err(e) => mp.set_note(lumen::words::once(&format!("Couldn't reach YouTube Music: {e}")).into()),
             }
         });
     });
