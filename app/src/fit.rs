@@ -159,11 +159,12 @@ fn both(a: Option<usize>, b: Option<usize>, off: f32, len: f32, now: f32) -> Opt
 }
 
 /// `need` pictures in a row have to say the same, and something else than what's thought now.
-fn settle(votes: &mut Vec<f32>, vote: Option<f32>, now: f32, need: usize) -> Option<f32> {
+/// `line`: how much one line of the picture is; on a small screen a line or two is no difference.
+fn settle(votes: &mut Vec<f32>, vote: Option<f32>, now: f32, need: usize, line: f32) -> Option<f32> {
     votes.push(vote?);
     if votes.len() > need { votes.remove(0); }
     let (lo, hi) = votes.iter().fold((f32::MAX, 0f32), |(l, h), v| (l.min(*v), h.max(*v)));
-    (votes.len() == need && hi - lo < 0.004 && (hi - now).abs() > 0.004).then_some(hi)
+    (votes.len() == need && hi - lo < 0.004f32.max(line * 1.5) && (hi - now).abs() > 0.004f32.max(line * 3.0)).then_some(hi)
 }
 
 /// A shape that movies have: from a phone's upright video to the widest there are (2.76). A strip of light at night isn't one.
@@ -209,9 +210,10 @@ pub fn look(ui: &AppWindow, gl: &glow::Context, fb: i32, size: (u32, u32)) {
     let by = part(&down, y0 - frame.y, frame.h, bars.1).filter(|y| likely(aspect, (bars.0, *y)));
     let bx = part(&across, x0 - frame.x, frame.w, bars.0).filter(|x| likely(aspect, (*x, bars.1)));
     let changed = S.with_borrow_mut(|s| {
-        let other = |v: Option<f32>, now: f32| v.is_some_and(|v| (v - now).abs() > 0.004);
-        s.calm = if other(bx, s.bars.0) || other(by, s.bars.1) { 0 } else { s.calm + 1 };
-        let (x, y) = (settle(&mut s.votes.0, bx, s.bars.0, need), settle(&mut s.votes.1, by, s.bars.1, need));
+        let (lx, ly) = (1.0 / frame.w, 1.0 / frame.h);
+        let other = |v: Option<f32>, now: f32, line: f32| v.is_some_and(|v| (v - now).abs() > 0.004f32.max(line * 3.0));
+        s.calm = if other(bx, s.bars.0, lx) || other(by, s.bars.1, ly) { 0 } else { s.calm + 1 };
+        let (x, y) = (settle(&mut s.votes.0, bx, s.bars.0, need, lx), settle(&mut s.votes.1, by, s.bars.1, need, ly));
         let mut to = s.bars;
         if let Some(x) = x { to.0 = x; }
         if let Some(y) = y { to.1 = y; }
@@ -282,11 +284,14 @@ mod tests {
     #[test]
     fn one_picture_is_not_enough() {
         let mut v = vec![];
-        assert_eq!(settle(&mut v, Some(0.127), 0.0, 3), None);
-        assert_eq!(settle(&mut v, None, 0.0, 3), None);
-        assert_eq!(settle(&mut v, Some(0.128), 0.0, 3), None);
-        assert_eq!(settle(&mut v, Some(0.127), 0.0, 3), Some(0.128));
-        assert_eq!(settle(&mut v, Some(0.0), 0.128, 3), None);
+        assert_eq!(settle(&mut v, Some(0.127), 0.0, 3, 0.0007), None);
+        assert_eq!(settle(&mut v, None, 0.0, 3, 0.0007), None);
+        assert_eq!(settle(&mut v, Some(0.128), 0.0, 3, 0.0007), None);
+        assert_eq!(settle(&mut v, Some(0.127), 0.0, 3, 0.0007), Some(0.128));
+        assert_eq!(settle(&mut v, Some(0.0), 0.128, 3, 0.0007), None);
+        // 360 lines: a line and a half more than was found is still the same.
+        let mut v = vec![0.128, 0.128];
+        assert_eq!(settle(&mut v, Some(0.128), 0.128 + 1.5 / 360.0, 3, 1.0 / 360.0), None);
         let hd = 16.0 / 9.0;
         assert!(likely(hd, (0.0, 0.127)) && likely(hd, (0.0, 0.178)) && likely(hd, (0.125, 0.0)) && likely(hd, (0.342, 0.0)) && likely(2.39, (0.0, 0.0)));
         assert!(!likely(hd, (0.0, 0.277)));

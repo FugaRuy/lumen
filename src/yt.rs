@@ -1,5 +1,5 @@
 //! YouTube and YouTube Music, straight from Rust (YouTube's own "InnerTube" API) — no yt-dlp.
-//! yt-dlp only runs when something is downloaded.
+//! Downloads use the same links (fetch.rs); yt-dlp only does what that can't.
 //!
 //! - Feeds: home (personal when you've signed in with your cookies), subscriptions, search,
 //!   channels, playlists, the watch page (details + related videos), shorts.
@@ -744,6 +744,10 @@ async fn ask(app: &App, n: usize, id: &str, audio_only: bool) -> Result<Answer> 
         .filter(|f| f["audioTrack"].is_null() || f["audioTrack"]["audioIsDefault"] == true)
         .max_by_key(|f| f["bitrate"].as_u64().unwrap_or(0));
     let audio = sound.map(|f| f["url"].as_str().unwrap_or("").to_string());
+    // All kinds of it, best first (for downloads: an MP4 wants AAC).
+    let mut sounds: Vec<&&Value> = fmts.iter().filter(|f| mime(f, "audio/") && (f["audioTrack"].is_null() || f["audioTrack"]["audioIsDefault"] == true) && f["isDrc"] != true).collect();
+    sounds.sort_by_key(|f| std::cmp::Reverse(rate(f)));
+    let sounds: Vec<Value> = sounds.into_iter().map(|f| json!({ "url": f["url"], "rate": rate(f), "aac": mime(f, "mp4a") })).collect();
     // The best file of each size this device plays well, biggest first (`choose` picks one when it's played).
     let mut videos: Vec<Value> = vec![];
     if !audio_only {
@@ -760,7 +764,7 @@ async fn ask(app: &App, n: usize, id: &str, audio_only: bool) -> Result<Answer> 
     if live && hls.is_none() { bail!("This live video can't be played yet"); }
     let out = json!({
         "id": id, "client": c.name, "ua": c.ua, "live": live,
-        "video": if live { hls } else { None }, "videos": videos, "audio_rate": sound.map(|f| rate(f)),
+        "video": if live { hls } else { None }, "videos": videos, "sounds": sounds, "audio_rate": sound.map(|f| rate(f)),
         "audio": if live { None } else { audio },
         "title": details["title"], "channel": details["author"], "channel_id": details["channelId"],
         "duration": details["lengthSeconds"].as_str().and_then(|s| s.parse::<f64>().ok()),
@@ -918,6 +922,8 @@ pub mod device {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     /// Nothing came in for a few seconds: the connection isn't slow, it's gone.
     pub fn gone() -> bool { METER.lock().waiting > 0 && LAST.lock().is_some_and(|t| t.elapsed() > Duration::from_secs(3)) }
+    /// Something from YouTube is playing and coming in right now: a download leaves it the room.
+    pub fn watching() -> bool { LAST.lock().is_some_and(|t| t.elapsed() < Duration::from_secs(5)) }
     impl Drop for Waiting {
         fn drop(&mut self) {
             let gone = gone();
@@ -987,14 +993,16 @@ pub async fn sponsor_segments(app: &App, id: &str) -> Value {
     let hash: String = Sha256::digest(id.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     let cats: Vec<String> = s.sb_categories.split(',').map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
     let cats_json = serde_json::to_string(&cats).unwrap_or_else(|_| "[]".into());
-    let url = format!("https://sponsor.ajay.app/api/skipSegments/{}?categories={}&actionTypes=%5B%22skip%22%5D", &hash[..4], crate::jobs::urlenc(&cats_json));
+    // (LUMEN_SB_API: a pretend service for tests)
+    let at = std::env::var("LUMEN_SB_API").unwrap_or_else(|_| "https://sponsor.ajay.app".into());
+    let url = format!("{at}/api/skipSegments/{}?categories={}&actionTypes=%5B%22skip%22%5D", &hash[..4], crate::jobs::urlenc(&cats_json));
     let got: Value = match app.http.get(url).header("User-Agent", "Lumen").timeout(Duration::from_secs(5)).send().await {
         Ok(r) if r.status().is_success() => r.json().await.unwrap_or(json!([])),
         _ => json!([]),
     };
     let segs: Vec<Value> = got.as_array().into_iter().flatten().filter(|v| v["videoID"] == id)
         .flat_map(|v| v["segments"].as_array().cloned().unwrap_or_default())
-        .filter_map(|s| Some(json!({ "start": s["segment"][0].as_f64()?, "end": s["segment"][1].as_f64()?, "category": s["category"] })))
+        .filter_map(|s| Some(json!({ "start": s["segment"][0].as_f64()?, "end": s["segment"][1].as_f64()?, "category": s["category"], "of": s["videoDuration"] })))
         .collect();
     let out = Value::Array(segs);
     SPONSOR.lock().push((id.to_string(), Instant::now(), out.clone()));
@@ -1641,11 +1649,11 @@ struct Proxied {
 }
 
 /// A new link to exactly the same file, if YouTube has one.
-async fn renew(app: &App, old: &str, of: &Option<(String, bool, bool)>) -> Option<(String, String)> {
+pub(crate) async fn renew(app: &App, old: &str, of: &Option<(String, bool, bool)>) -> Option<(String, String)> {
     let (id, audio_only, sound) = of.as_ref()?;
     forget(id);
     let v = stream(app, id, *audio_only).await.ok()?;
-    let links: Vec<&str> = if *sound { v["audio"].as_str().into_iter().collect() } else { v["videos"].as_array().into_iter().flatten().filter_map(|x| x["url"].as_str()).collect() };
+    let links: Vec<&str> = if *sound { v["audio"].as_str().into_iter().chain(v["sounds"].as_array().into_iter().flatten().filter_map(|x| x["url"].as_str())).collect() } else { v["videos"].as_array().into_iter().flatten().filter_map(|x| x["url"].as_str()).collect() };
     let url = links.into_iter().find(|url| ["itag", "clen"].iter().all(|k| param(url, k) == param(old, k)))?;
     Some((url.to_string(), v["ua"].as_str().unwrap_or("").to_string()))
 }
@@ -1679,7 +1687,7 @@ fn sha1_smol_like(s: &str) -> Vec<u8> {
     sha1::Sha1::digest(s.as_bytes()).to_vec()
 }
 
-fn param<'a>(url: &'a str, key: &str) -> Option<&'a str> {
+pub(crate) fn param<'a>(url: &'a str, key: &str) -> Option<&'a str> {
     let q = url.split_once('?')?.1;
     q.split('&').find_map(|kv| kv.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
 }

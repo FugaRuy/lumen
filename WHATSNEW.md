@@ -1,5 +1,6 @@
 What's new in Lumen, for the screen after an update and for the download page. One line each, newest version only.
 
+- Downloads from YouTube, of songs and of links that are a file start within a second or two instead of 15 to 20: Lumen gets them itself now, in four pieces at once. Pausing keeps everything that came in, also when Lumen closes. The percentage counts picture and sound together
 - Watching: the phone's status bar stays away while a video plays. It came back with your first tap and stayed
 - Fit, Fill and Stretch go by the movie itself. Many movies have black bars inside the video: those counted too, so the movie stayed small in Fit and kept black edges in Fill and Stretch. Settings → Playback → Black bars in a movie
 - Subtitles stay on the screen and keep their size in Fit, Fill and Stretch, and leave the buttons free

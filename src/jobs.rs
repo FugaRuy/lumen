@@ -76,6 +76,8 @@ pub struct Jobs {
     /// At work, or still stopping: one that's resumed meanwhile waits until it's done with the file.
     going: Mutex<std::collections::HashSet<u64>>,
     next: AtomicU64,
+    /// Something was added: no waiting for the next look.
+    wake: tokio::sync::Notify,
 }
 
 impl Jobs {
@@ -105,6 +107,7 @@ impl Jobs {
             let mut drop = finished - 300;
             l.retain(|j| if j.finished > 0 && drop > 0 { drop -= 1; false } else { true });
         }
+        self.wake.notify_one();
         id
     }
 
@@ -183,6 +186,7 @@ impl Jobs {
                 changed = true;
             }
         });
+        self.wake.notify_one();
         changed
     }
 
@@ -301,7 +305,7 @@ pub fn resume(app: &App) {
 
 pub async fn dispatcher(app: App) {
     loop {
-        tokio::time::sleep(Duration::from_millis(600)).await;
+        let _ = tokio::time::timeout(Duration::from_millis(600), app.jobs.wake.notified()).await;
         let limit = app.settings().concurrency.clamp(1, 8) as usize;
         let held = held(&app);
         if held { app.jobs.hold_running(uses_data, WIFI); }
@@ -331,6 +335,7 @@ pub async fn dispatcher(app: App) {
                 // (whatever happens in there, it's never "at work" for ever)
                 let _ = tokio::spawn(run(app.clone(), id)).await;
                 app.jobs.going.lock().remove(&id);
+                app.jobs.wake.notify_one(); // the next one
             });
         }
     }
@@ -383,6 +388,7 @@ async fn run(app: App, id: u64) {
             let msg = crate::words::clear(&crate::ytdlp::friendly(&e.to_string()));
             if let Some(item) = job.item_id {
                 if cancelled {
+                    crate::fetch::clean(&app, item);
                     app.db.set_status(item, "remote", None, "");
                 } else {
                     app.db.set_status(item, "error", None, &msg);
@@ -499,6 +505,29 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
         let artist = if item.artist.is_empty() { String::new() } else { format!("{} - ", item.artist) };
         tmpl_escape(&safe_name(&format!("{t}{artist}{}", item.title)))
     };
+    std::fs::create_dir_all(&outdir).ok();
+    let direct = item_direct(app, job);
+    let done = |file: PathBuf| async move {
+        if let Err(msg) = crate::protect::check_file(app, &file, false).await { bail!("{msg}"); }
+        app.db.set_done(item_id, &file.to_string_lossy(), &find_subs(&file), preset.audio);
+        Ok(())
+    };
+
+    // Lumen gets it itself: that starts in a second. yt-dlp is there for the rest.
+    let mut cancel = cancel;
+    let tidy = if music { Some(music_name.replace("%%", "%")) } else { None };
+    let own = tokio::select! {
+        r = crate::fetch::run(app, job, &item, &preset, crate::fetch::Place { dir: &outdir, name: tidy }, &direct) => r,
+        _ = &mut cancel => bail!("Cancelled"),
+    };
+    match own {
+        Ok(Some(file)) => return done(file).await,
+        Ok(None) => {}
+        Err(e) if e.to_string() == crate::fetch::FULL => return Err(e),
+        Err(e) => eprintln!("  download {}: {e:#}. Now with yt-dlp", item.title),
+    }
+    app.jobs.update(job.id, |j| { j.stage = "getting ready".into(); j.progress = 0.0; (j.speed, j.eta) = Default::default(); });
+
     // Spotify tracks are matched on YouTube Music (like spotDL does).
     let (target, first_only) = match item.url.strip_prefix("spotify:") {
         Some(rest) => {
@@ -507,13 +536,10 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
         }
         None => (item.url.clone(), false),
     };
-    std::fs::create_dir_all(&outdir).ok();
-
     let path_file = app.data.join("tmp").join(format!("job-{}.path", job.id));
     std::fs::create_dir_all(path_file.parent().unwrap()).ok();
     let _ = std::fs::remove_file(&path_file);
     let started = std::time::SystemTime::now() - Duration::from_secs(5);
-    let direct = item_direct(app, job);
     let build = |subs: bool, small: bool| {
         let mut a: Vec<String> = [
             "--ignore-config", "--newline", "--no-colors", "--no-playlist", "--windows-filenames", "--no-mtime",
@@ -600,12 +626,7 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
                 .or_else(|| newest_media_in(&outdir, started))
                 .or_else(|| if music { named_in(&outdir, &music_name.replace("%%", "%")) } else { None })
                 .ok_or_else(|| anyhow!("Downloaded, but couldn't find the file in {}", outdir.display()))?;
-            if let Err(msg) = crate::protect::check_file(app, Path::new(&file), false).await {
-                bail!("{msg}");
-            }
-            let subs = find_subs(Path::new(&file));
-            app.db.set_done(item_id, &file, &subs, preset.audio);
-            return Ok(());
+            return done(PathBuf::from(file)).await;
         }
         let msg = errors.last().cloned().unwrap_or_else(|| "Download failed".into());
         // Subtitle hiccups (often rate limits) shouldn't cost you the video: retry once without them.

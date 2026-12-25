@@ -141,7 +141,7 @@ fn is_dur(t: &str) -> Option<f64> {
 }
 
 /// Bigger cover art from Google's image server (sizes are part of the URL).
-fn big_thumb(u: &str) -> String {
+pub(crate) fn big_thumb(u: &str) -> String {
     match u.rfind('=') {
         Some(i) if u.contains("googleusercontent.com") && u[i..].starts_with("=w") => format!("{}=w544-h544-l90-rj", &u[..i]),
         _ => u.to_string(),

@@ -790,6 +790,7 @@ async fn clear_jobs(State(app): State<App>) -> R {
 async fn cancel_job(State(app): State<App>, Path(id): Path<u64>) -> R {
     if let Some(item) = app.jobs.cancel(id) {
         if app.db.item(item).is_some_and(|i| i.status == "queued" || i.status == "paused") {
+            crate::fetch::clean(&app, item);
             app.db.set_status(item, "remote", None, "");
         }
     }
@@ -1464,6 +1465,7 @@ async fn jobs_all(State(app): State<App>, Path(action): Path<String>) -> R {
             let ids = app.jobs.ids_with(&["queued", "running", "paused"]);
             for i in &ids {
                 if let Some(item) = app.jobs.cancel(*i) {
+                    if app.db.item(item).is_some_and(|x| x.status == "queued" || x.status == "paused") { crate::fetch::clean(&app, item); }
                     if app.db.item(item).is_some_and(|x| x.status != "done") { app.db.set_status(item, "remote", None, ""); }
                 }
             }

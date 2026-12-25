@@ -18,6 +18,8 @@ fn android_main(app: AndroidApp) {
         use slint::android::android_activity::{MainEvent, PollEvent};
         match e { PollEvent::Main(MainEvent::InputAvailable) => crate::smooth::moving(), PollEvent::Main(MainEvent::Stop) => crate::space::left(), PollEvent::Main(MainEvent::Start) => crate::space::returned(), _ => {} }
     }).expect("Slint Android backend");
+    // (the phone test's own YouTube)
+    if let Some(u) = crate::jvm::test_switch("debug.lumen.ytapi") { for k in ["LUMEN_YT_API", "LUMEN_SB_API"] { std::env::set_var(k, &u); } }
     let files = app.internal_data_path().unwrap_or_else(|| "/data/local/tmp/lumen".into());
     // Sources made for Mihon: started when one is needed.
     let cache = files.parent().unwrap_or(&files).join("cache");

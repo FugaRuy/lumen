@@ -126,9 +126,15 @@ impl Tools {
     /// Run yt-dlp / gallery-dl: directly, or (Android) through Python.
     pub fn cmd_for(&self, prog: &Path) -> Command {
         match &self.python {
-            Some(py) => { let mut c = cmd(py); c.arg(prog); c }
+            Some(py) => { let mut c = cmd(py); c.arg(unpacked(prog).unwrap_or_else(|| prog.to_path_buf())); c }
             None => cmd(prog),
         }
+    }
+
+    /// Unpacks the Python tools (once per version).
+    pub fn unpack(&self) {
+        if self.python.is_none() { return; }
+        for p in [self.ytdlp(), self.gallerydl.clone()] { if let Err(e) = unpack(&p) { eprintln!("  {} stays packed: {e}", p.display()); } }
     }
 
     pub fn gallerydl_cmd(&self) -> Command { self.cmd_for(&self.gallerydl) }
@@ -143,6 +149,28 @@ impl Tools {
     pub fn ytdlp(&self) -> PathBuf {
         if self.ytdlp_loose.exists() { self.ytdlp_loose.clone() } else { self.ytdlp_builtin.clone() }
     }
+}
+
+/// Out of its zip, a Python program starts more than twice as fast: Python translates what it reads before it can run it,
+/// and only keeps that translation for files in an ordinary folder. This is that folder, when it's there and of this version.
+fn unpacked(zip: &Path) -> Option<PathBuf> {
+    let d = zip.with_extension("d");
+    (std::fs::read_to_string(d.join(".of")).ok()? == which(zip)?).then_some(d)
+}
+fn which(zip: &Path) -> Option<String> {
+    let m = zip.metadata().ok()?;
+    Some(format!("{} {}", m.len(), m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis()))
+}
+fn unpack(zip: &Path) -> anyhow::Result<()> {
+    if unpacked(zip).is_some() { return Ok(()); }
+    let of = which(zip).ok_or_else(|| anyhow::anyhow!("not there"))?;
+    let (d, new) = (zip.with_extension("d"), zip.with_extension("new"));
+    let _ = std::fs::remove_dir_all(&new);
+    zip::ZipArchive::new(std::fs::File::open(zip)?)?.extract(&new)?;
+    std::fs::write(new.join(".of"), of)?;
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::rename(&new, &d)?;
+    Ok(())
 }
 
 /// A child-process command with UTF-8 output and no console window on Windows.
@@ -290,6 +318,7 @@ pub async fn update_ytdlp(http: &reqwest::Client, tools: &Tools) -> anyhow::Resu
         std::fs::rename(target, &old)?;
     }
     std::fs::rename(&tmp, target)?;
+    tools.unpack();
     Ok(v)
 }
 

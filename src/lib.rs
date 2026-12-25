@@ -12,6 +12,7 @@ pub mod covers;
 pub mod desktop;
 pub mod db;
 pub mod export;
+pub mod fetch;
 pub mod jobs;
 pub mod kindle;
 pub mod media;
@@ -271,7 +272,14 @@ pub async fn boot(data: PathBuf, port: u16) -> anyhow::Result<(App, axum::Router
 
     let app = make(db, tools, data, port, settings)?;
 
-    tokio::spawn(api::refresh_versions(app.clone()));
+    {
+        let app = app.clone();
+        tokio::spawn(async move {
+            let a = app.clone();
+            let _ = tokio::task::spawn_blocking(move || a.tools.unpack()).await;
+            api::refresh_versions(app).await;
+        });
+    }
     {
         // First run: install Cinemeta (Stremio's official movie & series catalog), like Stremio does.
         books::ensure_catalogs(&app);
@@ -284,6 +292,7 @@ pub async fn boot(data: PathBuf, port: u16) -> anyhow::Result<(App, axum::Router
     tokio::spawn(torrent::start(app.clone()));
     tokio::spawn(torrent::sync_loop(app.clone()));
     jobs::restore(&app);
+    fetch::tidy(&app);
     jobs::resume(&app);
     tokio::spawn(jobs::save_loop(app.clone()));
     tokio::spawn(jobs::dispatcher(app.clone()));

@@ -106,6 +106,40 @@ print("storage: free", st["free"], "sections", st["sections"])
 EOF
 ok "downloaded with yt-dlp (Python) and exported with ffmpeg on the phone"
 timeout 30 adb shell "ls -laR /sdcard/Download/Lumen/" | head -20
+# Lumen's own downloads (src/fetch.rs), from a pretend YouTube on this machine. yt-dlp takes 15 to 20 seconds to start on a phone.
+rm -f /tmp/yt.log; python3 tests/fetch_e2e.py --serve http://10.0.2.2:9977 </dev/null >/tmp/yt.log 2>&1 & YTM=$!
+for i in $(seq 1 90); do grep -q ready /tmp/yt.log && break; sleep 2; done
+timeout 30 adb shell setprop debug.lumen.ytapi http://10.0.2.2:9977
+timeout 30 adb shell am force-stop $PKG ; timeout 60 adb shell am start -W -n $MAIN >/dev/null
+for i in $(seq 1 40); do timeout 20 adb forward tcp:8686 tcp:8686 >/dev/null 2>&1; curl -sf -m 3 $B/api/info -o /dev/null && break; sleep 2; done ; sleep 10
+python3 - <<'EOF' || fail "Lumen's own downloads"
+import json, subprocess, time, urllib.request
+B = "http://127.0.0.1:8686"
+def call(p, b=None): return json.loads(urllib.request.urlopen(urllib.request.Request(B + p, data=None if b is None else json.dumps(b).encode(), headers={"content-type": "application/json"}, method="GET" if b is None else "POST"), timeout=60).read())
+Y = "http://10.0.2.2:9977"
+for url, preset, want in (("https://www.youtube.com/watch?v=vidphone001", "best", ["h264", "aac"]), ("https://www.youtube.com/watch?v=vidsponsor1", "720", ["h264", "aac"]), ("https://www.youtube.com/watch?v=vidphone002", "music-mp3", ["mp3"]),
+                          ("https://www.youtube.com/watch?v=vidphone003", "music-opus", ["opus"]), (Y + "/movie.mkv", "best", ["h264", "aac"])):
+    title = "Own " + preset + " " + url[-6:].replace(".", "")
+    call("/api/add", {"source_url": url, "title": "Own", "kind": "video", "thumb": "", "entries": [{"url": url, "title": title, "thumb": Y + "/cover.jpg"}], "selected": [], "download": False, "preset": "", "follow": False, "auto_max": None})
+    i = next(x["id"] for x in call("/api/items?limit=100") if x["title"] == title)
+    t, began = time.time(), None
+    call(f"/api/items/{i}/download", {"preset": preset})
+    while time.time() - t < 120:
+        j = [x for x in call("/api/jobs") if x["item_id"] == i][-1]
+        if began is None and j["progress"] > 0: began = time.time() - t
+        if j["status"] in ("done", "error"): break
+        time.sleep(0.05)
+    print(f"{title}: started after {began or -1:.1f} s, ready after {time.time() - t:.1f} s, {j['status']} {j['error']}")
+    assert j["status"] == "done" and began is not None and began < 5
+    f = next(x["file"] for x in call("/api/items?limit=100") if x["id"] == i)
+    subprocess.run(["adb", "pull", f, "/tmp/own"], check=True, capture_output=True, timeout=60)
+    got = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", "/tmp/own"], capture_output=True, check=True).stdout)
+    print("   ", f.split("/")[-1], [s["codec_name"] for s in got["streams"]], got["format"]["duration"])
+    assert [s["codec_name"] for s in got["streams"]][:len(want)] == want
+EOF
+timeout 30 adb logcat -d -s Lumen:* | grep "Now with yt-dlp" && fail "it needed yt-dlp after all"
+ok "Lumen downloads by itself: it starts within seconds"
+timeout 30 adb shell setprop debug.lumen.ytapi "''" ; kill $YTM 2>/dev/null
 [ "$(timeout 30 adb shell "find /sdcard/Download/Lumen -name '*.mp4' -o -name '*.mp3'" | grep -c .)" -ge 2 ] || fail "exports didn't reach Downloads/Lumen"
 ok "exports are in the phone's Downloads/Lumen folder"
 
