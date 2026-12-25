@@ -336,6 +336,8 @@ pub async fn dispatcher(app: App) {
     }
 }
 
+fn item_direct(app: &App, job: &Job) -> Value { job.item_id.and_then(|i| crate::addons::direct(app, i)).unwrap_or(Value::Null) }
+
 async fn run(app: App, id: u64) {
     let Some(job) = app.jobs.get(id) else { return };
     app.jobs.update(id, |j| { j.progress = 0.0; j.stage.clear(); }); // a resumed job reports afresh
@@ -511,6 +513,7 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
     std::fs::create_dir_all(path_file.parent().unwrap()).ok();
     let _ = std::fs::remove_file(&path_file);
     let started = std::time::SystemTime::now() - Duration::from_secs(5);
+    let direct = item_direct(app, job);
     let build = |subs: bool, small: bool| {
         let mut a: Vec<String> = [
             "--ignore-config", "--newline", "--no-colors", "--no-playlist", "--windows-filenames", "--no-mtime",
@@ -550,6 +553,7 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
         if !s.rate_limit.trim().is_empty() {
             a.extend(["-r".to_string(), s.rate_limit.trim().to_string()]);
         }
+        for (k, v) in direct["headers"].as_object().into_iter().flatten() { if let Some(v) = v.as_str() { a.extend(["--add-header".to_string(), format!("{k}:{v}")]); } }
         if small { a.extend(["--extractor-args".to_string(), "youtube:player_client=android".to_string()]); }
         a.push("--".into());
         a.push(target.clone());

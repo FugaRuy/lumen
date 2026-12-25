@@ -47,7 +47,7 @@ fn scrub(c: &Connection) -> Result<()> {
     c.execute_batch(
         "PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON;
          DELETE FROM devices; DELETE FROM torrents;
-         DELETE FROM settings WHERE key LIKE 'kv:track:%' OR key IN ('kv:job_history','kv:restore_missing','kv:yt_visitor');",
+         DELETE FROM settings WHERE key LIKE 'kv:track:%' OR key LIKE 'kv:direct:%' OR key IN ('kv:job_history','kv:restore_missing','kv:yt_visitor');",
     )?;
     c.execute("UPDATE catalogs SET password=''", [])?;
     let mut s = read_settings(c);

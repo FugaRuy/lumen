@@ -491,6 +491,12 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
             caching = true;
         }
         input
+    } else if let Some(d) = crate::addons::direct(&app, id) {
+        // A link from an add-on: played as it is, with what its site wants to be told.
+        if it.status == "done" { app.db.clear_file(id); }
+        still_there(&app, &it.url, &d).await?;
+        extra = json!({ "headers": d["headers"], "with": d["subs"] });
+        it.url.clone()
     } else {
         if it.status == "done" { app.db.clear_file(id); }
         let u = stream_url(&app, id, &it.url, it.is_audio, false).await?;
@@ -504,7 +510,8 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
         u
     };
     prefetch_next(&app, id);
-    let subs: Vec<Value> = if it.status == "done" {
+    let with = extra["with"].as_array().cloned().unwrap_or_default();
+    let subs: Vec<Value> = if !with.is_empty() { with } else if it.status == "done" {
         media::sidecars(&it).into_iter().filter(|(p, _)| p.exists()).map(|(p, lang)| json!({ "path": p, "lang": lang })).collect()
     } else { vec![] };
     let next = if it.section == "yt" || it.meta_type.as_deref() == Some("movie") { None } else { app.db.next_item(id) }.map(|n| json!({ "id": n.id, "title": n.title, "season": n.season, "episode": n.episode }));
@@ -515,6 +522,17 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
     });
     if let (Some(o), Some(e)) = (out.as_object_mut(), extra.as_object()) { for (k, v) in e { o.insert(k.clone(), v.clone()); } }
     Ok(Json(out))
+}
+
+/// These links often work for a few hours only. An older one is asked first, so you hear what's wrong instead of "couldn't be opened".
+async fn still_there(app: &App, url: &str, d: &Value) -> anyhow::Result<()> {
+    if crate::db::now() - d["at"].as_i64().unwrap_or(0) < 1800 { return Ok(()); }
+    let mut r = app.http.get(url).header(header::RANGE, "bytes=0-1").timeout(Duration::from_secs(8));
+    for (k, v) in d["headers"].as_object().into_iter().flatten() { if let Some(v) = v.as_str() { r = r.header(k.as_str(), v); } }
+    match r.send().await {
+        Ok(a) if matches!(a.status().as_u16(), 401 | 403 | 404 | 410) => Err(anyhow::anyhow!("this link has run out. Open the movie or show again and pick a source")),
+        _ => Ok(()), // (anything else: the player finds out)
+    }
 }
 
 /// Resolved stream links are kept for a few hours so reopening a video is instant.
@@ -542,7 +560,7 @@ fn prefetch_next(app: &App, id: i64) {
             if n.status != "done" {
                 if let Some(vid) = crate::yt::video_id(&n.url) { let _ = crate::yt::stream(&app, &vid, n.is_audio || n.section == "music").await; return; }
             }
-            if n.status != "done" && !n.url.starts_with("torrent:") && !app.streams.lock().contains_key(&n.id) {
+            if n.status != "done" && !n.url.starts_with("torrent:") && crate::addons::direct(&app, n.id).is_none() && !app.streams.lock().contains_key(&n.id) {
                 let _ = stream_url(&app, n.id, &n.url, n.is_audio, false).await;
             }
         }

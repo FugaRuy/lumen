@@ -21,17 +21,36 @@ fn s(v: &Value, k: &str) -> String {
 /// Accept "stremio://…" and plain URLs; return (manifest URL, base URL).
 pub fn normalize(url: &str) -> Result<(String, String)> {
     let mut u = url.trim().to_string();
+    // Copied from Stremio's own page about it ("…/#/addons?addon=https%3A%2F%2F…").
+    if let Some(x) = u.split_once("addon=").filter(|x| x.0.contains("strem")).map(|x| x.1.split('&').next().unwrap_or("").to_string()) {
+        let x = percent(&x);
+        if x.contains("://") { u = x; }
+    }
     if let Some(rest) = u.strip_prefix("stremio://") {
-        u = format!("https://{rest}");
+        let own = ["localhost", "127.", "192.168.", "10."].iter().any(|h| rest.starts_with(h));
+        u = format!("{}://{rest}", if own { "http" } else { "https" });
     }
     if !(u.starts_with("https://") || u.starts_with("http://")) {
-        bail!("Paste the addon's manifest.json link");
+        bail!("Paste the link of the add-on. It ends in manifest.json");
     }
-    if !u.ends_with("/manifest.json") {
-        u = format!("{}/manifest.json", u.trim_end_matches('/'));
+    // What's behind the "?" belongs to every question, not to the name of the file (see `at`).
+    u = u.split('#').next().unwrap_or("").to_string();
+    let (path, extra) = u.split_once('?').map(|(a, b)| (a.to_string(), format!("?{b}"))).unwrap_or((u, String::new()));
+    let path = path.trim_end_matches('/');
+    // (the page where you set it up: its choices are in the address already)
+    let path = path.trim_end_matches("/manifest.json").trim_end_matches("/configure").trim_end_matches('/');
+    Ok((format!("{path}/manifest.json{extra}"), format!("{path}{extra}")))
+}
+/// The address of a question to an add-on: its base, the path, and what was behind the "?" in its link.
+pub fn at(base: &str, path: &str) -> String {
+    match base.split_once('?') { Some((b, extra)) => format!("{b}/{path}?{extra}"), None => format!("{base}/{path}") }
+}
+fn percent(x: &str) -> String {
+    let (b, mut out, mut i) = (x.as_bytes(), vec![], 0);
+    while i < b.len() {
+        match (b[i], x.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())) { (b'%', Some(c)) => { out.push(c); i += 3; } (c, _) => { out.push(c); i += 1; } }
     }
-    let base = u.trim_end_matches("/manifest.json").to_string();
-    Ok((u, base))
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 pub const CINEMETA: &str = "https://v3-cinemeta.strem.io/manifest.json";
@@ -75,9 +94,16 @@ async fn get_json(app: &App, url: &str, ttl: Duration) -> Result<Value> {
     let r = app.http.get(url).header(reqwest::header::USER_AGENT, UA).timeout(Duration::from_secs(25)).send().await
         .map_err(|e| anyhow!("Couldn't reach {}: {e}", url.split('/').nth(2).unwrap_or(url)))?;
     if !r.status().is_success() {
-        bail!("Addon answered {}", r.status());
+        let host = url.split('/').nth(2).unwrap_or(url);
+        bail!("{}", match r.status().as_u16() {
+            401 | 403 => format!("{host} refuses ({}). Its link may have to be made again on its own page", r.status().as_u16()),
+            404 => format!("{host} doesn't have that (404)"),
+            429 => format!("{host} got too many questions at once (429). Try again in a few minutes"),
+            c if c >= 500 => format!("{host} has a problem of its own ({c}). Try again later"),
+            c => format!("{host} answered with number {c}"),
+        });
     }
-    let v: Value = r.json().await.map_err(|_| anyhow!("The addon sent something that isn't addon data"))?;
+    let v: Value = r.json().await.map_err(|_| anyhow!("The add-on sent something Lumen can't read"))?;
     app.addons.cache.lock().insert(url.to_string(), (v.clone(), Instant::now()));
     Ok(v)
 }
@@ -85,9 +111,9 @@ async fn get_json(app: &App, url: &str, ttl: Duration) -> Result<Value> {
 pub async fn add(app: &App, url: &str) -> Result<Value> {
     let (manifest_url, base) = normalize(url)?;
     let m = get_json(app, &manifest_url, Duration::from_secs(0)).await
-        .map_err(|e| anyhow!("Couldn't load that addon: {e}"))?;
+        .map_err(|e| anyhow!("Couldn't load that add-on: {e}"))?;
     if s(&m, "id").is_empty() || m.get("resources").is_none() {
-        bail!("That link isn't a Stremio addon manifest");
+        bail!("That link isn't an add-on for Stremio");
     }
     app.db.addon_add(&manifest_url, &base, &m)?;
     protect::log(app, "info", &format!("Addon added: {}", s(&m, "name")));
@@ -138,12 +164,19 @@ fn compact_meta(m: &Value) -> Value {
 pub async fn discover(app: &App) -> Value {
     let mut tasks = vec![];
     for a in app.db.addons() {
-        for c in a.manifest["catalogs"].as_array().cloned().unwrap_or_default() {
-            let required = c["extra"].as_array().into_iter().flatten()
-                .any(|e| e["isRequired"].as_bool().unwrap_or(false))
-                || c["extraRequired"].as_array().is_some_and(|r| !r.is_empty());
-            if required { continue; }
-            let url = format!("{}/catalog/{}/{}.json", a.base, enc(&s(&c, "type")), enc(&s(&c, "id")));
+        let all = a.manifest["catalogs"].as_array().cloned().unwrap_or_default();
+        let required = |c: &Value| c["extra"].as_array().into_iter().flatten().any(|e| e["isRequired"] == true) || c["extraRequired"].as_array().is_some_and(|r| !r.is_empty());
+        // An add-on whose lists all want a genre first: its first few, each with the first of its genres.
+        let only_genres = all.iter().all(required);
+        for c in all.into_iter().filter(|c| only_genres || !required(c)).take(if only_genres { 4 } else { usize::MAX }) {
+            let mut more = String::new();
+            if only_genres {
+                let need: Vec<&Value> = c["extra"].as_array().into_iter().flatten().filter(|e| e["isRequired"] == true).collect();
+                let [e] = need.as_slice() else { continue };
+                let Some(first) = e["options"].as_array().and_then(|o| o.first()).and_then(|o| o.as_str()) else { continue };
+                more = format!("/{}={}", enc(&s(e, "name")), enc(first));
+            }
+            let url = at(&a.base, &format!("catalog/{}/{}{more}.json", enc(&s(&c, "type")), enc(&s(&c, "id"))));
             let (app, name, addon) = (app.clone(), s(&c, "name"), s(&a.manifest, "name"));
             let typ = s(&c, "type");
             tasks.push(tokio::spawn(async move {
@@ -167,7 +200,7 @@ pub async fn search(app: &App, q: &str) -> Value {
             let searchable = c["extra"].as_array().into_iter().flatten().any(|e| s(e, "name") == "search")
                 || c["extraSupported"].as_array().into_iter().flatten().any(|e| e.as_str() == Some("search"));
             if !searchable { continue; }
-            let url = format!("{}/catalog/{}/{}/search={}.json", a.base, enc(&s(&c, "type")), enc(&s(&c, "id")), enc(q));
+            let url = at(&a.base, &format!("catalog/{}/{}/search={}.json", enc(&s(&c, "type")), enc(&s(&c, "id")), enc(q)));
             let (app, name, typ) = (app.clone(), s(&c, "name"), s(&c, "type"));
             let addon = s(&a.manifest, "name");
             tasks.push(tokio::spawn(async move {
@@ -209,7 +242,7 @@ pub async fn meta(app: &App, typ: &str, id: &str) -> Result<Value> { meta_newer(
 async fn meta_newer(app: &App, typ: &str, id: &str, secs: u64) -> Result<Value> {
     for a in app.db.addons() {
         if !supports(&a.manifest, "meta", typ, Some(id)) { continue; }
-        let url = format!("{}/meta/{}/{}.json", a.base, enc(typ), enc(id));
+        let url = at(&a.base, &format!("meta/{}/{}.json", enc(typ), enc(id)));
         if let Ok(v) = get_json(app, &url, Duration::from_secs(secs)).await {
             if v["meta"].is_object() {
                 let mut m = v["meta"].clone();
@@ -218,14 +251,14 @@ async fn meta_newer(app: &App, typ: &str, id: &str, secs: u64) -> Result<Value> 
             }
         }
     }
-    bail!("None of your addons has details for this title. Add a catalog addon (like Cinemeta) in Discover → Addons.")
+    bail!("None of your add-ons knows this title. Add one with descriptions, like Cinemeta, in Settings → Add-ons")
 }
 
 pub async fn streams(app: &App, typ: &str, id: &str) -> Value {
     let mut tasks = vec![];
     for a in app.db.addons() {
         if !supports(&a.manifest, "stream", typ, Some(id)) { continue; }
-        let url = format!("{}/stream/{}/{}.json", a.base, enc(typ), enc(id));
+        let url = at(&a.base, &format!("stream/{}/{}.json", enc(typ), enc(id)));
         let (app, addon) = (app.clone(), s(&a.manifest, "name"));
         tasks.push(tokio::spawn(async move {
             let v = get_json(&app, &url, Duration::from_secs(600)).await;
@@ -239,8 +272,10 @@ pub async fn streams(app: &App, typ: &str, id: &str) -> Value {
         match v {
             Ok(v) => {
                 for st in v["streams"].as_array().cloned().unwrap_or_default() {
-                    let kind = if st.get("infoHash").is_some() { "torrent" } else if st.get("ytId").is_some() { "youtube" }
-                        else if st.get("url").is_some() { "direct" } else if st.get("externalUrl").is_some() { "external" } else { continue };
+                    // (by what's filled in: some send every field, most of them empty)
+                    let has = |k: &str| st[k].as_str().is_some_and(|x| !x.trim().is_empty());
+                    let kind = if has("infoHash") { "torrent" } else if has("ytId") { "youtube" }
+                        else if has("url") { "direct" } else if has("externalUrl") { "external" } else { continue };
                     let mut st = st;
                     st["addon"] = json!(addon);
                     st["kind"] = json!(kind);
@@ -262,7 +297,7 @@ pub async fn subtitles(app: &App, typ: &str, id: &str) -> Vec<Value> {
     let mut out = vec![];
     for a in app.db.addons() {
         if !supports(&a.manifest, "subtitles", typ, Some(id)) { continue; }
-        let url = format!("{}/subtitles/{}/{}.json", a.base, enc(typ), enc(id));
+        let url = at(&a.base, &format!("subtitles/{}/{}.json", enc(typ), enc(id)));
         if let Ok(v) = get_json(app, &url, Duration::from_secs(6 * 3600)).await {
             out.extend(v["subtitles"].as_array().cloned().unwrap_or_default());
         }
@@ -416,6 +451,16 @@ pub async fn ready(app: &App, st: &Value, title: &str) -> Result<()> {
     Ok(())
 }
 
+/// What a link from an add-on needs to work: what its site wants to be told, and the subtitles that came with it.
+fn needs(st: &Value) -> Value {
+    let headers: serde_json::Map<String, Value> = st["behaviorHints"]["proxyHeaders"]["request"].as_object().into_iter().flatten()
+        .filter(|(k, v)| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && v.as_str().is_some_and(|v| !v.contains(['\n', '\r']))).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let subs: Vec<Value> = st["subtitles"].as_array().into_iter().flatten().filter(|x| x["url"].as_str().is_some_and(|u| u.starts_with("http"))).map(|x| json!({ "path": x["url"], "lang": x["lang"] })).collect();
+    json!({ "headers": headers, "subs": subs, "at": now() })
+}
+/// The same for a library item, if it's such a link (it's played as it is; nothing has to be looked up).
+pub fn direct(app: &App, item: i64) -> Option<Value> { app.db.kv(&format!("direct:{item}")).and_then(|v| serde_json::from_str(&v).ok()) }
+
 async fn take_inner(app: &App, st: &Value, title: &str, download: bool) -> Result<Value> {
     match s(st, "kind").as_str() {
         "torrent" => {
@@ -451,6 +496,7 @@ async fn take_inner(app: &App, st: &Value, title: &str, download: bool) -> Resul
             let audio = protect::AUDIO_EXT.iter().any(|e| lower.split('?').next().unwrap_or("").ends_with(&format!(".{e}")));
             let e = Entry { url, title: title.to_string(), uploader: s(st, "addon"), idx: now(), audio, ..Default::default() };
             let (id, _) = app.db.insert_item(src, &e)?;
+            if s(st, "kind") == "direct" { app.db.set_kv(&format!("direct:{id}"), &needs(st).to_string()); }
             if download { jobs::enqueue_download(app, id, ""); }
             Ok(json!({ "item": id, "source": src }))
         }
@@ -639,6 +685,17 @@ mod tests {
         assert!(m["videos"][2]["season"].is_null());
     }
 
+    #[tokio::test]
+    async fn links_with_needs() {
+        let app = crate::test_app();
+        let st = json!({ "kind": "direct", "url": "https://x.example/play/1", "behaviorHints": { "proxyHeaders": { "request": { "Referer": "https://x.example/", "Bad\r\nOne": "x", "X": "a\r\nb" } } }, "subtitles": [{ "url": "https://x.example/1.srt", "lang": "eng" }, { "url": "/etc/passwd" }] });
+        let item = take_inner(&app, &st, "A film", false).await.unwrap()["item"].as_i64().unwrap();
+        let d = direct(&app, item).unwrap();
+        assert_eq!(d["headers"], json!({ "Referer": "https://x.example/" }));
+        assert_eq!(d["subs"], json!([{ "path": "https://x.example/1.srt", "lang": "eng" }]));
+        assert!(direct(&app, item + 1).is_none());
+    }
+
     #[test]
     fn video_ids() {
         assert_eq!(split_video_id("tt0944947:2:5"), ("tt0944947".into(), Some(2), Some(5)));
@@ -651,6 +708,11 @@ mod tests {
         assert_eq!(normalize("stremio://x.example/abc/manifest.json").unwrap().1, "https://x.example/abc");
         assert_eq!(normalize("https://x.example/cfg=1").unwrap().0, "https://x.example/cfg=1/manifest.json");
         assert!(normalize("ftp://nope").is_err());
+        // the page it's set up on, a key behind the "?", and Stremio's own page
+        assert_eq!(normalize("https://x.example/q=1/configure").unwrap().0, "https://x.example/q=1/manifest.json");
+        let (m, b) = normalize("https://x.example/manifest.json?key=a").unwrap();
+        assert_eq!((m.as_str(), at(&b, "stream/movie/tt1.json").as_str()), ("https://x.example/manifest.json?key=a", "https://x.example/stream/movie/tt1.json?key=a"));
+        assert_eq!(normalize("https://web.stremio.com/#/addons?addon=https%3A%2F%2Fx.example%2Fmanifest.json").unwrap().1, "https://x.example");
     }
 
     #[test]

@@ -54,8 +54,9 @@ fn mine(app: &App, max: i64) -> Vec<Value> {
     }).collect()
 }
 
-/// Lists of the add-ons that can be asked for a genre: (address before the extras, type, genres, can skip).
-fn lists(app: &App) -> Vec<(String, String, Vec<String>, bool)> {
+/// A list of an add-on that can be asked for a genre: (its base and path, type, genres, can skip).
+type List = ((String, String), String, Vec<String>, bool);
+fn lists(app: &App) -> Vec<List> {
     let mut out = vec![];
     for a in app.db.addons() {
         for c in a.manifest["catalogs"].as_array().into_iter().flatten() {
@@ -64,16 +65,17 @@ fn lists(app: &App) -> Vec<(String, String, Vec<String>, bool)> {
             let extra: Vec<&Value> = c["extra"].as_array().into_iter().flatten().collect();
             if extra.iter().any(|e| e["isRequired"] == true && e["name"] != "genre") { continue; }
             let genres: Vec<String> = extra.iter().find(|e| e["name"] == "genre").and_then(|e| e["options"].as_array()).into_iter().flatten().filter_map(|g| g.as_str()).filter(|g| !g.chars().all(|c| c.is_ascii_digit())).map(String::from).collect();
-            out.push((format!("{}/catalog/{}/{}", a.base, addons::enc(&typ), addons::enc(s(c, "id"))), typ, genres, extra.iter().any(|e| e["name"] == "skip")));
+            out.push(((a.base.clone(), format!("catalog/{}/{}", addons::enc(&typ), addons::enc(s(c, "id")))), typ, genres, extra.iter().any(|e| e["name"] == "skip")));
         }
     }
     out
 }
-async fn ask(app: &App, list: &(String, String, Vec<String>, bool), genre: &str, skip: usize) -> Vec<Value> {
+async fn ask(app: &App, list: &List, genre: &str, skip: usize) -> Vec<Value> {
     let mut x = vec![];
     if !genre.is_empty() { x.push(format!("genre={}", addons::enc(genre))); }
     if skip > 0 && list.3 { x.push(format!("skip={skip}")); }
-    let url = if x.is_empty() { format!("{}.json", list.0) } else { format!("{}/{}.json", list.0, x.join("&")) };
+    let (base, path) = &list.0;
+    let url = addons::at(base, &if x.is_empty() { format!("{path}.json") } else { format!("{path}/{}.json", x.join("&")) });
     addons::cached(app, &url).await.ok().and_then(|v| v["metas"].as_array().cloned()).unwrap_or_default()
 }
 /// What you watch most: genres of the last things you played.

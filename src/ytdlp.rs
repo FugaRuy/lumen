@@ -28,7 +28,7 @@ pub(crate) async fn run_json(app: &App, args: &[String]) -> Result<Value> {
     let out = tokio::time::timeout(Duration::from_secs(240), c.output())
         .await
         .map_err(|_| anyhow!("Timed out looking this up"))?
-        .map_err(|e| anyhow!("Couldn't start yt-dlp ({e}). Check Settings → Tools."))?;
+        .map_err(|e| anyhow!("Couldn't start yt-dlp ({e}). See Settings → Advanced → yt-dlp."))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let line = stdout.lines().rev().find(|l| l.trim_start().starts_with('{'));
     match line {
@@ -179,20 +179,28 @@ pub async fn probe(app: &App, url: &str, limit: Option<u32>) -> Result<Probe> {
     bail!("Could not read that channel")
 }
 
+/// Does this address give sound or picture straight away, and not a page?
+async fn is_media(app: &App, url: &str) -> bool {
+    let r = app.http.get(url).header("Range", "bytes=0-1").timeout(Duration::from_secs(6)).send().await;
+    r.is_ok_and(|r| r.status().is_success() && r.headers().get("content-type").and_then(|t| t.to_str().ok()).is_some_and(|t| { let t = t.to_lowercase(); t.starts_with("video/") || t.starts_with("audio/") || t.contains("mpegurl") || t.contains("dash+xml") }))
+}
+
 /// A direct, browser-playable stream URL (single file with audio+video, or audio only).
 pub async fn resolve(app: &App, url: &str, audio: bool) -> Result<String> {
     let lower = url.to_lowercase();
     let path = lower.split('?').next().unwrap_or("");
-    if [".mp3", ".m4a", ".mp4", ".webm", ".aac", ".ogg", ".opus", ".m3u8"].iter().any(|e| path.ends_with(e)) {
+    if [".mp3", ".m4a", ".m4b", ".mp4", ".m4v", ".mkv", ".webm", ".mov", ".ts", ".aac", ".ogg", ".opus", ".flac", ".wav", ".m3u8", ".mpd"].iter().any(|e| path.ends_with(e)) {
         return Ok(url.to_string());
     }
+    // A link that doesn't look like a file can still be one: asking takes a moment, yt-dlp takes seconds.
+    if url.starts_with("http") && is_media(app, url).await { return Ok(url.to_string()); }
     let fmt = if audio { "ba[acodec^=mp4a]/ba/b" } else { "b[vcodec!=none][acodec!=none][ext=mp4]/b[vcodec!=none][acodec!=none]/b" };
     let mut c = app.ytdlp();
     c.args(["--no-warnings", "--ignore-config", "--no-playlist", "-g", "-f", fmt, url]);
     let out = tokio::time::timeout(Duration::from_secs(90), c.output())
         .await
         .map_err(|_| anyhow!("Timed out getting the stream"))?
-        .map_err(|e| anyhow!("Couldn't start yt-dlp ({e}). Check Settings → Tools."))?;
+        .map_err(|e| anyhow!("Couldn't start yt-dlp ({e}). See Settings → Advanced → yt-dlp."))?;
     let text = String::from_utf8_lossy(&out.stdout);
     match text.lines().find(|l| l.starts_with("http")) {
         Some(u) => Ok(u.trim().to_string()),

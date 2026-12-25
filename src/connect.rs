@@ -35,7 +35,7 @@ fn plural(n: usize, one: &str, many: &str) -> String { if n == 1 { format!("1 {o
 pub async fn look(app: &App, link: &str) -> Result<Value> {
     let mut link = link.trim().to_string();
     if link.is_empty() { bail!("Paste a link first"); }
-    if let Some(r) = link.strip_prefix("stremio://") { link = format!("https://{r}"); }
+    if link.starts_with("stremio://") { link = crate::addons::normalize(&link)?.0; }
     if link.starts_with("magnet:") { return Ok(found("link", 2, "A torrent", "Opens in Add a link, where you choose the files".into(), &link)); }
     if crate::ext::looks_like_store(&link) { return store(app, &link).await; }
     if !link.contains("://") {
@@ -97,9 +97,9 @@ async fn json_source(app: &App, link: &str, g: &Got, j: Value) -> Result<Value> 
         if res.iter().any(|r| r == "catalog") && j["catalogs"].as_array().is_some_and(|c| !c.is_empty()) { can.push("titles to browse"); }
         if res.iter().any(|r| r == "subtitles") { can.push("subtitles"); }
         if res.iter().any(|r| r == "meta") && can.is_empty() { can.push("descriptions"); }
-        if j["behaviorHints"]["configurationRequired"] == true { bail!("“{}” has to be set up first. Open {} in your browser, make your choices, and copy the link it gives you at the end", t(&j, "name"), link.replace("/manifest.json", "/configure")); }
+        if j["behaviorHints"]["configurationRequired"] == true { bail!("“{}” has to be set up first. Open {} in your browser, make your choices, and copy the link it gives you at the end", t(&j, "name"), link.split('?').next().unwrap_or("").replace("/manifest.json", "/configure")); }
         let mut v = found("stremio", 2, &t(&j, "name"), format!("An add-on{}{}", if types.is_empty() { String::new() } else { format!(" for {}", types.join(" and ")) }, if can.is_empty() { String::new() } else { format!(": {}", can.join(", ")) }), link);
-        v["exists"] = json!(app.db.addons().iter().any(|a| a.url == link));
+        v["exists"] = json!(app.db.addons().iter().any(|a| crate::addons::normalize(link).is_ok_and(|n| n.0 == a.url)));
         return Ok(v);
     }
     // Stores for Mihon, in any of their forms
@@ -206,6 +206,14 @@ async fn page(app: &App, link: &str, g: &Got, depth: u8) -> Result<Value> {
         let c = crate::books::extract_chapter(&html, &g.url);
         if c.next.is_some() && c.paras.iter().map(|p| p.len()).sum::<usize>() > 1500 && (crate::books::is_chapter_text(&c.title) || g.url.to_lowercase().contains("chapter")) {
             return Ok(found("novel", 3, &c.title, "A chapter of a novel. Lumen adds it to Read → Novels, and finds the chapters after it".into(), link));
+        }
+    }
+    // An add-on's home or set-up page: the add-on itself is one step further.
+    if depth == 0 && at.as_ref().is_none_or(|u| u.path().len() < 2 || link.contains("configure") || link.contains("addon=") || u.path().contains('=')) {
+        if let Ok((m, _)) = crate::addons::normalize(link) {
+            if let Ok(Ok(x)) = tokio::time::timeout(Duration::from_secs(8), get(&m, None)).await {
+                if x.status < 400 && x.first() == b'{' { if let Ok(j) = serde_json::from_slice::<Value>(x.text().as_bytes()) { if j["id"].is_string() && j["resources"].is_array() { return json_source(app, &m, &x, j).await; } } }
+            }
         }
     }
     // Your own server (Calibre, Komga, Suwayomi…) usually has its catalog in one of these places.

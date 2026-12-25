@@ -156,7 +156,7 @@ async fn addon(app: &App, id: i64, log: &mut Log) -> Out {
     if let Some(c) = cat {
         looked += 1;
         let n = log.step("Titles to browse", async {
-            let v = crate::addons::fresh(app, &format!("{}/catalog/{}/{}.json", a.base, crate::addons::enc(&t(&c, "type")), crate::addons::enc(&t(&c, "id")))).await?;
+            let v = crate::addons::fresh(app, &crate::addons::at(&a.base, &format!("catalog/{}/{}.json", crate::addons::enc(&t(&c, "type")), crate::addons::enc(&t(&c, "id"))))).await?;
             let l = v["metas"].as_array().cloned().unwrap_or_default();
             let names: Vec<&str> = l.iter().filter_map(|x| x["name"].as_str()).take(2).collect();
             Ok((l.len(), if l.is_empty() { "None in the first list".into() } else { format!("{}: {}", plural(l.len(), "title", "titles"), names.join(", ")) }))
@@ -167,7 +167,7 @@ async fn addon(app: &App, id: i64, log: &mut Log) -> Out {
         if !crate::addons::supports(&m, res, "movie", Some(FILM.0)) { continue; }
         looked += 1;
         let n = log.step(what, async {
-            let v = crate::addons::fresh(app, &format!("{}/{res}/movie/{}.json", a.base, FILM.0)).await?;
+            let v = crate::addons::fresh(app, &crate::addons::at(&a.base, &format!("{res}/movie/{}.json", FILM.0))).await?;
             if res == "meta" { let n = v["meta"]["name"].as_str().unwrap_or("").to_string(); return Ok((!n.is_empty() as usize, if n.is_empty() { "Nothing for the test film".into() } else { n })); }
             let n = v[key].as_array().map_or(0, |l| l.len());
             Ok((n, if n == 0 { format!("None for the test film, {}", FILM.1) } else { format!("{} for the test film", plural(n, one, many)) }))

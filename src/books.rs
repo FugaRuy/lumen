@@ -33,7 +33,7 @@ async fn get_text(app: &App, url: &str, auth: Option<(&str, &str)>) -> Result<St
     let mut r = app.http.get(url).header("User-Agent", UA).timeout(Duration::from_secs(30));
     if let Some((u, p)) = auth { r = r.basic_auth(u, Some(p)); }
     let res = r.send().await.map_err(|e| anyhow!("{}", crate::words::clear(&format!("Couldn't reach {}: {e}", host_of(url)))))?;
-    if res.status() == reqwest::StatusCode::UNAUTHORIZED { bail!("{} wants a login (add your username in the catalog settings)", host_of(url)); }
+    if res.status() == reqwest::StatusCode::UNAUTHORIZED { bail!("{} wants your name and password. Remove it in Read → Books → Browse and add it again with them", host_of(url)); }
     let res = res.error_for_status().map_err(|e| anyhow!("{}", crate::words::clear(&format!("{}: {e}", host_of(url)))))?;
     Ok(res.text().await?)
 }
@@ -232,7 +232,8 @@ async fn opds_search(app: &App, c: &crate::db::Catalog, q: &str) -> Result<Value
 
 /// The words in a catalog's search address. Its other blanks ("{startPage?}") stay empty.
 pub fn fill(tpl: &str, q: &str) -> String {
-    let t = tpl.replace("{searchTerms}", &enc(q)).replace("{?query}", &format!("?query={}", enc(q)));
+    let q = enc(q).replace('+', "%20"); // (the words can be a part of the path, where "+" is a plus)
+    let t = tpl.replace("{searchTerms}", &q).replace("{?query}", &format!("?query={q}"));
     crate::re!(r"\{[^{}]*\}").replace_all(&t, "").into_owned()
 }
 
@@ -275,9 +276,9 @@ pub fn parse_opds(xml: &str, base: &str) -> Result<Value> {
                 && nav.is_none() { nav = Some(abs); }
         }
         // best format first
-        let rank = |f: &str| ["epub", "cbz", "pdf", "txt", "html"].iter().position(|x| *x == f).unwrap_or(9);
+        let rank = |f: &str| ["epub", "cbz", "cbr", "cb7", "mobi", "pdf", "txt", "html"].iter().position(|x| *x == f).unwrap_or(9);
         acq.sort_by_key(|a| rank(a["format"].as_str().unwrap_or("")));
-        let kind = if acq.is_empty() { "folder" } else if acq[0]["format"] == "cbz" { "comic" } else { "book" };
+        let kind = if acq.is_empty() { "folder" } else if ["cbz", "cbr", "cb7"].iter().any(|f| acq[0]["format"] == *f) { "comic" } else { "book" };
         entries.push(json!({
             "title": title, "author": author, "summary": summary.chars().take(500).collect::<String>(), "thumb": thumb,
             "nav": nav, "files": acq, "kind": kind,
@@ -291,11 +292,24 @@ pub fn parse_opds(xml: &str, base: &str) -> Result<Value> {
     Ok(json!({ "title": text(root, "title"), "entries": entries, "next": next, "search": search, "search_osd": search_osd }))
 }
 
+/// The kind of book or comic a file is, by how it begins.
+fn sniff(p: &Path) -> Option<&'static str> {
+    let mut b = [0u8; 80];
+    let n = std::io::Read::read(&mut std::fs::File::open(p).ok()?, &mut b).ok()?;
+    let b = &b[..n];
+    if b.starts_with(b"%PDF") { Some("pdf") } else if b.starts_with(b"Rar!") { Some("cbr") } else if b.starts_with(b"7z\xBC\xAF") { Some("cb7") }
+    else if b.get(60..68) == Some(b"BOOKMOBI") { Some("mobi") }
+    else if b.starts_with(b"PK\x03\x04") { Some(if b.get(30..).is_some_and(|r| r.starts_with(b"mimetypeapplication/epub")) || reader::epub_info(p).is_ok() { "epub" } else { "cbz" }) }
+    else { None }
+}
+
 fn format_of(mime: &str, url: &str) -> &'static str {
     let m = mime.to_lowercase();
     let u = url.to_lowercase();
     let u = u.split('?').next().unwrap_or("");
     if m.contains("epub") || u.ends_with(".epub") || u.contains(".epub3") || u.contains(".epub.") { "epub" }
+    else if m.contains("cbr") || m.contains("comicbook-rar") || u.ends_with(".cbr") { "cbr" }
+    else if m.contains("cb7") || u.ends_with(".cb7") { "cb7" }
     else if m.contains("cbz") || m.contains("comicbook") || u.ends_with(".cbz") { "cbz" }
     else if m.contains("pdf") || u.ends_with(".pdf") { "pdf" }
     else if m.contains("text/plain") || u.ends_with(".txt") { "txt" }
@@ -339,7 +353,7 @@ fn gutenberg_title(html: &str) -> Option<(String, String)> {
 pub fn link_kind(url: &str) -> &'static str {
     if is_gutenberg(url) { return if gutenberg_number(url).is_some() { "book" } else { "search" }; }
     let path = url.split(['?', '#']).next().unwrap_or("").to_lowercase();
-    if url.starts_with("http") && [".epub", ".pdf", ".mobi", ".azw3", ".cbz"].iter().any(|e| path.ends_with(e)) { "book" } else { "" }
+    if url.starts_with("http") && [".epub", ".pdf", ".mobi", ".azw3", ".cbz", ".cbr", ".cb7"].iter().any(|e| path.ends_with(e)) { "book" } else { "" }
 }
 
 pub struct Hint {
@@ -433,7 +447,7 @@ pub async fn add(app: &App, section: &str, url: &str, hint: Option<&Value>, down
     };
 
     // A downloadable file (book, comic archive, audio file).
-    let direct = ["epub", "pdf", "txt", "cbz", "audio", "mobi"].contains(&fmt.as_str()) || url.contains("gutenberg.org/ebooks/") || url.contains("archive.org/download/");
+    let direct = ["epub", "pdf", "txt", "cbz", "cbr", "cb7", "audio", "mobi"].contains(&fmt.as_str()) || url.contains("gutenberg.org/ebooks/") || url.contains("archive.org/download/");
     if direct {
         let (shelf_url, shelf_title) = single_shelf(section);
         let sid = app.db.upsert_section_source(section, shelf_url, shelf_title, "shelf", "", "", "")?;
@@ -792,9 +806,12 @@ async fn direct_file(app: &App, job: &Job, it: &crate::db::Item, dir: &Path, mut
     } else { safe_name(&it.title) };
     let part = dir.join(format!("{base_name}.part"));
     let have = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+    let whole = req.try_clone();
     if have > 0 { req = req.header("Range", format!("bytes={have}-")); }
-    let res = req.send().await.map_err(|e| anyhow!("Couldn't reach {}: {e}", host_of(&it.url)))?;
-    if res.status() == reqwest::StatusCode::UNAUTHORIZED { bail!("{} wants a login — add it in Read → Catalogs", host_of(&it.url)); }
+    let mut res = req.send().await.map_err(|e| anyhow!("Couldn't reach {}: {e}", host_of(&it.url)))?;
+    // Nothing after what's here already: that part isn't of this file, or it was complete. From the start, then.
+    if let (416, Some(r)) = (res.status().as_u16(), whole) { res = r.send().await?; }
+    if res.status() == reqwest::StatusCode::UNAUTHORIZED { bail!("{} wants your name and password. Remove it in Read → Books → Browse and add it again with them", host_of(&it.url)); }
     let res = res.error_for_status()?;
     let ct = res.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     if ct.contains("text/html") && !it.url.contains(".htm") { bail!("That link opens a web page, not a file — it may need a login or the book isn't free"); }
@@ -827,7 +844,8 @@ async fn direct_file(app: &App, job: &Job, it: &crate::db::Item, dir: &Path, mut
     }
     f.flush().await?;
     drop(f);
-    let ext = guess_ext(&ct);
+    // What it is stands in the file itself; sites are often wrong or silent about it.
+    let ext = sniff(&part).map(String::from).unwrap_or_else(|| guess_ext(&ct));
     let dest = unique(dir.join(format!("{base_name}.{ext}")));
     std::fs::rename(&part, &dest)?;
     Ok(dest)
@@ -1062,6 +1080,20 @@ async fn to_jpeg(app: &App, data: &[u8]) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_say_what_they_are() {
+        let d = std::env::temp_dir().join(format!("lumen-sniff-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let mut kindle = vec![0u8; 60]; kindle.extend(b"BOOKMOBI........");
+        for (n, b, want) in [("a", b"%PDF-1.7".to_vec(), Some("pdf")), ("b", b"Rar!\x1a\x07".to_vec(), Some("cbr")), ("c", b"7z\xBC\xAF\x27\x1C".to_vec(), Some("cb7")), ("d", kindle, Some("mobi")), ("e", b"PK\x03\x04 pictures".to_vec(), Some("cbz")), ("f", b"hello".to_vec(), None)] {
+            std::fs::write(d.join(n), b).unwrap();
+            assert_eq!(sniff(&d.join(n)), want, "{n}");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!((format_of("application/x-cbr", ""), format_of("application/vnd.comicbook-rar", ""), format_of("application/vnd.comicbook+zip", "")), ("cbr", "cbr", "cbz"));
+        assert_eq!(fill("https://x.example/s?q={searchTerms}&page={startPage?}", "a b"), "https://x.example/s?q=a%20b&page=");
+    }
 
     #[test]
     fn gutenberg_feed() {

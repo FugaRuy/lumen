@@ -524,6 +524,7 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
             (Some(se), Some(ep)) => format!("{} · S{se} E{ep}", s("show")),
             _ => s("show"),
         };
+        let sub = if sub == title { String::new() } else { sub }; // (a movie: its name once)
         let next = src["next"]["id"].as_i64().map(|n| {
             let t = src["next"]["title"].as_str().unwrap_or("").to_string();
             (n, t)
@@ -598,7 +599,11 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
             // A movie or show: only the next stretch, not the whole film while you watch.
             let _ = m.set("cache-secs", &if src["film"] == true || now.torrent.is_some() { ahead() } else { 3600 }.to_string());
             let _ = m.set("network-timeout", if now.torrent.is_some() { "1800" } else { "60" });
-            let _ = m.set("user-agent", src["user_agent"].as_str().filter(|u| !u.is_empty()).unwrap_or("Mozilla/5.0 (Linux; Android 14) Lumen"));
+            // (an add-on's link can come with things its site wants to be told)
+            let _ = m.command(&["change-list", "http-header-fields", "clr", ""]);
+            for (k, v) in src["headers"].as_object().into_iter().flatten() { if let Some(v) = v.as_str().filter(|_| !k.eq_ignore_ascii_case("user-agent")) { let _ = m.command(&["change-list", "http-header-fields", "append", &format!("{k}: {v}")]); } }
+            let agent = src["headers"].as_object().into_iter().flatten().find(|h| h.0.eq_ignore_ascii_case("user-agent")).and_then(|h| h.1.as_str());
+            let _ = m.set("user-agent", agent.or(src["user_agent"].as_str()).filter(|u| !u.is_empty()).unwrap_or("Mozilla/5.0 (Linux; Android 14) Lumen"));
             m.command_async(&["loadfile", &url, "replace"]);
         }
         // The parts to skip come on their own: the video doesn't wait for them.
