@@ -350,6 +350,11 @@ Try here: `tests/ytmock.py` + `tests/covers.py` (pretend YouTube Music with made
     `SLINT_BACKEND=winit-skia-opengl`, the copies of `patches/slint.py` as `[patch]`, and `is_from_touch` in i-slint-core made to always say
     true (then the mouse is a finger). `GALLIUM_NOOP=1` leaves out the drawing itself, so only our own work is measured.
   - Not measured on his phone. After a scroll the log (and a shake report) says: Drawing: … pictures, … % late.
+- **Internal name** (`applicationId`): `io.github.fugaruy.lumenapp` since 25 Dec 2026; the code stays in `io.github.fugaruy.lumen`, so an
+  activity is `io.github.fugaruy.lumenapp/io.github.fugaruy.lumen.LumenActivity`. Why: his S24+ showed the logo of the first versions (orange
+  play button) for a file that only holds the new one, first in My Files, then in Android's own "Install this app?" window, with nothing
+  installed. A new file name and version number (96, 98) didn't help, so the phone goes by this name. What on the phone remembers it isn't
+  known. Backups don't hold paths of the app, so one from the old name restores in the new one.
 - **Icon**: `design/crew.py` (flat, his final choice: "perfect thats the logo") on the iris of `design/mk.py`. `design/phone.py` makes everything from it: `ic_lumen` (background, foreground, one-colour for "Apply palette to app icons"), `ic_notif`, and `Icons.lumen` inside the app (start screen, About). A new drawing needs a new resource name, else launchers keep the old one.
 - Don't have the preview open while building: together they run out of memory.
 

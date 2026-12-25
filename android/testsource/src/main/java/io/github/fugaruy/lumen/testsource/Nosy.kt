@@ -20,7 +20,7 @@ import java.io.File
  * ones: a source may reach the internet through Lumen).
  */
 class Nosy(private val client: OkHttpClient) {
-    private val lumen = "/data/data/io.github.fugaruy.lumen"
+    private val lumen = "/data/data/io.github.fugaruy.lumenapp"
     private inline fun trying(what: String, f: () -> Any?): String {
         val r = try { f() } catch (t: Throwable) { return "$what: no (${t.javaClass.simpleName}: ${t.message?.take(90)})" }
         return if (r == null || r == false || r is Collection<*> && r.isEmpty()) "$what: no" else "$what: YES ($r)"

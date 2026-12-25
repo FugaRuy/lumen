@@ -2,7 +2,7 @@
 """Part of android/emulator-test.sh: sources made for Mihon in the whole app. Pastes a store's link, installs the made-up
 source (android/testsource) from it, browses, filters, opens a manga, reads a page, saves a chapter. Then a PDF."""
 import json, os, subprocess, sys, time, urllib.error, urllib.request
-B, SITE, PKG = 'http://127.0.0.1:8686', 'http://10.0.2.2:9981', 'io.github.fugaruy.lumen'
+B, SITE, PKG = 'http://127.0.0.1:8686', 'http://10.0.2.2:9981', 'io.github.fugaruy.lumenapp'
 
 def raw(path, body=None, method=None):
     r = urllib.request.Request(B + path, data=None if body is None else json.dumps(body).encode(), headers={'content-type': 'application/json'}, method=method or ('GET' if body is None else 'POST'))

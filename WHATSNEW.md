@@ -3,7 +3,8 @@ What's new in Lumen, for the screen after an update and for the download page. O
 - Scrolling: a list follows your finger from its first movement. Quick swipes did nothing before, longer ones stood still for a tenth of a second and then jumped
 - A tap on a list that still glides only stops it (it opened what was passing by). Rows of covers follow the curve of your thumb. A finger that rested on a list can scroll it
 - One picture for every beat of your 120 Hz screen, with even steps, and what makes the first scroll after installing stutter is done while Lumen opens
-- Every Lumen has its own number now, also in the name of its file. Your phone kept showing the old logo because it couldn't tell them apart
+- The new logo on phones that kept showing the old one: Lumen has a new internal name, so your phone sees a new app. It installs next to an older Lumen. Make a backup in the old one, get it back in the new one, then uninstall the old one
+- Every Lumen has its own number now, also in the name of its file
 - The new logo everywhere: also when your phone gives icons its own colours, in notifications, and inside the app
 - A big clean-up: dozens of bugs fixed, and fewer buttons, typed numbers and technical words
 - Your own add-ons: any link of theirs works, also the page where you set them up, and links that need more than an address play straight away

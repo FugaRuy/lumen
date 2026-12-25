@@ -4,7 +4,8 @@
 # Python/yt-dlp, a phone export through ffmpeg.
 set -uo pipefail
 APK="$1"
-PKG=io.github.fugaruy.lumen
+PKG=io.github.fugaruy.lumenapp
+MAIN=$PKG/io.github.fugaruy.lumen.LumenActivity
 B=http://127.0.0.1:8686
 SHOTS=dist/shots; mkdir -p $SHOTS
 # Screenshots are kept, and also printed into the log (small JPEG, base64) so they can be read
@@ -23,7 +24,7 @@ timeout 300 adb install -r -g "$APK" || fail "install"
 timeout 30 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null
 timeout 30 adb logcat -c
 timeout 30 adb shell setprop debug.lumen.ask no   # (the question to sign in would be in the way; it's looked at further on)
-timeout 120 adb shell am start -n $PKG/.LumenActivity >/dev/null || fail "start"
+timeout 120 adb shell am start -n $MAIN >/dev/null || fail "start"
 echo "screen: $(timeout 30 adb shell wm size | tail -1)"
 
 up=""
@@ -117,7 +118,7 @@ echo "screen ${W}x${H} @ ${DPI}dpi, nav bar taps at y=$NAVY"
 tap() { timeout 30 adb shell input touchscreen swipe $1 $2 $1 $2 90; }
 # Start the app again so it reads the library with the new video.
 timeout 30 adb shell am force-stop $PKG
-timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null || fail "restart"
+timeout 60 adb shell am start -W -n $MAIN >/dev/null || fail "restart"
 sleep 10
 # The bottom bar: Music, YouTube, Watch, Read, Settings.
 tap $((W * 5 / 10)) $NAVY ; sleep 3
@@ -128,8 +129,8 @@ tap $((W * 5 / 10)) $NAVY ; sleep 2
 
 # Open the downloaded video in the native player.
 DP() { echo $(( $1 * DPI / 160 )); }
-play() { timeout 60 adb shell "am start -W -n $PKG/.LumenActivity -a news --es news '{\"to\":\"play\",\"id\":$1}'" >/dev/null ; }
-settings() { timeout 60 adb shell "am start -W -n $PKG/.LumenActivity -a news --es news '{\"to\":\"settings\",\"page\":\"$1\"}'" >/dev/null ; }
+play() { timeout 60 adb shell "am start -W -n $MAIN -a news --es news '{\"to\":\"play\",\"id\":$1}'" >/dev/null ; }
+settings() { timeout 60 adb shell "am start -W -n $MAIN -a news --es news '{\"to\":\"settings\",\"page\":\"$1\"}'" >/dev/null ; }
 CID=$(curl -s -m 20 "$B/api/items?limit=50" | python3 -c "
 import json,sys
 d=json.load(sys.stdin); l=d if isinstance(d,list) else d.get('items',[])
@@ -146,7 +147,7 @@ shot 6-after-back
 timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while using it"
 
 # Every tab and the main screens.
-timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null
+timeout 60 adb shell am start -W -n $MAIN >/dev/null
 sleep 3
 tap $((W / 10)) $NAVY ; sleep 6
 shot 7-music
@@ -197,7 +198,7 @@ shot 11-add-link
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
-timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 1
+timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 1
 timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while going through the tabs"
 
 # YouTube: the home feed, then the first video on its watch page (straight from YouTube, no yt-dlp).
@@ -214,7 +215,7 @@ shot 14-music-home
 curl -s -m 30 -X POST $B/api/ytm/taste -H 'content-type: application/json' -d '{"what":"like","value":"Daft Punk"}' >/dev/null
 curl -s -m 30 -X POST $B/api/ytm/taste -H 'content-type: application/json' -d '{"what":"like","value":"Rihanna"}' >/dev/null
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
-timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 2
+timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 2
 tap $((W * 9 / 10)) $NAVY ; sleep 2 ; tap $((W / 10)) $NAVY ; sleep 14
 shot 29-music-mix
 # What Android was told about the song: its name, and buttons.
@@ -264,13 +265,13 @@ if command -v aria2c >/dev/null; then
   picture() { b=$(bright "$1"); echo "brightness of $1: ${b:-?}"; [ "${b:-0}" -gt 40 ]; }
   MPVLOG=/sdcard/Android/media/$PKG/mpv.log; timeout 30 adb shell setprop debug.lumen.mpvlog $MPVLOG
   timeout 30 adb shell am force-stop $PKG ; timeout 30 adb logcat -c
-  timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 10
+  timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 10
   tap $((W * 5 / 10)) $NAVY ; sleep 3
   play "$I" ; sleep 12
   shot 18-movie
   picture 18-movie || fail "no picture in a 10-bit HEVC movie"
   timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 6
-  timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 5
+  timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 5
   shot 19-movie-after-home
   picture 19-movie-after-home || fail "no picture after going to another app and back"
   tap $((W / 2)) $((H / 3)) ; sleep 1
@@ -325,12 +326,12 @@ fi
 
 # The window is closed (Back on Watch) while the app keeps running for downloads, then opened again: same process.
 warn() { echo "::warning::$*"; timeout 60 adb logcat -d -s Lumen:* AndroidRuntime:E DEBUG:* libc:* | tail -40; }
-timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 2
+timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 2
 tap $((W / 10)) $NAVY ; sleep 2
 P1=$(timeout 30 adb shell pidof $PKG | tr -d '\r')
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 8
 P2=$(timeout 30 adb shell pidof $PKG | tr -d '\r')
-timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 6
+timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 6
 P3=$(timeout 30 adb shell pidof $PKG | tr -d '\r')
 shot 15-opened-again
 if [ -n "$P1" ] && [ "$P1" = "$P2" ] && [ "$P1" = "$P3" ]; then ok "closing the window keeps Lumen running, and it opens again"; else warn "closing the window ended the app (process $P1, then ${P2:-none}, then ${P3:-none})"; fi
@@ -357,7 +358,7 @@ timeout 30 adb shell cmd statusbar expand-notifications ; sleep 3
 shot 16-notification
 if timeout 30 adb shell dumpsys notification --noredact | grep -q "Part 2"; then ok "told about a new episode while Lumen was closed"; else warn "no notification for the new episode (see screenshot 16)"; fi
 timeout 30 adb shell cmd statusbar collapse ; sleep 1
-timeout 60 adb shell "am start -W -n $PKG/.LumenActivity -a news --es news '{\"to\":\"news\"}'" >/dev/null ; sleep 12
+timeout 60 adb shell "am start -W -n $MAIN -a news --es news '{\"to\":\"news\"}'" >/dev/null ; sleep 12
 shot 17-whats-new
 
 # A video's sound: Android has to know it's in use, and the headphones going away pause it. (Only a phone with root can
@@ -378,9 +379,9 @@ if [ -s /tmp/hash ] && command -v aria2c >/dev/null; then
 fi
 
 # Signing in to YouTube: the question, and Google's page in its own window (nobody signs in here).
-timeout 60 adb shell "am start -W -n $PKG/.LumenActivity -a news --es news '{\"to\":\"sign-in\"}'" >/dev/null ; sleep 4
+timeout 60 adb shell "am start -W -n $MAIN -a news --es news '{\"to\":\"sign-in\"}'" >/dev/null ; sleep 4
 shot 26-sign-in-question
-timeout 60 adb shell "am start -W -n $PKG/.LumenActivity -a news --es news '{\"to\":\"sign-in\",\"open\":true}'" >/dev/null ; sleep 15
+timeout 60 adb shell "am start -W -n $MAIN -a news --es news '{\"to\":\"sign-in\",\"open\":true}'" >/dev/null ; sleep 15
 shot 27-sign-in-page
 if timeout 30 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | grep -q "SignIn"; then ok "Google's sign-in page opens in its own window"; else warn "the sign-in window didn't open (see screenshot 27)"; fi
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 3
@@ -393,14 +394,14 @@ timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|JNI ERROR" | head 
 timeout 30 adb shell setprop debug.lumen.ask no
 timeout 30 adb shell wm size 886x1920 ; timeout 30 adb shell wm density 369 ; sleep 4
 timeout 30 adb shell am force-stop $PKG ; timeout 30 adb logcat -c
-timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 14
+timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 14
 W=886 ; H=1920 ; DPI=369 ; NAVY=$(( H - $(DP 36) ))
 tap $((W / 10)) $NAVY ; sleep 6
 shot 30-s24-music
 tap $(DP 56) $(DP 308) ; sleep 14
 shot 31-s24-playing
 # Back closes the question to sign in (YouTube refuses GitHub's machines). When it isn't there, Back leaves the app: open it again.
-again() { timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1 ; timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 3 ; }
+again() { timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1 ; timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 3 ; }
 again
 tap $(DP 150) $((H - $(DP 98))) ; sleep 4
 shot 32-s24-player
@@ -413,7 +414,7 @@ for t in 3:youtube 5:watch 7:read 9:settings; do tap $((W * ${t%%:*} / 10)) $NAV
 timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed on the big screen"
 
 # Sources made for Mihon: a store by its link, a made-up source from it, browsing, reading, saving. And a PDF.
-go() { timeout 60 adb shell "am start -W -n $PKG/.LumenActivity -a news --es news '$1'" >/dev/null ; }
+go() { timeout 60 adb shell "am start -W -n $MAIN -a news --es news '$1'" >/dev/null ; }
 if [ -s "${TEST_SOURCE:-}" ]; then
   python3 tests/sources_mock.py "$TEST_SOURCE" "$TEST_SOURCE_KEY" </dev/null >/tmp/mock.log 2>&1 & MOCK=$!
   trap 'kill $WWW ${TOR1:-} ${TOR2:-} $MOCK 2>/dev/null || true' EXIT
@@ -486,7 +487,7 @@ then ok "a manga page turns English on the phone" ; ffmpeg -loglevel error -y -i
 else timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E DEBUG:* | tail -30; warn "translating a page didn't work (see above)"; fi
 # The icon among the other apps.
 timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 2 ; timeout 30 adb shell input swipe $((W / 2)) $((H * 8 / 10)) $((W / 2)) $((H * 2 / 10)) 200 ; sleep 3 ; shot 45-apps
-timeout 60 adb shell am start -n $PKG/.LumenActivity >/dev/null ; sleep 3
+timeout 60 adb shell am start -n $MAIN >/dev/null ; sleep 3
 # The private space: made with a code, its own library, locked after a minute away, and out again.
 key() { case $1 in ok) r=0; c=1;; 0) r=0; c=0;; *) r=$(( (9 - $1) / 3 + 1 )); c=$(( ($1 - 1) % 3 - 1 ));; esac ; tap $(( W / 2 + $(DP $((c * 96))) )) $(( H - $(DP 104) - $(DP $((r * 86))) )) ; sleep 0.3 ; }
 code() { for k in 2 5 8 0 ok; do key $k; done ; }
@@ -496,7 +497,7 @@ IN=$(where) ; sleep 6 ; shot 46-inside ; echo "inside: $IN"
 case "$IN" in */lumen-private/media) ok "the private space opens with its own library";; *) timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E | tail -30; warn "the private space didn't open ($IN)";; esac
 if [[ "$IN" == *private* ]]; then
   timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 66
-  timeout 60 adb shell am start -n $PKG/.LumenActivity >/dev/null ; sleep 3 ; shot 47-locked ; key 1 ; key 1 ; key 1 ; key 1 ; key ok ; sleep 4 ; shot 47-wrong-code
+  timeout 60 adb shell am start -n $MAIN >/dev/null ; sleep 3 ; shot 47-locked ; key 1 ; key 1 ; key 1 ; key 1 ; key ok ; sleep 4 ; shot 47-wrong-code
   code ; sleep 4 ; shot 48-unlocked
   go '{"to":"private"}' ; sleep 3 ; shot 49-private-settings ; tap $(DP 341) $(DP 150) ; sleep 12
   OUT=$(where) ; echo "outside: $OUT"

@@ -5,7 +5,9 @@ android {
     compileSdk 37
 
     defaultConfig {
-        applicationId 'io.github.fugaruy.lumen'
+        // Not the name of the code (above): the phone keeps an app's picture by this name, also after uninstalling, and
+        // Ruy's went on showing the logo of the first versions (25 Dec 2026). So this changes when the logo does.
+        applicationId 'io.github.fugaruy.lumenapp'
         minSdk 26
         targetSdk 35
         versionCode Integer.parseInt(System.getenv('LUMEN_VERSION_CODE') ?: '1')

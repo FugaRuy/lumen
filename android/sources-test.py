@@ -2,7 +2,7 @@
 """Asks the process that runs Mihon's sources (android/sources) its questions, on a test phone, without the rest of
 Lumen. Usage: sources-test.py Lumen.apk testsource.apk [other .apk sources that only have to load]"""
 import json, struct, subprocess, sys, time
-PKG, DIR = 'io.github.fugaruy.lumen', '/data/data/io.github.fugaruy.lumen'
+PKG, DIR, CODE = 'io.github.fugaruy.lumenapp', '/data/data/io.github.fugaruy.lumenapp', 'io.github.fugaruy.lumen'
 app, test, *others = sys.argv[1:]
 def adb(*a, ok=True):
     r = subprocess.run(['adb', *a], capture_output=True, text=True, timeout=300)
@@ -20,7 +20,7 @@ paths = {'test': put(test, 'test')} | {f'other{i}': put(f, f'other{i}') for i, f
 adb('logcat', '-c')
 # (Lumen itself binds the service; here nothing is on the screen, so Android has to be told it's fine)
 adb('shell', f'cmd deviceidle whitelist +{PKG}'); time.sleep(1)
-print(adb('shell', f'am startservice -n {PKG}/.sources.SourcesService'))
+print(adb('shell', f'am startservice -n {PKG}/{CODE}.sources.SourcesService'))
 time.sleep(3); print(adb('shell', f'ls -laZ {DIR}/cache/; id; getenforce; nc --help 2>&1 | head -20', ok=False))
 def ask(**q):
     # As root on the phone itself: Android doesn't let adb's own forwarding reach an app's socket.
@@ -79,7 +79,7 @@ a = ask(op='browse', path=paths['test'], code=3, id=O, mode='popular', page=1); 
 import re
 def shot(n):
     subprocess.run(f"mkdir -p dist/shots; adb exec-out screencap -p > dist/shots/{n}.png; echo SHOT-BEGIN {n} $(base64 -w0 dist/shots/{n}.png) SHOT-END", shell=True)
-adb('shell', f"am start -n {PKG}/.sources.SiteCheck --es url '{a['check']}'")
+adb('shell', f"am start -n {PKG}/{CODE}.sources.SiteCheck --es url '{a['check']}'")
 at = None
 for i in range(30):
     time.sleep(2); x = subprocess.run(['adb', 'exec-out', 'uiautomator', 'dump', '/dev/tty'], capture_output=True, text=True).stdout
@@ -97,7 +97,7 @@ h = ask(op='hosts', pkg='eu.kanade.tachiyomi.extension.en.paperlantern')['hosts'
 adb('shell', 'kill -9 ' + next(p for _, p, n in procs() if ':box' in n)); time.sleep(2)
 check('after its box stopped, it goes on', len(t(op='browse', id=P, mode='popular', page=1)['items']) == 24)
 adb('shell', 'kill -9 ' + next(p for _, p, n in procs() if n.endswith(':sources'))); time.sleep(3)
-adb('shell', f'am startservice -n {PKG}/.sources.SourcesService'); time.sleep(3)
+adb('shell', f'am startservice -n {PKG}/{CODE}.sources.SourcesService'); time.sleep(3)
 s = {x['key']: x for x in t(op='prefs', id=P)['prefs']}; check('its settings are still there', s["quality"]["value"] == "h" and s["pass"]["has"] and s["address"]["type"] == "text" and s['address']['value'] == 'http://10.0.2.2:9981', s)
 check('and the check you passed', len(t(op='browse', id=O, mode='popular', page=1).get('items', [])) == 12)
 t(op='forget', id=P, url='http://10.0.2.2:9981/old/'); a = ask(op='browse', path=paths['test'], code=3, id=O, mode='popular', page=1); check('until you make it forget', 'check' in a, a)
