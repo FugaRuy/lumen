@@ -111,7 +111,7 @@ pub fn update_rows(v: &mut Vec<SetRow>) {
     v.push(action("update-get", "Back up and download it", "Saves a backup in Downloads → Lumen, then opens the download in your browser", "Start", false));
     v.push(header("Then"));
     v.push(info("1. Uninstall this Lumen", "Android asks for that, because every version has a key of its own"));
-    v.push(info("2. Open the file you downloaded", "Lumen.apk"));
+    v.push(info("2. Open the file you downloaded", n["file"].as_str().unwrap_or("Lumen.apk")));
     v.push(info("3. Tap Get my backup back", "Lumen asks for it when it starts for the first time"));
     let l: Vec<&str> = n["news"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
     if !l.is_empty() { v.push(header("What's new")); for x in l { v.push(crate::settings::note(x)); } }

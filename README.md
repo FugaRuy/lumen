@@ -82,7 +82,7 @@ Kindle files (MOBI/AZW) can't be opened yet: get or make an EPUB first.
 ## Android app (phone)
 
 The same Lumen, running on the phone itself: download, watch, listen and read offline, no PC needed.
-- Get **Lumen.apk** from the *Latest Android build* release on your phone and open it (Android asks once to allow installing from your browser).
+- Get the APK (**Lumen-** and a number) from the *Latest Android build* release on your phone and open it (Android asks once to allow installing from your browser).
 - It runs Lumen's engine in the background (a small "Lumen" notification; *Quit* there stops it). Downloads go to `Android/media/io.github.fugaruy.lumen/Lumen`, which the Files app can see.
 - Tools come along: Python with yt-dlp and gallery-dl, ffmpeg/ffprobe, and QuickJS for YouTube — pinned versions, see `android/fetch-tools.sh`.
 - Share a link from any app to Lumen, or tap a magnet link, and it opens on *Add*.

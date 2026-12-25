@@ -9,6 +9,8 @@ use std::time::Duration;
 const LATEST: &str = "https://api.github.com/repos/FugaRuy/lumen/releases/tags/android-latest";
 /// What this version was built from ("" = built at home).
 pub fn build() -> &'static str { option_env!("GITHUB_SHA").unwrap_or("") }
+/// The number of this build, the same as in the name of its file ("Lumen-96.apk").
+pub fn number() -> &'static str { option_env!("GITHUB_RUN_NUMBER").unwrap_or("") }
 /// What's new in this version, one line each.
 pub fn news() -> Vec<String> { lines(include_str!("../WHATSNEW.md")) }
 fn lines(t: &str) -> Vec<String> { t.lines().filter_map(|l| l.trim().strip_prefix("- ")).map(|l| l.trim().to_string()).collect() }
@@ -19,10 +21,12 @@ fn commit(notes: &str) -> String { notes.split("commit ").nth(1).unwrap_or("").c
 fn read(v: &Value, own: &str) -> Value {
     let notes = v["body"].as_str().unwrap_or("");
     let sha = commit(notes);
-    let apk = v["assets"].as_array().into_iter().flatten().find(|a| a["name"].as_str().is_some_and(|n| n.ends_with(".apk"))).cloned().unwrap_or(Value::Null);
+    // (the one with its number in the name: a phone keeps showing the old icon for a name it knows)
+    let number = |a: &&Value| a["name"].as_str().and_then(|n| n.strip_suffix(".apk")).map(|n| n.strip_prefix("Lumen-").and_then(|n| n.parse::<u64>().ok()).unwrap_or(0));
+    let apk = v["assets"].as_array().into_iter().flatten().filter(|a| number(a).is_some()).max_by_key(number).cloned().unwrap_or(Value::Null);
     json!({
         "newer": own.len() >= 7 && sha.len() >= 7 && !own.starts_with(&sha) && !sha.starts_with(own) && apk["browser_download_url"].is_string(),
-        "at": apk["updated_at"], "size": apk["size"], "url": apk["browser_download_url"], "news": lines(notes),
+        "at": apk["updated_at"], "size": apk["size"], "url": apk["browser_download_url"], "file": apk["name"], "news": lines(notes),
     })
 }
 
@@ -46,6 +50,8 @@ mod tests {
         assert_eq!(read(&v, "0807b0e612e1cdc87fa4")["newer"], false);
         let n = read(&v, "98ce0a0aaaaa");
         assert_eq!((n["newer"].as_bool(), n["news"][1].as_str(), n["url"].as_str()), (Some(true), Some("Another"), Some("https://x/Lumen.apk")));
+        let two = json!({ "body": "commit 0807b0e612e1", "assets": [{ "name": "Lumen.apk", "browser_download_url": "a" }, { "name": "Lumen-96.apk", "browser_download_url": "b" }, { "name": "Lumen-101.apk", "browser_download_url": "c" }] });
+        assert_eq!(read(&two, "98ce0a0aaaaa")["url"], "c");
         assert_eq!(read(&json!({ "body": "" }), "98ce0a0aaaaa")["newer"], false);
         assert!(!news().is_empty());
     }

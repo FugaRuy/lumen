@@ -1,5 +1,6 @@
 What's new in Lumen, for the screen after an update and for the download page. One line each, newest version only.
 
+- Every Lumen has its own number now, also in the name of its file. Your phone kept showing the old logo because it couldn't tell them apart
 - The new logo everywhere: also when your phone gives icons its own colours, in notifications, and inside the app
 - A big clean-up: dozens of bugs fixed, and fewer buttons, typed numbers and technical words
 - Your own add-ons: any link of theirs works, also the page where you set them up, and links that need more than an address play straight away

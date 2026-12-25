@@ -27,9 +27,10 @@ jobs:
           notes="Built automatically from commit $sha. On your phone: download Lumen.apk and open it (allow installing from your browser when Android asks).
 
           $(gh api "repos/$GH_REPO/contents/WHATSNEW.md?ref=$sha" -H 'Accept: application/vnd.github.raw' | grep '^- ')"
+          own="Lumen-$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq .run_number).apk" ; cp dist/Lumen.apk "dist/$own"
           if gh release view android-latest >/dev/null 2>&1; then
-            gh release upload android-latest dist/Lumen.apk --clobber
+            gh release upload android-latest "dist/$own" dist/Lumen.apk --clobber
             gh release edit android-latest --notes "$notes"
           else
-            gh release create android-latest dist/Lumen.apk --prerelease --target "$GITHUB_SHA" --title "Latest Android build" --notes "$notes"
+            gh release create android-latest "dist/$own" dist/Lumen.apk --prerelease --target "$GITHUB_SHA" --title "Latest Android build" --notes "$notes"
           fi

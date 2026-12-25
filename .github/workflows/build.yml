@@ -434,13 +434,17 @@ jobs:
             keytool -genkeypair -keystore "$RUNNER_TEMP/tmp.jks" -storetype PKCS12 -alias lumen -keyalg RSA -keysize 2048 -validity 3650 -storepass temporary -keypass temporary -dname "CN=Lumen temporary"
             export LUMEN_KEYSTORE="$RUNNER_TEMP/tmp.jks" LUMEN_KEYSTORE_PASSWORD=temporary
           fi
-          export LUMEN_VERSION_CODE=$(( $(git rev-list --count HEAD) ))
-          export LUMEN_VERSION_NAME="0.1.$LUMEN_VERSION_CODE"
+          # Every build its own number. (Counting commits always gave 1 here: only the newest is fetched. Phones then took every
+          # Lumen for the same one, and went on showing the picture they had kept of an older icon.)
+          export LUMEN_VERSION_CODE=$(( 1000 + GITHUB_RUN_NUMBER ))
+          export LUMEN_VERSION_NAME="$GITHUB_RUN_NUMBER"
           # The made-up manga source for the test on the emulator has a key of its own, like the ones from other people.
           mkdir -p ~/.android dist
           keytool -genkeypair -keystore ~/.android/debug.keystore -storetype PKCS12 -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -storepass android -keypass android -dname "CN=Test"
           gradle -p android --no-daemon :app:assembleRelease :testsource:assembleRelease
           cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk dist/Lumen.apk
+          B=$("$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2" dump badging dist/Lumen.apk | head -1); echo "$B"
+          case "$B" in *"versionCode='$LUMEN_VERSION_CODE'"*) ;; *) echo "::error::The APK doesn't have this build's number"; exit 1 ;; esac
           cp android/app/build/outputs/apk/release/app-universal-release.apk "$RUNNER_TEMP/Lumen-test.apk"
           cp android/testsource/build/outputs/apk/release/testsource-release.apk "$RUNNER_TEMP/testsource.apk"
           echo "TEST_SOURCE=$RUNNER_TEMP/testsource.apk" >> "$GITHUB_ENV"
@@ -496,14 +500,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes="Built automatically from commit $GITHUB_SHA. On your phone: download Lumen.apk and open it (allow installing from your browser when Android asks).
+          notes="Built automatically from commit $GITHUB_SHA. On your phone: download Lumen-$GITHUB_RUN_NUMBER.apk and open it (allow installing from your browser when Android asks).
 
           $(grep '^- ' WHATSNEW.md)"
           # The old APK stays until the new one is there. (Deleting the release first left no download at all on 24 Dec: GitHub
           # refuses a new release for a commit whose workflow files aren't the newest. publish.yml helps then.)
+          # Under its number too: a phone keeps the icon it once showed for a file name.
+          own="Lumen-$GITHUB_RUN_NUMBER.apk" ; cp dist/Lumen.apk "dist/$own"
           if gh release view android-latest >/dev/null 2>&1; then
-            gh release upload android-latest dist/Lumen.apk --clobber
+            gh release upload android-latest "dist/$own" dist/Lumen.apk --clobber
             gh release edit android-latest --notes "$notes"
+            for old in $(gh release view android-latest --json assets --jq '.assets[].name' | grep -E '^Lumen-[0-9]+\.apk$' | grep -vx "$own"); do gh release delete-asset android-latest "$old" -y || true; done
           else
-            gh release create android-latest dist/Lumen.apk --prerelease --target "$GITHUB_SHA" --title "Latest Android build" --notes "$notes"
+            gh release create android-latest "dist/$own" dist/Lumen.apk --prerelease --target "$GITHUB_SHA" --title "Latest Android build" --notes "$notes"
           fi

@@ -521,3 +521,4 @@ He said some of his own sources "dont work" but hasn't sent which: ask for the l
 - **Add-ons**: `addons::normalize` takes the set-up page, Stremio's own page and a key behind "?"; `addons::at` builds every address. Direct links keep what they need in `kv:direct:<item>` (headers, subtitles; not in backups) and never go through yt-dlp.
 - **Books**: `books::sniff` says what a file is; its extension follows that.
 - `re!("…")`: a pattern made once.
+- **Numbers**: `versionCode` = 1000 + the run's number, the file is `Lumen-<run>.apk` (and `Lumen.apk`, for old links). Until 25 Dec every APK had versionCode 1 (a shallow clone counts one commit), and Ruy's file manager showed the old icon for the new file. Always give him the numbered link.

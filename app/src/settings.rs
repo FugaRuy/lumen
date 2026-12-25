@@ -49,6 +49,9 @@ fn choice(key: &str, title: &str, sub: &str, value: &str, options: &[&str]) -> S
     SetRow { value: value.into(), options: ModelRc::from(Rc::new(VecModel::from(options.iter().map(|o| SharedString::from(*o)).collect::<Vec<_>>()))), ..r(key, "choice", title, sub) }
 }
 pub fn choice_row(key: &str, title: &str, sub: &str, value: &str, options: &[String]) -> SetRow { let o: Vec<&str> = options.iter().map(|x| x.as_str()).collect(); choice(key, title, sub, value, &o) }
+/// "96": the number in the name of the file it was installed from.
+fn lumen_number(info: &Value) -> String { match lumen::update::number() { "" => info["version"].as_str().unwrap_or("").to_string(), n => n.to_string() } }
+
 /// Amounts you choose from a list instead of typing them: what there is to choose, and how one reads.
 const AMOUNTS: &[(&str, &[f64])] = &[
     ("watched_at", &[60.0, 70.0, 80.0, 90.0, 95.0]),
@@ -181,7 +184,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
                 page("advanced", ic.get_tune_fill(), "Advanced", "Torrents, speed limits, yt-dlp"),
             ]));
             crate::space::row(ic, &mut v);
-            v.push(r("about", "foot", &format!("About Lumen {}", info_v["version"].as_str().unwrap_or("")), ""));
+            v.push(r("about", "foot", &format!("About Lumen {}", lumen_number(&info_v)), ""));
             "Settings"
         }
         "playback" => {
@@ -400,7 +403,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
         }
         "about" => {
             let build = crate::jvm::app_version();
-            v.push(r("", "logo", &format!("Lumen {}", info_v["version"].as_str().unwrap_or("")), &if build.is_empty() { String::new() } else { format!("Build {build}") }));
+            v.push(r("", "logo", &format!("Lumen {}", lumen_number(&info_v)), &if build.is_empty() { String::new() } else { format!("Build {build}") }));
             v.push(action("report", "Something wrong?", "Makes a picture of the screen and a note with what went wrong, to send to whoever fixes it", "Report", false));
             v.push(switch("shake", "Shake to report", "Shake the phone and the same opens, from any screen", l["shake"] != false));
             if let Some(p) = problem() { v.push(action("problem-copy", "Last problem", p.lines().last().unwrap_or(""), "Copy", false)); }
