@@ -1,12 +1,12 @@
 What's new in Lumen, for the screen after an update and for the download page. One line each, newest version only.
 
+- The new logo everywhere: also when your phone gives icons its own colours, in notifications, and inside the app
 - Private space: a second Lumen behind a code or your fingerprint, with its own library, history, searches and downloads. Settings → Private space. It locks after a minute away and goes along in your backup, locked. The lock on a title's page moves it there
 - English subtitles for a video that has none: in the player, subtitles → Write English subtitles. Your phone listens and writes them, whatever language it is. The first time it gets 375 MB for that; after that it works without internet
 - Manga in English: Japanese pages turn English while you read (English, at the bottom of the reader). Your phone reads the bubbles and writes the English in them. The first time it gets 612 MB; after that it works without internet
 - Make a clip: the three dots in the player → a piece of any video as a video, a GIF or only the sound, no bigger than 10, 25 or 50 MB if you want, with a button to share it
 - Fit in so many MB: tap the ✓ of a downloaded video → Fit in so many MB
 - Scrolling: Lumen now uses your phone's full 120 Hz and has much less to draw. Still not smooth? Shake your phone: the report now says how fast the screen draws
-- A new icon
 - YouTube: subtitles, translated to English when there are none
 - YouTube: comments with their answers, Watch later (its own tab), Play next (hold a video), and search by order, date and length
 - YouTube: calmer titles and pictures without the shouting, and about how many dislikes. Both can be turned off in Settings → YouTube

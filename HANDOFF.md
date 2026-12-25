@@ -334,7 +334,7 @@ Try here: `tests/ytmock.py` + `tests/covers.py` (pretend YouTube Music with made
   Measured on a computer: a frame costs 2 to 3 ms while scrolling, now and then 10 to 30 ms the first time something new is drawn.
   Not measured on his phone yet: a report (shake) has the numbers. To look for slow frames: preview with `LUMEN_FRAMES=1`, built with
   the `renderer-skia-opengl` feature (don't commit that) and `SLINT_BACKEND=winit-skia-opengl`.
-- **Icon**: `design/crew.py` (flat, his final choice: "perfect thats the logo") on the iris of `design/mk.py`.
+- **Icon**: `design/crew.py` (flat, his final choice: "perfect thats the logo") on the iris of `design/mk.py`. `design/phone.py` makes everything from it: `ic_lumen` (background, foreground, one-colour for "Apply palette to app icons"), `ic_notif`, and `Icons.lumen` inside the app (start screen, About). A new drawing needs a new resource name, else launchers keep the old one.
 - Don't have the preview open while building: together they run out of memory.
 
 ### 24 Dec, night: the reading group (third), and a black video that the phone test caught

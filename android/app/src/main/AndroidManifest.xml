@@ -24,8 +24,8 @@
 
     <application
         android:label="Lumen"
-        android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher"
+        android:icon="@mipmap/ic_lumen"
+        android:roundIcon="@mipmap/ic_lumen"
         android:theme="@style/Lumen"
         android:extractNativeLibs="true"
         android:largeHeap="true"

@@ -472,6 +472,9 @@ s = time.time(); call("/api/eyes/page", open("/tmp/page.png", "rb").read()); pri
 EOF
 then ok "a manga page turns English on the phone" ; ffmpeg -loglevel error -y -i /tmp/page-en.jpg -vf scale=600:-1 -q:v 5 $SHOTS/45-english.jpg && echo "SHOT-BEGIN 45-english $(base64 -w0 $SHOTS/45-english.jpg) SHOT-END"
 else timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E DEBUG:* | tail -30; warn "translating a page didn't work (see above)"; fi
+# The icon among the other apps.
+timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 2 ; timeout 30 adb shell input swipe $((W / 2)) $((H * 8 / 10)) $((W / 2)) $((H * 2 / 10)) 200 ; sleep 3 ; shot 45-apps
+timeout 60 adb shell am start -n $PKG/.LumenActivity >/dev/null ; sleep 3
 # The private space: made with a code, its own library, locked after a minute away, and out again.
 key() { case $1 in ok) r=0; c=1;; 0) r=0; c=0;; *) r=$(( (9 - $1) / 3 + 1 )); c=$(( ($1 - 1) % 3 - 1 ));; esac ; tap $(( W / 2 + $(DP $((c * 96))) )) $(( H - $(DP 104) - $(DP $((r * 86))) )) ; sleep 0.3 ; }
 code() { for k in 2 5 8 0 ok; do key $k; done ; }

@@ -348,7 +348,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
         }
         "about" => {
             let build = crate::jvm::app_version();
-            v.push(info(&format!("Lumen {}", info_v["version"].as_str().unwrap_or("")), &if build.is_empty() { String::new() } else { format!("Build {build}") }));
+            v.push(r("", "logo", &format!("Lumen {}", info_v["version"].as_str().unwrap_or("")), &if build.is_empty() { String::new() } else { format!("Build {build}") }));
             v.push(action("report", "Something wrong?", "Makes a picture of the screen and a note with what went wrong, to send to whoever fixes it", "Report", false));
             v.push(switch("shake", "Shake to report", "Shake the phone and the same opens, from any screen", l["shake"] != false));
             if let Some(p) = problem() { v.push(action("problem-copy", "Last problem", p.lines().last().unwrap_or(""), "Copy", false)); }

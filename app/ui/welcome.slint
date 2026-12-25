@@ -37,6 +37,7 @@ export component WelcomeScreen inherits Page {
     if !WelcomeState.back: VerticalLayout {
         padding: 24px; padding-top: root.top-inset + 56px; padding-bottom: root.bottom-inset + 24px;
         spacing: 14px;
+        HorizontalLayout { alignment: start; Image { source: Icons.lumen; width: 96px; height: 96px; } }
         Big { text: "Been here before?"; font-size: 38px; }
         Label { text: "A backup brings back your library, playlists, history, sources and settings, and Lumen can then download your files again."; font-size: Type.body-large; color: Theme.on-surface-variant; wrap: word-wrap; }
         Rectangle { height: 10px; }
@@ -55,6 +56,7 @@ export component WelcomeScreen inherits Page {
             l := VerticalLayout {
                 padding: 24px; padding-top: root.top-inset + 32px; padding-bottom: 16px;
                 spacing: 10px;
+                HorizontalLayout { alignment: start; Image { source: Icons.lumen; width: 72px; height: 72px; } }
                 Big { text: "Welcome back"; font-size: 38px; }
                 Label { text: WelcomeState.summary; font-size: Type.body-large; color: Theme.on-surface-variant; wrap: word-wrap; }
                 Rectangle { height: 6px; }
