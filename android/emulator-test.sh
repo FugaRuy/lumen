@@ -207,6 +207,8 @@ timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 timeout 60 adb shell am start -W -n $PKG/.LumenActivity >/dev/null ; sleep 2
 tap $((W * 9 / 10)) $NAVY ; sleep 2 ; tap $((W / 10)) $NAVY ; sleep 14
 shot 29-music-mix
+# What Android was told about the song: its name, and buttons.
+MS=$(timeout 30 adb shell dumpsys media_session 2>/dev/null | grep -A40 "package=$PKG" | grep -E "state=PlaybackState|description=" | head -2 | cut -c1-200) ; echo "media session: $MS"
 timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while using YouTube"
 timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|AndroidRuntime" | head -10
 

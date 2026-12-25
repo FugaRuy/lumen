@@ -765,7 +765,7 @@ component PlaylistsPart inherits Scroller {
                 HorizontalLayout {
                     padding-left: 20px; padding-right: 20px; spacing: 16px;
                     Image { source: Icons.playlist-add; width: 30px; height: 30px; y: 29px; colorize: Theme.primary; }
-                    VerticalLayout { alignment: center; Label { text: "Make your first one"; font-size: Type.body-large; font-weight: Type.medium; } Label { text: "Then add songs with the three dots next to them."; font-size: 13px; color: Theme.on-surface-variant; } }
+                    VerticalLayout { alignment: center; Label { text: "Make your first one"; font-size: Type.body-large; font-weight: Type.medium; } Label { text: "Then add songs with the three dots next to them."; wrap: word-wrap; font-size: 13px; color: Theme.on-surface-variant; } }
                 }
             }
         }
@@ -942,7 +942,7 @@ export component ListScreen inherits Page {
                 }
             }
             if ListState.loading: VerticalLayout { padding: 24px; LinearProgress { track: transparent; } }
-            if ListState.songs.length == 0 && !ListState.loading: Label { height: 80px; text: ListState.kind == "liked" ? "Tap the heart on a song and it's kept here." : ListState.kind == "phone" ? "Tap the arrow next to a song to download it." : ListState.is-playlist ? "Tap the three dots next to a song, then “Add to playlist”." : "No songs found"; color: Theme.on-surface-variant; horizontal-alignment: center; vertical-alignment: center; }
+            if ListState.songs.length == 0 && !ListState.loading: Label { height: 80px; text: ListState.kind == "liked" ? "Tap the heart on a song and it's kept here." : ListState.kind == "phone" ? "Tap the arrow next to a song to download it." : ListState.is-playlist ? "Tap the three dots next to a song, then “Add to playlist”." : "No songs found"; wrap: word-wrap; color: Theme.on-surface-variant; horizontal-alignment: center; vertical-alignment: center; }
             for sh[si] in ListState.shelves: Row { title: sh.title; tiles: sh.items; place: "list" + si; scroll: fl.content-y; view: root.height; }
             if ListState.is-playlist && ListState.kind == "playlist": HorizontalLayout {
                 padding: 16px;
@@ -1131,7 +1131,7 @@ export component MiniPlayer inherits Rectangle {
                 horizontal-stretch: 1;
                 spacing: 1px;
                 Label { text: NowState.title; font-size: 15px; font-weight: Type.medium; color: NowState.tint-ink; overflow: elide; }
-                Label { text: NowState.artist; font-size: 13px; color: NowState.tint-ink.with-alpha(0.84); overflow: elide; }
+                if NowState.artist != "": Label { text: NowState.artist; font-size: 13px; color: NowState.tint-ink.with-alpha(0.84); overflow: elide; }
             }
             IconButton { icon: NowState.playing ? Icons.pause-fill : Icons.play-arrow-fill; icon-size: 30px; ink: NowState.tint-ink; y: 6px; clicked => { NowState.toggle(); } }
             if NowState.kind == "": IconButton { icon: Icons.skip-next-fill; icon-size: 28px; ink: NowState.tint-ink; y: 6px; clicked => { NowState.next(); } }
@@ -1235,7 +1235,7 @@ component SoundSheet inherits Rectangle {
                 }
                 VerticalLayout { alignment: center; Switch { checked: NowState.pitch; toggled => { root.to(NowState.pace, NowState.room, !NowState.pitch); } } }
             }
-            Label { text: "For every song, until you choose Normal again or close Lumen."; font-size: Type.body-small; color: Theme.on-surface-variant; }
+            Label { text: "For every song, until you choose Normal again or close Lumen."; wrap: word-wrap; font-size: Type.body-small; color: Theme.on-surface-variant; }
         }
     }
 }

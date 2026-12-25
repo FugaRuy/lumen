@@ -1,6 +1,12 @@
 What's new in Lumen, for the screen after an update and for the download page. One line each, newest version only.
 
 - The new logo everywhere: also when your phone gives icons its own colours, in notifications, and inside the app
+- A big clean-up: dozens of bugs fixed, and fewer buttons, typed numbers and technical words
+- Your own add-ons: any link of theirs works, also the page where you set them up, and links that need more than an address play straight away
+- Sound and subtitles stay in the language you chose, also in the next episode. Speed stays when the quality changes
+- The lock screen shows the cover of the song that's playing. Podcasts have 10 seconds back and 30 on there
+- A mix doesn't end any more, and a song that won't play is passed over
+- Audiobooks → Browse: LibriVox, with the most listened to ones ready
 - Private space: a second Lumen behind a code or your fingerprint, with its own library, history, searches and downloads. Settings → Private space. It locks after a minute away and goes along in your backup, locked. The lock on a title's page moves it there
 - English subtitles for a video that has none: in the player, subtitles → Write English subtitles. Your phone listens and writes them, whatever language it is. The first time it gets 375 MB for that; after that it works without internet
 - Manga in English: Japanese pages turn English while you read (English, at the bottom of the reader). Your phone reads the bubbles and writes the English in them. The first time it gets 612 MB; after that it works without internet

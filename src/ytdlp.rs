@@ -256,6 +256,10 @@ pub fn friendly(msg: &str) -> String {
     if l.contains("could not copy") && l.contains("cookie") {
         return "Couldn't read your browser's cookies — close that browser completely and try again, or pick Firefox / a cookies.txt file in Advanced → Downloads & formats.".to_string();
     }
+    if l.contains("player response") || l.contains("unable to extract") || l.contains("unable to download api page") { return "The site gave something else than a video. Try again in a while; if it keeps failing, Settings → Advanced → yt-dlp → Update often fixes it".into(); }
+    if l.contains("video unavailable") || l.contains("has been removed") { return "This video isn't there any more".into(); }
+    if l.contains("private video") { return "This video is private".into(); }
+    if l.contains("no space left") { return "The phone is full. Make room in Settings → Storage and try again".into(); }
     // Without the notes for yt-dlp's own makers, and in plain words where the reason is known.
     let short = msg.split("; please report").next().unwrap_or(msg).split(" (caused by").next().unwrap_or(msg);
     let short = short.strip_prefix('[').and_then(|m| m.split_once("] ")).map(|x| x.1).unwrap_or(short).trim();

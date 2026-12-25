@@ -251,7 +251,7 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                 let free = s["free"].as_u64().unwrap_or(0);
                 let total = s["total"].as_u64().unwrap_or(0);
                 let used = s["library"].as_u64().unwrap_or(0) + s["torrents"]["size"].as_u64().unwrap_or(0);
-                ds.set_storage_line(if total > 0 { format!("{} free of {} · Lumen uses {}", size(free), size(total), size(used)) } else { format!("Lumen uses {}", size(used)) }.into());
+                ds.set_storage_line(if total > 0 { format!("{} free · Lumen uses {}", size(free), size(used)) } else { format!("Lumen uses {}", size(used)) }.into());
                 ds.set_storage_used(if total > 0 { 1.0 - free as f32 / total as f32 } else { 0.0 });
             }
         });

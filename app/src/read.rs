@@ -50,7 +50,7 @@ fn row(id: i64, title: &str, sub: String) -> Row {
 fn ago(ts: i64) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let d = (now - ts).max(0);
-    if ts <= 0 { String::new() } else if d < 3600 { format!("{} min ago", (d / 60).max(1)) } else if d < 86400 { format!("{} h ago", d / 3600) } else if d < 86400 * 30 { format!("{} days ago", d / 86400) } else { format!("{} months ago", d / (86400 * 30)) }
+    if ts <= 0 { String::new() } else if d < 3600 { format!("{} min ago", (d / 60).max(1)) } else if d < 86400 { format!("{} h ago", d / 3600) } else if d < 86400 * 2 { "1 day ago".into() } else if d < 86400 * 30 { format!("{} days ago", d / 86400) } else if d < 86400 * 60 { "1 month ago".into() } else if d < 86400 * 365 { format!("{} months ago", d / (86400 * 30)) } else if d < 86400 * 730 { "1 year ago".into() } else { format!("{} years ago", d / (86400 * 365)) }
 }
 
 /// Loads pictures into a card model (posters).

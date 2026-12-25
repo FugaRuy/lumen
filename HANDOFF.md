@@ -510,3 +510,14 @@ Project Gutenberg. Still on the older plan: get me ready for offline, one search
 release calendar, statistics, cast, widgets, read aloud, PC app and sync.
 TikTok was asked about and scrapped the same evening (24 Dec: "scrap that idea").
 He said some of his own sources "dont work" but hasn't sent which: ask for the link and what Lumen says.
+
+## Clean-up of 25 Dec 2026 (six rounds: "fix bugs and clear clutter")
+- **Errors** go through `src/words.rs` (`clear`: no web addresses or reqwest words; `once`: not the same thing twice). `Embedded::call` gives the words without the number in front: don't strip a first word.
+- **Settings**: no typed numbers; `AMOUNTS`/`amount()` in `settings.rs` make the lists. Subtitle languages by name (`sub_lang_1/2` → `sub_langs`). Trackers each have a page (`track-<id>`). `Dialog` scrolls when it's longer than the screen.
+- **Empty pages** have a button (`EmptyState.action`). `HoldArea` counts six ticks of 70 ms, so a hiccup never opens a menu while scrolling.
+- **Player**: a new title gets `aid`/`sid` auto with `alang`/`slang` from what you chose (`CHOSEN`) or the settings; the same video again (`from`) keeps everything. `Track.kind == "step"`: a row with − and +.
+- **Music**: `Player.radio` keeps a mix going (`add_radio` near its end); `passes_over()` stops after five songs that won't play. Cover files have the turn in their name: Android only looks at a name it hasn't seen.
+- **Downloads**: `Jobs.going` holds a job until its last run has really stopped.
+- **Add-ons**: `addons::normalize` takes the set-up page, Stremio's own page and a key behind "?"; `addons::at` builds every address. Direct links keep what they need in `kv:direct:<item>` (headers, subtitles; not in backups) and never go through yt-dlp.
+- **Books**: `books::sniff` says what a file is; its extension follows that.
+- `re!("…")`: a pattern made once.

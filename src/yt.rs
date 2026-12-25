@@ -1103,7 +1103,7 @@ pub fn videos_out_of_music(app: &App) {
 
 fn history_of(app: &App, n: usize, pattern: &str) -> Vec<Value> {
     let c = app.db.conn();
-    let Ok(mut st) = c.prepare("SELECT id, url, title, uploader, duration, thumb, position, watched FROM items WHERE url LIKE ?2 AND last_played>0 ORDER BY last_played DESC LIMIT ?1") else { return vec![] };
+    let Ok(mut st) = c.prepare("SELECT id, url, title, CASE WHEN artist!='' THEN artist ELSE uploader END, duration, thumb, position, watched, album FROM items WHERE url LIKE ?2 AND last_played>0 ORDER BY last_played DESC LIMIT ?1") else { return vec![] };
     st.query_map(rusqlite::params![n as i64, pattern], |r| {
         let url: String = r.get(1)?;
         let vid = url.split("v=").nth(1).unwrap_or("").split('&').next().unwrap_or("").to_string();
@@ -1111,7 +1111,7 @@ fn history_of(app: &App, n: usize, pattern: &str) -> Vec<Value> {
         let pos: f64 = r.get(6)?;
         Ok(json!({
             "kind": "video", "id": vid, "item": r.get::<_, i64>(0)?, "title": r.get::<_, String>(2)?, "channel": r.get::<_, String>(3)?, "channel_id": "",
-            "thumb": r.get::<_, String>(5)?, "duration": dur.map(fmt_dur).unwrap_or_default(), "views": "", "published": "",
+            "album": r.get::<_, String>(8)?, "thumb": r.get::<_, String>(5)?, "duration": dur.map(fmt_dur).unwrap_or_default(), "views": "", "published": "",
             "progress": dur.filter(|d| *d > 0.0).map(|d| (pos / d).min(1.0)).unwrap_or(0.0), "watched": r.get::<_, i64>(7)? == 1,
         }))
     }).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
