@@ -503,7 +503,7 @@ component Player inherits Rectangle {
     }
 
     // "Skip intro": there for ten seconds, and with the controls as long as the part lasts.
-    if PlayerState.skip-label != "" && (PlayerState.skip-fresh || root.controls) && !root.locked && !(root.show-next-card && root.has-next): Rectangle {
+    if PlayerState.skip-label != "" && (PlayerState.skip-fresh || root.controls) && !root.locked && !(root.show-next-card && root.has-next && !root.compact): Rectangle {
         x: parent.width - self.width - 16px - root.side-inset;
         y: parent.height - root.bottom-inset - (root.compact ? 52px : 112px) - self.height;
         width: sk-row.preferred-width;
@@ -530,8 +530,8 @@ component Player inherits Rectangle {
         TouchArea { clicked => { root.toggle-lock(); } }
     }
 
-    // "Up next" card in the last 30 seconds.
-    if root.show-next-card && root.has-next && !root.locked: Rectangle {
+    // "Up next" card in the last 30 seconds. (Not in the small player: it lay over its buttons, and the next one is right below.)
+    if root.show-next-card && root.has-next && !root.locked && !root.compact: Rectangle {
         x: parent.width - self.width - 16px - root.side-inset;
         y: parent.height - root.bottom-inset - 120px - self.height;
         width: 260px;
