@@ -1,5 +1,9 @@
 What's new in Lumen, for the screen after an update and for the download page. One line each, newest version only.
 
+- Watching: the phone's status bar stays away while a video plays. It came back with your first tap and stayed
+- Fit, Fill and Stretch go by the movie itself. Many movies have black bars inside the video: those counted too, so the movie stayed small in Fit and kept black edges in Fill and Stretch. Settings → Playback → Black bars in a movie
+- Subtitles stay on the screen and keep their size in Fit, Fill and Stretch, and leave the buttons free
+- The small picture above the slider goes away when you let go
 - Scrolling: a list follows your finger from its first movement. Quick swipes did nothing before, longer ones stood still for a tenth of a second and then jumped
 - A tap on a list that still glides only stops it (it opened what was passing by). Rows of covers follow the curve of your thumb. A finger that rested on a list can scroll it
 - One picture for every beat of your 120 Hz screen, with even steps, and what makes the first scroll after installing stutter is done while Lumen opens

@@ -81,7 +81,6 @@ static CHECK: Mutex<Check> = Mutex::new(Check { verified: false, dark_ticks: 0, 
 thread_local! {
     static TOUCH: RefCell<Touch> = RefCell::new(Touch::default());
     static POLL: RefCell<Option<slint::Timer>> = const { RefCell::new(None) };
-    static ASPECT: RefCell<usize> = const { RefCell::new(0) };
     static BRIGHTNESS: RefCell<f64> = const { RefCell::new(-1.0) };
 }
 
@@ -150,9 +149,6 @@ pub fn setup(ui: &AppWindow) {
         ("sub-font-size", "44"),
         ("sub-border-size", "2.5"),
         ("sub-margin-y", "40"),
-        // In the picture and as big as fits it: the screen can be much taller (upright, or the small player on a page).
-        ("sub-use-margins", "no"),
-        ("sub-scale-with-window", "no"),
         ("msg-level", "all=warn"),
     ];
     let log = std::env::var("LUMEN_MPV_LOG").ok().or_else(|| crate::jvm::test_switch("debug.lumen.mpvlog")).unwrap_or_default();
@@ -429,7 +425,8 @@ pub fn show_loading(ui: &AppWindow, title: &str, text: &str) -> u64 {
     ps.set_sync(false);
     crate::clip::shut(ui, false);
     activity(ui);
-    crate::jvm::immersive(true);
+    crate::fit::fresh();
+    hide_bars(!ps.get_page());
     AWAKE.store(true, Relaxed);
     crate::jvm::keep_screen_on(true);
     turn
@@ -501,7 +498,8 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
                 ps.set_sheet("".into());
                 ps.set_show_next_card(false);
                 activity(&ui);
-                crate::jvm::immersive(true);
+                crate::fit::fresh();
+                hide_bars(!ps.get_page());
                 AWAKE.store(true, Relaxed);
                 crate::jvm::keep_screen_on(true);
             }
@@ -802,13 +800,12 @@ fn start_polling(ui: &AppWindow) {
             let landscape = size.width > size.height;
             let last = LAST_SIZE.with(|l| l.replace((size.width, size.height)));
             if last != (size.width, size.height) {
-                if ps.get_page() && landscape { ps.set_page(false); ps.set_can_shrink(true); crate::jvm::immersive(true); }
-                else if !ps.get_page() && ps.get_can_shrink() && !landscape && last.0 > last.1 { ps.set_page(true); ps.set_can_shrink(false); crate::jvm::immersive(false); }
-                layout(&ui);
+                if ps.get_page() && landscape { ps.set_page(false); ps.set_can_shrink(true); }
+                else if !ps.get_page() && ps.get_can_shrink() && !landscape && last.0 > last.1 { ps.set_page(true); ps.set_can_shrink(false); }
             }
         }
+        layout(&ui); // (its size is only known once it plays)
         // SponsorBlock: jump over sponsors, self-promotion, reminders to subscribe…
-        crate::clip::room(&ui);
         let clipping = ui.global::<crate::ClipState>().get_open();
         if loaded && !paused && !clipping {
             let hit = NOW.lock().as_mut().and_then(|n| {
@@ -832,8 +829,12 @@ fn start_polling(ui: &AppWindow) {
             let size = ui.window().size();
             let wide = size.width > size.height;
             let bar = ps.get_controls() && !ps.get_locked();
-            let to = if ps.get_sync() && wide { 40 } else if bar && ps.get_page() { 80 } else if bar && wide { 72 } else { 100 };
+            let to = if ps.get_sync() && wide { 40 } else if bar && ps.get_page() { 80 } else if bar && wide { 72 } else { 100 } - if ps.get_page() { 0 } else { crate::fit::lift(&m) };
             if UP.swap(to, Relaxed) != to { let _ = m.set("sub-pos", &to.to_string()); }
+            // While sliding, the little picture is where they are.
+            static AWAY_NOW: AtomicBool = AtomicBool::new(false);
+            let sliding = ps.get_seek_preview() >= 0.0 && ps.get_has_peek();
+            if AWAY_NOW.swap(sliding, Relaxed) != sliding { let _ = m.set("sub-visibility", if sliding { "no" } else { "yes" }); }
         }
         // Where the chapters begin on the bar (the length has to be known for that).
         if dur > 0.0 && ps.get_has_chapters() && ps.get_chapters().row_count() == 0 {
@@ -1029,32 +1030,22 @@ fn shrink(ui: &AppWindow) {
     let ps = ui.global::<PlayerState>();
     ps.set_page(true);
     ps.set_can_shrink(false);
-    crate::jvm::immersive(false);
     crate::jvm::orientation("portrait");
     layout(ui);
     // let the phone turn freely again once it's upright
     slint::Timer::single_shot(Duration::from_secs(2), || crate::jvm::orientation("unspecified"));
 }
 
-/// Where mpv draws the picture: the whole screen, or the 16:9 box at the top of a watch page.
+/// The picture in its place (`fit.rs`), and the phone's bar at the top: never over a video that fills the screen. A swipe
+/// from the edge still shows it for a moment, that's the phone's own.
 pub fn layout(ui: &AppWindow) {
-    let Some(m) = mpv() else { return };
+    if let Some(m) = mpv() { crate::fit::apply(ui, &m); }
     let ps = ui.global::<PlayerState>();
-    let size = ui.window().size();
-    let scale = ui.window().scale_factor();
-    let (w, h) = (size.width as f32 / scale, size.height as f32 / scale);
-    if ps.get_page() && h > 0.0 {
-        let top = ui.invoke_top_inset();
-        let box_h = w * 9.0 / 16.0;
-        let _ = m.set("video-margin-ratio-top", &format!("{:.4}", (top / h).clamp(0.0, 0.9)));
-        let _ = m.set("video-margin-ratio-bottom", &format!("{:.4}", (1.0 - (top + box_h) / h).clamp(0.0, 0.95)));
-    } else {
-        let _ = m.set("video-margin-ratio-top", "0");
-        let _ = m.set("video-margin-ratio-bottom", "0");
-    }
-    // The picture is small when the phone is upright: its subtitles a bit bigger then.
-    let _ = m.set("sub-font-size", if h > w { "58" } else { "44" });
+    if ps.get_open() { hide_bars(!ps.get_page()); }
 }
+/// 0 = shown, 1 = hidden, 2 = nobody told Android anything yet.
+static BARS_HIDDEN: AtomicU8 = AtomicU8::new(2);
+fn hide_bars(on: bool) { if BARS_HIDDEN.swap(on as u8, Relaxed) != on as u8 { crate::jvm::immersive(on); } }
 
 /// The library item playing now.
 pub fn current_item() -> Option<i64> { NOW.lock().as_ref().map(|n| n.id) }
@@ -1088,7 +1079,7 @@ pub fn close(ui: &AppWindow) {
     crate::clip::shut(ui, false);
     layout(ui);
     crate::youtube::closed();
-    crate::jvm::immersive(false);
+    hide_bars(false);
     crate::jvm::keep_screen_on(false);
     TOLD.store(0, Relaxed);
     WAITING.store(false, Relaxed);
@@ -1303,7 +1294,6 @@ fn wire(ui: &AppWindow) {
         if ps.get_page() {
             ps.set_page(false);
             ps.set_can_shrink(true);
-            crate::jvm::immersive(true);
             crate::jvm::orientation("landscape");
         } else if ps.get_can_shrink() {
             shrink(&ui);
@@ -1430,8 +1420,7 @@ fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ps.on_cycle_aspect(move || {
         let (Some(ui), Some(m)) = (w.upgrade(), mpv()) else { return };
-        let n = ASPECT.with(|a| { let mut a = a.borrow_mut(); *a = (*a + 1) % 3; *a });
-        set_aspect(&ui, &m, n);
+        set_aspect(&ui, &m, (crate::fit::mode() + 1) % 3);
         activity(&ui);
     });
     let w = ui.as_weak();
@@ -1453,16 +1442,16 @@ fn wire(ui: &AppWindow) {
         let (Some(ui), Some(m)) = (w.upgrade(), mpv()) else { return };
         if scale < 0.0 { return; }
         let target = if scale > 1.15 { 1 } else if scale < 0.87 { 0 } else { return };
-        if ASPECT.with(|a| *a.borrow()) != target { ASPECT.with(|a| *a.borrow_mut() = target); set_aspect(&ui, &m, target); }
+        if crate::fit::mode() != target { set_aspect(&ui, &m, target); }
     });
     let w = ui.as_weak();
     ps.on_touch(move |kind, x, y| { if let Some(ui) = w.upgrade() { touch(&ui, kind.as_str(), x, y); } });
 }
 
 fn set_aspect(ui: &AppWindow, m: &Mpv, n: usize) {
-    let (label, panscan, keep) = match n { 1 => ("Fill", "1.0", "yes"), 2 => ("Stretch", "0", "no"), _ => ("Fit", "0", "yes") };
-    let _ = m.set("panscan", panscan);
-    let _ = m.set("keepaspect", keep);
+    crate::fit::set_mode(n);
+    crate::fit::apply(ui, m);
+    let label = crate::fit::LABELS[n];
     let ps = ui.global::<PlayerState>();
     ps.set_aspect_label(label.into());
     flash(ui, label, "");
@@ -1668,8 +1657,8 @@ fn touch(ui: &AppWindow, kind: &str, x: f32, y: f32) {
                                 if let Some(ui) = wk.upgrade() {
                                     let ps = ui.global::<PlayerState>();
                                     if ps.get_sheet() != "" { ps.set_sheet("".into()); return; }
+                                    if ps.get_seek_preview() >= 0.0 { return; } // (a finger is on the slider by now)
                                     ps.set_controls(!ps.get_controls());
-                                    crate::jvm::immersive(!ps.get_controls());
                                 }
                             });
                             t.single_tap = Some(st);

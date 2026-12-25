@@ -9,6 +9,7 @@ mod catalogs;
 mod check;
 mod connect;
 mod filters;
+pub mod fit;
 mod menu;
 mod stores;
 mod tester;

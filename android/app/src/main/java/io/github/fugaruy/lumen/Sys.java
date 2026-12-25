@@ -54,8 +54,12 @@ import java.io.OutputStream;
 public final class Sys {
     private Sys() {}
 
+    /** What was asked last: a call, the volume panel or another app in front can bring the bars back. */
+    static volatile boolean hidden;
+
     /** Hide the status and navigation bars while watching (swipe from an edge shows them briefly). */
     public static void immersive(Activity a, boolean on) {
+        hidden = on;
         a.runOnUiThread(() -> {
             Window w = a.getWindow();
             if (Build.VERSION.SDK_INT >= 30) {

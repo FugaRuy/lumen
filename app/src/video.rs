@@ -30,7 +30,7 @@ struct Surface {
 
 impl Surface {
     /// Lets mpv draw the current frame, leaving the GL state as Slint had it.
-    unsafe fn draw(&mut self) {
+    unsafe fn draw(&mut self, ui: &AppWindow) {
         let Some(r) = &self.renderer else { return };
         let gl = &self.gl;
         let mut vp = [0i32; 4];
@@ -95,6 +95,7 @@ impl Surface {
                 } }
                 BRIGHTEST.store(best as u32, std::sync::atomic::Ordering::Relaxed);
             }
+            crate::fit::look(ui, gl, prev_fb, self.size);
             if std::env::var("LUMEN_VIDEO_DEBUG").is_ok() {
                 let mut px = [0u8; 4];
                 gl.read_pixels((self.size.0 / 4) as i32, (self.size.1 / 2) as i32, 1, 1, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px)));
@@ -180,7 +181,7 @@ pub fn install(ui: &AppWindow, mpv: Arc<Mpv>) {
                 if s.renderer.is_none() { return; }
                 let size = ui.window().size();
                 s.size = (size.width.max(2), size.height.max(2));
-                unsafe { s.draw() };
+                unsafe { s.draw(&ui) };
             }
             RenderingState::AfterRendering => { crate::smooth::after(); crate::look::FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
             RenderingState::RenderingTeardown => {

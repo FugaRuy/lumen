@@ -78,21 +78,12 @@ pub fn open(ui: &AppWindow) {
     let _ = m.set("pause", "no");
 }
 
-/// The picture makes room for the panel (full screen only; a watch page has its own place for it).
-pub fn room(ui: &AppWindow) {
-    thread_local! { static WAS: Cell<(u32, u32)> = const { Cell::new((0, 0)) }; }
-    let Some(m) = player::mpv() else { return };
-    let ps = ui.global::<PlayerState>();
-    let size = ui.window().size();
+/// The part of the screen the panel takes, right and at the bottom: the picture makes room for it (full screen only; a
+/// watch page has its own place for it).
+pub fn taken(ui: &AppWindow) -> (f32, f32) {
+    let (cs, size, sf) = (ui.global::<ClipState>(), ui.window().size(), ui.window().scale_factor());
     let (w, h) = (size.width as f32, size.height as f32);
-    let sf = ui.window().scale_factor();
-    let now = if !ui.global::<ClipState>().get_open() || ps.get_page() || w < 1.0 { (0, 0) }
-        else if w > h { (((ui.global::<ClipState>().get_wide() * sf / w) * 1000.0) as u32, 0) }
-        else { (0, ((ui.global::<ClipState>().get_high() * sf / h) * 1000.0) as u32) };
-    if WAS.replace(now) != now {
-        let _ = m.set("video-margin-ratio-right", &format!("{:.3}", now.0 as f32 / 1000.0));
-        let _ = m.set("video-margin-ratio-bottom", &format!("{:.3}", now.1 as f32 / 1000.0));
-    }
+    if !cs.get_open() || ui.global::<PlayerState>().get_page() || w < 1.0 { (0.0, 0.0) } else if w > h { (cs.get_wide() * sf / w, 0.0) } else { (0.0, cs.get_high() * sf / h) }
 }
 
 /// Closes the panel. `back`: go on where you were.
@@ -101,7 +92,7 @@ pub fn shut(ui: &AppWindow, back: bool) {
     if !cs.get_open() { return; }
     cs.set_open(false);
     if let Some(m) = player::mpv() { let _ = m.set("ab-loop-a", "no"); let _ = m.set("ab-loop-b", "no"); }
-    room(ui);
+    player::layout(ui);
     if back { player::jump_to(AT.get().back); }
 }
 

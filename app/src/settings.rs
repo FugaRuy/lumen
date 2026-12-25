@@ -192,6 +192,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(amount("watched_at", "Counts as watched at", "Or hold your finger on an episode to mark it", n("watched_at")));
             let ahead: Vec<&str> = crate::player::AHEAD.iter().map(|d| d.0).collect();
             v.push(choice("skip_parts", "Skip intros and endings", "Of series and anime, when others have noted where they are", crate::player::SKIP.iter().find(|x| Some(x.0) == l["skip_parts"].as_str()).unwrap_or(&crate::player::SKIP[0]).1, &crate::player::SKIP.map(|x| x.1)));
+            v.push(choice("black_bars", "Black bars in a movie", "Many movies have them inside the video. Cut off, the movie itself gets as big as your screen allows.", crate::fit::BARS.iter().find(|x| Some(x.0) == l["black_bars"].as_str()).unwrap_or(&crate::fit::BARS[0]).1, &crate::fit::BARS.map(|x| x.1)));
             v.push(choice("ahead", "Load movies and shows ahead", "Only this much is fetched past where you are, and what you've watched stays on the phone. More helps on a shaky connection, less saves data.", l["ahead"].as_str().unwrap_or(ahead[1]), &ahead));
             v.push(switch("cache_on_play", "Keep links you play", "Videos and podcasts from other sites are saved while they play, for offline next time. Not YouTube, movies or shows: those only with the download button.", b("cache_on_play")));
             let names: Vec<&str> = crate::player::DECODING.iter().map(|d| d.1).collect();
@@ -491,6 +492,12 @@ pub fn wire(ui: &AppWindow) {
         }
         if k == "skip_parts" {
             let mut l = local(); l["skip_parts"] = json!(crate::player::SKIP.iter().find(|x| x.1 == val).unwrap_or(&crate::player::SKIP[0]).0); save_local(&l);
+            reload(w.clone());
+            return;
+        }
+        if k == "black_bars" {
+            let mut l = local(); l["black_bars"] = json!(crate::fit::BARS.iter().find(|x| x.1 == val).unwrap_or(&crate::fit::BARS[0]).0); save_local(&l);
+            crate::fit::fresh();
             reload(w.clone());
             return;
         }

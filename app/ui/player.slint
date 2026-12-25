@@ -35,6 +35,7 @@ component SeekBar inherits Rectangle {
     in property <float> buffered;   // seconds ahead that are ready
     callback seeking(float);         // while dragging (seconds)
     callback seek(float);            // released (seconds)
+    callback let-go();               // the phone took the finger away (a call, the home gesture): nothing happens
     height: 32px;
     property <bool> active: ta.pressed;
     property <float> frac: duration > 0 ? clamp((active ? drag : position) / duration, 0, 1) : 0;
@@ -70,17 +71,13 @@ component SeekBar inherits Rectangle {
     ta := TouchArea {
         pointer-event(e) => {
             if root.duration <= 0 { return; }
-            if e.kind == PointerEventKind.down || e.kind == PointerEventKind.move {
+            // (only while it's held: right after a finger lifts there's one more "move", and the picture stayed because of it)
+            if e.kind == PointerEventKind.down || (e.kind == PointerEventKind.move && self.pressed) {
                 root.drag = clamp(self.mouse-x / self.width, 0, 1) * root.duration;
                 root.seeking(root.drag);
             }
-            if e.kind == PointerEventKind.up {
-                root.seek(root.drag);
-            }
-        }
-        moved => {
-            root.drag = clamp(self.mouse-x / self.width, 0, 1) * root.duration;
-            root.seeking(root.drag);
+            if e.kind == PointerEventKind.up { root.seek(root.drag); }
+            if e.kind == PointerEventKind.cancel { root.let-go(); }
         }
     }
 }
@@ -217,6 +214,8 @@ component Player inherits Rectangle {
 
     // The picture is drawn underneath by mpv (whole window), so the player itself is see-through.
     background: transparent;
+    // (the slider goes with the buttons: its little picture never stays behind)
+    changed controls => { if !root.controls { root.seek-preview = -1; } }
 
     // Touches anywhere on the picture → Rust (taps, double taps, swipes, long press).
     pinch-area := ScaleRotateGestureHandler {
@@ -376,7 +375,8 @@ component Player inherits Rectangle {
 
         // centre: −10 · play/pause · +10 (the loading message takes this place while loading)
         if !root.loading && !(root.seek-preview >= 0 && PlayerState.has-peek): HorizontalLayout {
-            y: (parent.height - 72px) / 2;
+            // (sideways a little higher: two lines of subtitles fit between these and the slider)
+            y: (parent.height - 72px) / 2 - (!root.compact && root.height < 480px ? 16px : 0px);
             height: 72px;
             alignment: center;
             spacing: root.compact ? 40px : 28px;
@@ -412,6 +412,7 @@ component Player inherits Rectangle {
                         buffered: root.buffered;
                         seeking(t) => { root.seek-preview = t; }
                         seek(t) => { root.seek-preview = -1; root.seek(t); }
+                        let-go => { root.seek-preview = -1; }
                     }
                     // where a chapter begins: a gap in the bar
                     for c in PlayerState.chapters: Rectangle { visible: abs(c - root.position / max(1, root.duration)) * parent.width > 10px; x: parent.width * c - 1.5px; width: 3px; y: (parent.height - 6px) / 2; height: 6px; background: #000000d0; }
@@ -426,7 +427,7 @@ component Player inherits Rectangle {
                     }
                 }
                 Label {
-                    text: root.duration > 0 ? "-" + root.fmt(max(0, root.duration - root.position)) : "";
+                    text: root.duration > 0 ? "-" + root.fmt(max(0, root.duration - (root.seek-preview >= 0 ? root.seek-preview : root.position))) : "";
                     color: #ffffff; font-size: Type.label-large; vertical-alignment: center; min-width: 52px; horizontal-alignment: right;
                 }
                 if root.compact: IconButton { icon: Icons.fullscreen; ink: #ffffff; y: (parent.height - self.height) / 2; clicked => { root.fullscreen(); } }

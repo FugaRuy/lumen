@@ -162,6 +162,10 @@ shot 10-settings
 # Your own files: a video in Movies/Mine is found and added from where it is.
 timeout 30 adb shell mkdir -p /sdcard/Movies/Mine; ffmpeg -loglevel error -y -f lavfi -i testsrc=size=1280x720:rate=24 -f lavfi -i sine -t 100 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac /tmp/holiday.mp4 || fail "make the holiday video"
 timeout 60 adb push /tmp/holiday.mp4 /sdcard/Movies/Mine/holiday.mp4 >/dev/null
+# And a wide movie with black bars inside the video, as many have, with subtitles.
+printf '1\n00:00:01,000 --> 00:01:39,000\nCan you believe this thing?\nA second line of it\n' > /tmp/wide.srt
+ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=1280x536:rate=24 -f lavfi -i sine -i /tmp/wide.srt -t 100 -vf "pad=1280:720:0:92:black" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -c:s mov_text -disposition:s:0 default /tmp/wide.mp4 || fail "make the wide movie"
+timeout 60 adb push /tmp/wide.mp4 /sdcard/Movies/Mine/wide.mp4 >/dev/null
 timeout 30 adb shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null 2>&1 ; sleep 2
 settings own ; sleep 3
 shot 10d-own-files
@@ -297,6 +301,22 @@ if command -v aria2c >/dev/null; then
   timeout 30 adb logcat -d -s Lumen:* | grep -iE "player:|mpv" | tail -12
   ok "the picture goes on after jumping"
 
+  # Nothing stays on the screen: the phone's status bar came back with the first tap and stayed, and the little picture of the
+  # slider stayed after letting go. The top 64 dp has to be black again once the buttons are gone.
+  top() { timeout 30 adb exec-out screencap -p > /tmp/top.png ; ffmpeg -loglevel error -i /tmp/top.png -vf "crop=iw:$(DP $1):0:0,format=gray,signalstats,metadata=print:key=lavfi.signalstats.YMAX:file=-" -f null - 2>/dev/null | sed -n 's/.*YMAX=\([0-9]*\).*/\1/p' | head -1; }
+  gone() { t=$(top 64); echo "brightest spot at the top $1: ${t:-?}"; [ "${t:-255}" -lt 60 ]; }
+  sleep 5
+  gone "after the buttons faded" || { shot 22b-bar-stays; fail "the phone's status bar stays over a movie"; }
+  tap $((W / 2)) $((H / 5)) ; sleep 1 ; shot 22c-movie-buttons
+  t=$(top 8); echo "brightest spot of the first 8 dp with the buttons: ${t:-?}"
+  SY=$((H - $(DP 81)))
+  finger() { timeout 30 adb shell input touchscreen motionevent $1 $(DP $2) $SY; }
+  finger DOWN 100 ; for x in 120 140 160 180; do finger MOVE $x ; done ; sleep 2 ; shot 22d-sliding ; finger UP 180
+  sleep 6 ; shot 22e-after-sliding
+  gone "after sliding" || fail "something stays on the screen after using the slider"
+  moving "after sliding" || fail "the picture stands still after sliding"
+  ok "over a movie nothing stays: no status bar, no buttons, no little picture"
+
   # The same with a video that this phone's video chip decodes (it can't do 10-bit): there a jump works differently.
   timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
   HID=$(curl -s -m 20 "$B/api/items?limit=100" | python3 -c "
@@ -321,7 +341,22 @@ print(next((i['id'] for i in l if 'holiday' in json.dumps(i)), ''))" 2>/dev/null
   if timeout 30 adb logcat -d -s Lumen:* | grep -q "picture by mediacodec"; then ok "the picture goes on after jumping with the video chip"; else echo "::warning::the video chip wasn't used"; fi
   timeout 30 adb shell "setprop debug.lumen.mpvlog ''"
   timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
-  timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
+
+  # The movie with bars inside the video: they are found, and Fit, Fill and Stretch leave them out (sideways, as people watch).
+  WID=$(curl -s -m 20 "$B/api/items?limit=100" | python3 -c "
+import json,sys
+d=json.load(sys.stdin); l=d if isinstance(d,list) else d.get('items',[])
+print(next((i['id'] for i in l if 'Mine/wide' in json.dumps(i)), ''))" 2>/dev/null)
+  echo "the wide movie is item '$WID'"
+  play "$WID" ; sleep 12 ; shot 25b-wide
+  if timeout 30 adb logcat -d -s Lumen:* | grep -q "black bars in the video: 0.0 % at the sides, 12.[5-9] % above and below"; then ok "the black bars inside a movie are found"; else echo "::warning::the black bars inside the movie weren't found"; fi
+  tap $((W / 2)) $((H / 5)) ; sleep 0.6 ; tap $(DP 174) $((H - $(DP 32))) ; sleep 6 ; shot 25c-wide-sideways
+  # (sideways: H across, W down)
+  next() { tap $((H / 2)) $((W / 4)) ; sleep 0.6 ; tap $(DP 104) $((W - $(DP 32))) ; sleep 6 ; }
+  next ; shot 25d-wide-fill ; next ; shot 25e-wide-stretch ; next
+  timeout 30 adb logcat -d -s Lumen:* | grep "player:" | tail -5
+  timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 2
+  timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 2
 fi
 
 # The window is closed (Back on Watch) while the app keeps running for downloads, then opened again: same process.

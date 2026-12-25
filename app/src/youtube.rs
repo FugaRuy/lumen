@@ -371,7 +371,6 @@ pub fn play_from(ui: &AppWindow, v: Value, at: Option<f64>) {
     ps.set_page(true);
     ps.set_can_shrink(false);
     let turn = crate::player::show_loading(ui, v["title"].as_str().unwrap_or(""), "Loading…");
-    crate::jvm::immersive(false);
     crate::player::layout(ui);
     let w = ui.as_weak();
     let scale = ui.window().scale_factor();

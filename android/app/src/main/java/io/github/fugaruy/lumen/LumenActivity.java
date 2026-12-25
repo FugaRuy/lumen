@@ -48,6 +48,7 @@ public class LumenActivity extends NativeActivity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && Sys.hidden) Sys.immersive(this, true);
         if (!hasFocus) {
             WindowManager.LayoutParams lp = getWindow().getAttributes();
             if (lp.screenBrightness >= 0) {
