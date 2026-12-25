@@ -502,6 +502,9 @@ Every item is tested in the preview (and on the test phone where it can be) befo
    (34); clip maker (36); "make it fit" in so many MB (37).
 6. **The two big ones** (built 25 Dec, night): English subtitles written by the phone for videos that have none (40), manga pages translated (43).
 
+All six groups are published (25 Dec 03:07, run 51700058176, every check on the test phone passed). Not checked on a real phone: how fast
+listening and translating are on his S24+, the fingerprint, night sound and reverb by ear. Next: light novel plugins.
+
 Promised before: light novel plugins (LNReader), then Aniyomi, then CloudStream; Standard Ebooks and the Internet Archive next to
 Project Gutenberg. Still on the older plan: get me ready for offline, one search for everything, equalizer and smooth song changes,
 release calendar, statistics, cast, widgets, read aloud, PC app and sync.
