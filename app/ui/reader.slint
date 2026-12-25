@@ -36,6 +36,9 @@ export global ReaderState {
     in-out property <string> waiting;     // what's being fetched, while it isn't on the phone yet
     in-out property <string> error;
     in-out property <string> check;       // the site's page to open first ("are you a person?")
+    in-out property <bool> english;       // Japanese pages are shown in English
+    in-out property <string> english-note;
+    callback toggle-english();
     callback try-again();
     callback open-site();
     in-out property <bool> controls: true;
@@ -389,9 +392,20 @@ export component ReaderScreen inherits Rectangle {
                 if ReaderState.kind != "text": Tool { icon: Icons.bookmarks; name: "Bookmarks"; clicked => { ReaderState.show-panel("contents"); } }
                 Tool { icon: ReaderState.marked ? Icons.bookmark-fill : Icons.bookmark; name: ReaderState.marked ? "Marked" : "Mark page"; on: ReaderState.marked; clicked => { ReaderState.toggle-bookmark(); } }
                 Tool { icon: Icons.auto-read-play; name: ReaderState.kind == "text" || ReaderState.mode == "webtoon" ? "Auto-scroll" : "Auto-turn"; on: ReaderState.auto; clicked => { ReaderState.set-auto(!ReaderState.auto); } }
+                if ReaderState.kind != "text": Tool { icon: ReaderState.english ? Icons.translate-fill : Icons.translate; name: "English"; on: ReaderState.english; clicked => { ReaderState.toggle-english(); } }
                 Tool { icon: Icons.tune; name: "Look"; clicked => { ReaderState.settings-open = true; } }
             }
         }
+    }
+
+    // ---------------- this page is still being translated
+    if ReaderState.english-note != "" && !ReaderState.controls && !ReaderState.auto: Rectangle {
+        y: root.height - self.height - root.bottom-inset - 20px;
+        x: (root.width - self.width) / 2;
+        width: enl.preferred-width + 52px; height: 36px; border-radius: 18px;
+        background: #000000b0;
+        Image { x: 14px; source: Icons.translate; width: 18px; height: 18px; colorize: #ffffff; }
+        enl := Label { x: 40px; text: ReaderState.english-note; font-size: Type.body-medium; color: #ffffff; }
     }
 
     // ---------------- by itself: faster, slower, stop

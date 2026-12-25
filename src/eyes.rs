@@ -1,5 +1,5 @@
 //! Manga pages in English: the phone finds the speech bubbles on a page, reads the Japanese in them, translates it and
-//! puts English in its place. All of it on the phone: a page never goes anywhere. The first time it gets the 330 MB it
+//! puts English in its place. All of it on the phone: a page never goes anywhere. The first time it gets the 612 MB it
 //! needs.
 //!
 //! Four open models, one after the other, through ONNX Runtime (it comes with the app, for ears.rs too):
@@ -17,14 +17,14 @@ use std::{borrow::Cow, collections::HashMap, path::{Path, PathBuf}, time::{Durat
 const HF: &str = "https://huggingface.co";
 /// name here, where it is on Hugging Face, size, SHA-256
 const FILES: [(&str, &str, u64, &str); 8] = [
-    ("bubbles.onnx", "drmzero/ascon-bubble/resolve/main/ascon-bubble-tiny-int8.onnx", 0, ""),
-    ("look.onnx", "genshiai-daichi/baberu-ocr/resolve/main/onnx/vision_int4.onnx", 0, ""),
-    ("read-first.onnx", "genshiai-daichi/baberu-ocr/resolve/main/onnx/decoder_prefill_int8.onnx", 0, ""),
-    ("read-next.onnx", "genshiai-daichi/baberu-ocr/resolve/main/onnx/decoder_step_int8.onnx", 0, ""),
-    ("characters.json", "genshiai-daichi/baberu-ocr/resolve/main/tokenizer/vocab.json", 0, ""),
-    ("model_q4.onnx", "onnx-community/LFM2-350M-ENJP-MT-ONNX/resolve/main/onnx/model_q4.onnx", 0, ""),
-    ("model_q4.onnx_data", "onnx-community/LFM2-350M-ENJP-MT-ONNX/resolve/main/onnx/model_q4.onnx_data", 0, ""),
-    ("words.json", "onnx-community/LFM2-350M-ENJP-MT-ONNX/resolve/main/tokenizer.json", 0, ""),
+    ("bubbles.onnx", "drmzero/ascon-bubble/resolve/main/ascon-bubble-tiny-int8.onnx", 5_591_095, "50801cf1f07cb3bdb72ef5cef946f7107004d1cddf099c3b08902e95f4038d64"),
+    ("look.onnx", "genshiai-daichi/baberu-ocr/resolve/main/onnx/vision_int4.onnx", 52_293_486, "1967ecef502e4c1e1e7c512ea0a2e06396b39ded87a8a9cc77bd7db2e981a361"),
+    ("read-first.onnx", "genshiai-daichi/baberu-ocr/resolve/main/onnx/decoder_prefill_int8.onnx", 35_133_596, "187a59cb61d3870f1f97c9eb027eb34ff19d023fba801cda113a13870be0b724"),
+    ("read-next.onnx", "genshiai-daichi/baberu-ocr/resolve/main/onnx/decoder_step_int8.onnx", 34_715_466, "46640b0b3db77f0f0eef660bbe5dc9126a5e0fb49eb2786b2edba7b0371d9769"),
+    ("characters.json", "genshiai-daichi/baberu-ocr/resolve/main/tokenizer/vocab.json", 130_761, "681de4eb83154a397af49e2ddae4705041b12a22e16fe00860b829e889e5f47c"),
+    ("model_q4.onnx", "onnx-community/LFM2-350M-ENJP-MT-ONNX/resolve/main/onnx/model_q4.onnx", 177_196, "7cd45c7488c531213122908718c0014b68b9f88096c1d78bd931858f64e77c0d"),
+    ("model_q4.onnx_data", "onnx-community/LFM2-350M-ENJP-MT-ONNX/resolve/main/onnx/model_q4.onnx_data", 481_030_144, "05eba43ce1c9e03553d991c9c2cd5e1c20ec60cc3c6838a4197334ad6851b530"),
+    ("words.json", "onnx-community/LFM2-350M-ENJP-MT-ONNX/resolve/main/tokenizer.json", 3_296_918, "4ed7ad884a6ac7a4fea3c9deb860b087a8ac3462763e0788a54921f26f823056"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -177,7 +177,9 @@ fn choose(l: &[f32], ids: &[usize], chars: &[char]) -> usize {
 fn tidy(t: &str) -> String {
     let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
     let t = t.trim().trim_matches(|c| matches!(c, '"' | '“' | '”' | '「' | '」')).trim().to_string();
-    t.replace("……", "…").replace("...", "…")
+    // ("- Thank you:" for a line that trailed off)
+    let t = t.trim_start_matches("- ").replace("……", "…").replace("...", "…");
+    match t.strip_suffix(':') { Some(x) => format!("{x}…"), None => t }
 }
 
 /// The same thing found twice (in two pieces of the page that overlap) counts once.
@@ -282,9 +284,33 @@ pub fn draw(img: &mut RgbImage, said: &[Said]) {
         let (mx, my) = (room.x + room.w / 2.0, room.y + room.h / 2.0);
         let block = Area { x: mx - wide / 2.0, y: my - high / 2.0, w: wide, h: high }.grown(size * 0.25, w, h);
         // What was there goes away: the old words, and where the new ones come.
-        let clear = if even { vec![a, block] } else { vec![a.join(&block)] };
-        for c in clear { fill(img, c, paper, size * 0.6); }
+        // (on plain paper only the letters, so a bubble keeps its line)
+        if even { letters(img, a, paper); if s.bubble.is_none() { fill(img, block, paper, size * 0.6); } } else { fill(img, a.join(&block), paper, size * 0.6); }
         for (i, line) in l.iter().enumerate() { write(img, &f, size, line, mx - width(&f, size, line) / 2.0, my - high / 2.0 + i as f32 * size * 1.02, ink); }
+    }
+}
+/// Takes out what stands by itself in this area: letters. What goes on past its edge (the bubble's line, a drawing) stays.
+fn letters(img: &mut RgbImage, a: Area, paper: [u8; 3]) {
+    let (x0, y0) = (a.x.max(0.0) as usize, a.y.max(0.0) as usize);
+    let (w, h) = ((a.right() as usize).min(img.width() as usize).saturating_sub(x0), (a.bottom() as usize).min(img.height() as usize).saturating_sub(y0));
+    if w < 3 || h < 3 { return; }
+    let ink: Vec<bool> = (0..w * h).map(|i| (light(img.get_pixel((x0 + i % w) as u32, (y0 + i / w) as u32).0) - light(paper)).abs() > 14).collect();
+    let mut seen = vec![false; w * h];
+    let mut todo = vec![];
+    for start in 0..w * h {
+        if !ink[start] || seen[start] { continue; }
+        let (mut blob, mut edge) = (vec![], false);
+        seen[start] = true;
+        todo.push(start);
+        while let Some(i) = todo.pop() {
+            blob.push(i);
+            let (x, y) = (i % w, i / w);
+            edge |= x == 0 || y == 0 || x == w - 1 || y == h - 1;
+            for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1), (x.wrapping_sub(1), y.wrapping_sub(1)), (x + 1, y + 1), (x + 1, y.wrapping_sub(1)), (x.wrapping_sub(1), y + 1)] {
+                if nx < w && ny < h { let n = ny * w + nx; if ink[n] && !seen[n] { seen[n] = true; todo.push(n); } }
+            }
+        }
+        if !edge { for i in blob { img.put_pixel((x0 + i % w) as u32, (y0 + i / w) as u32, Rgb(paper)); } }
     }
 }
 /// A box with round corners.
@@ -393,6 +419,7 @@ mod tests {
         assert_eq!(once(vec![(1, 0.9, a(10.0, 10.0, 50.0, 100.0)), (1, 0.8, a(12.0, 60.0, 50.0, 80.0)), (0, 0.9, a(0.0, 0.0, 90.0, 160.0))]).len(), 2);
         assert!(worth("行く！", true) && !worth("ドドド", false) && !worth("HELLO", true) && worth("昨日の夜、駅で", false));
         assert_eq!(tidy("\"I don't want to go...\" "), "I don't want to go…");
+        assert_eq!(tidy("- Thank you, Senpai:"), "Thank you, Senpai…");
         let chars = ['あ', 'ー'];
         assert_eq!(choose(&[0.0, 0.0, 0.0, 0.0, 9.0, 1.0], &[1, 4], &chars), 4);
         assert_eq!(choose(&[0.0, 0.0, 0.0, 0.0, 9.0, 1.0], &[[1].as_slice(), &[4; 12]].concat(), &chars), 5);
@@ -406,6 +433,11 @@ mod tests {
             Said { words: Area { x: 600.0, y: 700.0, w: 40.0, h: 200.0 }, bubble: None, text: "x".into(), english: "Meanwhile, at the harbour…".into() }];
         draw(&mut img, &said);
         if let Ok(p) = std::env::var("LUMEN_EYES_OUT") { img.save(format!("{p}/drawn.png")).unwrap(); }
+        let mut b = RgbImage::from_pixel(60, 60, Rgb([255; 3]));
+        for i in 0..60 { b.put_pixel(i, 5, Rgb([0; 3])); }
+        for (x, y) in [(30, 30), (31, 30), (30, 31)] { b.put_pixel(x, y, Rgb([0; 3])); }
+        letters(&mut b, Area { x: 2.0, y: 2.0, w: 55.0, h: 55.0 }, [255; 3]);
+        assert!(b.get_pixel(30, 30).0 == [255; 3] && b.get_pixel(30, 5).0 == [0; 3]);
         let dark = |a: Area| (a.y as u32..a.bottom() as u32).flat_map(|y| (a.x as u32..a.right() as u32).map(move |x| (x, y))).filter(|(x, y)| light(img.get_pixel(*x, *y).0) < 60).count();
         assert!(dark(Area { x: 130.0, y: 130.0, w: 240.0, h: 200.0 }) > 1500);
     }

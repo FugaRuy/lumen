@@ -18,6 +18,7 @@ pub mod discover;
 pub mod downloads;
 pub mod clip;
 pub mod ears;
+pub mod translate;
 pub mod space;
 pub mod export;
 pub mod get;
@@ -196,6 +197,7 @@ fn wire(ui: &AppWindow) {
         // Android's back gesture: close a sheet → leave the player → back to the first tab → (else) leave the app.
         let Some(ui) = weak.upgrade() else { return false };
         if let Some(done) = space::back(&ui) { return done; }
+        if ui.global::<ReaderState>().get_open() && ui.global::<SettingsState>().get_confirm_key() != "" { ui.global::<SettingsState>().set_confirm_key("".into()); return true; }
         if ui.global::<MenuState>().get_open() { menu::close(&ui); return true; }
         if ui.global::<ReportState>().get_open() { ui.global::<ReportState>().invoke_close(); return true; }
         if ui.global::<WelcomeState>().get_open() { return ui.global::<WelcomeState>().get_back() && { ui.global::<WelcomeState>().invoke_done(); true }; }

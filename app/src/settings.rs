@@ -238,6 +238,12 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(switch("manga_auto_dl", "Download new chapters", "Of manga in your library", b("manga_auto_dl")));
             v.push(number("manga_ahead", "Download ahead while reading", "Chapters (0 = off)", n("manga_ahead"), 0, 20));
             v.push(switch("manga_skip_completed", "Skip finished series when checking", "", b("manga_skip_completed")));
+            if let Some(e) = engine() {
+                let mb = lumen::eyes::size() / 1_000_000;
+                v.push(header("Japanese pages in English"));
+                v.push(info("English, at the bottom of the reader", &format!("The phone reads the speech bubbles and writes English in them. It gets {mb} MB for that, once. With Baberu OCR, ascon-bubble and LFM2 by Liquid AI.")));
+                if lumen::eyes::ready(&e.app) { v.push(action("eyes-delete", "What it needs to translate", &format!("{mb} MB, and the pages it translated"), "Delete", true)); }
+            }
             "Manga"
         }
         "accounts" => {
@@ -484,7 +490,7 @@ pub fn wire(ui: &AppWindow) {
         let Some(engine) = engine() else { return };
         let k = k.to_string();
         let w = w.clone();
-        if !k.starts_with("page:") && (crate::space::act(&ui, &k) || crate::stores::act(&ui, &k)) { return; }
+        if !k.starts_with("page:") && (crate::space::act(&ui, &k) || crate::translate::act(&ui, &k) || crate::stores::act(&ui, &k)) { return; }
         if k.starts_with("page:") {
             let p = k.trim_start_matches("page:").to_string();
             if p == "storage" { crate::storage::open(&ui); return; }

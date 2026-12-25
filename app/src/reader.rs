@@ -28,6 +28,10 @@ pub struct Open {
     pub gen: u64,
     pub last_saved: f64,
     pub height: f32,     // of the text or strip, as scrolled last
+    // in English (translate.rs): where you are, which pages are done, and whether one is being done
+    pub at: usize,
+    pub english: Vec<bool>,
+    pub translating: bool,
 }
 
 thread_local! {
@@ -134,7 +138,8 @@ pub fn open(ui: &AppWindow, item: i64) {
                     if pages.is_empty() { rs.set_loading(false); rs.set_error("This chapter has no pages".into()); return; }
                     let n = pages.len();
                     let start = if it.watched { 0 } else { (it.position as usize).min(n - 1) };
-                    with(|o| { o.pages = pages; o.loaded = vec![false; n]; });
+                    with(|o| { o.pages = pages; o.loaded = vec![false; n]; o.english = vec![false; n]; });
+                    crate::translate::opened(&ui);
                     rs.set_kind("images".into());
                     let m = mode.unwrap_or_else(|| guess_mode(&it.source_title));
                     rs.set_mode(m.as_str().into());
@@ -197,6 +202,8 @@ fn guess_mode(_title: &str) -> String { "ltr".into() }
 /// Loads pages near `at` and drops far ones.
 fn load_around(ui: &AppWindow, at: usize) {
     let Some(engine) = engine() else { return };
+    with(|o| o.at = at);
+    crate::translate::go_on(ui);
     let (pages, gen, width) = with(|o| (o.pages.clone(), o.gen, o.width_px));
     let cut = ui.global::<ReaderState>().get_cut() && ui.global::<ReaderState>().get_mode() != "webtoon";
     let n = pages.len();
@@ -207,7 +214,7 @@ fn load_around(ui: &AppWindow, at: usize) {
     for i in 0..n {
         if (i + 4 < at || i > at + 8) && with(|o| o.loaded.get(i).copied().unwrap_or(false)) {
             if let Some(mut p) = model.row_data(i) { p.image = Default::default(); p.has_image = false; model.set_row_data(i, p); }
-            with(|o| o.loaded[i] = false);
+            with(|o| { o.loaded[i] = false; if let Some(x) = o.english.get_mut(i) { *x = false; } });
         }
     }
     let todo: Vec<usize> = want.into_iter().filter(|i| !with(|o| o.loaded.get(*i).copied().unwrap_or(true))).collect();
@@ -234,11 +241,16 @@ fn load_around(ui: &AppWindow, at: usize) {
                     None => { p.failed = true; with(|o| o.loaded[i] = false); }
                 }
                 m.set_row_data(i, p);
+                with(|o| if let Some(x) = o.english.get_mut(i) { *x = false; });
                 pair(&ui);
+                crate::translate::go_on(&ui);
             });
         }
     });
 }
+
+/// Every page again as it came.
+pub fn again(ui: &AppWindow) { with(|o| { o.loaded.iter_mut().for_each(|x| *x = false); o.english.iter_mut().for_each(|x| *x = false); }); load_around(ui, with(|o| o.at)); }
 
 /// The phone is sideways: the page next to this one is shown with it. The cover and wide drawings stay alone.
 fn pair(ui: &AppWindow) {
@@ -275,7 +287,7 @@ fn without_borders(img: image::DynamicImage) -> image::DynamicImage {
 }
 
 /// Decodes a page at the screen's width (keeping its shape); very tall strips are capped.
-fn decode_page(b: &[u8], width: u32, cut: bool) -> Option<(crate::images::Pixels, f32)> {
+pub fn decode_page(b: &[u8], width: u32, cut: bool) -> Option<(crate::images::Pixels, f32)> {
     let img = image::load_from_memory(b).ok()?;
     let img = if cut { without_borders(img) } else { img };
     let (w0, h0) = (img.width().max(1), img.height().max(1));
@@ -350,6 +362,8 @@ pub fn load_chapter(ui: &AppWindow) {
 
 pub fn wire(ui: &AppWindow) {
     let rs = ui.global::<ReaderState>();
+    let w = ui.as_weak();
+    rs.on_toggle_english(move || { if let Some(ui) = w.upgrade() { crate::translate::toggle(&ui); } });
     let w = ui.as_weak();
     rs.on_close(move || { if let Some(ui) = w.upgrade() { close(&ui); } });
     let again = |ui: &AppWindow| if ui.global::<ReaderState>().get_open() { open(ui, with(|o| o.item)); };
