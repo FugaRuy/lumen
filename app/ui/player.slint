@@ -352,7 +352,7 @@ component Player inherits Rectangle {
         }
         HorizontalLayout {
             y: root.top-inset;
-            height: root.compact ? 48px : 64px;
+            height: 48px;
             padding-left: 4px + root.side-inset;
             padding-right: 4px + root.side-inset;
             IconButton { icon: root.compact ? Icons.keyboard-arrow-down : Icons.arrow-back; ink: #ffffff; clicked => { root.close(); } }
