@@ -8,6 +8,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
+      - name: What AnimeThemes' list looks like
+        run: |
+          for t in Anime SongTitle ArtistName Performance Song AnimeTheme AnimeName PerformanceArtist; do echo "TYPE $t $(curl -s https://graphql.animethemes.moe -H 'content-type: application/json' -d "{\"query\":\"{__type(name:\\\"$t\\\"){kind possibleTypes{name} fields{name type{name kind ofType{name kind ofType{name kind ofType{name}}}}}}}\"}" | head -c 5000)"; done
+          echo "TYPE query $(curl -s https://graphql.animethemes.moe -H 'content-type: application/json' -d '{"query":"{__type(name:\"Query\"){fields{name args{name type{name kind ofType{name}}} type{name kind ofType{name kind ofType{name}}}}}}"}' | python3 -c 'import json,sys; [print(f) for f in json.load(sys.stdin)["data"]["__type"]["fields"] if "nime" in f["name"]]')"
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
       - run: |
