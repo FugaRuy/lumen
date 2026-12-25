@@ -340,21 +340,21 @@ async fn run(app: App, id: u64) {
     };
     app.jobs.cancels.lock().remove(&id);
     if let Some(i) = job.item_id { NOW.lock().remove(&i); }
-    let paused = app.jobs.get(id).map_or(false, |j| j.status == "paused");
+    let paused = app.jobs.get(id).is_some_and(|j| j.status == "paused");
     if paused && app.jobs.get(id).is_some_and(|j| j.stage == WIFI || j.stage == NIGHT) {
         if let Some(item) = job.item_id {
-            if app.db.item(item).map_or(false, |i| i.status != "done") { app.db.set_status(item, "queued", None, ""); }
+            if app.db.item(item).is_some_and(|i| i.status != "done") { app.db.set_status(item, "queued", None, ""); }
         }
         app.jobs.resume(id); // back in the queue, which starts again on Wi-Fi
         return;
     }
     if paused {
         if let Some(item) = job.item_id {
-            if app.db.item(item).map_or(false, |i| i.status != "done") { app.db.set_status(item, "paused", None, ""); }
+            if app.db.item(item).is_some_and(|i| i.status != "done") { app.db.set_status(item, "paused", None, ""); }
         }
         return;
     }
-    let cancelled = app.jobs.get(id).map_or(false, |j| j.status == "cancelled");
+    let cancelled = app.jobs.get(id).is_some_and(|j| j.status == "cancelled");
     match res {
         Ok(()) if !cancelled => app.jobs.update(id, |j| {
             j.status = "done".into();

@@ -141,7 +141,7 @@ async fn feed(app: &App, link: &str, g: &Got) -> Result<Value> {
     }
     if x.contains("<rss") || x.contains("<channel") {
         if x.contains("<enclosure") { 
-            let name = regex::Regex::new(r"(?s)<title>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</title>").unwrap().captures(&x).map(|c| c[1].trim().replace("&amp;", "&").replace("&#39;", "'")).filter(|t| !t.is_empty()).unwrap_or("A podcast".into());
+            let name = crate::re!(r"(?s)<title>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</title>").captures(&x).map(|c| c[1].trim().replace("&amp;", "&").replace("&#39;", "'")).filter(|t| !t.is_empty()).unwrap_or("A podcast".into());
             return Ok(found("link", 2, &name, "A podcast. Opens in Add a link, where you can follow it and pick episodes".into(), link)); }
         bail!("{host} has a news feed there, without episodes in it");
     }

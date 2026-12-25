@@ -24,11 +24,10 @@ pub fn classify(name: &str, risky_list: &str) -> (&'static str, Option<String>) 
         return ("risky", Some(format!("Program or script file (.{ext}) — a common way to hide malware")));
     }
     // "movie.mp4.exe"-style tricks are caught above; also catch "video.mp4 .scr" with spaces etc.
-    if lower.contains(".mp4.") || lower.contains(".mkv.") || lower.contains(".avi.") {
-        if !MEDIA_EXT.contains(&ext.as_str()) && !SUB_EXT.contains(&ext.as_str()) {
+    if (lower.contains(".mp4.") || lower.contains(".mkv.") || lower.contains(".avi."))
+        && !MEDIA_EXT.contains(&ext.as_str()) && !SUB_EXT.contains(&ext.as_str()) {
             return ("risky", Some("Disguised file: looks like a video but isn't".into()));
         }
-    }
     if MEDIA_EXT.contains(&ext.as_str()) {
         return (if AUDIO_EXT.contains(&ext.as_str()) { "audio" } else { "video" }, None);
     }

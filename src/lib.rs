@@ -1,4 +1,8 @@
 //! Lumen — a personal all-in-one media hub: library, player, downloads, torrents.
+/// A pattern that is made once and then kept (making one is slow).
+#[macro_export]
+macro_rules! re { ($p:expr) => {{ static R: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new($p).unwrap()); &*R }}; }
+
 pub mod addons;
 pub mod api;
 pub mod auth;

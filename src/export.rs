@@ -206,7 +206,7 @@ pub async fn run(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<
         return Ok(());
     }
     let info = media::probe(app, &it.file).await?;
-    if p.audio && info["audio"].as_array().map_or(true, |a| a.is_empty()) { bail!("This file has no sound to export"); }
+    if p.audio && info["audio"].as_array().is_none_or(|a| a.is_empty()) { bail!("This file has no sound to export"); }
     let duration = info["duration"].as_f64().unwrap_or(0.0);
     let subs = if p.audio { vec![] } else { sidecar_subs(&it) };
     let hw = if p.audio || p.id == "windows" { None } else { hw_h264(app).await };
@@ -328,7 +328,7 @@ pub async fn run(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<
 async fn verify(app: &App, file: &Path, src: &Value, p: &Profile) -> Result<()> {
     let got = media::probe_fresh(app, &file.to_string_lossy()).await.map_err(|e| anyhow!("can't be read: {e}"))?;
     let src_audio = src["audio"].as_array().is_some_and(|a| !a.is_empty());
-    if (p.audio || src_audio) && got["audio"].as_array().map_or(true, |a| a.is_empty()) { bail!("no sound in it"); }
+    if (p.audio || src_audio) && got["audio"].as_array().is_none_or(|a| a.is_empty()) { bail!("no sound in it"); }
     if !p.audio && !src["video"].is_null() && got["video"].is_null() { bail!("no picture in it"); }
     let (want, have) = (src["duration"].as_f64().unwrap_or(0.0), got["duration"].as_f64().unwrap_or(0.0));
     if want > 2.0 && have < want * 0.9 { bail!("only {have:.0} of {want:.0} seconds"); }

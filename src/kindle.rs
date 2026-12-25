@@ -310,8 +310,8 @@ pub fn read(b: &[u8]) -> Result<Book> {
 
     marks.sort(); marks.dedup();
     let embed = |n: usize| n.checked_sub(1).and_then(|i| names.get(i)).cloned().flatten().unwrap_or_default();
-    let old = regex::Regex::new(r#"(?i)\b(?:hi|lo)?recindex\s*=\s*["']?0*(\d+)["']?"#)?;
-    let new = regex::Regex::new(r#"kindle:embed:([0-9A-Va-v]+)(?:\?[^"']*)?"#)?;
+    let old = crate::re!(r#"(?i)\b(?:hi|lo)?recindex\s*=\s*["']?0*(\d+)["']?"#);
+    let new = crate::re!(r#"kindle:embed:([0-9A-Va-v]+)(?:\?[^"']*)?"#);
     let mut parts = vec![];
     for (k, c) in cuts.iter().enumerate() {
         let end = cuts.get(k + 1).copied().unwrap_or(raw.len());
@@ -324,7 +324,7 @@ pub fn read(b: &[u8]) -> Result<Book> {
         parts.push(if !mobi && !s.contains('<') { crate::reader::text_to_html(&title, &s) } else { s });
     }
     // Pieces with nothing in them go, and the contents follow.
-    let tags = regex::Regex::new(r"(?s)<head.*?</head>|<[^>]*>")?;
+    let tags = crate::re!(r"(?s)<head.*?</head>|<[^>]*>");
     let full: Vec<bool> = parts.iter().map(|p| p.to_lowercase().contains("<img") || p.to_lowercase().contains("<image") || !tags.replace_all(p, "").trim().is_empty()).collect();
     let to: Vec<usize> = (0..parts.len()).map(|i| full[..i].iter().filter(|f| **f).count()).collect();
     let mut i = 0; parts.retain(|_| { i += 1; full[i - 1] });
@@ -332,7 +332,7 @@ pub fn read(b: &[u8]) -> Result<Book> {
     for t in &mut toc { t.1 = to[t.1.min(to.len() - 1)].min(parts.len() - 1); }
     // No contents of its own: the headings.
     if toc.len() < 2 {
-        let head = regex::Regex::new(r"(?is)<h[1-3][^>]*>(.*?)</h[1-3]>")?;
+        let head = crate::re!(r"(?is)<h[1-3][^>]*>(.*?)</h[1-3]>");
         let found: Vec<(String, usize, String)> = parts.iter().enumerate().filter_map(|(i, p)| { let t = tags.replace_all(&head.captures(p)?[1], " ").split_whitespace().collect::<Vec<_>>().join(" "); (!t.is_empty() && t.len() < 200).then_some((t, i, String::new())) }).collect();
         if found.len() > toc.len() { toc = found; }
     }

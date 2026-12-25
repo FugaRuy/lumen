@@ -47,8 +47,8 @@ fn drop_items(app: &App, ids: &[i64]) -> Result<()> {
 pub fn series_of(stem: &str) -> String {
     let t = stem.replace('_', " ");
     // A word for chapter or volume decides; else the first number after the name.
-    let word = regex::Regex::new(r"(?i)^(.*?)[\s\-–,.(\[]*\b(?:chapter|chap|ch|volume|vol|v|c|part|book|issue|no)[\s.#]*\d.*$").unwrap();
-    let number = regex::Regex::new(r"^(.*?)[\s\-–,.(\[#]*\b\d+(?:[.\-]\d+)?(?:\D.*)?$").unwrap();
+    let word = crate::re!(r"(?i)^(.*?)[\s\-–,.(\[]*\b(?:chapter|chap|ch|volume|vol|v|c|part|book|issue|no)[\s.#]*\d.*$");
+    let number = crate::re!(r"^(.*?)[\s\-–,.(\[#]*\b\d+(?:[.\-]\d+)?(?:\D.*)?$");
     let s = word.captures(&t).or_else(|| number.captures(&t)).map(|c| c[1].to_string()).unwrap_or(t);
     s.trim().trim_end_matches(['-', ' ', '.', ',', '#']).to_string()
 }

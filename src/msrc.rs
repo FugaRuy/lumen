@@ -111,10 +111,10 @@ pub fn build(def: &Value, origin: &str) -> Result<Src> {
     let id = def["id"].as_str().map(str::to_string).filter(|s| !s.is_empty()).unwrap_or_else(|| site_id(&base));
     let id: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c.to_ascii_lowercase() } else { '-' }).collect();
     let name = def["name"].as_str().map(str::to_string).filter(|s| !s.trim().is_empty()).unwrap_or(host.clone());
-    if def.get("chapters").map_or(true, Value::is_null) || def.get("pages").map_or(true, Value::is_null) {
+    if def.get("chapters").is_none_or(Value::is_null) || def.get("pages").is_none_or(Value::is_null) {
         bail!("The source is missing its chapter or page rules");
     }
-    let has = |k: &str| def.get(k).map_or(false, |v| v.is_object() || v.is_array());
+    let has = |k: &str| def.get(k).is_some_and(|v| v.is_object() || v.is_array());
     Ok(Src {
         id,
         name,
@@ -295,7 +295,7 @@ async fn fetch(src: &Src, r: &Req) -> Result<(String, String)> {
     keep_cookies(&host, &res);
     let status = res.status();
     let final_url = res.url().to_string();
-    let cf = res.headers().contains_key("cf-mitigated") || res.headers().get("server").and_then(|v| v.to_str().ok()).map_or(false, |s| s.contains("cloudflare"));
+    let cf = res.headers().contains_key("cf-mitigated") || res.headers().get("server").and_then(|v| v.to_str().ok()).is_some_and(|s| s.contains("cloudflare"));
     let text = res.text().await.unwrap_or_default();
     if !status.is_success() {
         if (status.as_u16() == 403 || status.as_u16() == 503 || status.as_u16() == 429) && (cf || text.contains("challenge-platform") || text.contains("Just a moment")) {
@@ -743,14 +743,14 @@ pub fn jpath<'a>(root: &'a Value, path: &str) -> Vec<&'a Value> {
                     cur = children(cur).into_iter().filter(|x| {
                         let got = jpath(x, &format!("$.{key}"));
                         match (op, &val) {
-                            ("?", _) => got.first().map_or(false, |g| !g.is_null() && *g != &Value::Bool(false)),
+                            ("?", _) => got.first().is_some_and(|g| !g.is_null() && *g != &Value::Bool(false)),
                             ("=", Some(v)) => got.iter().any(|g| jstr(g) == *v),
                             ("!=", Some(v)) => !got.iter().any(|g| jstr(g) == *v),
                             _ => false,
                         }
                     }).collect();
                 } else if (inner.starts_with('\'') || inner.starts_with('"')) && inner.len() >= 2 {
-                    let k = &inner[1..inner.len() - 1];
+                    let k = inner[1..].strip_suffix(['\'', '"']).unwrap_or(&inner[1..]);
                     cur = cur.into_iter().filter_map(|x| x.get(k)).collect();
                 } else if let Ok(n) = inner.parse::<i64>() {
                     cur = cur.into_iter().filter_map(|x| {
@@ -1022,7 +1022,7 @@ fn parse_cards(body: &str, final_url: &str, d: &Value, vars: &HashMap<String, St
     let doc = make_doc(body, kind, d.get("extract"), final_url, vars);
     let cx = Cx { url: final_url, vars };
     let root = doc.root();
-    let nodes = eval(&d["list"], &[root.clone()], &cx);
+    let nodes = eval(&d["list"], std::slice::from_ref(&root), &cx);
     let item = &d["item"];
     let mut seen = HashSet::new();
     let mut out = vec![];
@@ -1037,7 +1037,7 @@ fn parse_cards(body: &str, final_url: &str, d: &Value, vars: &HashMap<String, St
     }
     let has_next = match d.get("next") {
         Some(n) if !n.is_null() => truthy(&eval(n, &[root], &cx)),
-        _ => d["per_page"].as_u64().map_or(false, |p| out.len() as u64 >= p && p > 0),
+        _ => d["per_page"].as_u64().is_some_and(|p| out.len() as u64 >= p && p > 0),
     };
     (out, has_next)
 }
@@ -1084,13 +1084,13 @@ fn parse_chapters(body: &str, final_url: &str, d: &Value, vars: &HashMap<String,
     let doc = make_doc(body, kind, d.get("extract"), final_url, vars);
     let cx = Cx { url: final_url, vars };
     let root = doc.root();
-    let nodes = eval(&d["list"], &[root.clone()], &cx);
+    let nodes = eval(&d["list"], std::slice::from_ref(&root), &cx);
     let item = &d["item"];
     let mut out = vec![];
     for n in nodes {
         let one = [n];
         let url = absolute(final_url, &first_text(&eval(&item["url"], &one, &cx)));
-        if url.is_empty() || url.starts_with("javascript:") || url == final_url && !item.get("url").map_or(false, |u| u.as_str() == Some("=")) { continue; }
+        if url.is_empty() || url.starts_with("javascript:") || url == final_url && !item.get("url").is_some_and(|u| u.as_str() == Some("=")) { continue; }
         let name = first_text(&eval(&item["name"], &one, &cx));
         let number = item.get("number").filter(|x| !x.is_null()).map(|f| first_text(&eval(f, &one, &cx))).and_then(|s| s.parse::<f64>().ok().or_else(|| parse_num(&s)));
         let date_raw = first_text(&eval(&item["date"], &one, &cx));
@@ -1109,13 +1109,13 @@ fn parse_pages(body: &str, final_url: &str, d: &Value, vars: &HashMap<String, St
     let root = doc.root();
     let mut imgs: Vec<String> = vec![];
     if let Some(list) = d.get("list").filter(|x| !x.is_null()) {
-        for n in eval(list, &[root.clone()], &cx) {
+        for n in eval(list, std::slice::from_ref(&root), &cx) {
             let one = [n.clone()];
             let u = match d.get("image") { Some(f) if !f.is_null() => first_text(&eval(f, &one, &cx)), _ => match &n { V::E(e) => img_of(*e), o => o.text() } };
             if !u.is_empty() { imgs.push(u); }
         }
     } else if let Some(f) = d.get("images") {
-        imgs = eval(f, &[root.clone()], &cx).iter().map(V::text).collect();
+        imgs = eval(f, std::slice::from_ref(&root), &cx).iter().map(V::text).collect();
     }
     let mut seen = HashSet::new();
     let imgs: Vec<String> = imgs.into_iter().map(|u| absolute(final_url, u.trim())).filter(|u| u.starts_with("http") && seen.insert(u.clone())).collect();

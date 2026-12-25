@@ -59,7 +59,7 @@ pub fn kind_of(path: &Path) -> &'static str {
 
 fn open_zip(path: &Path) -> Result<zip::ZipArchive<std::fs::File>> {
     let f = std::fs::File::open(as_zip(path)?).with_context(|| format!("Can't open {}", path.display()))?;
-    Ok(zip::ZipArchive::new(f).context("This file is damaged or isn't a zip/EPUB")?)
+    zip::ZipArchive::new(f).context("This file is damaged or isn't a zip/EPUB")
 }
 
 pub fn zip_read(path: &Path, name: &str) -> Result<Vec<u8>> {
@@ -128,7 +128,7 @@ pub fn epub_info(path: &Path) -> Result<Value> {
     let opf = String::from_utf8_lossy(&zip_read(path, &opf_path)?).to_string();
     let doc = parse_xml(&opf).context("Broken EPUB (package file)")?;
     let base = dir_of(&opf_path);
-    let meta = |tag: &str| doc.descendants().find(|n| n.tag_name().name() == tag && n.tag_name().namespace().map_or(false, |ns| ns.contains("purl.org/dc"))).map(xml_text).unwrap_or_default();
+    let meta = |tag: &str| doc.descendants().find(|n| n.tag_name().name() == tag && n.tag_name().namespace().is_some_and(|ns| ns.contains("purl.org/dc"))).map(xml_text).unwrap_or_default();
     let title = meta("title");
     let author = meta("creator");
     let mut manifest = std::collections::HashMap::new();

@@ -710,7 +710,7 @@ fn events_thread(ui: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                     });
                 }
             }
-            Event::Property(..) => {}
+            Event::Other => {}
         }
     }).ok();
 }

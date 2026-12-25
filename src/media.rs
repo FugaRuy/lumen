@@ -124,7 +124,7 @@ pub fn decide(info: &Value, caps: &[String], audio_n: usize, input: &str) -> &'s
         _ => false,
     };
     let acodec = info["audio"][audio_n]["codec"].as_str().unwrap_or("aac");
-    let audio_ok = info["audio"].as_array().map_or(true, |a| a.is_empty()) || has(acodec);
+    let audio_ok = info["audio"].as_array().is_none_or(|a| a.is_empty()) || has(acodec);
     let first_audio = audio_n == 0 || info["audio"].as_array().map_or(0, |a| a.len()) <= 1;
     let lower = input.to_lowercase();
     let browser_container = [".mp4", ".m4v", ".webm", ".mp3", ".m4a", ".ogg", ".opus", ".flac", ".wav"].iter().any(|e| lower.ends_with(e));
@@ -171,7 +171,7 @@ pub fn live_cues(path: &Path, from: u64) -> (Vec<Value>, u64, bool) {
         let mut lines = block.lines().skip_while(|l| !l.contains("-->"));
         let Some(timing) = lines.next() else { continue };
         let (a, b) = timing.split_once("-->").unwrap_or(("", ""));
-        let b = b.trim().split_whitespace().next().unwrap_or("");
+        let b = b.split_whitespace().next().unwrap_or("");
         if let (Some(s), Some(e)) = (parse_ts(a), parse_ts(b)) {
             let t: Vec<&str> = lines.collect();
             if !t.is_empty() { cues.push(json!({ "s": s, "e": e, "t": t.join("\n") })); }
@@ -260,10 +260,10 @@ const VIDEO_EXT: &[&str] = &["mkv", "mp4", "m4v", "avi", "webm", "mov", "wmv", "
 /// Season/episode from a file name: "S01E02", "1x02", "Episode 5", "- 05 -".
 pub fn episode_of(name: &str) -> (Option<i64>, Option<i64>) {
     let n = name.to_lowercase();
-    if let Some(c) = regex::Regex::new(r"s(\d{1,2})[ ._-]?e(\d{1,4})").unwrap().captures(&n) { return (c[1].parse().ok(), c[2].parse().ok()); }
-    if let Some(c) = regex::Regex::new(r"(?:^|[^\d])(\d{1,2})x(\d{2,3})(?:[^\d]|$)").unwrap().captures(&n) { return (c[1].parse().ok(), c[2].parse().ok()); }
-    if let Some(c) = regex::Regex::new(r"(?:^|[^a-z])(?:episode|ep\.?|e)[ ._-]?(\d{1,4})(?:[^\d]|$)").unwrap().captures(&n) { return (None, c[1].parse().ok()); }
-    if let Some(c) = regex::Regex::new(r" - (\d{1,4})(?: |\[|\(|v\d|$)").unwrap().captures(&n) { return (None, c[1].parse().ok()); }
+    if let Some(c) = crate::re!(r"s(\d{1,2})[ ._-]?e(\d{1,4})").captures(&n) { return (c[1].parse().ok(), c[2].parse().ok()); }
+    if let Some(c) = crate::re!(r"(?:^|[^\d])(\d{1,2})x(\d{2,3})(?:[^\d]|$)").captures(&n) { return (c[1].parse().ok(), c[2].parse().ok()); }
+    if let Some(c) = crate::re!(r"(?:^|[^a-z])(?:episode|ep\.?|e)[ ._-]?(\d{1,4})(?:[^\d]|$)").captures(&n) { return (None, c[1].parse().ok()); }
+    if let Some(c) = crate::re!(r" - (\d{1,4})(?: |\[|\(|v\d|$)").captures(&n) { return (None, c[1].parse().ok()); }
     (None, None)
 }
 
@@ -306,7 +306,7 @@ pub async fn import_files(app: &App, root: &Path, files: &[PathBuf]) -> Result<V
         let stem = f.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
         let (mut season, episode) = episode_of(&stem);
         if season.is_none() && episode.is_some() {
-            season = regex::Regex::new(r"(?i)season[ ._-]?(\d{1,2})").unwrap().captures(&pname).and_then(|c| c[1].parse().ok());
+            season = crate::re!(r"(?i)season[ ._-]?(\d{1,2})").captures(&pname).and_then(|c| c[1].parse().ok());
         }
         let duration = probe(app, &f.to_string_lossy()).await.ok().and_then(|v| v["duration"].as_f64());
         let e = crate::db::Entry { url: format!("file:{}", f.display()), title: stem.replace(['.', '_'], " ").trim().to_string(), duration, season, episode, idx: n as i64, ..Default::default() };
@@ -491,7 +491,7 @@ pub async fn subtitle_vtt(app: &App, it: &Item, key: &str) -> Result<String> {
 /// YouTube's automatic captions repeat each line as the next one rolls in, with word-timing tags.
 /// Keep each line once, without the tags.
 pub fn clean_youtube_vtt(vtt: &str) -> String {
-    let tag = regex::Regex::new(r"<[^>]+>").unwrap();
+    let tag = crate::re!(r"<[^>]+>");
     let mut out = String::from("WEBVTT\n\n");
     let mut prev: Vec<String> = vec![];
     let mut block: Vec<&str> = vec![];
@@ -566,7 +566,7 @@ pub fn shift_vtt(vtt: &str, offset: f64) -> String {
             match (parse_ts(a), parse_ts(b)) {
                 (Some(s), Some(e)) if e - offset > 0.0 => {
                     skip = false;
-                    out.push_str(&format!("{} --> {} {}\n", fmt_ts(s - offset), fmt_ts(e - offset), settings).trim_end());
+                    out.push_str(format!("{} --> {} {}\n", fmt_ts(s - offset), fmt_ts(e - offset), settings).trim_end());
                     out.push('\n');
                 }
                 (Some(_), Some(_)) => skip = true,

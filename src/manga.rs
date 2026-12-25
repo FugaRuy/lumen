@@ -395,7 +395,7 @@ static WRITES: AtomicUsize = AtomicUsize::new(0);
 
 /// Keep the picture cache under its size limit (oldest pictures go first).
 fn prune_cache(app: &App) {
-    if WRITES.fetch_add(1, Ordering::Relaxed) % 40 != 0 { return; }
+    if !WRITES.fetch_add(1, Ordering::Relaxed).is_multiple_of(40) { return; }
     let cap = app.settings().manga_cache_mb.max(50) as u64 * 1_000_000;
     let dir = cache_dir(app);
     std::thread::spawn(move || {
@@ -518,7 +518,7 @@ pub async fn download_chapter(app: &App, job: &Job, it: &crate::db::Item, dir: &
     let num = one::<f64>(app, "SELECT chap_num FROM items WHERE id=?1", &[&it.id]);
     let name = {
         let t = it.title.trim();
-        let starts_num = t.chars().next().map_or(false, |c| c.is_ascii_digit());
+        let starts_num = t.chars().next().is_some_and(|c| c.is_ascii_digit());
         let n = match num { Some(n) if !starts_num && !t.to_lowercase().contains(&format!("{}", n as i64)) => format!("{:04} ", n), _ => String::new() };
         safe_name(&format!("{n}{t}"))
     };
@@ -716,7 +716,7 @@ async fn run_update(app: &App, ids: Vec<i64>, how: crate::news::How) {
         match r {
             Ok(Ok(res)) => {
                 u.found.fetch_add(res.new.len(), Ordering::SeqCst);
-                let follow = manga(app, id).map_or(false, |m| m.follow);
+                let follow = manga(app, id).is_some_and(|m| m.follow);
                 if (auto || follow) && !res.new.is_empty() { queue(app, &res.new); }
                 // (a chapter list comes newest first)
                 for i in res.new.iter().rev() {
@@ -859,7 +859,7 @@ async fn browse(State(app): State<App>, Path(id): Path<String>, Json(q): Json<Br
         let urls: Vec<String> = slice.iter().map(|(p, _)| format!("local:{}", p.display())).collect();
         let lib = in_library_map(&app, &urls);
         let items: Vec<Value> = slice.iter().zip(urls.iter()).map(|((p, n), u)| json!({
-            "url": u, "title": n, "cover": img_url(LOCAL, &p.to_string_lossy(), ""), "id": lib.get(u).map(|x| x.0), "in_library": lib.get(u).map_or(false, |x| x.1),
+            "url": u, "title": n, "cover": img_url(LOCAL, &p.to_string_lossy(), ""), "id": lib.get(u).map(|x| x.0), "in_library": lib.get(u).is_some_and(|x| x.1),
         })).collect();
         return Ok(Json(json!({ "items": items, "has_next": all.len() > page as usize * per })));
     }
@@ -870,7 +870,7 @@ async fn browse(State(app): State<App>, Path(id): Path<String>, Json(q): Json<Br
     let lib = in_library_map(&app, &urls);
     let items: Vec<Value> = cards.iter().map(|c| json!({
         "url": c.url, "title": c.title, "cover": img_url(&src.id, &c.cover, &src.base), "cover_src": c.cover,
-        "id": lib.get(&c.url).map(|x| x.0), "in_library": lib.get(&c.url).map_or(false, |x| x.1),
+        "id": lib.get(&c.url).map(|x| x.0), "in_library": lib.get(&c.url).is_some_and(|x| x.1),
     })).collect();
     Ok(Json(json!({ "items": items, "has_next": next })))
 }
@@ -1005,7 +1005,7 @@ async fn manga_library(State(app): State<App>, Path(id): Path<i64>, Json(b): Jso
 
 async fn manga_set(State(app): State<App>, Path(id): Path<i64>, Json(b): Json<Value>) -> R {
     if let Some(f) = b["follow"].as_bool() { exec(&app, "UPDATE sources SET follow=?2 WHERE id=?1", &[&id, &(f as i64)]); }
-    if b.get("reader").map_or(false, |r| r.is_object()) { exec(&app, "UPDATE sources SET reader=?2 WHERE id=?1", &[&id, &b["reader"].to_string()]); }
+    if b.get("reader").is_some_and(|r| r.is_object()) { exec(&app, "UPDATE sources SET reader=?2 WHERE id=?1", &[&id, &b["reader"].to_string()]); }
     if let Some(t) = b["title"].as_str().filter(|t| !t.trim().is_empty()) { exec(&app, "UPDATE sources SET title=?2 WHERE id=?1", &[&id, &t.trim()]); }
     Ok(Json(json!({ "ok": true })))
 }
@@ -1158,7 +1158,7 @@ async fn chapter_opened(State(app): State<App>, Path(id): Path<i64>) -> R {
         // (bound first: a lock held inside the `if let` would block the lookups below)
         let here: Option<(i64, i64)> = app.db.conn().query_row("SELECT source_id, idx FROM items WHERE id=?1", params![id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).ok();
         if let Some((sid, idx)) = here {
-            if manga(&app, sid).map_or(false, |m| m.in_library && m.msrc != LOCAL) {
+            if manga(&app, sid).is_some_and(|m| m.in_library && m.msrc != LOCAL) {
                 let ids: Vec<i64> = q_rows(&app, "SELECT id FROM items WHERE source_id=?1 AND idx>?2 AND watched=0 AND status!='done' ORDER BY idx LIMIT ?3", &[&sid, &idx, &ahead], |r| Ok(json!(r.get::<_, i64>(0)?))).iter().filter_map(Value::as_i64).collect();
                 queued = queue(&app, &ids);
             }
@@ -1361,7 +1361,7 @@ async fn repos_list(State(app): State<App>) -> R {
             let id = e["id"].as_str().unwrap_or("").to_string();
             let inst = installed.get(&id);
             e["installed"] = json!(inst.is_some());
-            e["update"] = json!(inst.map_or(false, |(v, _)| (*v as u64) < e["version"].as_u64().unwrap_or(1)));
+            e["update"] = json!(inst.is_some_and(|(v, _)| (*v as u64) < e["version"].as_u64().unwrap_or(1)));
             available.push(e);
         }
     }

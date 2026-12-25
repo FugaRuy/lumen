@@ -330,7 +330,7 @@ pub fn song_of(q: &Q, current: Option<i64>) -> Song {
 pub fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> { ModelRc::from(Rc::new(VecModel::from(v))) }
 
 /// Where a song's picture comes from: the file's own cover if downloaded, else its thumbnail.
-pub fn art_path(q: &Q) -> String { if q.thumb.starts_with("/api/own-cover/") { q.thumb.clone() } else if q.video { q.thumb.clone() } else if q.talk { format!("/api/cover/i/{}", q.id) } else if q.offline { format!("/api/music/cover/{}", q.id) } else { q.thumb.clone() } }
+pub fn art_path(q: &Q) -> String { if q.video || q.thumb.starts_with("/api/own-cover/") { q.thumb.clone() } else if q.talk { format!("/api/cover/i/{}", q.id) } else if q.offline { format!("/api/music/cover/{}", q.id) } else { q.thumb.clone() } }
 
 /// Loads pictures for the songs in a model (48 dp squares).
 fn load_song_art(ui: &AppWindow, which: &'static str, qs: Vec<Q>) {

@@ -370,7 +370,7 @@ pub async fn suggestions(app: &App, q: &str) -> Result<Vec<String>> {
     // window.google.ac.h(["q",[["a",0,[]],…],…])
     let start = t.find('[').ok_or_else(|| anyhow!("no suggestions"))?;
     let end = t.rfind(']').ok_or_else(|| anyhow!("no suggestions"))?;
-    let v: Value = serde_json::from_str(&t[start..=end])?;
+    let v: Value = serde_json::from_str(t.get(start..=end).unwrap_or(""))?;
     Ok(v[1].as_array().into_iter().flatten().filter_map(|x| x[0].as_str().map(String::from)).take(8).collect())
 }
 
@@ -1123,8 +1123,8 @@ pub fn video_id(url: &str) -> Option<String> {
     let u = url.trim();
     let id = if let Some(rest) = u.split("v=").nth(1).filter(|_| u.contains("youtube.com/watch")) { rest.split(['&', '#']).next()?.to_string() }
         else if let Some(rest) = u.split("youtu.be/").nth(1) { rest.split(['?', '&', '#', '/']).next()?.to_string() }
-        else if let Some(rest) = u.split("/shorts/").nth(1).filter(|_| u.contains("youtube.com")) { rest.split(['?', '&', '#', '/']).next()?.to_string() }
-        else { return None };
+        else {
+            let rest = u.split("/shorts/").nth(1).filter(|_| u.contains("youtube.com"))?; rest.split(['?', '&', '#', '/']).next()?.to_string() };
     (id.len() == 11 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).then_some(id)
 }
 
@@ -1141,7 +1141,7 @@ fn music_item(r: &Value) -> Option<Value> {
         let runs = col(1)["runs"].as_array().cloned().unwrap_or_default();
         let parts: Vec<String> = runs.iter().filter_map(|x| x["text"].as_str()).map(String::from).collect::<Vec<_>>().join("").split(" • ").map(String::from).collect();
         let artist_id = runs.iter().find_map(|x| x["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str().filter(|b| b.starts_with("UC")).map(String::from)).unwrap_or_default();
-        let album = runs.iter().find(|x| x["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str().is_some_and(|b| b.starts_with("MPRE"))).map(|x| txt(x)).unwrap_or_default();
+        let album = runs.iter().find(|x| x["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str().is_some_and(|b| b.starts_with("MPRE"))).map(txt).unwrap_or_default();
         let dur = cols.iter().skip(2).map(|c| txt(&c["musicResponsiveListItemFlexColumnRenderer"]["text"])).find(|t| t.contains(':')).or_else(|| r["fixedColumns"].as_array().and_then(|f| f.first()).map(|f| txt(&f["musicResponsiveListItemFixedColumnRenderer"]["text"])))
             .or_else(|| parts.iter().find(|p| p.contains(':') && p.len() <= 8).cloned()).unwrap_or_default();
         let thumb = best_thumb(find(&r["thumbnail"], "thumbnail").unwrap_or(&Value::Null));

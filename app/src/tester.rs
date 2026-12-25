@@ -73,7 +73,7 @@ fn row(x: &Value, head: &str) -> TestRow {
         line: line(x, &st).into(), why: if st == "busy" || st == "bad" { "".into() } else { s(last, "why").into() },
         has_icon: icon.is_some(), icon: icon.unwrap_or_default(), tab: x["tab"].as_i64().unwrap_or(3) as i32, open,
         steps: model(if open && st != "busy" { steps } else { vec![] }),
-        site: !s(x, "site").is_empty(), settings: x["settings"] == true, update: last["update"] == true, toggle: s(x, "kind") == "manga", remove: x["builtin"] != true && key != "yt",
+        settings: x["settings"] == true, update: last["update"] == true, toggle: s(x, "kind") == "manga", remove: x["builtin"] != true && key != "yt",
         state: st.into(),
     }
 }

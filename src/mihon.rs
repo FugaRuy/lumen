@@ -36,7 +36,7 @@ fn fields(b: &[u8]) -> Vec<(u64, F<'_>)> {
             2 => {
                 let Some(n) = varint(b, &mut i) else { break };
                 let n = n as usize;
-                if i + n > b.len() { break }
+                if n > b.len() - i { break }
                 let v = &b[i..i + n]; i += n; F::Bytes(v)
             }
             5 => { if i + 4 > b.len() { break } let v = u32::from_le_bytes(b[i..i + 4].try_into().unwrap()); i += 4; F::F32(v) }

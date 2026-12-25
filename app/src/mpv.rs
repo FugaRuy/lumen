@@ -12,12 +12,9 @@ use std::ffi::{c_char, c_int, c_void, CStr, CString};
 #[repr(C)] struct GlInit { get_proc_address: Option<unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void>, ctx: *mut c_void }
 #[repr(C)] struct GlFbo { fbo: c_int, w: c_int, h: c_int, internal_format: c_int }
 #[repr(C)] struct RawEvent { event_id: c_int, error: c_int, reply_userdata: u64, data: *mut c_void }
-#[repr(C)] struct RawProperty { name: *const c_char, format: c_int, data: *mut c_void }
 #[repr(C)] struct RawEndFile { reason: c_int, error: c_int }
 
-const FORMAT_STRING: c_int = 1;
 const FORMAT_FLAG: c_int = 3;
-const FORMAT_INT64: c_int = 4;
 const FORMAT_DOUBLE: c_int = 5;
 const RENDER_API_TYPE: c_int = 1;
 const RENDER_OPENGL_INIT: c_int = 2;
@@ -37,13 +34,11 @@ extern "C" {
     fn mpv_get_property(ctx: *mut mpv_handle, name: *const c_char, format: c_int, data: *mut c_void) -> c_int;
     fn mpv_get_property_string(ctx: *mut mpv_handle, name: *const c_char) -> *mut c_char;
     fn mpv_free(data: *mut c_void);
-    fn mpv_observe_property(ctx: *mut mpv_handle, reply: u64, name: *const c_char, format: c_int) -> c_int;
     fn mpv_wait_event(ctx: *mut mpv_handle, timeout: f64) -> *mut RawEvent;
     fn mpv_wakeup(ctx: *mut mpv_handle);
     fn mpv_error_string(error: c_int) -> *const c_char;
     fn mpv_render_context_create(res: *mut *mut mpv_render_context, mpv: *mut mpv_handle, params: *mut RenderParam) -> c_int;
     fn mpv_render_context_set_update_callback(ctx: *mut mpv_render_context, cb: Option<unsafe extern "C" fn(*mut c_void)>, cb_ctx: *mut c_void);
-    fn mpv_render_context_update(ctx: *mut mpv_render_context) -> u64;
     fn mpv_render_context_render(ctx: *mut mpv_render_context, params: *mut RenderParam) -> c_int;
     fn mpv_render_context_report_swap(ctx: *mut mpv_render_context);
     fn mpv_render_context_free(ctx: *mut mpv_render_context);
@@ -56,18 +51,14 @@ fn err(code: c_int) -> anyhow::Error {
 fn check(code: c_int) -> anyhow::Result<()> { if code < 0 { Err(err(code)) } else { Ok(()) } }
 fn c(s: &str) -> CString { CString::new(s.replace('\0', "")).unwrap() }
 
-/// A value mpv reported for an observed property.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Value { None, Flag(bool), Int(i64), Num(f64), Text(String) }
-
 #[derive(Debug, Clone)]
 pub enum Event {
-    Property(String, Value),
     FileLoaded,
     /// reason: 0 = end of file, 2 = stopped, 4 = error (with mpv's error text)
     EndFile { reason: i32, error: Option<String> },
     PlaybackRestart,
     Shutdown,
+    Other,
 }
 
 /// One mpv player. Thread-safe (the mpv client API is); events are read on a thread of their own.
@@ -135,13 +126,6 @@ impl Mpv {
         Some(s)
     }
 
-    /// Reports changes of a property as `Event::Property` ("time-pos" as a number, "pause" as a flag…).
-    pub fn observe(&self, name: &str, kind: &str) {
-        let n = c(name);
-        let f = match kind { "flag" => FORMAT_FLAG, "int" => FORMAT_INT64, "text" => FORMAT_STRING, _ => FORMAT_DOUBLE };
-        unsafe { mpv_observe_property(self.h, 0, n.as_ptr(), f); }
-    }
-
     /// Waits up to `timeout` seconds for the next event. `None` = nothing happened.
     pub fn next_event(&self, timeout: f64) -> Option<Event> {
         let e = unsafe { &*mpv_wait_event(self.h, timeout) };
@@ -155,21 +139,7 @@ impl Mpv {
                 let error = (d.error < 0).then(|| err(d.error).to_string());
                 Some(Event::EndFile { reason: d.reason, error })
             }
-            22 => {
-                let p = unsafe { &*(e.data as *const RawProperty) };
-                let name = unsafe { CStr::from_ptr(p.name) }.to_string_lossy().into_owned();
-                let v = unsafe {
-                    match p.format {
-                        FORMAT_FLAG => Value::Flag(*(p.data as *const c_int) != 0),
-                        FORMAT_INT64 => Value::Int(*(p.data as *const i64)),
-                        FORMAT_DOUBLE => Value::Num(*(p.data as *const f64)),
-                        FORMAT_STRING => Value::Text(CStr::from_ptr(*(p.data as *const *const c_char)).to_string_lossy().into_owned()),
-                        _ => Value::None,
-                    }
-                };
-                Some(Event::Property(name, v))
-            }
-            _ => Some(Event::Property(String::new(), Value::None)), // other events: ignored
+            _ => Some(Event::Other),
         }
     }
 
@@ -243,9 +213,6 @@ impl Renderer {
         unsafe { mpv_render_context_set_update_callback(self.ctx, Some(tramp), p) };
         self._cb = Some(b);
     }
-
-    /// Whether mpv wants a new frame drawn.
-    pub fn wants_frame(&self) -> bool { unsafe { mpv_render_context_update(self.ctx) & 1 != 0 } }
 
     /// Draws the current frame into framebuffer `fbo` (w×h pixels). `flip` = origin at the bottom.
     pub fn render(&self, fbo: i32, w: i32, h: i32, flip: bool) -> anyhow::Result<()> {

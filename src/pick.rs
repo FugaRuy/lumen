@@ -7,6 +7,12 @@ use std::collections::{HashMap, HashSet};
 
 /// Chance without a library: good enough to shuffle a list.
 pub struct Dice(u64);
+impl Default for Dice {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Dice {
     pub fn new() -> Self { let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1); Dice(t ^ 0x9e37_79b9_7f4a_7c15) }
     pub fn to(&mut self, n: usize) -> usize { self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17; if n == 0 { 0 } else { ((self.0 >> 11) % n as u64) as usize } }

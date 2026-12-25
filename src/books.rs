@@ -39,7 +39,7 @@ async fn get_text(app: &App, url: &str, auth: Option<(&str, &str)>) -> Result<St
 }
 
 async fn get_json(app: &App, url: &str) -> Result<Value> {
-    Ok(serde_json::from_str(&get_text(app, url, None).await?).context("Unexpected answer")?)
+    serde_json::from_str(&get_text(app, url, None).await?).context("Unexpected answer")
 }
 
 pub fn host_of(url: &str) -> String {
@@ -89,7 +89,7 @@ pub fn parse_gutenberg(xml: &str) -> Vec<Value> {
     let mut out = vec![];
     for e in doc.descendants().filter(|n| n.tag_name().name() == "entry") {
         let href = e.children().filter(|n| n.tag_name().name() == "link").filter_map(|l| l.attribute("href"))
-            .find(|h| h.contains("/ebooks/") && h.trim_end_matches(".opds").rsplit('/').next().map_or(false, |x| x.chars().all(|c| c.is_ascii_digit()) && !x.is_empty()));
+            .find(|h| h.contains("/ebooks/") && h.trim_end_matches(".opds").rsplit('/').next().is_some_and(|x| x.chars().all(|c| c.is_ascii_digit()) && !x.is_empty()));
         let Some(href) = href else { continue };
         let num: String = href.trim_end_matches(".opds").rsplit('/').next().unwrap_or("").to_string();
         let child = |tag: &str| e.children().find(|n| n.tag_name().name() == tag).map(|n| n.descendants().filter(|d| d.is_text()).map(|d| d.text().unwrap_or("")).collect::<String>().trim().to_string()).unwrap_or_default();
@@ -151,14 +151,14 @@ async fn librivox_search(app: &App, q: &str) -> Result<Vec<Value>> {
 async fn librivox_ia(app: &App, id: &str) -> Result<(Value, Vec<(String, String, Option<f64>)>)> {
     let m = get_json(app, &format!("https://archive.org/metadata/{id}")).await?;
     let mut files: Vec<&Value> = m["files"].as_array().map(|a| a.iter().filter(|f| f["format"].as_str() == Some("64Kbps MP3")).collect()).unwrap_or_default();
-    if files.is_empty() { files = m["files"].as_array().map(|a| a.iter().filter(|f| f["name"].as_str().map_or(false, |n| n.ends_with(".mp3"))).collect()).unwrap_or_default(); }
+    if files.is_empty() { files = m["files"].as_array().map(|a| a.iter().filter(|f| f["name"].as_str().is_some_and(|n| n.ends_with(".mp3"))).collect()).unwrap_or_default(); }
     files.sort_by(|a, b| reader::natural_cmp(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")));
     let chapters = files.iter().filter_map(|f| {
         let name = f["name"].as_str()?;
         let title = f["title"].as_str().map(String::from).unwrap_or_else(|| file_title(name));
-        let secs = f["length"].as_str().and_then(|l| {
+        let secs = f["length"].as_str().map(|l| {
             let p: Vec<f64> = l.split(':').filter_map(|x| x.parse().ok()).collect();
-            Some(p.iter().fold(0.0, |a, x| a * 60.0 + x))
+            p.iter().fold(0.0, |a, x| a * 60.0 + x)
         });
         Some((format!("https://archive.org/download/{id}/{}", name.split('/').map(enc).collect::<Vec<_>>().join("/").replace('+', "%20")), title, secs))
     }).collect();
@@ -262,9 +262,8 @@ pub fn parse_opds(xml: &str, base: &str) -> Result<Value> {
             if rel.contains("opds-spec.org/image") { if thumb.is_empty() || rel.ends_with("thumbnail") { thumb = abs; } }
             else if rel.contains("opds-spec.org/acquisition") && !rel.contains("borrow") && !rel.contains("buy") && !rel.contains("sample") {
                 acq.push(json!({ "url": abs, "type": ty, "format": format_of(ty, &abs) }));
-            } else if ty.contains("opds-catalog") || ty.contains("atom+xml") || rel == "subsection" || rel.contains("collection") {
-                if nav.is_none() { nav = Some(abs); }
-            }
+            } else if (ty.contains("opds-catalog") || ty.contains("atom+xml") || rel == "subsection" || rel.contains("collection"))
+                && nav.is_none() { nav = Some(abs); }
         }
         // best format first
         let rank = |f: &str| ["epub", "cbz", "pdf", "txt", "html"].iter().position(|x| *x == f).unwrap_or(9);
@@ -543,7 +542,7 @@ pub async fn gallery_probe(app: &App, url: &str) -> Result<Series> {
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     let v: Value = serde_json::from_str(text.trim()).map_err(|_| {
         let err = String::from_utf8_lossy(&out.stderr);
-        anyhow!("{}", err.lines().filter(|l| l.contains("rror")).last().unwrap_or("gallery-dl couldn't read that link").trim().to_string())
+        anyhow!("{}", err.lines().filter(|l| l.contains("rror")).next_back().unwrap_or("gallery-dl couldn't read that link").trim())
     })?;
     Ok(parse_gallery_json(&v, url))
 }
@@ -613,7 +612,7 @@ fn clean(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().join(" ")
 pub fn is_chapter_text(t: &str) -> bool {
     let l = t.to_lowercase();
     (l.contains("chapter") || l.starts_with("ch.") || l.starts_with("ch ") || l.contains("episode") || l.starts_with("prologue") || l.starts_with("epilogue")
-        || l.split_whitespace().next().map_or(false, |w| w.trim_end_matches(['.', ':']).chars().all(|c| c.is_ascii_digit()) && !w.is_empty()))
+        || l.split_whitespace().next().is_some_and(|w| w.trim_end_matches(['.', ':']).chars().all(|c| c.is_ascii_digit()) && !w.is_empty()))
         && t.len() < 160
 }
 
@@ -705,7 +704,7 @@ pub fn extract_chapter(html: &str, url: &str) -> Chapter {
             let s2: usize = lines.iter().map(|l| l.len()).sum();
             if lines.len() >= 3 && s2 > score { score = s2; paras = lines; }
         }
-        if best.as_ref().map_or(true, |b| score > b.0) && score > 0 { best = Some((score, paras)); }
+        if best.as_ref().is_none_or(|b| score > b.0) && score > 0 { best = Some((score, paras)); }
     }
     let paras: Vec<String> = best.map(|b| b.1).unwrap_or_default().into_iter().filter(|p| !junk(p)).collect();
     // "Next chapter" link
@@ -763,7 +762,7 @@ fn numbered(it: &crate::db::Item, width: usize) -> String {
     if src_shelf { return safe_name(&it.title); }
     // "01 - A Scandal in Bohemia" already carries its number.
     let t = it.title.trim();
-    let has_num = t.chars().take_while(|c| c.is_ascii_digit()).count() > 0 && t.chars().skip_while(|c| c.is_ascii_digit()).next().map_or(false, |c| " -._:".contains(c));
+    let has_num = t.chars().take_while(|c| c.is_ascii_digit()).count() > 0 && t.chars().skip_while(|c| c.is_ascii_digit()).next().is_some_and(|c| " -._:".contains(c));
     if has_num { safe_name(t) } else { format!("{:0width$} {}", it.idx + 1, safe_name(t), width = width) }
 }
 
@@ -868,13 +867,13 @@ async fn novel_chapter(app: &App, job: &Job, it: &crate::db::Item, dir: &Path, c
     let title = if it.title.is_empty() || it.title == "Next chapter" { ch.title.clone() } else { it.title.clone() };
     let path = dir.join(format!("{}.html", numbered(&crate::db::Item { title: title.clone(), ..it.clone() }, 4)));
     std::fs::write(&path, reader::chapter_html(&title, &ch.paras))?;
-    if title != it.title { let _ = app.db.rename_item(it.id, &title); }
+    if title != it.title { app.db.rename_item(it.id, &title); }
     // Chained novels: the next chapter appears as you go; keep going when downloading "all".
     if let Some(next) = ch.next {
-        if it.source_id.and_then(|x| app.db.source(x)).map_or(false, |s| s.kind == "crawl") && !app.db.has_url(&next) {
+        if it.source_id.and_then(|x| app.db.source(x)).is_some_and(|s| s.kind == "crawl") && !app.db.has_url(&next) {
             let e = Entry { url: next.clone(), title: "Next chapter".into(), uploader: it.uploader.clone(), idx: it.idx + 1, ..Default::default() };
             if let Ok((nid, true)) = app.db.insert_reading(it.source_id.unwrap_or(0), "novel", &e, "webnovel") {
-                if job.preset == "webnovel-chain" || it.source_id.and_then(|x| app.db.source(x)).map_or(false, |s| s.follow) {
+                if job.preset == "webnovel-chain" || it.source_id.and_then(|x| app.db.source(x)).is_some_and(|s| s.follow) {
                     tokio::time::sleep(Duration::from_millis(800)).await; // be gentle with the site
                     jobs::enqueue_download(app, nid, "webnovel-chain");
                 }

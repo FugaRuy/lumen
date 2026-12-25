@@ -279,7 +279,7 @@ pub fn attrs(st: &Value) -> Value {
     let text = format!("{} {} {}", s(st, "name"), s(st, "title"), s(st, "description"));
     let low = text.to_lowercase();
     let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-    let has = |w: &str| words.iter().any(|x| *x == w);
+    let has = |w: &str| words.contains(&w);
     let res = if has("2160p") || has("4k") || has("uhd") { 2160 } else if has("1440p") { 1440 } else if has("1080p") { 1080 }
         else if has("720p") { 720 } else if has("480p") || has("576p") || has("sd") || has("dvdrip") { 480 } else { 0 };
     let num_after = |marker: &str| -> Option<String> {
@@ -517,7 +517,7 @@ fn aired(v: &Value, since: Option<&str>) -> bool {
     let rel = v["released"].as_str().or(v["firstAired"].as_str()).unwrap_or("");
     let day = rel.get(..10).unwrap_or("");
     if day.is_empty() { return since.is_none(); }
-    day <= today().as_str() && since.map_or(true, |s| day >= s)
+    day <= today().as_str() && since.is_none_or(|s| day >= s)
 }
 
 /// One click: a movie, a season, or a whole show. Runs in the background as one job.
@@ -535,7 +535,7 @@ pub fn bulk(app: &App, typ: String, id: String, season: Option<i64>, episodes: V
                     let title = vids.iter().find(|v| v["id"].as_str() == Some(e.as_str())).map(|v| ep_title(&name, v)).unwrap_or_else(|| format!("{name} {e}"));
                     (e.clone(), title)
                 }).collect()
-            } else if typ == "movie" || m["videos"].as_array().map_or(true, |v| v.is_empty()) {
+            } else if typ == "movie" || m["videos"].as_array().is_none_or(|v| v.is_empty()) {
                 vec![(s(&m, "id").chars().next().map(|_| s(&m, "id")).unwrap_or(id.clone()), name.clone())]
             } else {
                 let mut eps: Vec<Value> = m["videos"].as_array().cloned().unwrap_or_default().into_iter()

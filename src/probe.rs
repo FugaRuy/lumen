@@ -39,7 +39,7 @@ pub fn plain(e: &str) -> String {
     let e = e.split(" [check:").next().unwrap_or(e).trim();
     let l = e.to_lowercase();
     let has = |w: &[&str]| w.iter().any(|x| l.contains(x));
-    let code = regex::Regex::new(r"(?i)(?:http error|error|answered|status)\D{0,20}\b([45]\d\d)\b").unwrap().captures(e).and_then(|c| c[1].parse::<u16>().ok());
+    let code = crate::re!(r"(?i)(?:http error|error|answered|status)\D{0,20}\b([45]\d\d)\b").captures(e).and_then(|c| c[1].parse::<u16>().ok());
     if has(&["unable to resolve host", "dns error", "failed to lookup address", "no address associated"]) { return "The site can't be found. It may have moved or closed, or your internet provider blocks it".into(); }
     if has(&["timeout", "timed out", "took too long", "no answer within"]) { return "No answer. The site is down or very slow".into(); }
     if has(&["connection refused", "failed to connect", "no connection", "connection reset", "couldn't reach", "unexpected end of stream"]) { return "The site can't be reached right now".into(); }

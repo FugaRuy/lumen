@@ -243,7 +243,7 @@ pub fn norm(s: &str) -> String {
 
 /// Album names on YouTube often carry extras: "Album (Deluxe Edition)", "Album - EP".
 fn base_album(s: &str) -> String {
-    let re = regex::Regex::new(r"(?i)\s*[\(\[][^)\]]*(edition|deluxe|remaster|version|expanded|anniversary|bonus)[^)\]]*[\)\]]|\s+-\s+(ep|single)$").unwrap();
+    let re = crate::re!(r"(?i)\s*[\(\[][^)\]]*(edition|deluxe|remaster|version|expanded|anniversary|bonus)[^)\]]*[\)\]]|\s+-\s+(ep|single)$");
     re.replace_all(s, "").trim().to_string()
 }
 
@@ -257,16 +257,16 @@ pub struct Release {
 pub fn parse_release(name: &str) -> Release {
     let mut s = name.replace(['.', '_'], " ");
     // [YTS.MX], [1080p] and similar tags
-    s = regex::Regex::new(r"\[[^\]]*\]").unwrap().replace_all(&s, " ").to_string();
+    s = crate::re!(r"\[[^\]]*\]").replace_all(&s, " ").to_string();
     let mut episode = false;
-    let ep = regex::Regex::new(r"(?i)\b(s\d{1,2}\s?e\d{1,3}|\d{1,2}x\d{2,3}|season\s?\d+|episode\s?\d+|s\d{1,2})\b").unwrap();
+    let ep = crate::re!(r"(?i)\b(s\d{1,2}\s?e\d{1,3}|\d{1,2}x\d{2,3}|season\s?\d+|episode\s?\d+|s\d{1,2})\b");
     if let Some(m) = ep.find(&s) { episode = true; s.truncate(m.start()); }
     let mut year = None;
-    let yr = regex::Regex::new(r"[\(\s]((?:19[2-9]|20[0-4])\d)[\)\s]|[\(\s]((?:19[2-9]|20[0-4])\d)$").unwrap();
+    let yr = crate::re!(r"[\(\s]((?:19[2-9]|20[0-4])\d)[\)\s]|[\(\s]((?:19[2-9]|20[0-4])\d)$");
     // the last year that isn't the very start ("2001 A Space Odyssey 1968" → 1968)
     let found: Vec<(usize, i64)> = yr.captures_iter(&s).filter_map(|c| { let m = c.get(1).or(c.get(2))?; Some((m.start(), m.as_str().parse().ok()?)) }).filter(|(p, _)| *p > 1).collect();
     if let Some(&(p, y)) = found.last() { year = Some(y); s.truncate(p); }
-    let junk = regex::Regex::new(r"(?i)\b(2160p|1080p|720p|576p|480p|4k|uhd|bluray|blu-ray|bdrip|brrip|web-?dl|webrip|web|hdtv|dvdrip|dvd|remux|x264|x265|h264|h265|hevc|av1|hdr|hdr10|dv|10bit|proper|repack|extended|unrated|directors cut|multi|dual audio|aac|ac3|dts|atmos)\b").unwrap();
+    let junk = crate::re!(r"(?i)\b(2160p|1080p|720p|576p|480p|4k|uhd|bluray|blu-ray|bdrip|brrip|web-?dl|webrip|web|hdtv|dvdrip|dvd|remux|x264|x265|h264|h265|hevc|av1|hdr|hdr10|dv|10bit|proper|repack|extended|unrated|directors cut|multi|dual audio|aac|ac3|dts|atmos)\b");
     if let Some(m) = junk.find(&s) { s.truncate(m.start()); }
     let title = s.trim_matches(|c: char| c.is_whitespace() || "-([{,".contains(c)).split_whitespace().collect::<Vec<_>>().join(" ");
     Release { title, year, episode }
@@ -283,7 +283,7 @@ pub fn pick_screen(metas: &[Value], title: &str, year: Option<i64>, series: bool
     if want.is_empty() { return None; }
     let typ = if series { "series" } else { "movie" };
     metas.iter()
-        .filter(|m| m["type"].as_str().map_or(true, |t| t == typ))
+        .filter(|m| m["type"].as_str().is_none_or(|t| t == typ))
         .filter(|m| norm(m["name"].as_str().unwrap_or("")) == want)
         .find(|m| match (year, year_of(&m["year"])) { (Some(y), Some(my)) => (y - my).abs() <= 1, (Some(_), None) => false, _ => true })
         .and_then(|m| m["poster"].as_str().filter(|p| p.starts_with("http")).map(String::from))
@@ -345,7 +345,7 @@ pub fn pick_book(v: &Value, title: &str) -> Option<String> {
 }
 
 async fn book_online(app: &App, title: &str, author: &str) -> Option<String> {
-    let t = regex::Regex::new(r"(?i)\s*[\(\[][^)\]]*[\)\]]|\.(epub|pdf|cbz|mobi|m4b|mp3)$").unwrap().replace_all(title, "").replace(['_', '.'], " ");
+    let t = crate::re!(r"(?i)\s*[\(\[][^)\]]*[\)\]]|\.(epub|pdf|cbz|mobi|m4b|mp3)$").replace_all(title, "").replace(['_', '.'], " ");
     if t.trim().len() < 2 { return None; }
     let mut q = vec![("limit", "10"), ("fields", "title,cover_i"), ("title", t.trim())];
     if !author.trim().is_empty() { q.push(("author", author.trim())); }

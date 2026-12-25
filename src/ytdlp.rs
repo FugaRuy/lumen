@@ -35,7 +35,7 @@ pub(crate) async fn run_json(app: &App, args: &[String]) -> Result<Value> {
         Some(l) => Ok(serde_json::from_str(l)?),
         None => {
             let err = String::from_utf8_lossy(&out.stderr);
-            let msg = err.lines().filter(|l| l.contains("ERROR")).last().unwrap_or(err.trim());
+            let msg = err.lines().filter(|l| l.contains("ERROR")).next_back().unwrap_or(err.trim());
             let msg = msg.replace("ERROR: ", "");
             if msg.trim().is_empty() { bail!("yt-dlp couldn't read that (exit code {})", out.status.code().unwrap_or(-1)); }
             bail!("{}", friendly(&msg.chars().take(400).collect::<String>()))
@@ -57,7 +57,7 @@ pub(crate) fn best_thumb(v: &Value) -> String {
     for t in list {
         let w = t.get("width").and_then(Value::as_i64).unwrap_or(0);
         let score = if w == 0 { 1 } else if w <= 720 { w } else { 720 - (w - 720) / 4 };
-        if best.map_or(true, |(_, b)| score >= b) {
+        if best.is_none_or(|(_, b)| score >= b) {
             best = Some((t, score));
         }
     }
@@ -198,7 +198,7 @@ pub async fn resolve(app: &App, url: &str, audio: bool) -> Result<String> {
         Some(u) => Ok(u.trim().to_string()),
         None => {
             let err = String::from_utf8_lossy(&out.stderr);
-            bail!("{}", friendly(&err.lines().filter(|l| l.contains("ERROR")).last().unwrap_or("Could not stream this").replace("ERROR: ", "")))
+            bail!("{}", friendly(&err.lines().filter(|l| l.contains("ERROR")).next_back().unwrap_or("Could not stream this").replace("ERROR: ", "")))
         }
     }
 }

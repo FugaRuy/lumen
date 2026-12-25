@@ -25,19 +25,26 @@ impl<E: Into<anyhow::Error>> From<E> for ApiErr {
 }
 pub type R = Result<Json<Value>, ApiErr>;
 
-const INDEX: &str = include_str!("../web/index.html");
-const MANIFEST: &str = include_str!("../web/manifest.json");
-const ICON: &str = include_str!("../web/icon.svg");
-const MANGA_JS: &str = include_str!("../web/manga.js");
-const TRACK_JS: &str = include_str!("../web/track.js");
-
-pub fn router(app: App) -> Router {
+/// The pages of the PC version. The phone app draws its own screens, so they aren't in it.
+#[cfg(not(target_os = "android"))]
+fn pages() -> Router<App> {
+    const INDEX: &str = include_str!("../web/index.html");
+    const MANIFEST: &str = include_str!("../web/manifest.json");
+    const ICON: &str = include_str!("../web/icon.svg");
+    const MANGA_JS: &str = include_str!("../web/manga.js");
+    const TRACK_JS: &str = include_str!("../web/track.js");
     Router::new()
         .route("/", get(|| async { Html(INDEX) }))
         .route("/manifest.json", get(|| async { ([(header::CONTENT_TYPE, "application/manifest+json")], MANIFEST) }))
         .route("/manga.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], MANGA_JS) }))
         .route("/track.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], TRACK_JS) }))
         .route("/icon.svg", get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "max-age=86400")], ICON) }))
+}
+#[cfg(target_os = "android")]
+fn pages() -> Router<App> { Router::new() }
+
+pub fn router(app: App) -> Router {
+    pages()
         .route("/api/info", get(info))
         .route("/api/settings", get(get_settings).post(save_settings))
         .route("/api/items", get(list_items))
@@ -654,14 +661,14 @@ async fn delete_source(State(app): State<App>, Path(id): Path<i64>, Query(q): Qu
     }
     // A show/movie gathers episodes from several torrents: stop those torrents too
     // (unless something else still uses them).
-    if app.db.source(id).map_or(false, |s| s.url.starts_with("show:") || s.url.starts_with("movie:")) {
+    if app.db.source(id).is_some_and(|s| s.url.starts_with("show:") || s.url.starts_with("movie:")) {
         let items = app.db.items(&ItemQuery { source: Some(id), limit: Some(100_000), ..Default::default() })?;
         let mut hashes: Vec<String> = items.iter().filter_map(|i| i.url.strip_prefix("torrent:")).filter_map(|r| r.split('/').next()).map(String::from).collect();
         hashes.sort();
         hashes.dedup();
         for h in hashes {
             let used_elsewhere = app.db.torrents().into_iter().find(|t| t.hash == h)
-                .and_then(|t| t.source_id).map_or(false, |sid| sid != id && app.db.items(&ItemQuery { source: Some(sid), limit: Some(1), ..Default::default() }).map_or(false, |v| !v.is_empty()));
+                .and_then(|t| t.source_id).is_some_and(|sid| sid != id && app.db.items(&ItemQuery { source: Some(sid), limit: Some(1), ..Default::default() }).is_ok_and(|v| !v.is_empty()));
             if !used_elsewhere { let _ = torrent::remove(&app, &h, q.files.unwrap_or(false)).await; }
         }
     }
@@ -689,7 +696,7 @@ async fn probe(State(app): State<App>, Json(b): Json<ProbeB>) -> R {
     let mut v = serde_json::to_value(&p)?;
     if let Some(arr) = v["entries"].as_array_mut() {
         for e in arr {
-            let have = e["url"].as_str().map_or(false, |u| app.db.has_url(u));
+            let have = e["url"].as_str().is_some_and(|u| app.db.has_url(u));
             e["in_library"] = json!(have);
         }
     }
@@ -764,7 +771,7 @@ async fn clear_jobs(State(app): State<App>) -> R {
 
 async fn cancel_job(State(app): State<App>, Path(id): Path<u64>) -> R {
     if let Some(item) = app.jobs.cancel(id) {
-        if app.db.item(item).map_or(false, |i| i.status == "queued" || i.status == "paused") {
+        if app.db.item(item).is_some_and(|i| i.status == "queued" || i.status == "paused") {
             app.db.set_status(item, "remote", None, "");
         }
     }
@@ -1396,7 +1403,7 @@ async fn playlist_del(State(app): State<App>, Path(id): Path<i64>) -> R {
 fn pause_one(app: &App, id: u64) {
     if app.jobs.pause(id) {
         if let Some(item) = app.jobs.get(id).and_then(|j| j.item_id) {
-            if app.db.item(item).map_or(false, |i| i.status != "done") { app.db.set_status(item, "paused", None, ""); }
+            if app.db.item(item).is_some_and(|i| i.status != "done") { app.db.set_status(item, "paused", None, ""); }
         }
     }
 }
@@ -1439,7 +1446,7 @@ async fn jobs_all(State(app): State<App>, Path(action): Path<String>) -> R {
             let ids = app.jobs.ids_with(&["queued", "running", "paused"]);
             for i in &ids {
                 if let Some(item) = app.jobs.cancel(*i) {
-                    if app.db.item(item).map_or(false, |x| x.status != "done") { app.db.set_status(item, "remote", None, ""); }
+                    if app.db.item(item).is_some_and(|x| x.status != "done") { app.db.set_status(item, "remote", None, ""); }
                 }
             }
             ids.len()
@@ -1534,7 +1541,7 @@ async fn read_download(State(app): State<App>, Json(b): Json<ReadDlB>) -> R {
     for id in &ids {
         let Some(it) = app.db.item(*id) else { continue };
         // Chained web novels keep fetching the next chapter after the last one known.
-        let chain = it.preset == "webnovel" && it.source_id.and_then(|s| app.db.source(s)).map_or(false, |s| s.kind == "crawl");
+        let chain = it.preset == "webnovel" && it.source_id.and_then(|s| app.db.source(s)).is_some_and(|s| s.kind == "crawl");
         // (Opened to read: just this one.)
         let preset = if chain && !b.now { "webnovel-chain".to_string() } else { it.preset.clone() };
         if b.now && it.status != "done" { jobs::wanted_now(*id); }
@@ -1724,7 +1731,7 @@ async fn read_info(State(app): State<App>, Path(id): Path<i64>) -> R {
     };
     v["item"] = serde_json::to_value(&it)?;
     // neighbours in the same series, for "next chapter"
-    if let Some(sid) = it.source_id.filter(|_| !app.db.source(it.source_id.unwrap_or(0)).map_or(true, |s| s.url.starts_with("lumen:"))) {
+    if let Some(sid) = it.source_id.filter(|_| !app.db.source(it.source_id.unwrap_or(0)).is_none_or(|s| s.url.starts_with("lumen:"))) {
         let list = app.db.items(&ItemQuery { source: Some(sid), sort: Some("idx".into()), limit: Some(100_000), ..Default::default() })?;
         if let Some(i) = list.iter().position(|x| x.id == id) {
             v["prev"] = list.get(i.wrapping_sub(1)).map(|x| json!({ "id": x.id, "title": x.title, "status": x.status })).unwrap_or(Value::Null);

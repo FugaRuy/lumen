@@ -358,7 +358,17 @@ fn magnet_hash(u: &str) -> Option<Id20> {
     let lower = u.to_lowercase();
     let i = lower.find("urn:btih:")? + 9;
     let h: String = lower[i..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
-    (h.len() == 40).then(|| parse_hash(&h).ok()).flatten()
+    if h.len() == 40 { return parse_hash(&h).ok(); }
+    // (some sites write it in 32 letters: base32)
+    if h.len() != 32 { return None; }
+    let (mut hex, mut have, mut bits) = (String::new(), 0u64, 0);
+    for c in h.bytes() {
+        have = have << 5 | match c { b'a'..=b'z' => c - b'a', b'2'..=b'7' => c - b'2' + 26, _ => return None } as u64;
+        bits += 5;
+        while bits >= 4 { bits -= 4; hex.push(char::from_digit((have >> bits & 15) as u32, 16)?); }
+        have &= (1 << bits) - 1;
+    }
+    parse_hash(&hex).ok()
 }
 
 fn file_list(info: &librqbit::ValidatedTorrentMetaV1Info<librqbit::ByteBufOwned>) -> Vec<(String, u64, bool)> {
@@ -409,7 +419,7 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>, watch: bool) -> Resu
     let mut chosen: Vec<usize> = wanted.into_iter().filter(|i| path_of(*i).is_some()).collect();
     if s.block_risky {
         let before = chosen.len();
-        chosen.retain(|i| path_of(*i).map_or(false, |p| protect::classify(&p, &s.risky_ext).0 != "risky"));
+        chosen.retain(|i| path_of(*i).is_some_and(|p| protect::classify(&p, &s.risky_ext).0 != "risky"));
         if before != chosen.len() {
             protect::log(app, "blocked", &format!("{}: skipped {} risky file(s)", name, before - chosen.len()));
         }
@@ -460,7 +470,7 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>, watch: bool) -> Resu
     let mut media: Vec<&(usize, String, u64)> = files.iter()
         .filter(|f| chosen.contains(&f.0) && matches!(protect::classify(&f.1, "").0, "video" | "audio"))
         .collect();
-    media.sort_by(|a, b| natural_key(&a.1).cmp(&natural_key(&b.1)));
+    media.sort_by_key(|a| natural_key(&a.1));
     let mut first = None;
     for (n, (idx, path, _)) in media.iter().enumerate() {
         let (season, episode) = episode_numbers(path);
@@ -766,6 +776,14 @@ pub fn status(app: &App) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn magnet_in_both_ways() {
+        let hex = magnet_hash("magnet:?xt=urn:btih:0123456789abcdef0123456789ABCDEF01234567&dn=x");
+        assert!(hex.is_some());
+        assert_eq!(magnet_hash("magnet:?xt=urn:btih:AERUKZ4JVPG66AJDIVTYTK6N54ASGRLH&dn=x"), hex);
+        assert_eq!(magnet_hash("magnet:?xt=urn:btih:abc"), None);
+    }
 
     #[test]
     fn natural_sort() {
