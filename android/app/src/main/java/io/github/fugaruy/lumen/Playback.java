@@ -39,23 +39,30 @@ public class Playback extends Service {
     /** Hears the headphones going away while music plays. */
     private static android.content.BroadcastReceiver noisy;
     private static Playback running;
+    /** Asked for, and not stopped since: the service can take a moment to start. */
+    private static boolean wanted;
     private static String lastArt = "";
     private static Bitmap art;
     // What's playing (kept so the service can show it when it starts).
     private static String title = "", artist = "", album = "", artPath = "";
     private static boolean playing;
+    /** A podcast or audiobook: 10 seconds back and 30 on, instead of the song before and after. */
+    private static boolean talk;
     private static long pos, dur;
 
-    /** The next button press ("play", "pause", "next", "previous", "stop", "seek:<ms>"), or "". */
+    /** The next button press ("play", "pause", "next", "previous", "stop", "seek:<ms>", "skip:<s>"), or "". */
     public static String poll() { String s = presses.poll(); return s == null ? "" : s; }
 
-    public static void update(Context c, String t, String ar, String al, String ap, boolean p, long positionMs, long durationMs) {
+    public static void update(Context c, String t, String ar, String al, String ap, boolean p, long positionMs, long durationMs, boolean tk) {
         Context app = c.getApplicationContext();
         MAIN.post(() -> {
             try {
-                title = t; artist = ar; album = al; artPath = ap; playing = p; pos = positionMs; dur = durationMs;
+                boolean starts = p && !playing;
+                wanted = true;
+                title = t; artist = ar; album = al; artPath = ap; talk = tk; playing = p; pos = positionMs; dur = durationMs;
                 if (session == null) setUp(app);
-                if (p) takeFocus(app);
+                // (only when it starts: asking again and again would take the sound back from a call)
+                if (starts) takeFocus(app);
                 noisy = Watching.headphones(app, p, noisy, () -> presses.add("pause"));
                 show(app);
                 if (running == null) {
@@ -73,6 +80,7 @@ public class Playback extends Service {
     public static void stop(Context c) {
         MAIN.post(() -> {
             playing = false;
+            wanted = false;
             noisy = Watching.headphones(c.getApplicationContext(), false, noisy, null);
             if (session != null) { session.setActive(false); }
             if (audio != null && focus != null) audio.abandonAudioFocusRequest(focus);
@@ -89,6 +97,15 @@ public class Playback extends Service {
             @Override public void onSkipToPrevious() { presses.add("previous"); }
             @Override public void onStop() { presses.add("stop"); }
             @Override public void onSeekTo(long ms) { presses.add("seek:" + ms); }
+            @Override public void onCustomAction(String what, android.os.Bundle b) { presses.add(what); }
+            // The headphones' own buttons for next and previous.
+            @Override public boolean onMediaButtonEvent(Intent i) {
+                android.view.KeyEvent k = i.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+                int c = k == null ? 0 : k.getKeyCode();
+                if (!talk || c != android.view.KeyEvent.KEYCODE_MEDIA_NEXT && c != android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS) return super.onMediaButtonEvent(i);
+                if (k.getAction() == android.view.KeyEvent.ACTION_DOWN && k.getRepeatCount() == 0) presses.add(c == android.view.KeyEvent.KEYCODE_MEDIA_NEXT ? "skip:30" : "skip:-10");
+                return true;
+            }
         }, MAIN);
         Intent open = app.getPackageManager().getLaunchIntentForPackage(app.getPackageName());
         session.setSessionActivity(PendingIntent.getActivity(app, 10, open, PendingIntent.FLAG_IMMUTABLE));
@@ -122,11 +139,12 @@ public class Playback extends Service {
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, dur);
         if (art != null) m.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
         session.setMetadata(m.build());
-        session.setPlaybackState(new PlaybackState.Builder()
-                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
-                        | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_STOP)
-                .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, pos, playing ? 1f : 0f)
-                .build());
+        PlaybackState.Builder st = new PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_STOP
+                        | (talk ? 0 : PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS))
+                .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, pos, playing ? 1f : 0f);
+        if (talk) st.addCustomAction("skip:-10", "10 seconds back", R.drawable.ic_back10).addCustomAction("skip:30", "30 seconds on", R.drawable.ic_forward30);
+        session.setPlaybackState(st.build());
         session.setActive(true);
     }
 
@@ -140,9 +158,9 @@ public class Playback extends Service {
                 .setContentIntent(pi)
                 .setOngoing(playing)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .addAction(action(android.R.drawable.ic_media_previous, "Previous", "previous", 1))
+                .addAction(talk ? action(R.drawable.ic_back10, "10 seconds back", "skip:-10", 4) : action(android.R.drawable.ic_media_previous, "Previous", "previous", 1))
                 .addAction(playing ? action(android.R.drawable.ic_media_pause, "Pause", "pause", 2) : action(android.R.drawable.ic_media_play, "Play", "play", 2))
-                .addAction(action(android.R.drawable.ic_media_next, "Next", "next", 3))
+                .addAction(talk ? action(R.drawable.ic_forward30, "30 seconds on", "skip:30", 5) : action(android.R.drawable.ic_media_next, "Next", "next", 3))
                 .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
         if (art != null) b.setLargeIcon(art);
         return b.build();
@@ -162,7 +180,12 @@ public class Playback extends Service {
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
-    @Override public void onCreate() { super.onCreate(); running = this; post(); }
+    @Override public void onCreate() {
+        super.onCreate();
+        running = this;
+        post();
+        if (!wanted) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); } // stopped again before it had started
+    }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && intent.getAction() != null) presses.add(intent.getAction());

@@ -465,15 +465,15 @@ fn app_class<'a>(env: &mut jni::JNIEnv<'a>, act: &JObject, name: &str) -> jni::e
 }
 
 /// What's playing, for the notification, lock screen and headphone buttons (Playback.java).
-pub fn media_update(title: &str, artist: &str, album: &str, art: &str, playing: bool, pos_ms: i64, dur_ms: i64) {
+pub fn media_update(title: &str, artist: &str, album: &str, art: &str, playing: bool, pos_ms: i64, dur_ms: i64, talk: bool) {
     if !cfg!(target_os = "android") { return; }
     // (what plays in the private space is nobody's business on the lock screen)
     let (title, artist, album, art) = if crate::space::inside() { ("Lumen", "", "", "") } else { (title, artist, album, art) };
     let r = with_activity(|env, act| {
         let cls = app_class(env, act, "Playback")?;
         let (t, a, al, ap) = (env.new_string(title)?, env.new_string(artist)?, env.new_string(album)?, env.new_string(art)?);
-        env.call_static_method(&cls, "update", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJJ)V",
-            &[JValue::Object(act), JValue::Object(&t), JValue::Object(&a), JValue::Object(&al), JValue::Object(&ap), JValue::Bool(playing as u8), JValue::Long(pos_ms), JValue::Long(dur_ms)])?;
+        env.call_static_method(&cls, "update", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJJZ)V",
+            &[JValue::Object(act), JValue::Object(&t), JValue::Object(&a), JValue::Object(&al), JValue::Object(&ap), JValue::Bool(playing as u8), JValue::Long(pos_ms), JValue::Long(dur_ms), JValue::Bool(talk as u8)])?;
         Ok(())
     });
     if let Err(e) = r { eprintln!("media update: {e:#}"); }

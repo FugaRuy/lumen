@@ -23,6 +23,8 @@ public class KeepAlive extends Service {
     private static final String QUIT = "io.github.fugaruy.lumen.QUIT";
     private static final int ID = 1;
     private static volatile boolean running;
+    /** Asked for, and not stopped since. Android closes an app whose service is stopped before it could show itself. */
+    private static volatile boolean wanted;
     private static volatile String text = "";
     private static volatile int percent = -1;
 
@@ -30,6 +32,7 @@ public class KeepAlive extends Service {
     static boolean show(Context c, String what, int pct) {
         text = what;
         percent = pct;
+        wanted = true;
         try {
             if (running) c.getSystemService(NotificationManager.class).notify(ID, note(c));
             else c.startForegroundService(new Intent(c, KeepAlive.class));
@@ -41,10 +44,13 @@ public class KeepAlive extends Service {
     static void night(Context c) {
         text = "Looking at tonight's downloads";
         percent = -1;
+        wanted = true;
         try { c.startForegroundService(new Intent(c, KeepAlive.class).setAction(Night.GO)); } catch (Exception e) { android.util.Log.w("Lumen", "night: " + e); }
     }
 
     static void stop(Context c) {
+        wanted = false;
+        if (!running) return; // (it stops itself once it has started)
         try { c.stopService(new Intent(c, KeepAlive.class)); } catch (Exception e) { }
     }
 
@@ -80,6 +86,7 @@ public class KeepAlive extends Service {
             awake.acquire(6 * 3600_000L);
             android.net.wifi.WifiManager w = getApplicationContext().getSystemService(android.net.wifi.WifiManager.class);
             if (w != null) { wifi = w.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "lumen:downloads"); wifi.acquire(); }
+            if (!wanted) stopSelf();
         } catch (Exception e) { // Android 15: the 6 hours for today are used up
             stopSelf();
         }

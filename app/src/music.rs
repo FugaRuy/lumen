@@ -541,7 +541,7 @@ fn load_current(ui: &AppWindow) {
     let Some(engine) = engine() else { return };
     let Some(m) = audio() else { crate::toast(ui.as_weak(), "Music can't play on this phone (no audio player)".into()); return };
     let Some(q) = with(|p| current(p)) else { return };
-    let turn = with(|p| { p.turn += 1; p.loaded = Some(q.id); p.lyrics.clear(); p.synced = false; p.turn });
+    let turn = with(|p| { p.turn += 1; p.loaded = Some(q.id); p.lyrics.clear(); p.synced = false; p.art_file.clear(); p.turn });
     let is_turn = move || with(|p| p.turn) == turn;
     let by_itself = with(|p| { p.came = std::mem::take(&mut p.by_itself); if !p.came { p.fails = 0; } p.came });
     // Nearly at the end of the mix: more of it.
@@ -714,8 +714,11 @@ async fn show_cover(engine: Arc<lumen::Embedded>, w: slint::Weak<AppWindow>, q: 
     if bytes.is_none() && !q.thumb.is_empty() { bytes = images::bytes(&engine, &q.thumb, px).await.ok(); }
     if !is_turn() { return; }
     if let Some(b) = bytes {
-        let file = engine.app.data.join("tmp").join("now-playing.jpg");
-        let _ = std::fs::create_dir_all(file.parent().unwrap());
+        // (each song a file of its own name: Android's side only looks at a name it hasn't seen)
+        let dir = engine.app.data.join("tmp");
+        let file = dir.join(format!("now-playing-{turn}.jpg"));
+        let _ = std::fs::create_dir_all(&dir);
+        for old in std::fs::read_dir(&dir).into_iter().flatten().flatten().filter(|f| f.file_name().to_string_lossy().starts_with("now-playing")) { let _ = std::fs::remove_file(old.path()); }
         if let Ok(img) = image::load_from_memory(&b) {
             let _ = img.thumbnail(512, 512).to_rgb8().save(&file);
             if is_turn() { with(|p| { p.art_file = file.to_string_lossy().into(); p.last_media = (false, -1); }); }
@@ -871,6 +874,7 @@ fn tick(ui: &AppWindow) {
             "next" => step(ui, true, true),
             "previous" => ns.invoke_previous(),
             "stop" => { stop(ui); return; }
+            s if s.starts_with("skip:") => { let _ = m.command(&["seek", &s[5..], "relative"]); with(|p| p.last_media = (false, -1)); }
             s if s.starts_with("seek:") => { if let Ok(ms) = s[5..].parse::<f64>() { let _ = m.command(&["seek", &format!("{}", ms / 1000.0), "absolute"]); } }
             _ => {}
         }
@@ -899,7 +903,7 @@ fn tick(ui: &AppWindow) {
         if p.last_media != (!paused, sec) { p.last_media = (!paused, sec); Some(p.art_file.clone()) } else { None }
     });
     if let Some(art) = send {
-        crate::jvm::media_update(&ns.get_title(), &ns.get_artist(), &ns.get_album(), &art, !paused, (pos * 1000.0) as i64, (dur * 1000.0) as i64);
+        crate::jvm::media_update(&ns.get_title(), &ns.get_artist(), &ns.get_album(), &art, !paused, (pos * 1000.0) as i64, (dur * 1000.0) as i64, ns.get_talk());
     }
 }
 
