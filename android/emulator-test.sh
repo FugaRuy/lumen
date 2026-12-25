@@ -455,7 +455,7 @@ srt = call(f"/api/ears/{item}"); print(srt)
 assert not bad and j["status"] == "done" and "-->" in srt, bad
 EOF
 # The private space: made with a code, its own library, locked after a minute away, and out again.
-key() { case $1 in ok) r=0; c=1;; 0) r=0; c=0;; *) r=$(( (9 - $1) / 3 + 1 )); c=$(( ($1 - 1) % 3 - 1 ));; esac ; tap $(( W / 2 + $(DP $((c * 96))) )) $(( H - $(DP 132) - $(DP $((r * 86))) )) ; sleep 0.3 ; }
+key() { case $1 in ok) r=0; c=1;; 0) r=0; c=0;; *) r=$(( (9 - $1) / 3 + 1 )); c=$(( ($1 - 1) % 3 - 1 ));; esac ; tap $(( W / 2 + $(DP $((c * 96))) )) $(( H - $(DP 104) - $(DP $((r * 86))) )) ; sleep 0.3 ; }
 code() { for k in 2 5 8 0 ok; do key $k; done ; }
 where() { for _ in $(seq 1 40); do timeout 20 adb forward tcp:8686 tcp:8686 >/dev/null; curl -s -m 5 $B/api/info | python3 -c 'import json,sys; print(json.load(sys.stdin)["media_dir"])' 2>/dev/null && return; sleep 2; done ; }
 go '{"to":"private"}' ; sleep 3 ; shot 45-private ; code ; sleep 2 ; shot 45-private-again ; code ; sleep 12
