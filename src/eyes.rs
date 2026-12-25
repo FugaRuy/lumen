@@ -409,6 +409,13 @@ pub async fn page(app: &App, page: Vec<u8>) -> Result<Option<Vec<u8>>> {
     Ok(r)
 }
 
+/// Gets what's needed (a job), and one page in English (the picture itself is sent): for the check on the test phone.
+pub async fn post(axum::extract::State(app): axum::extract::State<App>) -> std::result::Result<axum::Json<serde_json::Value>, crate::api::ApiErr> { Ok(axum::Json(serde_json::json!({ "job": prepare(&app)? }))) }
+pub async fn try_page(axum::extract::State(app): axum::extract::State<App>, body: axum::body::Bytes) -> std::result::Result<axum::response::Response, crate::api::ApiErr> {
+    use axum::response::IntoResponse;
+    Ok(match page(&app, body.to_vec()).await? { Some(b) => ([("content-type", "image/jpeg")], b).into_response(), None => axum::http::StatusCode::NO_CONTENT.into_response() })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

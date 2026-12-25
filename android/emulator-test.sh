@@ -454,6 +454,24 @@ print("listening:", j["status"], j["error"], j["stage"], round(time.time() - s),
 srt = call(f"/api/ears/{item}"); print(srt)
 assert not bad and j["status"] == "done" and "-->" in srt, bad
 EOF
+# A made-up manga page in Japanese becomes English (with the real 612 MB of models).
+fc-list 2>/dev/null | grep -q NotoSansCJK || { sudo apt-get install -yq fonts-noto-cjk >/dev/null 2>&1; } ; python3 -c 'import PIL' 2>/dev/null || python3 -m pip install -q --break-system-packages pillow
+if python3 tests/manga_page.py /tmp/page.png && timeout 1500 python3 -u - <<'EOF'
+import json, time, urllib.request
+B = "http://127.0.0.1:8686"
+def call(p, data=None, secs=120): return urllib.request.urlopen(urllib.request.Request(B + p, data=data, headers={"content-type": "application/json"}), timeout=secs).read()
+j = json.loads(call("/api/eyes", b"{}"))["job"]; end = time.time() + 900
+while time.time() < end:
+    x = next((x for x in json.loads(call("/api/jobs")) if x["id"] == j), None)
+    if not x or x["status"] in ("done", "error", "cancelled"): break
+    time.sleep(5)
+print("what it needs:", x and (x["status"], x["error"]))
+s = time.time(); b = call("/api/eyes/page", open("/tmp/page.png", "rb").read(), 400)
+print("a page in English:", len(b), "bytes,", round(time.time() - s), "s"); open("/tmp/page-en.jpg", "wb").write(b); assert len(b) > 20000
+s = time.time(); call("/api/eyes/page", open("/tmp/page.png", "rb").read()); print("again:", round(time.time() - s, 2), "s")
+EOF
+then ok "a manga page turns English on the phone" ; ffmpeg -loglevel error -y -i /tmp/page-en.jpg -vf scale=600:-1 -q:v 5 $SHOTS/45-english.jpg && echo "SHOT-BEGIN 45-english $(base64 -w0 $SHOTS/45-english.jpg) SHOT-END"
+else timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E DEBUG:* | tail -30; warn "translating a page didn't work (see above)"; fi
 # The private space: made with a code, its own library, locked after a minute away, and out again.
 key() { case $1 in ok) r=0; c=1;; 0) r=0; c=0;; *) r=$(( (9 - $1) / 3 + 1 )); c=$(( ($1 - 1) % 3 - 1 ));; esac ; tap $(( W / 2 + $(DP $((c * 96))) )) $(( H - $(DP 104) - $(DP $((r * 86))) )) ; sleep 0.3 ; }
 code() { for k in 2 5 8 0 ok; do key $k; done ; }

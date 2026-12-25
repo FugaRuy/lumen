@@ -384,6 +384,12 @@ expected. TheIntroDB refuses GitHub's machines (403), and YouTube asked for a pa
 - `libonnxruntime.so` and `libsherpa-onnx-c-api.so` come from sherpa-onnx's release (`android/fetch-tools.sh`, +10 MB).
 - To try it here: `LUMEN_EARS` (folder with the four files), `LUMEN_EARS_LIB` (libsherpa-onnx-c-api.so for Linux), `LUMEN_EARS_WAV`; the build does that too (report only), and the phone test with the real model.
 
+### 25 Dec, night: manga pages in English (second of the sixth group)
+
+- `src/eyes.rs`, `app/src/translate.rs`, "English" in the reader. Four open models through ONNX Runtime (`ort`, opened with dlopen, the same `libonnxruntime.so` as for listening): bubbles (ascon-bubble), reading (Baberu OCR: one look, then character by character), Japanese → English (LFM2-350M-ENJP-MT). 612 MB in `files/eyes`, sizes and SHA-256 in `FILES`. Only Japanese for now; Baberu also reads Chinese, but the translator doesn't.
+- A page is cut into squares as wide as itself, bubbles found twice count once, sound effects outside bubbles stay. On plain paper only the letters go (`letters`: blobs that don't touch the edge), so a bubble keeps its line. Font: Comic Neue. Results are kept in `pages-en`. The models close 3 minutes after the last page.
+- The sandbox can't reach Hugging Face: try changes with the workflow **Manga** (Actions, by hand; about 3 minutes; the page comes back in the log as SHOT-BEGIN). `tests/manga_page.py` draws the page.
+
 ### The basics of a video player (Ruy asked to study them, 24 Dec; Lumen checked against them)
 
 | Basic | How it should be | Lumen |
@@ -494,7 +500,7 @@ Every item is tested in the preview (and on the test phone where it can be) befo
    a film's with its book and soundtrack (6); slowed + reverb or sped up (7); title, artist and cover of a saved song (23).
 5. **Private and tools** (built 25 Dec, night): a separate place for private things with a lock, that keeps its own "continue watching / reading"
    (34); clip maker (36); "make it fit" in so many MB (37).
-6. **The two big ones:** English subtitles written by the phone for videos that have none (40), manga pages translated (43).
+6. **The two big ones** (built 25 Dec, night): English subtitles written by the phone for videos that have none (40), manga pages translated (43).
 
 Promised before: light novel plugins (LNReader), then Aniyomi, then CloudStream; Standard Ebooks and the Internet Archive next to
 Project Gutenberg. Still on the older plan: get me ready for offline, one search for everything, equalizer and smooth song changes,

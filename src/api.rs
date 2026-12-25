@@ -69,6 +69,8 @@ pub fn router(app: App) -> Router {
         .route("/api/clip", post(crate::clips::post))
         .route("/api/ears", post(crate::ears::post))
         .route("/api/ears/{id}", get(crate::ears::text))
+        .route("/api/eyes", post(crate::eyes::post))
+        .route("/api/eyes/page", post(crate::eyes::try_page).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)))
         .route("/api/export/job/{id}/file", get(export_file))
         .route("/api/storage", get(storage))
         .route("/api/manga/check", get(site_check_state).post(site_check_open))
