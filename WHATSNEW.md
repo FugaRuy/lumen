@@ -1,25 +1,22 @@
 What's new in Lumen, for the screen after an update and for the download page. One line each, newest version only.
 
-- Android sometimes closes Lumen in the background. Open it again and you're where you were: the same page, the same chapter, and your last song paused in the bar at the bottom with its queue
-- With the phone on its side, the players for music, podcasts and audiobooks show their cover on the left and their buttons on the right. The buttons used to fall off the screen
-- Every video starts clean: no picture, subtitles or buttons left over from the one before
-- The picture of a video makes room beside a panel, so you see what a setting does while you change it
-- A missing or damaged file says what's wrong and what you can do, instead of a black screen
-- A video from the internet that breaks off goes on where it stopped by itself
-- Continue watching gives the next episode when you finished one, with one card per show. A link that no longer works is replaced by itself
-- Movies and shows: choose how much of a show to download (this episode, the season, everything). Hold any poster for its menu
-- Back closes one thing at a time, on every page, also questions and menus
-- Search shows what you already have first, on every tab. The keyboard stays while you type
-- Music: a shorter song menu that's the same everywhere, swipe the cover for the next song, playlists as they are on YouTube Music now
-- Podcasts have dates, notes and square pictures. Audiobooks have their chapters
-- Books: long chapters no longer stutter, tables and lists look like tables and lists, and a search result opens at the right line. A folder of pages is one novel
-- Manga: a library with hundreds of titles stays fast, with an order and filters. Webtoons are recognised, keep their place and are sharp
-- Your own videos: a picture out of each one, readable names, and new or deleted files are noticed when you come back to Lumen
-- Downloads wait for the internet and try again by themselves, after a restart too. One row per show or manga
-- Without internet, or with a slow one: posters and thumbnails stay on your phone, every page says what's wrong and has a Try again button, and it also tries again by itself
-- Settings: a change is always kept, also when Lumen is closed right after. YouTube has its own switch for playing the next video by itself: Settings → YouTube
-- Storage: honest numbers in tiles. Your own files are counted apart from Lumen's downloads
-- Backup: your own books, covers and written subtitles go along too
-- Private space: a title you move there leaves nothing behind in the normal Lumen, not in Continue, not in its pictures
-- Casting: when the TV disappears, the place where you were is kept. The bar at the bottom says where it plays. The switch for the TV and speaker button on the music card is in Settings → Music
-- Lumen uses less memory when you're in another app, so Android closes it less often
+- Nothing in a list is left out any more: all your songs, and all videos of a channel or podcast. It used to stop at 3,000 and 2,000
+- YouTube playlists play on after their first 100 videos, and you see what comes next. Long YouTube Music playlists open right away
+- Every tab, list and settings page stays where you left it. YouTube's home and your songs are there as soon as Lumen opens
+- Scrolling: Lumen only makes the rows and pictures you see, and no longer draws what lies under a page
+- Subtitles: Lumen finds them online by itself. Subtitle button → Find more, or choose a file of your own
+- A video that stood still at 99 % plays on. The next episode of a finished torrent starts, and a deleted episode can be downloaded again
+- Downloads go on in the background without Android's limit of 6 hours a day. Waiting for Wi-Fi no longer uses battery
+- When your phone is full, downloads wait for room instead of failing. A song or chapter doesn't have to wait behind a film
+- A damaged library repairs itself, or comes back from a copy that Lumen makes every day
+- Other apps on your phone can't reach your library any more
+- Your list in Watch: hold a poster, or tap the bookmark on its page, to keep it for later
+- Open or share videos, songs and books to Lumen from any app
+- Lock screen: like a song with the heart, swipe the card away, tap it to open the player
+- Books: slanted and bold words, footnotes in a card over the page, and links with a way back
+- Tracking: status, chapters and score of AniList and MyAnimeList in the three dots of a manga. Titles are found by themselves
+- AniList and MyAnimeList: their new return address is lumen://track/anilist and lumen://track/mal. Change it once in your app on their site
+- Manga stores: a button to look for updates now, and a site's "are you a person" page opens right from the search
+- Episodes say when they come out, and only count as new from that minute. Days change at midnight again
+- With the phone on its side, the tabs stand at the left, so more fits
+- Battery: Lumen rests when nothing plays and when it's not on the screen

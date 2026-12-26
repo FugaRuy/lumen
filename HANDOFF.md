@@ -73,6 +73,13 @@ manga, books and novels, with everything playable offline.
 | `app/src/playmenu.rs`, `app/ui/playpanel.slint` | The panels in the video player (sleep timer, speed, picture, subtitles, episodes, …) |
 | `app/src/menu.rs`, `undo.rs`, `past.rs`, `net.rs`, `report.rs` | The sheet after holding something, Undo in the message at the bottom, past searches, no internet, the report with a picture of the screen |
 | `src/links.rs` | What a pasted link is (YouTube, a podcast's feed, a plain file), looked up without yt-dlp |
+| `src/safe.rs` | A damaged library: repaired, or the copy of yesterday (`library.safe.db`), or empty, with a sentence about it |
+| `src/clock.rs`, `src/measure.rs` | Days and times by the phone's own clock (`day`, `recent`, `out`, `comes`); sizes, speeds, counts and lengths. Nothing else formats those |
+| `src/subs.rs`, `app/src/subs.rs` | Subtitles from outside the video: online, next to it, a file of your own; which one is chosen is kept |
+| `app/src/rows.rs` | The pictures of long song lists: only of rows you see, at most 240 kept |
+| `app/src/places.rs` | Where every tab, list and settings page was left |
+| `app/src/tracking.rs`, `app/ui/track.slint` | The tracking sheet of a manga or show |
+| `Loading.java` | Downloads in the background on Android 14 and later (a data transfer you started). `KeepAlive` for older phones and when Android refuses |
 | `src/watching.rs` | Continue watching: one line per show, with the next episode when you finished one |
 | `src/covers.rs`, `app/src/covers.rs`, `src/pics.rs` | The picture of anything in the library (inside the file, beside it, looked up, or a frame out of the video), and pictures from the web kept in `data/pics` (250 MB, what's needed for downloads always stays) |
 | `app/src/again.rs` | Going on where you were after Android closed Lumen (`where.json`, `queue.json`, `queue-at`) |
@@ -85,7 +92,9 @@ manga, books and novels, with everything playable offline.
 
 The engine runs inside the Android app (`lumen::Embedded`): API calls go in-process via
 `engine.call()`. A loopback listener serves only `/api/`, `/stream/`, `/torrent/`, `/media/`
-and `/subs/` so mpv can read streams.
+and `/subs/` so mpv can read streams, and only behind a random key that's new at every start: every app on a phone can
+reach that port. Make such an address with `app.here(path)`, never by hand. Tests get in without the key when
+`debug.lumen.open` is `yes` (adb only) and always in the preview.
 
 Playback uses libmpv (`dev.jdtech.mpv:libmpv:1.0.0` from Maven), driven from Rust
 (`app/src/mpv.rs`). The video is drawn under the Slint UI in the same GL context. Music uses a
@@ -633,3 +642,26 @@ what time it finished, what was wrong and is fixed. After every set a new versio
 - **Private space**: moving a title goes through `src/space.rs` `carry`, which also takes away its traces (next up, story, pictures).
 - **On its side** the players (`FullPlayer`, `ListenScreen`) have a wide layout; look at both when you change them.
 - **Memory**: on Stop and LowMemory the decoded pictures are let go (`images::let_go`, `android.rs` `lighter`).
+
+## 26 Dec, evening: rounds 21 to 40 (version after 107)
+
+What to keep to from now on:
+
+- **Long lists** have no hidden end (`ItemQuery.limit: None` is everything). On the screen only blocks of 12 or 16 rows near what
+  you see are made (`for block in ceil(n / 12)` in `music.slint`, `detail.slint`), and a page with more than 300 things is read in
+  `spawn_blocking` (`detail::open_library`). Never load a picture for every row: `rows.rs`, or a `seen` callback.
+- **What lies under a page isn't drawn**: `covered` / `over` in `app.slint`. A new page goes in there (a test checks).
+- **Numbers of deleted things are never used again** (`db::NEXT_ITEM`, `NEXT_SOURCE`, kept in `kv:top:*`): a new row in `items` or
+  `sources` always takes its number from there.
+- **YouTube's home and the songs** show what was kept first, then what's new. Names go through `links::one_line` and `tidy_names`.
+- **Tools** (yt-dlp, ffmpeg) are unpacked in the background after the window is there; `crate::mark()` writes down how long opening takes.
+- **Books**: `Run` / `with_look` in `src/reader.rs` (slanted, bold, links), `book.rs` `follow` / `trail` for footnotes and the way back.
+- **Subtitles**: mpv's own search is off (`sub-auto=no`); everything goes through `src/subs.rs`.
+- **Torrents**: `patches/librqbit` picks up pieces a stopped video left behind (it stood still at 99 %).
+- **Downloads** run in lanes (`jobs::Lanes`): one small one next to the limit, one conversion. `NO_ROOM` below 150 MB.
+- **Battery**: timers that don't have to run off the screen ask `smooth::on_screen()`. `move_with_music` ticks 30 times a second only
+  while music plays on the screen.
+- **Signing in** to AniList and MyAnimeList comes back through `lumen://track/<service>`, only when you asked for it in the last 30 minutes.
+- **Pictures** are decoded with `images::decode`: big ones one at a time, none above 120 megapixels.
+- **On its side** (`root.sideways` in `app.slint`): the tabs are a rail at the left, YouTube shows rows.
+- **Test tools**: `tests/slow_server.py` (one file, slowly), `/tmp`-only helpers for another time of day (LD_PRELOAD) aren't kept.

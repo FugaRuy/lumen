@@ -25,9 +25,9 @@ def beat():
         if open('/tmp/w/app.log',errors='ignore').read().count('back: ')>b: return time.time()-s
         if not alive(): return -1
     return 99
-hooks=[{"to":"play","id":9201},{"to":"play","id":9412},{"to":"play","id":9428},{"to":"read","id":15300},{"to":"away"},{"to":"settings","page":"look"},{"to":"play","id":9422}]
+hooks=[{"to":"back"},{"to":"play","id":9201},{"to":"play","id":9412},{"to":"play","id":9428},{"to":"read","id":15300},{"to":"away"},{"to":"settings","page":"look"},{"to":"play","id":9422}]
 deep=[{"to":"settings","page":p} for p in "about accounts addons advanced backup downloads look music network news notify own playback private reading sources subtitles tools torrents update youtube".split()]
-deep+=[{"to":"source","id":1224},{"to":"source","id":992},{"to":"manga","id":1222},{"to":"manga","id":1220},{"to":"page","id":1000},{"to":"read","id":900},{"to":"read","id":9764},{"to":"read","id":9765},{"to":"read","id":902},{"to":"read","id":15291},{"to":"play","id":9412},{"to":"play","id":15302},{"to":"play","id":9428},{"to":"play","id":9201},{"to":"play","id":9422},{"to":"add-source"},{"to":"pick"},{"to":"show","type":"series","id":"zzs9","name":"Kind Regards","poster":""},{"to":"show","type":"movie","id":"zzm3","name":"","poster":""},{"to":"private"},{"to":"video","video":{"id":"vid00000001","title":"Garden video 1"}},{"to":"panel","page":"more"},{"to":"panel","page":"speed"},{"to":"panel","page":"cast"}]
+deep+=[{"to":"back"},{"to":"away"},{"to":"back"},{"to":"source","id":1224},{"to":"source","id":992},{"to":"manga","id":1222},{"to":"manga","id":1220},{"to":"page","id":1000},{"to":"read","id":900},{"to":"read","id":9764},{"to":"read","id":9765},{"to":"read","id":902},{"to":"read","id":15291},{"to":"play","id":9412},{"to":"play","id":15302},{"to":"play","id":9428},{"to":"play","id":9201},{"to":"play","id":9422},{"to":"add-source"},{"to":"pick"},{"to":"show","type":"series","id":"zzs9","name":"Kind Regards","poster":""},{"to":"show","type":"movie","id":"zzm3","name":"","poster":""},{"to":"private"},{"to":"video","video":{"id":"vid00000001","title":"Garden video 1"}},{"to":"panel","page":"more"},{"to":"panel","page":"speed"},{"to":"panel","page":"cast"}]
 DEEP=os.environ.get('DEEP'); hooks=deep if DEEP else hooks
 print('start',rss())
 while time.time()-t0<secs:
