@@ -544,6 +544,7 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
     let done = |file: PathBuf| async move {
         if let Err(msg) = crate::protect::check_file(app, &file, false).await { bail!("{msg}"); }
         app.db.set_done(item_id, &file.to_string_lossy(), &find_subs(&file), preset.audio);
+        if !preset.audio { crate::subs::after_download(app, item_id); }
         Ok(())
     };
 

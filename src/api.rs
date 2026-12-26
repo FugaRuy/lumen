@@ -195,6 +195,7 @@ pub fn router(app: App) -> Router {
         .route("/api/discover/ready", post(discover_ready))
         .route("/api/discover/bulk", post(discover_bulk))
         .route("/api/discover/subtitles/{typ}/{id}", get(discover_subs))
+        .route("/api/items/{id}/subs", get(subs_find).post(subs_do))
         .route("/api/discover/follow", get(follows_list).post(discover_follow))
         .route("/api/discover/next-ahead", post(discover_next_ahead))
         .route("/api/whoami", get(whoami))
@@ -463,6 +464,26 @@ async fn ytm_search(State(app): State<App>, q: Q) -> R { Ok(Json(json!(crate::yt
 pub async fn source_for(app: &App, id: i64, how: Value) -> anyhow::Result<Value> { Ok(native_source(State(app.clone()), Path(id), Some(Json(how))).await.map_err(|e| e.0)?.0) }
 pub async fn progress_for(app: &App, id: i64, position: f64, duration: f64) { let _ = progress(State(app.clone()), Path(id), Json(ProgressB { position, duration: Some(duration), watched: None })).await; }
 
+/// Subtitles on the internet for this video.
+async fn subs_find(State(app): State<App>, Path(id): Path<i64>) -> R {
+    let it = app.db.item(id).ok_or_else(|| anyhow::anyhow!("Not found"))?;
+    Ok(Json(json!({ "list": crate::subs::online(&app, &it).await?, "wanted": crate::subs::wanted(&app) })))
+}
+/// "more": the video has none in your language, so those in its torrent, else the best from the internet. "take": one of the list.
+/// "own": a file of yours. "on": which one is on, or how late it was put.
+async fn subs_do(State(app): State<App>, Path(id): Path<i64>, Json(b): Json<Value>) -> R {
+    let it = app.db.item(id).ok_or_else(|| anyhow::anyhow!("Not found"))?;
+    let s = |k: &str| b[k].as_str().unwrap_or("");
+    Ok(Json(match s("do") {
+        "inside" => json!({ "list": crate::subs::inside(&app, &it).await }),
+        "best" => json!({ "list": crate::subs::best(&app, &it).await?.into_iter().collect::<Vec<_>>() }),
+        "take" => crate::subs::take(&app, id, s("url"), s("lang"), s("title"), true).await?,
+        "own" => crate::subs::own(&app, id, std::path::Path::new(s("file")))?,
+        "on" => { crate::subs::chosen(&app, id, b["path"].as_str(), b["late"].as_f64()); json!({}) }
+        _ => return Err(anyhow::anyhow!("?").into()),
+    }))
+}
+
 async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option<Json<Value>>) -> R {
     let want = body.as_ref().and_then(|b| b["quality"].as_u64());
     let limit = body.as_ref().and_then(|b| b["limit"].as_u64()).filter(|l| *l > 0);
@@ -502,7 +523,7 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
         // A link from an add-on: played as it is, with what its site wants to be told.
         if it.status == "done" { app.db.clear_file(id); }
         still_there(&app, &it.url, &d).await?;
-        extra = json!({ "headers": d["headers"], "with": d["subs"] });
+        extra = json!({ "headers": d["headers"] });
         it.url.clone()
     } else if it.url.starts_with("file:") {
         // (nothing is forgotten: it may be on a card that's out for a moment)
@@ -521,13 +542,11 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
         u
     };
     prefetch_next(&app, id);
-    let with = extra["with"].as_array().cloned().unwrap_or_default();
-    let subs: Vec<Value> = if !with.is_empty() { with } else if it.status == "done" {
-        media::sidecars(&it).into_iter().filter(|(p, _)| p.exists()).map(|(p, lang)| json!({ "path": p, "lang": lang })).collect()
-    } else { vec![] };
+    // (YouTube's own are "captions")
+    let subs = if yt_id.is_some() && it.status != "done" || it.is_audio { json!({}) } else { crate::subs::here(&app, &it) };
     let next = if it.section == "yt" || it.meta_type.as_deref() == Some("movie") { None } else { app.db.next_item(id) }.map(|n| json!({ "id": n.id, "title": n.title, "season": n.season, "episode": n.episode }));
     let mut out = json!({
-        "url": url, "start": start, "subs": subs, "audio": it.is_audio, "caching": caching,
+        "url": url, "start": start, "subs": subs["list"], "sub_on": subs["on"], "sub_late": subs["late"], "audio": it.is_audio, "caching": caching,
         "title": it.title, "show": it.source_title, "season": it.season, "episode": it.episode,
         "duration": dur, "next": next, "youtube": yt_id, "film": watched_only(&it),
     });

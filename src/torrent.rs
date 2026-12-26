@@ -264,6 +264,11 @@ fn handle(app: &App, hash: &str) -> Result<Arc<librqbit::ManagedTorrent>> {
     session(app)?.get(TorrentIdOrHash::Hash(parse_hash(hash)?)).ok_or_else(|| anyhow!("Torrent not found"))
 }
 
+/// The names of the files in a torrent you have, in its own order.
+pub fn names(app: &App, hash: &str) -> Vec<String> {
+    handle(app, hash).ok().and_then(|h| h.with_metadata(|m| m.file_infos.iter().map(|f| f.relative_filename.to_string_lossy().replace('\\', "/")).collect()).ok()).unwrap_or_default()
+}
+
 /// Fetch a torrent's file list without downloading anything.
 pub async fn inspect(app: &App, magnet_or_url: Option<String>, file_b64: Option<String>) -> Result<Value> {
     if let Some(msg) = kill_switch_blocks(app) {
@@ -381,7 +386,7 @@ fn file_list(info: &librqbit::ValidatedTorrentMetaV1Info<librqbit::ByteBufOwned>
         .collect()
 }
 
-fn episode_numbers(name: &str) -> (Option<i64>, Option<i64>) {
+pub fn episode_numbers(name: &str) -> (Option<i64>, Option<i64>) {
     // S01E02 / s1e2 / 1x02
     let lower = name.to_lowercase();
     let b = lower.as_bytes();
@@ -532,7 +537,7 @@ pub fn get_rest(app: &App, hash: &str, file: Option<i64>) -> bool {
 }
 
 /// Sort "Lecture 2" before "Lecture 10".
-fn natural_key(s: &str) -> Vec<(String, u64)> {
+pub fn natural_key(s: &str) -> Vec<(String, u64)> {
     let mut out = vec![];
     let mut text = String::new();
     let mut num = String::new();
@@ -706,7 +711,7 @@ pub async fn sync_loop(app: App) {
                 let path = Path::new(&t.folder).join(&paths[idx]);
                 scanning.insert(item.id);
                 match protect::check_file(&app, &path, true).await {
-                    Ok(()) => app.db.set_done(item.id, &path.to_string_lossy(), &find_subs(&path), false),
+                    Ok(()) => { app.db.set_done(item.id, &path.to_string_lossy(), &json!([]), false); crate::subs::after_download(&app, item.id); }
                     Err(msg) => app.db.set_status(item.id, "error", None, &msg),
                 }
                 scanning.remove(&item.id);
@@ -737,22 +742,6 @@ pub async fn sync_loop(app: App) {
             }
         }
     }
-}
-
-/// Subtitles shipped next to a video (same name, .srt/.vtt) — .vtt plays directly in the browser.
-fn find_subs(video: &Path) -> Value {
-    let (Some(dir), Some(stem)) = (video.parent(), video.file_stem().map(|s| s.to_string_lossy().to_string())) else { return json!([]) };
-    let mut out = vec![];
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        for e in rd.flatten() {
-            let n = e.file_name().to_string_lossy().to_string();
-            if n.starts_with(&stem) && n.ends_with(".vtt") {
-                let lang: String = n.get(stem.len()..n.len() - 4).unwrap_or("").trim_matches('.').chars().take(12).collect();
-                out.push(json!({ "lang": if lang.is_empty() { "Subtitles".to_string() } else { lang }, "path": e.path().to_string_lossy() }));
-            }
-        }
-    }
-    Value::Array(out)
 }
 
 pub fn status(app: &App) -> Value {

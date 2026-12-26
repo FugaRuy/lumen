@@ -4578,6 +4578,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "cc",
+ "chardetng",
  "chrono",
  "encoding_rs",
  "flate2",

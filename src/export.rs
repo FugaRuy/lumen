@@ -178,8 +178,10 @@ pub fn plan(p: &Profile, info: &Value, sidecars: usize, hw: Option<&str>) -> Vec
     a
 }
 
-fn sidecar_subs(it: &Item) -> Vec<(PathBuf, String)> {
-    media::sidecars(it).into_iter().filter(|(p, _)| p.is_file()).collect()
+/// (Not the ones that are pictures, and not the odd kinds a phone's players can't show.)
+fn sidecar_subs(app: &App, it: &Item) -> Vec<(PathBuf, String)> {
+    crate::subs::here(app, it)["list"].as_array().into_iter().flatten().map(|x| (PathBuf::from(x["path"].as_str().unwrap_or("")), x["lang"].as_str().unwrap_or("").to_string()))
+        .filter(|(p, _)| p.is_file() && p.extension().is_some_and(|e| ["srt", "vtt", "ass", "ssa"].iter().any(|x| e.eq_ignore_ascii_case(x)))).collect()
 }
 
 /// Run one export job.
@@ -201,7 +203,7 @@ pub async fn run(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<
             _ = cancel => { let _ = std::fs::remove_file(&dest); bail!("Cancelled"); }
         }
         let mut extras = vec![];
-        for (s, _) in sidecar_subs(&it) {
+        for (s, _) in sidecar_subs(app, &it) {
             if let Some(n) = s.file_name() { let to = dest.with_file_name(n); if std::fs::copy(&s, &to).is_ok() { extras.push(to); } }
         }
         finish(app, jid, &dest, extras).await?;
@@ -210,7 +212,7 @@ pub async fn run(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<
     let info = media::probe(app, &it.file).await?;
     if p.audio && info["audio"].as_array().is_none_or(|a| a.is_empty()) { bail!("This file has no sound to export"); }
     let duration = info["duration"].as_f64().unwrap_or(0.0);
-    let subs = if p.audio { vec![] } else { sidecar_subs(&it) };
+    let subs = if p.audio { vec![] } else { sidecar_subs(app, &it) };
     let hw = if p.audio || p.id == "windows" { None } else { hw_h264(app).await };
     // Write to a temporary name first, so a stopped export never leaves a broken file behind.
     let part = dest.with_file_name(format!("{}.part.{}", dest.file_stem().unwrap_or_default().to_string_lossy(), dest.extension().unwrap_or_default().to_string_lossy()));
@@ -451,8 +453,8 @@ pub fn library_bytes(app: &App) -> u64 {
     let s = app.settings();
     app.db.downloaded_items().iter().filter(|i| kept_here(app, &s, &i.file)).map(|i| file_size(&i.file)).sum()
 }
-/// Subtitles the phone wrote itself, by listening: that takes long, so they're not a "cache".
-fn written(p: &Path) -> bool { p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("heard-")) }
+/// Subtitles the phone wrote itself, by listening (that takes long), and those gotten or chosen for a video: not a "cache".
+fn written(p: &Path) -> bool { p.file_name().is_some_and(|n| { let n = n.to_string_lossy(); n.starts_with("heard-") || n.starts_with("kept-") }) }
 fn sub_cache_size(app: &App) -> u64 {
     let d = app.data.join("subs");
     dir_size(&d).saturating_sub(std::fs::read_dir(&d).into_iter().flatten().flatten().filter(|e| written(&e.path())).filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum())

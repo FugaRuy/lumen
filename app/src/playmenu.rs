@@ -60,7 +60,7 @@ pub fn show(ui: &AppWindow) {
 }
 /// From the player's timer: what counts down or comes in shows it.
 pub fn tick(ui: &AppWindow) {
-    let live = PATH.with_borrow(|p| p.last().is_some_and(|k| matches!(k.as_str(), "more" | "sleep" | "info" | "cast" | "sub" | "episodes")));
+    let live = PATH.with_borrow(|p| p.last().is_some_and(|k| matches!(k.as_str(), "more" | "sleep" | "info" | "cast" | "sub" | "episodes" | "subfind")));
     if live && !ui.global::<PlayerState>().get_sheet().is_empty() { show(ui); }
 }
 
@@ -171,10 +171,18 @@ fn rows(ui: &AppWindow, m: &Mpv, kind: &str) -> (&'static str, Vec<Track>) {
             ("Chapters", l.iter().enumerate().map(|(i, c)| Track { selected: now == Some(i), ..row("chapter", i as i32, &if c.1.is_empty() { format!("Chapter {}", i + 1) } else { c.1.clone() }, &if c.0 < 1.0 { "0:00".into() } else { crate::fmt_duration(c.0) }) }).collect())
         }
         "quality" => ("Quality", qualities()),
+        k if k == "subfind" || k.starts_with("sublang:") => (if k == "subfind" { "Find subtitles" } else { "Subtitles" }, subs::page(k.strip_prefix("sublang:").unwrap_or("")).into_iter().map(|r| match r {
+            subs::Row::Own => Track { icon: ic.get_folder_open(), ..row("open", 15, "A file on your phone", "srt, ass, vtt, or a zip with one in it") },
+            subs::Row::Get(i, t, d, on) => Track { selected: on, ..row("webget", i as i32, &t, &d) },
+            subs::Row::Lang(l, n) => Track { icon: ic.get_subtitles_fill(), ..row("open", 16, &l, &format!("{n} found")) },
+            subs::Row::Note(t) => row("note", 0, &t, ""),
+        }).collect()),
         "info" => ("Video info", info(m)),
         "sub" => {
             let mut v = tracks(m, "sub");
             for t in v.iter_mut().filter(|t| t.kind == "ears") { t.icon = ic.get_closed_caption(); }
+            // (YouTube's videos have their own)
+            if NOW.lock().as_ref().is_some_and(|n| !n.youtube && !n.sound) { v.push(Track { icon: ic.get_search(), ..row("open", 14, "Find more", "On the internet, or a file on your phone") }); }
             v.push(Track { icon: ic.get_text_fields(), ..row("open", 8, "How they look", "Size, colour and place") });
             v.push(Track { icon: ic.get_timer(), ..row("open", 13, "Too early or too late?", "Put them right with two taps") });
             ("Subtitles", v)
@@ -219,14 +227,16 @@ fn tracks(m: &Mpv, want: &str) -> Vec<Track> {
     }
     for t in list.as_array().into_iter().flatten().filter(|t| t["type"] == want) {
         let (id, on) = (t["id"].as_i64().unwrap_or(0) as i32, t["selected"] == true);
-        let title = t["title"].as_str().unwrap_or("");
+        // (a file without a name of its own gets its file name from mpv: that says nothing)
+        let file = t["external-filename"].as_str().unwrap_or("");
+        let title = t["title"].as_str().filter(|x| file.is_empty() || !file.ends_with(*x)).unwrap_or("");
         if title == crate::ears::NAME { out.push(Track { selected: on, ..row(want, id, "English", "Written by your phone, so not perfect") }); continue; }
         let l = lang_name(t["lang"].as_str().unwrap_or(""));
         let name = if title.is_empty() { if l.is_empty() { format!("Track {}", t["id"]) } else { l } } else if !l.is_empty() && !title.to_lowercase().contains(&l.to_lowercase()) { format!("{l}, {title}") } else { title.to_string() };
         let mut detail: Vec<String> = Vec::new();
         if let Some(ch) = t["demux-channel-count"].as_i64() { detail.push(match ch { 1 => "mono".into(), 2 => "stereo".into(), 6 => "5.1".into(), 8 => "7.1".into(), n => format!("{n} channels") }); }
         if let Some(c) = t["codec"].as_str() { detail.push(match c { "subrip" => "text".into(), "ass" => "styled".into(), "hdmv_pgs_subtitle" | "dvd_subtitle" => "pictures".into(), c => c.to_uppercase() }); }
-        if t["external"] == true { detail.push("separate file".into()); }
+        if t["external"] == true { detail.push(if want != "sub" { "separate file" } else if file.contains("/subs/kept-") { "gotten for this video" } else { "next to the video" }.into()); }
         if t["forced"] == true { detail.push("only foreign lines".into()); }
         out.push(Track { selected: on, ..row(want, id, &name, &detail.join(" · ")) });
     }
@@ -283,6 +293,7 @@ fn pick(ui: &AppWindow, m: &Mpv, t: Track) {
             let _ = m.set("sid", &if t.id == 0 { "no".into() } else { t.id.to_string() });
             CHOSEN.lock().sub = track_lang(m, "sub", t.id);
             save("subs_off", (t.id == 0).into());
+            subs::remember(Some(&track_file(m, t.id)));
             shut(ui);
         }
         "quality" => {
@@ -293,6 +304,7 @@ fn pick(ui: &AppWindow, m: &Mpv, t: Track) {
             if let Some((id, size)) = now { if t.id as u64 != size { open_as(ui.as_weak(), id, Some(m.get_f64("time-pos").unwrap_or(0.0)), &if t.id == 0 { "Automatic…".to_string() } else { format!("{}p…", t.id) }); } }
         }
         "episode" => { shut(ui); play_nth(ui, t.id as usize); }
+        "webget" => subs::take(ui, t.id as usize),
         "tv-sub" | "tv-sound" => { shut(ui); crate::cast::choose(&t.kind, t.id); }
         "tile" | "open" | "switch" => match t.id {
             1 => open_panel(ui, "sleep"),
@@ -312,6 +324,9 @@ fn pick(ui: &AppWindow, m: &Mpv, t: Track) {
             10 => open_panel(ui, "speed"),
             11 => if ps.get_has_chapters() { open_panel(ui, "chapters") },
             12 => { shut(ui); ps.invoke_pip(); }
+            14 => { subs::find(ui); open_panel(ui, "subfind"); }
+            15 => { shut(ui); crate::jvm::pick_files("subtitle", false); }
+            16 => open_panel(ui, &format!("sublang:{}", t.title)),
             13 => {
                 shut(ui);
                 HEARD.with(|h| h.set(None));

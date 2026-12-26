@@ -185,7 +185,6 @@ async fn prepare(app: &App, w: Wish) -> Result<Thing> {
     let mut subs: Vec<Sub> = vec![];
     if video {
         let l = |v: &Value| v["lang"].as_str().unwrap_or("").to_string();
-        for (n, x) in src["subs"].as_array().into_iter().flatten().enumerate().filter(|(_, x)| x["url"].is_string()) { subs.push(Sub { key: format!("x{n}"), label: name(&l(x)), lang: l(x) }); }
         for c in src["captions"].as_array().into_iter().flatten() { subs.push(Sub { key: format!("c{}", c["key"].as_str().unwrap_or("")), label: name(&l(c)), lang: l(c) }); }
         if src["youtube"].is_null() {
             // (the ones inside a film that isn't on the phone would mean reading all of it first)
@@ -223,11 +222,6 @@ async fn words(app: &App, t: &Thing, item: i64) -> Option<String> {
     if t.sub.is_empty() { return None; }
     let key = &t.sub;
     let r = async {
-        if let Some(n) = key.strip_prefix('x').and_then(|n| n.parse::<usize>().ok()) {
-            let u = t.src["subs"][n]["url"].as_str().ok_or_else(|| anyhow!("no address"))?;
-            let b = app.http.get(u).timeout(Duration::from_secs(20)).send().await?.error_for_status()?.bytes().await?;
-            return as_vtt(app, &b).await;
-        }
         if let (Some(k), Some(v)) = (key.strip_prefix('c'), t.src["youtube"].as_str()) { return as_vtt(app, &std::fs::read(crate::yt::caption(app, v, k).await?)?).await; }
         let it = app.db.item(item).ok_or_else(|| anyhow!("gone"))?;
         media::subtitle_vtt(app, &it, key).await

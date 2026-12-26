@@ -305,6 +305,12 @@ pub fn carry(app: &App, sources: &[i64]) -> Result<Vec<PathBuf>> {
                     for k in ["marks", "direct", "song-was"] { if let Some(m) = from.query_row("SELECT value FROM settings WHERE key=?1", [format!("kv:{k}:{old}")], |r| r.get::<_, String>(0)).optional()? { tx.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?1,?2)", rusqlite::params![format!("kv:{k}:{new}"), m])?; } }
                     // English subtitles the phone wrote for it.
                     for e in ["json", "srt"] { let f = app.data.join("subs").join(format!("heard-{old}.{e}")); if f.exists() { let _ = std::fs::create_dir_all(to.join("subs")); let _ = std::fs::copy(&f, to.join("subs").join(format!("heard-{new}.{e}"))); } }
+                    // Subtitles you got for it (the number of the video is in their names).
+                    if let Some(v) = from.query_row("SELECT value FROM settings WHERE key=?1", [format!("kv:subs:{old}")], |r| r.get::<_, String>(0)).optional()? {
+                        tx.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?1,?2)", rusqlite::params![format!("kv:subs:{new}"), v.replace(&format!("kept-{old}-"), &format!("kept-{new}-"))])?;
+                        let start = format!("kept-{old}-");
+                        for f in std::fs::read_dir(app.data.join("subs")).into_iter().flatten().flatten() { let n = f.file_name().to_string_lossy().to_string(); if n.starts_with(&start) { let _ = std::fs::create_dir_all(to.join("subs")); let _ = std::fs::copy(f.path(), to.join("subs").join(n.replacen(&start, &format!("kept-{new}-"), 1))); } }
+                    }
                     // "Follow this show" is kept by the show's own number.
                     let meta = text(&i, "meta_id");
                     if !meta.is_empty() {
@@ -357,12 +363,12 @@ pub fn forget(app: &App, sources: &[i64]) {
     crate::watching::unhide(app, &keys);
     app.db.no_empty_sources();
     // Pictures, subtitles and lyrics that were kept for it.
-    let starts: Vec<String> = all.iter().flat_map(|i| [format!("i{i}-"), format!("fi{i}-"), format!("{i}."), format!("{i}-"), format!("heard-{i}.")]).chain(sources.iter().flat_map(|s| [format!("s{s}-"), format!("m{s}.")])).collect();
+    let starts: Vec<String> = all.iter().flat_map(|i| [format!("i{i}-"), format!("fi{i}-"), format!("{i}."), format!("{i}-"), format!("heard-{i}."), format!("kept-{i}-")]).chain(sources.iter().flat_map(|s| [format!("s{s}-"), format!("m{s}.")])).collect();
     let starts: std::collections::HashSet<&str> = starts.iter().map(String::as_str).collect();
     for d in ["covers", "covers/found", "subs", "lyrics"] {
         for f in std::fs::read_dir(app.data.join(d)).into_iter().flatten().flatten() {
             let n = f.file_name().to_string_lossy().to_string();
-            let cut = n.strip_prefix("heard-").map(|_| 6).unwrap_or(0);
+            let cut = if n.starts_with("heard-") { 6 } else if n.starts_with("kept-") { 5 } else { 0 };
             if n[cut..].find(['-', '.']).is_some_and(|e| starts.contains(&n[..cut + e + 1])) { let _ = std::fs::remove_file(f.path()); }
         }
     }

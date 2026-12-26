@@ -260,6 +260,7 @@ public final class Sys {
             try {
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
                 i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many);
+                i.addFlags(Intent.FLAG_ACTIVITY_NO_USER_ACTION); // (the video behind it doesn't become a small window)
                 a.startActivityForResult(i, PICK);
             } catch (Exception e) { picked = "!This phone has no file picker"; }
         });

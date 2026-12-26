@@ -4,6 +4,8 @@
 
 #[path = "playmenu.rs"]
 pub mod menu;
+#[path = "subs.rs"]
+pub mod subs;
 
 use crate::mpv::{Event, Mpv};
 use crate::{AppWindow, PlayerState, Track};
@@ -22,7 +24,12 @@ static MPV: OnceLock<Arc<Mpv>> = OnceLock::new();
 struct Now {
     id: i64,
     start: f64,
-    subs: Vec<String>,
+    /// Subtitles from outside the video; the one you had on last time, and how much later you had put them.
+    subs: Vec<subs::Outside>,
+    sub_on: String,
+    late: f64,
+    /// A song or a podcast.
+    sound: bool,
     /// YouTube's own subtitles (key, language, "" or the language it's translated from, made by listening).
     caps: Vec<(String, String, String, bool)>,
     /// The one of those that's on.
@@ -147,7 +154,8 @@ pub fn setup(ui: &AppWindow) {
         ("demuxer-readahead-secs", "30"),
         // After running dry: a bit more in store before going on, so it doesn't stop every second.
         ("cache-pause-wait", "2.5"),
-        ("sub-auto", "fuzzy"),
+        // (files next to the video: Lumen finds them, also in a folder, and rewrites old letters. See subs.rs)
+        ("sub-auto", "no"),
         ("slang", "en,eng"),
         ("alang", "en,eng,ja,jpn"),
         ("sub-font-size", "44"),
@@ -686,7 +694,10 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
         let now = Now {
             id,
             start: from.or(src["start"].as_f64()).unwrap_or(0.0),
-            subs: src["subs"].as_array().into_iter().flatten().filter_map(|x| x["path"].as_str().map(String::from)).collect(),
+            subs: subs::list(&src["subs"]),
+            sub_on: s("sub_on"),
+            late: src["sub_late"].as_f64().unwrap_or(0.0),
+            sound: src["audio"] == true,
             caps: src["captions"].as_array().into_iter().flatten().map(|c| { let g = |k: &str| c[k].as_str().unwrap_or("").to_string(); (g("key"), g("lang"), g("from"), c["auto"] == true) }).collect(),
             cap: String::new(),
             next: next.clone(),
@@ -804,13 +815,16 @@ fn track_lang(m: &Mpv, kind: &str, id: i32) -> String {
     let list: serde_json::Value = m.get_string("track-list").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     list.as_array().into_iter().flatten().find(|t| t["type"] == kind && t["id"].as_i64() == Some(id as i64)).and_then(|t| t["lang"].as_str()).unwrap_or("").to_string()
 }
+/// The file a subtitle comes from, "" for one inside the video.
+fn track_file(m: &Mpv, id: i32) -> String {
+    let list: serde_json::Value = m.get_string("track-list").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    list.as_array().into_iter().flatten().find(|t| t["type"] == "sub" && t["id"].as_i64() == Some(id as i64)).and_then(|t| t["external-filename"].as_str()).unwrap_or("").to_string()
+}
 /// Languages in order, each in all the ways files write it: "en" → "en,eng".
 fn lang_list(first: &str, then: &str) -> String {
-    const LONG: &[(&str, &str)] = &[("en", "eng"), ("nl", "nld,dut"), ("de", "deu,ger"), ("fr", "fra,fre"), ("es", "spa"), ("it", "ita"), ("pt", "por"), ("pl", "pol"), ("sv", "swe"), ("da", "dan"), ("no", "nor,nob"), ("fi", "fin"),
-        ("cs", "ces,cze"), ("hu", "hun"), ("ro", "ron,rum"), ("el", "ell,gre"), ("tr", "tur"), ("ru", "rus"), ("uk", "ukr"), ("ar", "ara"), ("he", "heb"), ("hi", "hin"), ("id", "ind"), ("vi", "vie"), ("th", "tha"), ("ja", "jpn"), ("ko", "kor"), ("zh", "zho,chi")];
     let mut out: Vec<String> = vec![];
     for l in first.split(',').chain(then.split(',')).map(|l| l.trim().trim_end_matches(".*").to_lowercase()).filter(|l| !l.is_empty()) {
-        let all = LONG.iter().find(|x| x.0 == l || x.1.split(',').any(|y| y == l)).map(|x| format!("{},{}", x.0, x.1)).unwrap_or(l);
+        let all = lumen::subs::LANGS.iter().find(|x| x.0 == l || x.1.split(' ').any(|y| y == l)).map(|x| format!("{},{}", x.0, x.1.replace(' ', ","))).unwrap_or(l);
         for x in all.split(',') { if !out.iter().any(|o| o == x) { out.push(x.to_string()); } }
     }
     out.join(",")
@@ -878,16 +892,13 @@ fn events_thread(ui: slint::Weak<AppWindow>, m: Arc<Mpv>) {
         match ev {
             Event::Shutdown => break,
             Event::FileLoaded => {
-                let subs = NOW.lock().as_ref().map(|n| n.subs.clone()).unwrap_or_default();
-                // (files next to the video come in by themselves: not a second time)
                 let list: serde_json::Value = m.get_string("track-list").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-                let there: Vec<&str> = list.as_array().into_iter().flatten().filter_map(|t| t["external-filename"].as_str()).collect();
-                for s in subs.iter().filter(|s| !there.contains(&s.as_str())) { m.command_async(&["sub-add", s, "auto"]); }
                 let sound = !list.as_array().into_iter().flatten().any(|t| t["type"] == "video");
                 let _ = ui.upgrade_in_event_loop(move |ui| ui.global::<PlayerState>().set_only_sound(sound));
                 let _ = m.set("start", "none");
                 crate::ears::loaded(ui.clone());
                 look_for_parts(ui.clone(), m.clone());
+                subs::loaded(ui.clone(), m.clone());
                 let caps = NOW.lock().as_mut().map(|n| { n.loaded = true; n.cap.clear(); n.caps.clone() }).unwrap_or_default();
                 // The language you last chose for YouTube stays on.
                 let want = crate::settings::local()["yt_subs"].as_str().unwrap_or("").to_string();
@@ -1356,21 +1367,10 @@ fn cap_detail(c: &(String, String, String, bool)) -> String {
 
 pub fn lang_name(code: &str) -> String {
     let low = code.to_lowercase();
-    let known = match low.split(['-', '_']).next().unwrap_or("") {
-        "id" => "Indonesian", "vi" => "Vietnamese", "th" => "Thai", "uk" => "Ukrainian", "el" => "Greek", "ro" => "Romanian", "hu" => "Hungarian", "cs" => "Czech",
-        "da" => "Danish", "fi" => "Finnish", "no" | "nb" => "Norwegian", "he" | "iw" => "Hebrew", "fa" => "Persian", "ms" => "Malay", "fil" | "tl" => "Filipino",
-        "ca" => "Catalan", "hr" => "Croatian", "sr" => "Serbian", "sk" => "Slovak", "sl" => "Slovenian", "ta" => "Tamil", "te" => "Telugu", "bn" => "Bengali", "ur" => "Urdu", "la" => "Latin",
-        _ => "",
-    };
-    if !known.is_empty() { return known.into(); }
-    if let Some((l, place)) = low.split_once('-').filter(|x| x.0.len() == 2) { let n = lang_name(l); return if n == l { code.to_string() } else if ["orig", "us"].contains(&place) { n } else { format!("{n} ({})", place.to_uppercase()) }; }
-    match low.as_str() {
-        "en" | "eng" => "English", "ja" | "jpn" => "Japanese", "nl" | "nld" | "dut" => "Dutch", "fr" | "fre" | "fra" => "French",
-        "de" | "ger" | "deu" => "German", "es" | "spa" => "Spanish", "it" | "ita" => "Italian", "pt" | "por" => "Portuguese",
-        "ru" | "rus" => "Russian", "zh" | "chi" | "zho" => "Chinese", "ko" | "kor" => "Korean", "ar" | "ara" => "Arabic",
-        "bg" | "bul" => "Bulgarian", "pl" | "pol" => "Polish", "tr" | "tur" => "Turkish", "sv" | "swe" => "Swedish",
-        "hi" | "hin" => "Hindi", "und" | "" => "", other => return other.to_string(),
-    }.to_string()
+    if matches!(low.as_str(), "" | "und" | "mis" | "zxx") { return String::new(); }
+    if let Some((l, place)) = low.split_once(['-', '_']).filter(|x| matches!(x.0.len(), 2 | 3)) { let n = lang_name(l); return if n == l { code.to_string() } else if ["orig", "us"].contains(&place) { n } else { format!("{n} ({})", place.to_uppercase()) }; }
+    if low == "la" { return "Latin".into(); }
+    match lumen::subs::LANGS.iter().find(|x| x.0 == low || x.1.split(' ').any(|y| y == low)) { Some(l) => l.2.into(), None => match low.as_str() { "ta" | "tam" => "Tamil", "te" | "tel" => "Telugu", "ur" | "urd" => "Urdu", _ => return code.to_string() }.into() }
 }
 
 thread_local! {
@@ -1531,6 +1531,7 @@ fn wire_sync(ui: &AppWindow) {
         let (Some(ui), Some(m)) = (w.upgrade(), mpv()) else { return };
         let v = if d == 0.0 { 0.0 } else { (m.get_f64("sub-delay").unwrap_or(0.0) + d as f64).clamp(-120.0, 120.0) };
         let _ = m.set("sub-delay", &format!("{v:.2}"));
+        subs::remember(None);
         show_sync(&ui.global::<PlayerState>(), &m);
     });
     // Two taps: when you hear a line, and when you read that same line. The time between them is how far they're off.
@@ -1546,7 +1547,7 @@ fn wire_sync(ui: &AppWindow) {
                 HEARD.with(|h| h.set(None));
                 ps.set_sync_heard(false);
                 let (heard, seen) = if t < 0.0 { (now, -t - 1.0) } else { (t, now) };
-                if (heard - seen).abs() < 60.0 { let v = m.get_f64("sub-delay").unwrap_or(0.0) + heard - seen; let _ = m.set("sub-delay", &format!("{v:.2}")); }
+                if (heard - seen).abs() < 60.0 { let v = m.get_f64("sub-delay").unwrap_or(0.0) + heard - seen; let _ = m.set("sub-delay", &format!("{v:.2}")); subs::remember(None); }
                 show_sync(&ps, &m);
             }
         }

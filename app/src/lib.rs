@@ -360,6 +360,7 @@ fn picked_now(ui: &AppWindow, p: jvm::Picked) {
     };
     match what.as_str() {
         "open" => opened(ui, files),
+        "subtitle" => if let Some(f) = files.into_iter().next() { player::subs::picked(ui, f) },
         "songcover" => if let Some(f) = files.into_iter().next() { songedit::picked(ui, f) },
         "mihon" | "backup" | "source" => if let Some(f) = files.into_iter().next() { match what.as_str() { "mihon" => manga::mihon(ui, f), "backup" => backup::chosen(ui, f), _ => connect::file(ui, f) } },
         _ => own::chosen(ui, what, files),

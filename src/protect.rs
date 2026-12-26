@@ -4,8 +4,8 @@ use crate::{db::now, tools::cmd, App};
 use serde_json::{json, Value};
 use std::{path::{Path, PathBuf}, process::Stdio, time::Duration};
 
-pub const MEDIA_EXT: [&str; 22] = [
-    "mp4", "mkv", "webm", "avi", "mov", "m4v", "wmv", "flv", "ts", "mpg", "mpeg",
+pub const MEDIA_EXT: [&str; 26] = [
+    "mp4", "mkv", "webm", "avi", "mov", "m4v", "wmv", "flv", "ts", "mpg", "mpeg", "m2ts", "mts", "vob", "ogv",
     "mp3", "m4a", "aac", "flac", "ogg", "opus", "wav", "m4b", "oga", "wma", "3gp",
 ];
 pub const AUDIO_EXT: [&str; 10] = ["mp3", "m4a", "aac", "flac", "ogg", "opus", "wav", "m4b", "oga", "wma"];

@@ -362,9 +362,9 @@ pub async fn subtitle_list(app: &App, it: &Item, info: Option<&Value>) -> Vec<Va
             out.push(json!({ "key": key, "lang": lang, "label": label(&lang, &title, "in file"), "eng": is_english(&lang, &title), "forced": s["forced"], "ready": ready, "live": live_sub_ok(s) }));
         }
     }
-    for (n, s) in sidecars(it).iter().enumerate() {
-        let lang = s.1.clone();
-        out.push(json!({ "key": format!("f{n}"), "lang": lang, "label": label(&lang, "", "file"), "eng": is_english(&lang, "") }));
+    for (n, x) in crate::subs::here(app, it)["list"].as_array().into_iter().flatten().enumerate() {
+        let lang = x["lang"].as_str().unwrap_or("").to_string();
+        out.push(json!({ "key": format!("f{n}"), "lang": lang, "label": label(&lang, x["title"].as_str().unwrap_or(""), "file"), "eng": is_english(&lang, ""), "forced": x["title"] == "only foreign lines" }));
     }
     for (n, s) in online_subs(app, it).await.iter().enumerate() {
         let lang = s["lang"].as_str().unwrap_or("").to_string();
@@ -386,30 +386,17 @@ pub fn lang_name(lang: &str) -> String {
         "en" | "eng" => "English", "ja" | "jpn" => "Japanese", "ko" | "kor" => "Korean", "nl" | "nld" | "dut" => "Dutch",
         "fr" | "fre" | "fra" => "French", "de" | "ger" | "deu" => "German", "es" | "spa" => "Spanish", "pt" | "por" | "pob" => "Portuguese",
         "zh" | "chi" | "zho" => "Chinese", "it" | "ita" => "Italian", "ru" | "rus" => "Russian", "hi" | "hin" => "Hindi", "ar" | "ara" => "Arabic",
-        "" | "und" => "Unknown", other => other,
+        "" | "und" => "Unknown", other => match crate::subs::LANGS.iter().find(|l| l.0 == crate::subs::code(other)) { Some(l) => l.2, None => other },
     };
     name.to_string()
 }
 
-/// .srt / .vtt / .ass files next to the video that start with the same name.
-pub fn sidecars(it: &Item) -> Vec<(PathBuf, String)> {
-    let mut v: Vec<(PathBuf, String)> = it.subs.as_array().into_iter().flatten()
-        .filter_map(|s| Some((PathBuf::from(s["path"].as_str()?), s["lang"].as_str().unwrap_or("").to_string())))
+/// The files with subtitles that came with a video, or stand next to it: (file, language, what kind).
+pub fn sidecars(it: &Item) -> Vec<(PathBuf, String, &'static str)> {
+    let mut v: Vec<(PathBuf, String, &'static str)> = it.subs.as_array().into_iter().flatten()
+        .filter_map(|s| Some((PathBuf::from(s["path"].as_str()?), s["lang"].as_str().unwrap_or("").to_string(), "")))
         .collect();
-    let f = Path::new(&it.file);
-    if let (Some(dir), Some(stem)) = (f.parent(), f.file_stem().map(|s| s.to_string_lossy().to_string())) {
-        if let Ok(rd) = std::fs::read_dir(dir) {
-            for e in rd.flatten() {
-                let p = e.path();
-                let n = e.file_name().to_string_lossy().to_string();
-                let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
-                if n.starts_with(&stem) && matches!(ext.as_str(), "srt" | "vtt" | "ass" | "ssa") && !v.iter().any(|x| x.0 == p) {
-                    let lang = n.get(stem.len()..n.len() - ext.len() - 1).unwrap_or("").trim_matches(['.', '_', '-', ' ']).to_string();
-                    v.push((p, lang));
-                }
-            }
-        }
-    }
+    for (p, l, k) in crate::subs::beside(Path::new(&it.file)) { if !v.iter().any(|x| x.0 == p) { v.push((p, l.into(), k)); } }
     v
 }
 
@@ -480,14 +467,16 @@ pub async fn subtitle_vtt(app: &App, it: &Item, key: &str) -> Result<String> {
             extract_embedded(app, it, &input, &info).await?;
             return cached_vtt(&cached).ok_or_else(|| anyhow!("This subtitle couldn't be read"));
         }
-        "f" => sidecars(it).get(n).map(|s| s.0.to_string_lossy().to_string()).ok_or_else(|| anyhow!("subtitle not found"))?,
+        "f" => {
+            let l = crate::subs::here(app, it);
+            let f = l["list"][n]["path"].as_str().ok_or_else(|| anyhow!("subtitle not found"))?.to_string();
+            // (one that came with a link is still on the internet)
+            if f.starts_with("http") { crate::subs::take(app, it.id, &f, l["list"][n]["lang"].as_str().unwrap_or(""), "", false).await?["path"].as_str().unwrap_or("").to_string() } else { f }
+        }
         "o" => {
             let list = online_subs(app, it).await;
-            let url = list.get(n).and_then(|s| s["url"].as_str()).ok_or_else(|| anyhow!("subtitle not found"))?.to_string();
-            let bytes = app.http.get(&url).timeout(Duration::from_secs(30)).send().await?.error_for_status()?.bytes().await?;
-            let tmp = cache_dir(app).join(format!("{}-{key}.srt", it.id));
-            std::fs::write(&tmp, &bytes)?;
-            tmp.to_string_lossy().to_string()
+            let s = list.get(n).ok_or_else(|| anyhow!("subtitle not found"))?;
+            crate::subs::take(app, it.id, s["url"].as_str().unwrap_or(""), s["lang"].as_str().unwrap_or(""), "", false).await?["path"].as_str().unwrap_or("").to_string()
         }
         "y" => {
             let list = crate::ytdlp::subtitles(app, it).await?;

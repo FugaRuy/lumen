@@ -297,16 +297,31 @@ pub async fn streams(app: &App, typ: &str, id: &str) -> Value {
     json!({ "streams": out, "errors": errors })
 }
 
-/// Subtitles for a title from every subtitle addon (OpenSubtitles by default).
-pub async fn subtitles(app: &App, typ: &str, id: &str) -> Vec<Value> {
-    let mut out = vec![];
+/// Subtitles for a title from every subtitle addon (OpenSubtitles by default), as they order them. `said`: what's known about
+/// the file ("filename", "videoSize", "videoHash"), so the ones that were made for it come first.
+pub async fn all_subtitles(app: &App, typ: &str, id: &str, said: &[(&str, String)]) -> Result<Vec<Value>> {
+    let (mut out, mut asked, mut wrong): (Vec<Value>, usize, Option<anyhow::Error>) = (vec![], 0, None);
+    let more = said.iter().filter(|x| !x.1.is_empty()).map(|(k, v)| format!("{k}={}", enc(v))).collect::<Vec<_>>().join("&");
     for a in app.db.addons() {
         if !supports(&a.manifest, "subtitles", typ, Some(id)) { continue; }
-        let url = at(&a.base, &format!("subtitles/{}/{}.json", enc(typ), enc(id)));
-        if let Ok(v) = get_json(app, &url, Duration::from_secs(6 * 3600)).await {
-            out.extend(v["subtitles"].as_array().cloned().unwrap_or_default());
-        }
+        asked += 1;
+        let plain = format!("subtitles/{}/{}", enc(typ), enc(id));
+        let list = |r: &Result<Value>| r.as_ref().ok().and_then(|v| v["subtitles"].as_array().cloned()).filter(|l| !l.is_empty());
+        let mut r = if more.is_empty() { Err(anyhow!("-")) } else { get_json(app, &at(&a.base, &format!("{plain}/{more}.json")), Duration::from_secs(6 * 3600)).await };
+        // (one that is only files on a server knows nothing about file names)
+        if list(&r).is_none() { r = get_json(app, &at(&a.base, &format!("{plain}.json")), Duration::from_secs(6 * 3600)).await; }
+        let name = s(&a.manifest, "name");
+        match list(&r) { Some(l) => out.extend(l.into_iter().map(|mut x| { x["by"] = json!(name); x })), None => if let Err(e) = r { wrong = Some(e); } }
     }
+    if asked == 0 { bail!("None of your sources has subtitles for this. Add one in Settings → Sources, like OpenSubtitles."); }
+    if let (true, Some(e)) = (out.is_empty(), wrong) { return Err(e); }
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|x| x["url"].as_str().is_some_and(|u| u.starts_with("http") && seen.insert(u.to_string())));
+    Ok(out)
+}
+/// A few of them, for a short menu.
+pub async fn subtitles(app: &App, typ: &str, id: &str) -> Vec<Value> {
+    let mut out = all_subtitles(app, typ, id, &[]).await.unwrap_or_default();
     // English first, then keep at most a few per language so the menu stays short.
     out.sort_by_key(|x| !crate::media::is_english(x["lang"].as_str().unwrap_or(""), ""));
     let mut per: HashMap<String, usize> = HashMap::new();
@@ -483,7 +498,8 @@ fn needs(st: &Value) -> Value {
     let headers: serde_json::Map<String, Value> = st["behaviorHints"]["proxyHeaders"]["request"].as_object().into_iter().flatten()
         .filter(|(k, v)| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && v.as_str().is_some_and(|v| !v.contains(['\n', '\r']))).map(|(k, v)| (k.clone(), v.clone())).collect();
     let subs: Vec<Value> = st["subtitles"].as_array().into_iter().flatten().filter(|x| x["url"].as_str().is_some_and(|u| u.starts_with("http"))).map(|x| json!({ "path": x["url"], "lang": x["lang"] })).collect();
-    json!({ "headers": headers, "subs": subs, "at": now() })
+    let h = &st["behaviorHints"];
+    json!({ "headers": headers, "subs": subs, "at": now(), "filename": h["filename"], "videoHash": h["videoHash"], "videoSize": h["videoSize"].as_u64().map(|n| n.to_string()) })
 }
 /// The same for a library item, if it's such a link (it's played as it is; nothing has to be looked up).
 pub fn direct(app: &App, item: i64) -> Option<Value> { app.db.kv(&format!("direct:{item}")).and_then(|v| serde_json::from_str(&v).ok()) }
@@ -503,11 +519,11 @@ async fn take_inner(app: &App, st: &Value, title: &str, download: bool) -> Resul
                 .ok_or_else(|| anyhow!("No playable file in this torrent"))?;
             let locked = files.iter().any(|f| f["idx"] == want && f["locked"] == true);
             if locked { bail!("Blocked: that file is a program or script, not a video"); }
-            // Bring along subtitles that sit next to the chosen file.
+            // Bring along the subtitles that belong to the chosen file.
             let mut pick = vec![want];
-            for f in &files {
-                if f["kind"] == "subtitle" { if let Some(i) = f["idx"].as_u64() { pick.push(i as usize); } }
-            }
+            let at = |i: usize| files.get(i).and_then(|f| f["idx"].as_u64()).map(|i| i as usize);
+            let paths: Vec<String> = files.iter().map(|f| s(f, "path").replace('\\', "/")).collect();
+            if let Some(v) = files.iter().position(|f| f["idx"] == want) { pick.extend(crate::subs::belongs(&paths[v], &paths).into_iter().filter_map(|x| at(x.0))); }
             let hash = info["hash"].as_str().unwrap_or("").to_string();
             let r = torrent::add(app, &hash, pick, !download).await?;
             if let Some(m) = magnet_for(st, title) { app.db.set_kv(&format!("magnet:{hash}"), &m); } // to find it again (torrent::again)

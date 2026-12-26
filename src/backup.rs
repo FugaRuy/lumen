@@ -17,8 +17,8 @@ const MAX_DB: u64 = 4 << 30;
 const MAX_OWN: u64 = 200 << 20;
 const UNDO: &str = "before-restore.db";
 
-/// Kept by entry number next to the library, and not made again by itself: covers you chose, and subtitles the phone wrote.
-const OWN: [(&str, &str); 2] = [("covers/own", ""), ("subs", "heard-")];
+/// Kept by entry number next to the library, and not made again by itself: covers you chose, subtitles the phone wrote, and those you got for a video.
+const OWN: [(&str, &str); 3] = [("covers/own", ""), ("subs", "heard-"), ("subs", "kept-")];
 const OLD_OWN: &str = "before-restore-files";
 /// What's there of it: ("subs/heard-12.srt", the file).
 fn own_files(base: &Path) -> Vec<(String, PathBuf)> {
