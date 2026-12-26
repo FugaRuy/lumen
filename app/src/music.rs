@@ -1035,9 +1035,26 @@ thread_local! {
 /// A song plays at once (with its radio after it); an album, playlist or artist opens.
 pub fn open_yt(ui: &AppWindow, v: Value) {
     match v["kind"].as_str().unwrap_or("song") {
+        // (a song of your own)
+        "song" if v["id"] == "" && v["item"].is_i64() => {
+            let id = v["item"].as_i64().unwrap_or(0);
+            let all: Vec<i64> = engine().map(|e| e.app.db.music_items("", 3000)).unwrap_or_default().iter().map(|i| i.id).collect();
+            match all.iter().position(|i| *i == id) { Some(at) => play_ids(ui, all, at, false), None => play_ids(ui, vec![id], 0, false) }
+        }
         "song" | "video" => play_yt(ui, vec![v], 0, 0.0, true),
         _ => open_remote(ui, v["id"].as_str().unwrap_or("").to_string(), v["title"].as_str().unwrap_or("").to_string(), v["thumb"].as_str().unwrap_or("").to_string()),
     }
+}
+
+/// What you can do with a song from YouTube Music. It gets a place in the library's history (not in Songs), so the menu can
+/// work with it.
+fn more_of(ui: &AppWindow, v: &Value) -> bool {
+    let Some(engine) = engine() else { return false };
+    let by = ["artist", "channel"].iter().filter_map(|k| v[*k].as_str()).find(|a| !a.is_empty()).unwrap_or("");
+    let body = json!({ "id": v["id"], "title": v["title"], "artist": by, "album": v["album"], "channel": by, "thumb": v["thumb"], "duration": q_of_yt(v).duration, "audio": true });
+    let Ok(item) = lumen::yt::item_for(&engine.app, &body) else { return false };
+    ui.global::<MusicState>().invoke_more(item as i32, "".into());
+    true
 }
 
 /// Another YouTube account, or none: its songs and shelves, and the song that waited for it.
@@ -1219,7 +1236,14 @@ pub fn wire(ui: &AppWindow) {
 
     let ms = ui.global::<MusicState>();
     let w = ui.as_weak();
-    ms.on_search(move || { if let Some(ui) = w.upgrade() { ui.global::<MusicSearchState>().set_open(true); } });
+    ms.on_search(move || {
+        let Some(ui) = w.upgrade() else { return };
+        // (an empty field each time; what you looked for before is in the list under it)
+        let ss = ui.global::<MusicSearchState>();
+        ss.set_query("".into());
+        ss.invoke_typed("".into());
+        ss.set_open(true);
+    });
     let w = ui.as_weak();
     ms.on_new_playlist(move |name| {
         let Some(engine) = engine() else { return };
@@ -1244,6 +1268,8 @@ pub fn wire(ui: &AppWindow) {
         sm.set_offline(it.as_ref().is_some_and(|i| i.status == "done" && !i.file.is_empty()));
         sm.set_has_album(it.as_ref().is_some_and(|i| i.section != "yt" && i.source_id.and_then(|s| engine.app.db.source(s)).is_some_and(|s| s.url != "lumen:songs")));
         sm.set_can_forget(it.as_ref().is_some_and(|i| lumen::yt::can_forget(&engine.app, i)));
+        sm.set_link(it.as_ref().and_then(|i| lumen::yt::video_id(&i.url)).map(|v| format!("https://music.youtube.com/watch?v={v}")).unwrap_or_default().into());
+        sm.set_artist(it.as_ref().map(|i| if i.artist.is_empty() { i.uploader.clone() } else { i.artist.clone() }).unwrap_or_default().into());
         sm.set_title(it.map(|i| i.title).unwrap_or_default().into());
         sm.set_context(ctx);
         sm.set_can_refuse(false);
@@ -1475,6 +1501,10 @@ pub fn wire(ui: &AppWindow) {
         open_yt(&ui, v);
     });
     let w = ui.as_weak();
+    ss.on_more(move |i| { if let (Some(ui), Some(v)) = (w.upgrade(), RESULTS.with(|r| r.borrow().get(i as usize).cloned())) { more_of(&ui, &v); } });
+    let w = ui.as_weak();
+    ui.global::<ListState>().on_more(move |i| { if let (Some(ui), Some(v)) = (w.upgrade(), REMOTE.with(|r| r.borrow().get(i as usize).cloned())) { more_of(&ui, &v); } });
+    let w = ui.as_weak();
     ss.on_add(move |i| {
         let Some(ui) = w.upgrade() else { return };
         let Some(v) = RESULTS.with(|r| r.borrow().get(i as usize).cloned()) else { return };
@@ -1490,15 +1520,12 @@ pub fn wire(ui: &AppWindow) {
     ms.on_get_song(move |id| { if let Some(ui) = w.upgrade() { crate::get::song(&ui, id as i64); } });
     let w = ui.as_weak();
     ms.on_more_pick(move |i| {
-        let (Some(ui), Some(engine)) = (w.upgrade(), engine()) else { return };
+        let Some(ui) = w.upgrade() else { return };
         let Some(v) = tunes::picks().get(i as usize).cloned() else { return };
-        // It gets a place in the library's history (not in Songs), so the menu can work with it.
-        let body = json!({ "id": v["id"], "title": v["title"], "artist": v["artist"], "album": v["album"], "channel": v["artist"], "thumb": v["thumb"], "duration": q_of_yt(&v).duration, "audio": true });
-        let Ok(item) = lumen::yt::item_for(&engine.app, &body) else { return };
-        ui.global::<MusicState>().invoke_more(item as i32, "".into());
+        if !more_of(&ui, &v) { return; }
         let sm = ui.global::<SongMenu>();
         sm.set_can_refuse(true);
-        sm.set_artist(v["artist"].as_str().unwrap_or("").split(['&', ',']).next().unwrap_or("").trim().into());
+        sm.set_refuse(v["artist"].as_str().unwrap_or("").split(['&', ',']).next().unwrap_or("").trim().into());
         REFUSE.with(|r| *r.borrow_mut() = v["id"].as_str().unwrap_or("").to_string());
     });
     let w = ui.as_weak();
@@ -1550,8 +1577,11 @@ pub fn wire(ui: &AppWindow) {
                 sm.set_open(false);
             }
             "playlist" => {
-                let ms = ui.global::<MusicState>();
-                sm.set_playlists(ms.get_playlists());
+                // (as they are now: the Playlists tab may not have been open yet)
+                sm.set_playlists(model(engine.app.db.playlists().iter().map(|p| {
+                    let n = p["tracks"].as_i64().unwrap_or(0);
+                    crate::Tile { id: p["id"].as_i64().unwrap_or(0) as i32, title: p["name"].as_str().unwrap_or("").into(), sub: format!("{n} song{}", if n == 1 { "" } else { "s" }).into(), ..Default::default() }
+                }).collect()));
                 sm.set_picking(true);
             }
             "download" => {
@@ -1570,6 +1600,23 @@ pub fn wire(ui: &AppWindow) {
                 crate::export::open_ids(&ui, &[id], &format!("Export “{name}”"));
             }
             "edit" => { sm.set_open(false); crate::songedit::open(&ui, id); }
+            "mix" => {
+                sm.set_open(false);
+                let Some(it) = engine.app.db.item(id) else { return };
+                let v = json!({ "id": lumen::yt::video_id(&it.url), "title": it.title, "artist": sm.get_artist().as_str(), "album": it.album, "thumb": it.thumb, "duration": it.duration });
+                play_yt(&ui, vec![v], 0, 0.0, true);
+                crate::toast(ui.as_weak(), format!("A mix that starts with “{}”", it.title));
+            }
+            "artist" => {
+                sm.set_open(false);
+                let a = sm.get_artist().split([',', '&']).next().unwrap_or("").trim().to_string();
+                if !a.is_empty() { ui.global::<NowState>().set_full(false); open_artist(&ui, a); }
+            }
+            "share" => {
+                sm.set_open(false);
+                let t = format!("{} · {}\n{}", sm.get_title(), sm.get_artist(), sm.get_link());
+                if !crate::jvm::share_text(&t) { crate::jvm::set_clipboard(&t); crate::toast(ui.as_weak(), "Copied the link".into()); }
+            }
             "album" => {
                 sm.set_open(false);
                 if let Some(src) = engine.app.db.item(id).and_then(|i| i.source_id) {
@@ -1592,7 +1639,7 @@ pub fn wire(ui: &AppWindow) {
             }
             "no-artist" => {
                 sm.set_open(false);
-                let a = sm.get_artist().to_string();
+                let a = sm.get_refuse().to_string();
                 change_taste(&ui, "no_artist", a.clone(), move |ui| { tunes::load_home(ui, false); crate::toast(ui.as_weak(), format!("No more {a}")); });
             }
             "forget" => {

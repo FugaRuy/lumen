@@ -1111,6 +1111,20 @@ pub fn music_recent(app: &App, n: usize) -> Vec<Value> {
     history_of(app, n, "https://music.youtube.com/watch?v=%").into_iter().map(|mut v| { v["kind"] = json!("song"); v["artist"] = v["channel"].clone(); v }).collect()
 }
 
+/// "Listen again": what you played last, from YouTube Music or of your own, every song once (the same one can be there as
+/// a file, as a video and as a song).
+pub fn listen_again(app: &App, n: usize) -> Vec<Value> {
+    let mut l: Vec<(i64, Value)> = music_recent(app, n * 4).into_iter().filter_map(|v| { let t = app.db.item(v["item"].as_i64()?)?.last_played; Some((t, v)) }).collect();
+    let own = app.db.items(&crate::db::ItemQuery { section: Some("music".into()), status: Some("played".into()), sort: Some("played".into()), limit: Some(n as i64 * 4), ..Default::default() }).unwrap_or_default();
+    l.extend(own.into_iter().filter(|i| !i.url.starts_with("https://music.youtube.com/watch?v=")).map(|i| {
+        let by = if i.artist.is_empty() { &i.uploader } else { &i.artist };
+        (i.last_played, json!({ "kind": "song", "id": "", "item": i.id, "title": i.title, "artist": by, "album": i.album, "thumb": format!("/api/cover/i/{}", i.id) }))
+    }));
+    l.sort_by_key(|x| std::cmp::Reverse(x.0));
+    let mut seen = HashSet::new();
+    l.into_iter().map(|x| x.1).filter(|v| seen.insert(format!("{}|{}", v["title"].as_str().unwrap_or("").trim().to_lowercase(), crate::taste::first_artist(v["artist"].as_str().unwrap_or(""))))).take(n).collect()
+}
+
 /// Once: videos that were listened to counted as songs in Lumen before 24 Dec 2026. A song has its cover from YouTube
 /// Music; these have a video's picture, and were opened as a video first.
 pub fn videos_out_of_music(app: &App) {
@@ -1380,6 +1394,22 @@ mod tests {
         l.sort();
         assert_eq!(l, ["A music video", "A song"]);
         assert_eq!(history(&app, 10).len(), 1, "it stays in YouTube's history");
+    }
+
+    #[test]
+    fn listen_again_has_every_song_once() {
+        let app = crate::test_app();
+        let sid = app.db.upsert_source("lumen:songs", "Songs", "music", "").unwrap();
+        let (own, _) = app.db.insert_item(sid, &crate::db::Entry { url: "file:/m/a.mp3".into(), title: "Copper".into(), uploader: "The Low Tide".into(), ..Default::default() }).unwrap();
+        app.db.conn().execute("UPDATE items SET section='music', last_played=50 WHERE id=?1", [own]).unwrap();
+        for (id, t, at) in [("song0000001", "Copper", 60), ("song0000002", "copper ", 40), ("song0000003", "Saltwater", 30)] {
+            let i = item_for(&app, &json!({ "id": id, "title": t, "artist": "The Low Tide & Friends", "thumb": "https://lh3.googleusercontent.com/x", "audio": true })).unwrap();
+            app.db.conn().execute("UPDATE items SET last_played=?2 WHERE id=?1", [i, at]).unwrap();
+        }
+        let (alone, _) = app.db.insert_item(sid, &crate::db::Entry { url: "file:/m/b.mp3".into(), title: "Mine".into(), ..Default::default() }).unwrap();
+        app.db.conn().execute("UPDATE items SET section='music', last_played=35 WHERE id=?1", [alone]).unwrap();
+        let l: Vec<String> = listen_again(&app, 12).iter().map(|v| v["title"].as_str().unwrap().to_string()).collect();
+        assert_eq!(l, ["Copper", "Mine", "Saltwater"]);
     }
 
     #[test]

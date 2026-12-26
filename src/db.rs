@@ -603,6 +603,7 @@ impl Db {
             "progress" => sql += " AND i.watched=0 AND i.position>5",
             "opened" => sql += " AND i.watched=0 AND i.last_played>0",
             "watched" => sql += " AND i.watched=1",
+            "played" => sql += " AND i.last_played>0",
             "statuses" => sql += " AND i.status IN ('queued','downloading','paused')",
             _ => {}
         }
@@ -922,8 +923,11 @@ impl Db {
             (SELECT i.thumb FROM playlist_items x JOIN items i ON i.id=x.item_id WHERE x.playlist_id=p.id AND i.thumb!='' ORDER BY x.pos LIMIT 1),
             (SELECT x.item_id FROM playlist_items x WHERE x.playlist_id=p.id ORDER BY x.pos LIMIT 1)
             FROM playlists p ORDER BY p.name COLLATE NOCASE") else { return vec![] };
-        st.query_map([], |r| Ok(serde_json::json!({ "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "tracks": r.get::<_, i64>(2)?, "thumb": r.get::<_, Option<String>>(3)?.unwrap_or_default(), "first_id": r.get::<_, Option<i64>>(4)? })))
-            .map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+        let mut l: Vec<Value> = st.query_map([], |r| Ok(serde_json::json!({ "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "tracks": r.get::<_, i64>(2)?, "thumb": r.get::<_, Option<String>>(3)?.unwrap_or_default(), "first_id": r.get::<_, Option<i64>>(4)? })))
+            .map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default();
+        // ("Mix 2" before "Mix 10")
+        l.sort_by(|a, b| crate::reader::natural_cmp(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")));
+        l
     }
     /// The first four different pictures in a playlist.
     pub fn playlist_covers(&self, id: i64) -> Vec<String> {

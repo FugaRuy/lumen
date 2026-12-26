@@ -45,7 +45,7 @@ pub fn change(app: &App, what: &str, value: &str) -> Value {
 pub async fn for_you(app: &App, fresh: bool) -> Result<Value> {
     let t = taste(app);
     let recent = yt::music_recent(app, 40);
-    let reply = |songs: Value| json!({ "songs": songs, "recent": recent.iter().take(12).collect::<Vec<_>>(), "likes": t["likes"], "empty": recent.is_empty() && t["likes"].as_array().is_none_or(|l| l.is_empty()) });
+    let reply = |songs: Value| json!({ "songs": songs, "recent": yt::listen_again(app, 12), "likes": t["likes"], "empty": recent.is_empty() && t["likes"].as_array().is_none_or(|l| l.is_empty()) });
     let kept: Value = app.db.kv("music_foryou").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
     let have = kept["songs"].as_array().is_some_and(|s| !s.is_empty());
     if !fresh && have && crate::db::now() - kept["at"].as_i64().unwrap_or(0) < 12 * 3600 { return Ok(reply(kept["songs"].clone())); }

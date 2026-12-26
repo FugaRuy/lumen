@@ -6,7 +6,7 @@ import { AccountButton } from "account.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { CastState, CastButton } from "cast.slint";
-import { Art, WordTabs, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Dialog, TextField, Page, Tops, Scroller, Past, PastList, Net, Switch } from "components.slint";
+import { Art, HoldArea, WordTabs, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Dialog, TextField, Page, Tops, Scroller, Past, PastList, Net, Switch } from "components.slint";
 
 export struct Song {
     id: int,             // item id (library) or result index (search)
@@ -129,6 +129,7 @@ export global ListState {
     callback back();
     callback play(int);
     callback get(int);          // row
+    callback more(int);         // row (from YouTube Music)
     callback shuffle();
     callback download();
     callback rename(string);
@@ -212,6 +213,7 @@ export global MusicSearchState {
     callback play(int);
     callback add(int);          // add album / save song
     callback download(int);
+    callback more(int);
     callback back();
 }
 
@@ -227,9 +229,11 @@ export global SongMenu {
     in-out property <bool> has-album;
     in-out property <bool> can-forget;   // Remove from Songs
     in-out property <bool> can-refuse;   // a suggestion: Not this song / Not this artist
+    in-out property <string> refuse;     // the artist that would be left out
     in-out property <string> artist;
+    in-out property <string> link;       // its page on YouTube Music ("": only on the phone)
     in-out property <[Tile]> playlists;
-    callback act(string);                // like | play-next | queue | playlist | download | album | remove | remove-file
+    callback act(string);                // like | play-next | queue | playlist | download | mix | artist | album | share | remove | remove-file
     callback add-to(int);                // playlist id (-1 = new, with name)
     callback new-and-add(string);
 }
@@ -308,6 +312,7 @@ export component SongRow inherits Rectangle {
     in property <bool> show-more: true;
     in property <bool> show-get: true;
     in property <image> more-icon: Icons.more-vert;
+    in property <bool> holds: true;      // holding your finger on it does the same as the three dots
     callback clicked();
     callback more();
     callback get();
@@ -318,7 +323,7 @@ export component SongRow inherits Rectangle {
         background: root.song.current ? Theme.primary.with-alpha(0.13) : transparent;
         StateLayer { border-radius: 16px; pressed: ta.pressed; }
     }
-    ta := TouchArea { clicked => { root.clicked(); } }
+    ta := HoldArea { can-hold: root.show-more && root.holds; tapped => { root.clicked(); } held => { root.more(); } }
     HorizontalLayout {
         padding-left: 16px;
         padding-right: root.show-more ? 4px : 12px;
@@ -937,8 +942,7 @@ export component ListScreen inherits Page {
                     number: i + 1;
                     clicked => { ListState.play(i); }
                     get => { ListState.get(i); }
-                    show-more: !ListState.remote;
-                    more => { MusicState.more(s.id, ListState.is-playlist ? "playlist:" + ListState.id : ""); }
+                    more => { if ListState.remote { ListState.more(i); } else { MusicState.more(s.id, ListState.is-playlist ? "playlist:" + ListState.id : ""); } }
                 }
                 }
             }
@@ -1065,7 +1069,7 @@ export component MusicSearchScreen inherits Page {
                 padding-bottom: root.bottom-inset + 24px;
                 for r[i] in MusicSearchState.results: Rectangle {
                     height: MusicSearchState.kind == 0 ? 66px : 76px;
-                    if MusicSearchState.kind == 0: SongRow { song: r; show-more: false; clicked => { MusicSearchState.play(i); } get => { MusicSearchState.download(i); } }
+                    if MusicSearchState.kind == 0: SongRow { song: r; clicked => { MusicSearchState.play(i); } get => { MusicSearchState.download(i); } more => { MusicSearchState.more(i); } }
                     if MusicSearchState.kind != 0: Rectangle {
                         StateLayer { pressed: rta.pressed; }
                         rta := TouchArea { clicked => { MusicSearchState.add(i); } }
@@ -1283,24 +1287,40 @@ export component FullPlayer inherits Rectangle {
         // Middle: cover / queue / lyrics
         Rectangle {
             vertical-stretch: 1;
-            if NowState.view == "": Rectangle {
-                // Steps back a little while it's paused.
-                property <length> most: min(parent.width - 48px, parent.height - 24px);
-                property <float> near: NowState.playing ? 1 : 0.88;
-                animate near { duration: 450ms; easing: cubic-bezier(0.2, 0, 0, 1); }
-                width: self.most * self.near;
-                height: self.width;
-                border-radius: 24px;
-                background: Theme.surface;
-                drop-shadow-blur: 40px;
-                drop-shadow-offset-y: 12px;
-                drop-shadow-color: #000000a0;
-                SquareArt {
-                corner: 24px;
-                image: NowState.cover;
-                has-image: NowState.has-cover;
-                paper: @linear-gradient(145deg, Theme.vivid 0%, Theme.vivid2 100%);
-                ink: Theme.on-vivid;
+            // The cover comes along with your finger: sideways for the next or previous song, down to put the player away.
+            if NowState.view == "": drag := TouchArea {
+                property <bool> aside: abs(self.mouse-x - self.pressed-x) > abs(self.mouse-y - self.pressed-y);
+                property <length> dx: self.pressed && self.aside && abs(self.mouse-x - self.pressed-x) > 12px ? self.mouse-x - self.pressed-x : 0px;
+                property <length> dy: self.pressed && !self.aside && self.mouse-y - self.pressed-y > 12px ? self.mouse-y - self.pressed-y : 0px;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                        if self.aside && self.mouse-x - self.pressed-x < -70px { NowState.next(); }
+                        if self.aside && self.mouse-x - self.pressed-x > 70px { NowState.previous(); }
+                        if !self.aside && self.mouse-y - self.pressed-y > 90px { NowState.full = false; }
+                    }
+                }
+                Rectangle {
+                    x: (parent.width - self.width) / 2 + drag.dx * 0.7;
+                    y: (parent.height - self.height) / 2 + drag.dy * 0.5;
+                    opacity: 1 - min(0.6, abs(drag.dx / 1px) / 420);
+                    // Steps back a little while it's paused.
+                    property <length> most: min(parent.width - 48px, parent.height - 24px);
+                    property <float> near: NowState.playing ? 1 : 0.88;
+                    animate near { duration: 450ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+                    width: self.most * self.near;
+                    height: self.width;
+                    border-radius: 24px;
+                    background: Theme.surface;
+                    drop-shadow-blur: 40px;
+                    drop-shadow-offset-y: 12px;
+                    drop-shadow-color: #000000a0;
+                    SquareArt {
+                        corner: 24px;
+                        image: NowState.cover;
+                        has-image: NowState.has-cover;
+                        paper: @linear-gradient(145deg, Theme.vivid 0%, Theme.vivid2 100%);
+                        ink: Theme.on-vivid;
+                    }
                 }
             }
             if NowState.view == "queue": ql := Flickable {
@@ -1315,6 +1335,7 @@ export component FullPlayer inherits Rectangle {
                         show-get: false;
                         show-more: true;
                         more-icon: Icons.close;
+                        holds: false;
                         clicked => { NowState.play-at(i); }
                         more => { NowState.remove-at(i); }
                     }
@@ -1495,6 +1516,36 @@ export component SongEditScreen inherits Rectangle {
 }
 
 /// Bottom sheet with what you can do with a song.
+/// One of the four things you do most: a sign above a word.
+component SongTile inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <bool> on;
+    callback clicked;
+    horizontal-stretch: 1; height: 72px; border-radius: 20px;
+    background: root.on ? Theme.primary-container : Theme.surface-container-high;
+    StateLayer { border-radius: 20px; pressed: a.pressed; }
+    Image { y: 13px; source: root.icon; width: 24px; height: 24px; colorize: root.on ? Theme.on-primary-container : Theme.on-surface; }
+    Label { x: 2px; y: 44px; width: parent.width - 4px; text: root.text; font-size: 12px; horizontal-alignment: center; overflow: elide; color: root.on ? Theme.on-primary-container : Theme.on-surface; }
+    a := TouchArea { clicked => { root.clicked(); } }
+}
+component SongLine inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> side;
+    in property <bool> strong;
+    callback clicked;
+    height: 50px;
+    StateLayer { pressed: a.pressed; }
+    a := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 24px; padding-right: 24px; spacing: 16px;
+        Image { source: root.icon; width: 24px; height: 24px; y: 13px; colorize: root.strong ? Theme.primary : Theme.on-surface-variant; }
+        Label { text: root.text; font-size: Type.body-large; color: root.strong ? Theme.primary : Theme.on-surface; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        if root.side != "": Label { text: root.side; color: Theme.on-surface-variant; vertical-alignment: center; }
+    }
+}
+
 export component SongSheet inherits Rectangle {
     in property <length> bottom-inset;
     background: #00000088;
@@ -1503,76 +1554,50 @@ export component SongSheet inherits Rectangle {
     TouchArea { clicked => { SongMenu.open = false; SongMenu.picking = false; } }
     Rectangle {
         y: parent.height - self.height;
-        height: col.preferred-height + root.bottom-inset;
-        border-radius: Theme.corner-xl;
+        height: min(root.height * 0.84, top.preferred-height + list.preferred-height + 8px + root.bottom-inset);
+        border-top-left-radius: Theme.corner-xl;
+        border-top-right-radius: Theme.corner-xl;
         background: Theme.surface-container-low;
+        clip: true;
         TouchArea { }
-        col := VerticalLayout {
-            y: 0;
-            padding-bottom: 8px;
+        top := VerticalLayout {
+            y: 0; height: self.preferred-height;
             Rectangle { height: 22px; Rectangle { width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant.with-alpha(0.4); } }
-            HorizontalLayout { padding-left: 24px; padding-right: 24px; height: 40px; Label { text: SongMenu.picking ? "Add to playlist" : SongMenu.title; font-family: Theme.display; font-weight: Type.bold; font-size: 20px; overflow: elide; vertical-alignment: center; } }
-            if !SongMenu.picking: VerticalLayout {
-                for o in [
-                    { key: "like", label: SongMenu.liked ? "Take out of Liked songs" : "Like", icon: SongMenu.liked ? Icons.favorite-fill : Icons.favorite },
-                    { key: "play-next", label: "Play next", icon: Icons.playlist-play },
-                    { key: "queue", label: "Add to queue", icon: Icons.queue-music },
-                    { key: "playlist", label: "Add to playlist", icon: Icons.playlist-add },
-                    { key: "download", label: "Download", icon: Icons.download },
-                    { key: "export", label: "Export to Downloads", icon: Icons.folder-open },
-                    { key: "album", label: "Go to album", icon: Icons.album },
-                    { key: "edit", label: "Edit title, artist and cover", icon: Icons.edit },
-                ]: Rectangle {
-                    property <bool> on: !(o.key == "download" && SongMenu.offline) && !(o.key == "album" && !SongMenu.has-album);
-                    height: on ? 56px : 0px;
-                    visible: on;
-                    StateLayer { pressed: ota.pressed; }
-                    ota := TouchArea { clicked => { SongMenu.act(o.key); } }
-                    HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: o.icon; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: o.label; font-size: Type.body-large; vertical-alignment: center; } }
-                }
-                if SongMenu.context != "": Rectangle {
-                    height: 56px;
-                    StateLayer { pressed: rta.pressed; }
-                    rta := TouchArea { clicked => { SongMenu.act("remove"); } }
-                    HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: Icons.remove; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: "Remove from playlist"; font-size: Type.body-large; vertical-alignment: center; } }
-                }
-                if SongMenu.can-refuse: Rectangle {
-                    height: 56px;
-                    StateLayer { pressed: nso.pressed; }
-                    nso := TouchArea { clicked => { SongMenu.act("no-song"); } }
-                    HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: Icons.close; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: "I don't like this song"; font-size: Type.body-large; vertical-alignment: center; } }
-                }
-                if SongMenu.can-refuse && SongMenu.artist != "": Rectangle {
-                    height: 56px;
-                    StateLayer { pressed: nat.pressed; }
-                    nat := TouchArea { clicked => { SongMenu.act("no-artist"); } }
-                    HorizontalLayout { padding-left: 24px; padding-right: 24px; spacing: 16px; Image { source: Icons.person; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: "Never suggest " + SongMenu.artist; font-size: Type.body-large; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; } }
-                }
-                if SongMenu.can-forget && !SongMenu.can-refuse && SongMenu.context == "": Rectangle {
-                    height: 56px;
-                    StateLayer { pressed: fta.pressed; }
-                    fta := TouchArea { clicked => { SongMenu.act("forget"); } }
-                    HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: Icons.remove; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: "Remove from Songs"; font-size: Type.body-large; vertical-alignment: center; } }
-                }
-                if SongMenu.offline: Rectangle {
-                    height: 56px;
-                    StateLayer { pressed: dta.pressed; }
-                    dta := TouchArea { clicked => { SongMenu.act("remove-file"); } }
-                    HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: Icons.delete; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: "Delete download"; font-size: Type.body-large; vertical-alignment: center; } }
-                }
+            VerticalLayout {
+                padding-left: 24px; padding-right: 24px; padding-bottom: 12px; spacing: 2px;
+                Label { text: SongMenu.picking ? "Add to playlist" : SongMenu.title; font-family: Theme.display; font-weight: Type.bold; font-size: 20px; overflow: elide; }
+                if SongMenu.picking || SongMenu.artist != "": Label { text: SongMenu.picking ? SongMenu.title : SongMenu.artist; font-size: 13px; color: Theme.on-surface-variant; overflow: elide; }
             }
-            if SongMenu.picking: VerticalLayout {
-                Rectangle {
-                    height: 56px;
-                    StateLayer { pressed: nta.pressed; }
-                    nta := TouchArea { clicked => { root.new-name = ""; root.naming = true; } }
-                    HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: Icons.add; width: 24px; height: 24px; y: 16px; colorize: Theme.primary; } Label { text: "New playlist"; font-size: Type.body-large; color: Theme.primary; vertical-alignment: center; } }
+            if !SongMenu.picking: HorizontalLayout {
+                padding-left: 16px; padding-right: 16px; padding-bottom: 8px; spacing: 8px;
+                SongTile { icon: SongMenu.liked ? Icons.favorite-fill : Icons.favorite; text: SongMenu.liked ? "Liked" : "Like"; on: SongMenu.liked; clicked => { SongMenu.act("like"); } }
+                SongTile { icon: Icons.playlist-play; text: "Play next"; clicked => { SongMenu.act("play-next"); } }
+                SongTile { icon: Icons.queue-music; text: "To the queue"; clicked => { SongMenu.act("queue"); } }
+                SongTile { icon: SongMenu.offline ? Icons.download-done : Icons.download; text: SongMenu.offline ? "On your phone" : "Download"; on: SongMenu.offline; clicked => { if !SongMenu.offline { SongMenu.act("download"); } } }
+            }
+        }
+        Flickable {
+            y: top.preferred-height; width: 100%; height: parent.height - self.y;
+            content-height: list.preferred-height + 8px + root.bottom-inset;
+            list := VerticalLayout {
+                y: 0; height: self.preferred-height;
+                if !SongMenu.picking: VerticalLayout {
+                    SongLine { icon: Icons.playlist-add; text: "Add to playlist"; clicked => { SongMenu.act("playlist"); } }
+                    if SongMenu.link != "": SongLine { icon: Icons.graphic-eq; text: "Start a mix"; clicked => { SongMenu.act("mix"); } }
+                    if SongMenu.artist != "": SongLine { icon: Icons.person; text: "Go to artist"; clicked => { SongMenu.act("artist"); } }
+                    if SongMenu.has-album: SongLine { icon: Icons.album; text: "Go to album"; clicked => { SongMenu.act("album"); } }
+                    if SongMenu.link != "": SongLine { icon: Icons.share; text: "Share"; clicked => { SongMenu.act("share"); } }
+                    SongLine { icon: Icons.folder-open; text: "Export to Downloads"; clicked => { SongMenu.act("export"); } }
+                    SongLine { icon: Icons.edit; text: "Edit title, artist and cover"; clicked => { SongMenu.act("edit"); } }
+                    if SongMenu.context != "": SongLine { icon: Icons.remove; text: "Remove from playlist"; clicked => { SongMenu.act("remove"); } }
+                    if SongMenu.can-refuse: SongLine { icon: Icons.close; text: "I don't like this song"; clicked => { SongMenu.act("no-song"); } }
+                    if SongMenu.can-refuse && SongMenu.refuse != "": SongLine { icon: Icons.person; text: "Never suggest " + SongMenu.refuse; clicked => { SongMenu.act("no-artist"); } }
+                    if SongMenu.can-forget && !SongMenu.can-refuse && SongMenu.context == "": SongLine { icon: Icons.remove; text: "Remove from Songs"; clicked => { SongMenu.act("forget"); } }
+                    if SongMenu.offline: SongLine { icon: Icons.delete; text: "Delete download"; clicked => { SongMenu.act("remove-file"); } }
                 }
-                for p in SongMenu.playlists: Rectangle {
-                    height: 56px;
-                    StateLayer { pressed: pta.pressed; }
-                    pta := TouchArea { clicked => { SongMenu.add-to(p.id); } }
-                    HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: Icons.queue-music; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: p.title; font-size: Type.body-large; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; } Label { text: p.sub; color: Theme.on-surface-variant; vertical-alignment: center; } Rectangle { width: 16px; } }
+                if SongMenu.picking: VerticalLayout {
+                    SongLine { icon: Icons.add; text: "New playlist"; strong: true; clicked => { root.new-name = ""; root.naming = true; } }
+                    for p in SongMenu.playlists: SongLine { icon: Icons.queue-music; text: p.title; side: p.sub; clicked => { SongMenu.add-to(p.id); } }
                 }
             }
         }
