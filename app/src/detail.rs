@@ -205,10 +205,12 @@ fn in_groups(items: &[Item], dates: &std::collections::HashMap<i64, i64>) -> Vec
     items.chunks(100).enumerate().map(|(n, c)| (format!("{}–{}", n * 100 + 1, n * 100 + c.len()), c.iter().map(|i| i.id).collect())).collect()
 }
 
+/// Where a show goes on. (A channel or podcast has the newest first: there it's the first new one.)
 fn resume_item(items: &[Item]) -> Option<&Item> {
-    items.iter().filter(|i| !i.watched && i.position > 10.0).max_by_key(|i| i.last_played)
-        .or_else(|| items.iter().find(|i| !i.watched))
-        .or_else(|| items.first())
+    let shows = items.iter().any(|i| i.episode.is_some());
+    let l: Vec<(bool, bool, i64)> = items.iter().map(|i| (i.watched, i.position > 10.0, if shows { i.last_played } else { 0 })).collect();
+    let at = if shows { lumen::watching::go_on(&l) } else { items.iter().enumerate().filter(|(_, i)| !i.watched && i.position > 10.0).max_by_key(|(_, i)| i.last_played).map(|x| x.0).or_else(|| items.iter().position(|i| !i.watched)) };
+    at.map(|n| &items[n]).or(items.first())
 }
 
 fn resume_label(items: &[Item]) -> String {

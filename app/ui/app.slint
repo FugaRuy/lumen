@@ -43,6 +43,8 @@ component WatchTab inherits Rectangle {
     callback open(Card);
     callback open-popular(Card);
     callback open-hero();
+    callback held-hero();
+    callback held(Card, string);
     callback see-all(string);
     callback search();
     callback news-list();
@@ -76,10 +78,11 @@ component WatchTab inherits Rectangle {
                 padding-top: 4px;
                 padding-bottom: 24px;
                 spacing: 8px;
-                if root.has-hero: HorizontalLayout { padding-left: 16px; padding-right: 16px; padding-bottom: 4px; Hero { card: root.hero; clicked => { root.open-hero(); } } }
+                if root.has-hero: HorizontalLayout { padding-left: 16px; padding-right: 16px; padding-bottom: 4px; Hero { card: root.hero; clicked => { root.open-hero(); } held => { root.held-hero(); } } }
                 for s in root.shelves: ShelfRow {
                     shelf: s;
                     open(c) => { root.open(c); }
+                    held(c, k) => { root.held(c, k); }
                     see-all(k) => { root.see-all(k); }
                 }
                 for s in root.popular: ShelfRow {
@@ -130,6 +133,8 @@ export component AppWindow inherits Window {
     callback pulled(int);
 
     callback open-card(Card);
+    callback held-card(Card, string);
+    callback held-hero();
     callback see-all(string);
     callback search();
     /// What's new and not seen yet (the dot on the bell).
@@ -192,6 +197,8 @@ export component AppWindow inherits Window {
                 has-hero: root.has-watch-hero;
                 open-popular(c) => { root.open-popular(c); }
                 open-hero => { root.open-hero(); }
+                held-hero => { root.held-hero(); }
+                held(c, k) => { root.held-card(c, k); }
                 loading: root.watch-loading;
                 top-inset: root.top;
                 open(c) => { root.open-card(c); }

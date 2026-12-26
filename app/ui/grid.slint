@@ -1,7 +1,7 @@
 // "See all": one shelf as a full-screen grid (2 columns for posters on a phone, more on wider screens).
-import { Theme, Type } from "theme.slint";
+import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, MediaCard, IconButton, Label, EmptyState, Page } from "components.slint";
+import { Card, MediaCard, TopBar, EmptyState, Page } from "components.slint";
 
 export global GridState {
     in-out property <bool> open;
@@ -10,6 +10,8 @@ export global GridState {
     in-out property <[Card]> cards;
     callback back();
     callback open-card(Card);
+    callback held(Card);
+    callback near(int);       // the first card on the screen
 }
 
 export component GridScreen inherits Page {
@@ -26,42 +28,38 @@ export component GridScreen inherits Page {
     TouchArea { }
 
     VerticalLayout {
-        Rectangle {
-            height: 64px + root.top-inset;
-            HorizontalLayout {
-                padding-top: root.top-inset;
-                padding-left: 4px;
-                padding-right: 4px;
-                spacing: 4px;
-                IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; y: (64px - self.height) / 2; clicked => { GridState.back(); } }
-                Label {
-                    text: GridState.title;
-                    font-family: Theme.display;
-                    font-weight: Type.bold;
-                    font-size: Type.title-large;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    horizontal-stretch: 1;
-                }
-            }
-        }
+        TopBar { title: GridState.title; top-inset: root.top-inset; back: true; back-clicked => { GridState.back(); } }
         if GridState.cards.length == 0: EmptyState {
             vertical-stretch: 1;
             icon: Icons.smart-display;
             title: "Nothing here";
             body: "";
         }
-        if GridState.cards.length > 0: Flickable {
+        if GridState.cards.length > 0: fl := Flickable {
             vertical-stretch: 1;
             content-height: ceil(GridState.cards.length / root.cols) * root.cell-h + root.bottom-inset + 8px;
-            for c[i] in GridState.cards: MediaCard {
-                x: Theme.margin + mod(i, root.cols) * (root.cell-w + 12px);
-                y: 8px + floor(i / root.cols) * root.cell-h;
-                width: root.cell-w;
-                card: c;
-                kind: GridState.kind;
-                placeholder: GridState.kind == "video" ? Icons.smart-display : Icons.movie;
-                clicked(c) => { GridState.open-card(c); }
+            // (only the rows on the screen exist)
+            property <int> slots: ceil(max(1px, self.height) / root.cell-h) + 2;
+            property <int> first: max(0, floor((-self.content-y - 8px) / root.cell-h));
+            changed first => { GridState.near(self.first * root.cols); }
+            for k in fl.slots: Rectangle {
+                property <int> at: fl.first + mod(k + fl.slots - mod(fl.first, fl.slots), fl.slots);
+                x: 0; y: 8px + self.at * root.cell-h;
+                width: root.width; height: root.cell-h;
+                for c in root.cols: Rectangle {
+                    property <int> n: parent.at * root.cols + c;
+                    x: Theme.margin + c * (root.cell-w + 12px); y: 0;
+                    width: root.cell-w; height: root.cell-h;
+                    if self.n < GridState.cards.length: MediaCard {
+                        y: 0;
+                        width: parent.width;
+                        card: GridState.cards[parent.n];
+                        kind: GridState.kind;
+                        placeholder: GridState.kind == "video" ? Icons.smart-display : Icons.movie;
+                        clicked(c) => { GridState.open-card(c); }
+                        held(c) => { GridState.held(c); }
+                    }
+                }
             }
         }
     }

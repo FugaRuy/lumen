@@ -848,6 +848,10 @@ impl Db {
     pub fn follow_checked(&self, meta_id: &str) {
         let _ = self.c().execute("UPDATE follows SET last_check=?2 WHERE meta_id=?1", params![meta_id, now()]);
     }
+    /// Is this movie or episode on the phone, or on its way? (Only streamed isn't either: it can still be downloaded.)
+    pub fn saved_meta(&self, meta_id: &str) -> bool {
+        self.c().query_row("SELECT 1 FROM items WHERE meta_id=?1 AND status IN ('done','downloading','queued','paused')", params![meta_id], |_| Ok(())).is_ok()
+    }
     /// Is there already a usable item for this movie/episode?
     pub fn have_meta(&self, meta_id: &str) -> bool {
         self.c().query_row("SELECT 1 FROM items WHERE meta_id=?1 AND status != 'error'", params![meta_id], |_| Ok(())).is_ok()

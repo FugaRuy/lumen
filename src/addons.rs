@@ -104,9 +104,14 @@ async fn get_json(app: &App, url: &str, ttl: Duration) -> Result<Value> {
         });
     }
     let v: Value = r.json().await.map_err(|_| anyhow!("The add-on sent something Lumen can't read"))?;
-    app.addons.cache.lock().insert(url.to_string(), (v.clone(), Instant::now()));
+    let mut c = app.addons.cache.lock();
+    c.insert(url.to_string(), (v.clone(), Instant::now()));
+    // (a list of a thousand episodes is a lot to remember: the oldest ones go)
+    if c.len() > 80 { let mut t: Vec<Instant> = c.values().map(|x| x.1).collect(); t.sort(); let cut = t[20]; c.retain(|_, x| x.1 > cut); }
     Ok(v)
 }
+/// The links found for this a moment ago don't work (any more): next time the add-ons are asked again.
+pub fn forget_streams(app: &App, id: &str) { let end = format!("/{}.json", enc(id)); app.addons.cache.lock().retain(|u, _| !(u.contains("/stream/") && u.ends_with(&end))); }
 
 pub async fn add(app: &App, url: &str) -> Result<Value> {
     let (manifest_url, base) = normalize(url)?;
@@ -385,11 +390,23 @@ pub async fn take(app: &App, st: &Value, title: &str, download: bool, meta: Opti
     let mut res = take_inner(app, st, title, download && !direct).await?;
     if let (Some((t, id)), Some(item)) = (meta, res["item"].as_i64()) {
         app.db.set_meta(item, t, id);
+        same_place(app, item, id);
         if let Ok(src) = group_under_title(app, item, t, id).await { res["source"] = json!(src); }
     }
     // (only now that it's known to be a movie or an episode: those may have to wait for the night)
     if let (true, Some(item)) = (download && direct, res["item"].as_i64()) { jobs::enqueue_download(app, item, ""); }
     Ok(res)
+}
+
+/// Another source for what you were watching: it goes on where you were, and a link that was only a link is forgotten.
+fn same_place(app: &App, item: i64, vid: &str) {
+    let mut old: Vec<_> = app.db.items_with_meta(vid).into_iter().filter(|i| i.id != item).collect();
+    old.sort_by_key(|i| std::cmp::Reverse(i.last_played));
+    if let (Some(me), Some(was)) = (app.db.item(item), old.first()) {
+        if me.position < 10.0 && was.position > 10.0 && !was.watched && !me.watched { app.db.set_progress(item, was.position, was.duration); }
+        if was.watched && !me.watched { app.db.set_watched(&[item], true); }
+    }
+    for o in old { if o.status != "done" && direct(app, o.id).is_some() && !app.jobs.active_for(o.id) { app.db.delete_item(o.id); } }
 }
 
 /// "tt0944947:2:5" → ("tt0944947", Some(2), Some(5)); "kitsu:1376:12" → ("kitsu:1376", Some(1), Some(12)).
@@ -445,6 +462,14 @@ pub async fn regroup_old(app: &App) {
 
 /// Can this source start? For a torrent: does anyone answer and hand over its details? Nothing is added yet.
 pub async fn ready(app: &App, st: &Value, title: &str) -> Result<()> {
+    if s(st, "kind") == "direct" {
+        // (many of these work for a few hours only)
+        let n = needs(st);
+        let mut r = app.http.get(s(st, "url")).header("range", "bytes=0-1").timeout(Duration::from_secs(8));
+        for (k, v) in n["headers"].as_object().into_iter().flatten() { if let Some(v) = v.as_str() { r = r.header(k.as_str(), v); } }
+        if let Ok(a) = r.send().await { if matches!(a.status().as_u16(), 401 | 403 | 404 | 410) { bail!("This link doesn't work any more"); } }
+        return Ok(());
+    }
     if s(st, "kind") != "torrent" { return Ok(()); }
     let magnet = magnet_for(st, title).ok_or_else(|| anyhow!("Broken torrent stream"))?;
     let info = torrent::inspect(app, Some(magnet), None).await?;
@@ -560,7 +585,7 @@ fn today() -> String {
     ymd(now())
 }
 
-fn aired(v: &Value, since: Option<&str>) -> bool {
+pub fn aired(v: &Value, since: Option<&str>) -> bool {
     let rel = v["released"].as_str().or(v["firstAired"].as_str()).unwrap_or("");
     let day = rel.get(..10).unwrap_or("");
     if day.is_empty() { return since.is_none(); }
@@ -597,7 +622,7 @@ pub fn bulk(app: &App, typ: String, id: String, season: Option<i64>, episodes: V
             for (n, (vid, title)) in targets.iter().enumerate() {
                 if app.jobs.get(job).is_some_and(|j| j.status == "cancelled") { break; }
                 app.jobs.update(job, |j| { j.stage = format!("{}/{} · {}", n + 1, total, title); j.progress = n as f32 / total.max(1) as f32 * 100.0; });
-                if app.db.have_meta(vid) { skipped += 1; continue; }
+                if app.db.saved_meta(vid) { skipped += 1; continue; }
                 match grab(&app, &typ, vid, title, &f).await {
                     Ok(_) => ok += 1,
                     Err(e) => { failed += 1; protect::log(&app, "info", &format!("{title}: {e}")); }
@@ -630,7 +655,7 @@ pub async fn get_next_ahead(app: &App, typ: &str, vid: &str) -> Result<Option<St
     let Some(pos) = eps.iter().position(|v| v["id"].as_str() == Some(vid)) else { return Ok(None) };
     let Some(next) = eps.get(pos + 1) else { return Ok(None) };
     let nid = s(next, "id");
-    if app.db.have_meta(&nid) { return Ok(None); }
+    if app.db.saved_meta(&nid) { return Ok(None); }
     let title = ep_title(&s(&m, "name"), next);
     grab(app, typ, &nid, &title, &Filters::default()).await?;
     Ok(Some(title))

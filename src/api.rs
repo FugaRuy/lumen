@@ -591,6 +591,7 @@ async fn progress(State(app): State<App>, Path(id): Path<i64>, Json(b): Json<Pro
         app.db.set_watched(&[id], w);
         if w {
             // (manga::after_read tells the trackers for manga chapters)
+            if let Some((typ, vid)) = app.db.item(id).and_then(|i| Some((i.meta_type?, i.meta_id?))).filter(|(t, _)| t != "movie") { let app = app.clone(); tokio::spawn(async move { crate::watching::find_next(&app, &typ, &vid).await; }); }
             if app.db.item(id).is_some_and(|i| i.section == "manga") { crate::manga::after_read(&app, id); } else { crate::track::watched(&app, &[id]); }
         }
     }
@@ -1907,9 +1908,12 @@ async fn discover_seen(State(app): State<App>, Json(b): Json<Value>) -> R {
 /// Which episodes of a show (or which movie) are already in your library, and their state.
 async fn discover_have(State(app): State<App>, Path(id): Path<String>) -> R {
     let mut out = serde_json::Map::new();
-    for it in app.db.items_for_title(&id) {
+    // (streamed from one place and saved from another: the saved one counts, else the last one you were in)
+    let mut items = app.db.items_for_title(&id);
+    items.sort_by_key(|i| (i.status == "done", i.status == "downloading", i.last_played));
+    for it in items {
         if let Some(m) = &it.meta_id {
-            out.insert(m.clone(), json!({ "id": it.id, "status": it.status, "watched": it.watched, "position": it.position, "duration": it.duration }));
+            out.insert(m.clone(), json!({ "id": it.id, "status": it.status, "watched": it.watched, "position": it.position, "duration": it.duration, "last_played": it.last_played }));
         }
     }
     for m in app.db.seen(&id) { out.entry(m).or_insert(json!({}))["watched"] = json!(true); }

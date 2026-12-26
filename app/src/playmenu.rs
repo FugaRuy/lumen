@@ -435,11 +435,15 @@ pub fn around(ui: slint::Weak<AppWindow>, id: i64, turn: u64) {
             w.show = l.iter().filter(|i| i.episode.is_some()).count() * 2 > l.len();
             w.list = l.iter().map(|i| Episode { what: What::Item(i.id), number: i.episode.unwrap_or(0), season: i.season.unwrap_or(0), title: i.title.clone(), detail: i.duration.map(crate::fmt_duration).unwrap_or_default(), pct: pct(i), picture: format!("/api/cover/i/{}", i.id) }).collect();
         }
-        // An episode of a show from an add-on that came alone: the show knows the others.
-        if typ == "series" && w.list.len() < 2 {
+        // An episode of a show from an add-on: the show knows the others. (Also when a few of them are in the library: after
+        // two streamed episodes that list was those two, and the third had no next one.)
+        let library = w.clone();
+        if typ != "movie" && lumen::addons::split_video_id(&meta).2.is_some() { 'show: {
             let show = lumen::addons::split_video_id(&meta).0;
             let enc = |s: &str| s.replace(':', "%3A").replace('/', "%2F");
-            let Ok(m) = engine.call("GET", &format!("/api/discover/meta/{}/{}", enc(&typ), enc(&show)), None).await else { return };
+            let path = format!("/api/discover/meta/{}/{}", enc(&typ), enc(&show));
+            let ask = engine.call("GET", &path, None);
+            let Ok(Ok(m)) = tokio::time::timeout(Duration::from_secs(20), ask).await else { break 'show };
             let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
             let mut v: Vec<&Value> = m["videos"].as_array().into_iter().flatten().filter(|v| v["season"].as_i64().unwrap_or(0) > 0 && v["released"].as_str().or(v["firstAired"].as_str()).is_none_or(|d| d.is_empty() || d < today.as_str())).collect();
             v.sort_by_key(|v| (v["season"].as_i64().unwrap_or(0), v["episode"].as_i64().unwrap_or(0)));
@@ -451,7 +455,9 @@ pub fn around(ui: slint::Weak<AppWindow>, id: i64, turn: u64) {
                 Episode { number: v["episode"].as_i64().unwrap_or(0), season: v["season"].as_i64().unwrap_or(0), title: v["title"].as_str().or(v["name"].as_str()).unwrap_or("").to_string(), detail: v["released"].as_str().map(|d| d.chars().take(10).collect()).unwrap_or_default(),
                     pct: here.as_ref().map(pct).unwrap_or(0.0), picture: v["thumbnail"].as_str().unwrap_or("").to_string(), what: if vid == meta { What::Item(id) } else { What::Show { typ: typ.clone(), id: vid } } }
             }).collect();
-        }
+            // (it doesn't know this one, or it's the only one it knows: what's in the library)
+            if w.list.len() < library.list.len() || !w.list.iter().any(|e| e.what == What::Item(id)) { w = library; }
+        } }
         let Some(at) = w.list.iter().position(|e| e.what == What::Item(id)) else { return };
         w.at = at;
         if w.list.len() < 2 || !is_turn(turn) { return; }

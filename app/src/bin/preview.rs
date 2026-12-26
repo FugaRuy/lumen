@@ -84,7 +84,7 @@ fn main() -> anyhow::Result<()> {
 
 fn demo() -> Vec<watch::ShelfData> {
     let card = |id: i64, t: &str, sub: &str, dur: &str, prog: f32, off: bool, badge: &str| watch::CardData {
-        id, is_source: false, title: t.into(), sub: sub.into(), badge: badge.into(), duration: dur.into(), progress: prog, offline: off, cover: "demo".into(),
+        id, is_source: false, title: t.into(), sub: sub.into(), badge: badge.into(), duration: dur.into(), progress: prog, offline: off, cover: "demo".into(), ..Default::default()
     };
     vec![
         watch::ShelfData { title: "Continue watching".into(), kind: "video", key: "continue".into(), cards: vec![

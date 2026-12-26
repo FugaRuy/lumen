@@ -530,6 +530,26 @@ pub fn open(ui: slint::Weak<AppWindow>, id: i64) {
 /// The YouTube id of an item, if it's a YouTube video.
 fn youtube_id(id: i64) -> Option<String> { crate::ENGINE.get()?.app.db.item(id).and_then(|i| lumen::yt::video_id(&i.url)) }
 
+/// A movie or episode from a link that stopped working (many do after a few hours): finds another one and goes on there,
+/// without bothering you. false: that's been tried enough.
+fn new_source(ui: &AppWindow, id: i64) -> bool {
+    static TRIED: Mutex<Option<(String, Instant, u8)>> = Mutex::new(None);
+    let Some(engine) = crate::ENGINE.get() else { return false };
+    let Some(it) = engine.app.db.item(id).filter(|_| !crate::net::off() && lumen::addons::direct(&engine.app, id).is_some()) else { return false };
+    let (Some(typ), Some(vid)) = (it.meta_type.clone(), it.meta_id.clone()) else { return false };
+    let mut t = TRIED.lock();
+    let n = t.as_ref().filter(|t| t.0 == vid && t.1.elapsed() < Duration::from_secs(180)).map_or(0, |t| t.2);
+    if n >= 3 { return false; }
+    *t = Some((vid.clone(), Instant::now(), n + 1));
+    drop(t);
+    crate::discover::skip_link(&it.url);
+    lumen::addons::forget_streams(&engine.app, &vid);
+    let title = match (it.season, it.episode) { (Some(s), Some(e)) => format!("{} · S{s} E{e}", it.source_title), _ => it.title.clone() };
+    crate::discover::play_best(ui, typ, vid, title);
+    ui.global::<PlayerState>().set_loading_text("That link stopped working. Finding another one…".into());
+    true
+}
+
 /// It couldn't be played: says why, and what else you can do.
 fn show_error(ui: &AppWindow, why: &str) {
     let ps = ui.global::<PlayerState>();
@@ -644,13 +664,14 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
             Err(_) if !is_turn(turn) => return,
             Err(e) => {
                 let msg = e.to_string();
-                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { show_error(&ui, &msg); } });
+                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { if !(msg.contains("run out") && new_source(&ui, id)) { show_error(&ui, &msg); } } });
                 return;
             }
         };
         if !is_turn(turn) { return; }
         let s = |k: &str| src[k].as_str().unwrap_or("").to_string();
-        let title = s("title");
+        // (which episode it is, is on the line below)
+        let title = crate::watch::bare_title(&s("title"), src["season"].as_i64(), src["episode"].as_i64());
         let sub = match (src["season"].as_i64(), src["episode"].as_i64()) {
             (Some(se), Some(ep)) => format!("{} · S{se} E{ep}", s("show")),
             _ => s("show"),
@@ -895,6 +916,7 @@ fn events_thread(ui: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                             let at = ui.global::<PlayerState>().get_position() as f64;
                             return open_as(ui.as_weak(), id, (loaded && at > 1.0).then_some(at), "Asking YouTube again…");
                         }
+                        if !youtube && new_source(&ui, id) { return; }
                         show_error(&ui, &if youtube { "YouTube didn't hand it over.".to_string() } else { plainly(&msg) });
                     });
                 }

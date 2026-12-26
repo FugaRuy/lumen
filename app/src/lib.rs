@@ -9,6 +9,7 @@ mod catalogs;
 pub mod cast;
 mod check;
 mod connect;
+mod covers;
 mod filters;
 pub mod fit;
 mod menu;
@@ -217,6 +218,14 @@ fn wire(ui: &AppWindow) {
     ui.on_see_all(move |k| { if let Some(ui) = weak.upgrade() { watch::see_all(&ui, k.to_string()); } });
     let gs = ui.global::<GridState>();
     let weak = ui.as_weak();
+    ui.on_held_card(move |c, k| { if let Some(ui) = weak.upgrade() { watch::held(&ui, c, k == "continue"); } });
+    let weak = ui.as_weak();
+    ui.on_held_hero(move || { if let Some(ui) = weak.upgrade() { watch::held_hero(&ui); } });
+    let weak = ui.as_weak();
+    gs.on_held(move |c| { if let Some(ui) = weak.upgrade() { watch::held_in_grid(&ui, c); } });
+    let weak = ui.as_weak();
+    gs.on_near(move |n| { if let Some(ui) = weak.upgrade() { covers::near(&ui, "grid", n.max(0) as usize); } });
+    let weak = ui.as_weak();
     gs.on_back(move || { if let Some(ui) = weak.upgrade() { ui.global::<GridState>().set_open(false); } });
     let weak = ui.as_weak();
     gs.on_open_card(move |c| { if let Some(ui) = weak.upgrade() { ui.invoke_open_card(c); } });
@@ -345,6 +354,7 @@ fn opened(ui: &AppWindow, files: Vec<PathBuf>) {
 
 /// Opens a library item the right way for what it is.
 pub fn open_item(ui: &AppWindow, id: i64) {
+    if id < 0 { return watch::open_ahead(ui, id); }
     let Some(engine) = ENGINE.get() else { return };
     let Some(it) = engine.app.db.item(id) else { return };
     if music::is_talk(&it) { music::play_talk(ui, id); return; }

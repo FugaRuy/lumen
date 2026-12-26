@@ -2,12 +2,13 @@
 //! and audiobooks (shelves, continue reading, free catalogs), the page for each series, source
 //! browsing and book search.
 
+use crate::covers::{carry, covers, near};
 use crate::images::{self, Slot};
 use crate::{AppWindow, Icons, BookSearchState, BrowseState, Card, PageState, ReadState, Row};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,7 +26,6 @@ struct St {
     page_newest: bool,
     page_only: usize,          // everything, unread, downloaded, bookmarked
     page_from: Value,          // the shelf or manga the page is about
-    covers: HashMap<&'static str, Covers>,
     catalogs: Vec<Value>,
     // browse
     browse_src: String,
@@ -55,63 +55,6 @@ fn ago(ts: i64) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let d = (now - ts).max(0);
     if ts <= 0 { String::new() } else if d < 3600 { format!("{} min ago", (d / 60).max(1)) } else if d < 86400 { format!("{} h ago", d / 3600) } else if d < 86400 * 2 { "1 day ago".into() } else if d < 86400 * 30 { format!("{} days ago", d / 86400) } else if d < 86400 * 60 { "1 month ago".into() } else if d < 86400 * 365 { format!("{} months ago", d / (86400 * 30)) } else if d < 86400 * 730 { "1 year ago".into() } else { format!("{} years ago", d / (86400 * 365)) }
-}
-
-/// The pictures of a grid of posters: only those around what you see are kept (a library of 500 manga would be half a
-/// gigabyte of covers).
-#[derive(Default)]
-struct Covers { paths: Vec<String>, have: HashSet<usize>, asked: HashSet<usize>, gen: u64, at: usize }
-
-fn grid_of(ui: &AppWindow, which: &str) -> ModelRc<Card> { if which == "library" { ui.global::<ReadState>().get_library() } else { ui.global::<BrowseState>().get_results() } }
-/// Pictures that were there stay when a list comes again (it blinked every time you closed a book).
-fn carry(old: ModelRc<Card>, mut new: Vec<Card>) -> Vec<Card> {
-    let had: HashMap<(bool, i32), slint::Image> = old.iter().filter(|c| c.has_image).map(|c| ((c.is_source, c.id), c.image.clone())).collect();
-    for c in new.iter_mut() { if let Some(i) = had.get(&(c.is_source, c.id)) { c.image = i.clone(); c.has_image = true; } }
-    new
-}
-/// The pictures of a new list, in its order.
-fn covers(ui: &AppWindow, which: &'static str, paths: Vec<String>, more: bool) {
-    let have = grid_of(ui, which).iter().enumerate().filter(|(_, c)| c.has_image).map(|(i, _)| i).collect();
-    let at = with(|s| { let c = s.covers.entry(which).or_default(); c.paths = paths; c.have = have; if !more { c.gen += 1; c.asked.clear(); } c.at.min(c.paths.len()) });
-    near(ui, which, at);
-}
-/// Loads the pictures around poster `at`, the nearest first, and lets go of those far away.
-fn near(ui: &AppWindow, which: &'static str, at: usize) {
-    let Some(engine) = engine() else { return };
-    let m = grid_of(ui, which);
-    let (todo, far, gen) = with(|s| {
-        let c = s.covers.entry(which).or_default();
-        c.at = at;
-        let mut todo: Vec<(usize, String)> = (at.saturating_sub(15)..(at + 42).min(c.paths.len())).filter(|i| !c.have.contains(i) && !c.asked.contains(i) && !c.paths[*i].is_empty()).map(|i| (i, c.paths[i].clone())).collect();
-        todo.sort_by_key(|(i, _)| if *i >= at { i - at } else { (at - i) * 3 });
-        c.asked.extend(todo.iter().map(|t| t.0));
-        let far: Vec<usize> = c.have.iter().copied().filter(|i| i + 60 < at || *i > at + 100).collect();
-        for i in &far { c.have.remove(i); }
-        (todo, far, c.gen)
-    });
-    for i in far { if let Some(mut c) = m.row_data(i) { c.image = Default::default(); c.has_image = false; m.set_row_data(i, c); } }
-    let w = ui.as_weak();
-    let scale = ui.window().scale_factor();
-    let (pw, ph) = ((110.0 * scale) as u32, (160.0 * scale) as u32);
-    let list = Arc::new(parking_lot::Mutex::new(todo.into_iter().collect::<std::collections::VecDeque<_>>()));
-    for _ in 0..3 {
-        let (engine, w, list) = (engine.clone(), w.clone(), list.clone());
-        crate::rt().spawn(async move {
-            loop {
-                let Some((i, p)) = list.lock().pop_front() else { break };
-                let img = images::load(&engine, &p, pw, ph, Slot::Shaped).await;
-                let w = w.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    let Some(ui) = w.upgrade() else { return };
-                    // (another list by now, or scrolled far past it)
-                    let ok = with(|s| { let c = s.covers.entry(which).or_default(); if c.gen != gen { return false; } c.asked.remove(&i); if img.is_none() { c.paths[i].clear(); } let near = i + 60 >= c.at && i <= c.at + 100; if near && img.is_some() { c.have.insert(i); } near });
-                    let (true, Some(img)) = (ok, img) else { return };
-                    let m = grid_of(&ui, which);
-                    if let Some(mut c) = m.row_data(i) { c.image = img.to_image(); c.has_image = true; m.set_row_data(i, c); }
-                });
-            }
-        });
-    }
 }
 
 // ---------------------------------------------------------------- the order of a library
@@ -497,7 +440,7 @@ fn load_page(ui: &AppWindow, full: bool) {
             ps.set_newest_first(newest);
             show_rows(&ui, &jobs);
             // resume: first unread (or the one in progress)
-            let next = rows.iter().find(|r| r["read"] != true && r["position"].as_f64().unwrap_or(0.0) > 0.0).or_else(|| rows.iter().find(|r| r["read"] != true));
+            let next = go_on(&rows);
             let started = rows.iter().any(|r| r["read"] == true || r["position"].as_f64().unwrap_or(0.0) > 0.0);
             ps.set_resume_label(match next {
                 Some(r) if started => format!("Continue: {}", r["title"].as_str().unwrap_or("")),
@@ -516,6 +459,12 @@ fn load_page(ui: &AppWindow, full: bool) {
             }
         }
     });
+}
+
+/// The chapter you go on with.
+fn go_on(rows: &[Value]) -> Option<&Value> {
+    let l: Vec<(bool, bool, i64)> = rows.iter().map(|r| (r["read"] == true, r["position"].as_f64().unwrap_or(0.0) > 0.0, r["last_played"].as_i64().or(r["last_read"].as_i64()).unwrap_or(0))).collect();
+    lumen::watching::go_on(&l).map(|n| &rows[n])
 }
 
 fn show_rows(ui: &AppWindow, jobs: &[lumen::jobs::Job]) {
@@ -630,7 +579,7 @@ fn browse(ui: &AppWindow, fresh: bool) {
                     if with(|s| s.browse_items.is_empty()) { bs.set_note("Nothing found".into()); }
                     // covers for the new ones (row index = start + k)
                     let paths = with(|s| s.browse_items.iter().map(|it| it["cover"].as_str().unwrap_or("").to_string()).collect());
-                    if start == 0 { with(|s| s.covers.entry("browse").or_default().at = 0); }
+                    if start == 0 { crate::covers::top("browse"); }
                     covers(&ui, "browse", paths, start > 0);
                 }
                 Err(e) => { let (words, check) = crate::check::split(&e.to_string()); bs.set_note(words.into()); bs.set_check(check.unwrap_or_default().into()); with(|s| s.browse_page = s.browse_page.saturating_sub(1)); }
@@ -857,7 +806,7 @@ pub fn wire(ui: &AppWindow) {
     ps.on_resume(move || {
         let Some(ui) = w.upgrade() else { return };
         let rows = with(|s| s.page_rows.clone());
-        let next = rows.iter().find(|r| r["read"] != true && r["position"].as_f64().unwrap_or(0.0) > 0.0).or_else(|| rows.iter().find(|r| r["read"] != true)).or(rows.first());
+        let next = go_on(&rows).or(rows.first());
         if let Some(id) = next.and_then(|r| r["id"].as_i64()) { open_item(&ui, id); }
     });
     let w = ui.as_weak();
@@ -1132,7 +1081,7 @@ fn held(ui: &AppWindow, id: i64, series: bool) {
         let Some(src) = engine.app.db.source(id) else { return };
         let q = lumen::db::ItemQuery { source: Some(id), section: Some("*".into()), sort: Some("idx".into()), limit: Some(100_000), ..Default::default() };
         let items = engine.app.db.items(&q).unwrap_or_default();
-        let next = items.iter().find(|i| !i.watched && i.position > 0.0).or_else(|| items.iter().find(|i| !i.watched));
+        let next = lumen::watching::go_on(&items.iter().map(|i| (i.watched, i.position > 0.0, i.last_played)).collect::<Vec<_>>()).map(|n| &items[n]);
         let (read, started) = (items.iter().filter(|i| i.watched).count(), items.iter().any(|i| i.watched || i.position > 0.0));
         if let Some(n) = next { rows.push(row2("go", if section(ui) == 3 { ic.get_play_arrow_fill() } else { ic.get_menu_book() }, if started { "Continue" } else { "Start" }, &n.title)); }
         let (next, ids): (Option<i64>, Vec<i64>) = (next.map(|n| n.id), items.iter().map(|i| i.id).collect());

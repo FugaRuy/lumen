@@ -26,6 +26,7 @@ pub mod ext;
 pub mod connect;
 pub mod probe;
 pub mod undo;
+pub mod watching;
 pub mod words;
 pub mod update;
 pub mod mihon;

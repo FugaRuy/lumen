@@ -5,6 +5,8 @@ try: import covers
 except ImportError: # (no Pillow on this machine: titles without pictures)
     class covers: SONGS=[f"Chapter {i}" for i in range(20)]; poster=staticmethod(lambda *a: b"")
 from urllib.parse import unquote
+LIVE="/tmp/cat-live"  # a number in it: only links with that number still work
+FILE=os.environ.get("CAT_FILE")  # a video for the titles with a 9 at the end of their number
 B=os.environ.get("CAT_AT","http://127.0.0.1:9974")
 M=["The Lantern Keeper","Salt & Static","Harbor of Glass","Nine Quiet Miles","Paper Kingdom","Winter Signal","The Last Orchard","Copper Moon","Small Gods of June","Driftwood"]
 S=["Northern Line","Tide Tables","The Understudies","Hollow Creek","Night Bakery","Signal Lost","Marrow Street","Low Orbit","The Cartographer","Kind Regards"]
@@ -19,6 +21,12 @@ class H(http.server.BaseHTTPRequestHandler):
             k,i=p.split('/')[2],int(p.split('/')[3].split('.')[0][3:]); x=m(k,i); x.update({"background":f"{B}/back/{x['name']}","description":"A lighthouse keeper finds a radio that only plays tomorrow's news, and has one night to decide who should hear it.","releaseInfo":"2025","genres":["Drama","Mystery"],"imdbRating":"7.8","runtime":"112 min"})
             if k=='series': x["videos"]=[{"id":f"{x['id']}:{a}:{e}","season":a,"episode":e,"title":f"{covers.SONGS[(a*7+e)%20]}","released":"2025-02-0%dT00:00:00.000Z"%e,"thumbnail":f"{B}/back/{x['name']}{a}{e}"} for a in (1,2) for e in range(1,8)]
             b=json.dumps({"meta":x}).encode()
+        elif p.startswith('/stream/') and FILE and p.split('/')[3].split(':')[0].split('.')[0].endswith('9'): b=json.dumps({"streams":[{"name":"Direct\n1080p","title":"Made.Up.Title.1080p.mkv","url":f"{B}/file/{p.split('/')[3][:-5]}-{open(LIVE).read().strip() if os.path.exists(LIVE) else 1}.mkv"}]}).encode()
+        elif p.startswith('/file/') and os.path.exists(LIVE) and not p.endswith(f"-{open(LIVE).read().strip()}.mkv"): s.send_response(410); s.send_header('content-length','0'); s.end_headers(); return
+        elif p.startswith('/file/'):
+            size=os.path.getsize(FILE); r=(s.headers.get('range') or 'bytes=0-').split('=')[1].split('-'); a=int(r[0] or 0); z=min(int(r[1]) if r[1] else size-1,size-1,a+(4<<20))
+            with open(FILE,'rb') as f: f.seek(a); b=f.read(z-a+1)
+            s.send_response(206); s.send_header('content-type','video/x-matroska'); s.send_header('accept-ranges','bytes'); s.send_header('content-range',f'bytes {a}-{z}/{size}'); s.send_header('content-length',str(len(b))); s.end_headers(); s.wfile.write(b); return
         elif p.startswith('/stream/'): b=json.dumps({"streams":[{"name":f"Torrentio\n{q}","title":f"Made.Up.Title.2025.{q}.WEB-DL.DDP5.1.H.264-GRP.mkv\n👤 {n} 💾 {g} GB ⚙️ Site\n🇯🇵 / 🇬🇧","infoHash":f"{n:040x}","fileIdx":0} for q,n,g in (("2160p",81,14.2),("1080p",250,2.4),("1080p",90,5.1),("720p",44,1.1))]}).encode()
         elif p.startswith('/poster/'): b=covers.poster(p[8:]); t='image/jpeg'
         elif p.startswith('/back/'): b=covers.poster(p[6:],1280,720); t='image/jpeg'

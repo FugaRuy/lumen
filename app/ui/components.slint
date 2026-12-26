@@ -289,6 +289,7 @@ export component Hero inherits Rectangle {
     in property <HeroCard> card;
     in property <image> placeholder: Icons.movie;
     callback clicked;
+    callback held;
     height: self.width * 0.64;
     border-radius: 28px;
     clip: true;
@@ -298,7 +299,7 @@ export component Hero inherits Rectangle {
     // Dark at the bottom, where the words are.
     Rectangle { background: @linear-gradient(0deg, Theme.tinted.with-alpha(0.96) 0%, Theme.tinted.with-alpha(0.78) 34%, Theme.tinted.with-alpha(0) 74%); }
     StateLayer { border-radius: 28px; pressed: ta.pressed; }
-    ta := TouchArea { clicked => { root.clicked(); } }
+    ta := HoldArea { tapped => { root.clicked(); } held => { root.held(); } }
     HorizontalLayout {
         y: parent.height - self.height;
         height: self.preferred-height;
@@ -518,6 +519,7 @@ export component MediaCard inherits Rectangle {
     in property <string> kind: "poster";
     in property <image> placeholder: Icons.movie;
     callback clicked(Card);
+    callback held(Card);
     property <float> ratio: kind == "video" ? 9 / 16 : kind == "square" ? 1 : 1.5;
     VerticalLayout {
         spacing: 6px;
@@ -528,14 +530,7 @@ export component MediaCard inherits Rectangle {
             pressed: ta.pressed;
             height: root.width * root.ratio;
         }
-        Label {
-            text: root.card.title;
-            font-size: Type.title-small;
-            font-weight: Type.medium;
-            wrap: word-wrap;
-            overflow: elide;
-            max-height: root.kind == "video" ? 40px : 20px;
-        }
+        Lines { text: root.card.title; font-size: Type.title-small; font-weight: Type.medium; most: root.kind == "video" ? 40px : 20px; }
         if root.card.sub != "": Label {
             text: root.card.sub;
             font-size: Type.body-small;
@@ -543,7 +538,7 @@ export component MediaCard inherits Rectangle {
             overflow: elide;
         }
     }
-    ta := TouchArea { clicked => { root.clicked(root.card); } }
+    ta := HoldArea { tapped => { root.clicked(root.card); } held => { root.held(root.card); } }
 }
 
 /// Section title with an optional "See all".
@@ -582,6 +577,7 @@ export component ShelfRow inherits VerticalLayout {
     in property <Shelf> shelf;
     in property <bool> more: true;
     callback open(Card);
+    callback held(Card, string);
     callback see-all(string);
     property <length> card-width: shelf.kind == "video" ? 220px : shelf.kind == "square" ? 140px : 120px;
     SectionHeader {
@@ -604,6 +600,7 @@ export component ShelfRow inherits VerticalLayout {
                 kind: root.shelf.kind;
                 placeholder: root.shelf.kind == "video" ? Icons.smart-display : root.shelf.kind == "square" ? Icons.music-note : Icons.movie;
                 clicked(card) => { root.open(card); }
+                held(card) => { root.held(card, root.shelf.key); }
             }
         }
     }

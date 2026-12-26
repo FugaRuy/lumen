@@ -388,8 +388,8 @@ fn open_page(ui: &AppWindow, m: Meta, from: Option<i64>) {
             seasons.sort_by_key(|s| if *s == 0 { i64::MAX } else { *s });
             seasons.dedup();
             let have_map: HashMap<String, Value> = have.as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
-            // start at the first season with something unwatched
-            let start = seasons.iter().position(|s| videos.iter().any(|v| v["season"].as_i64() == Some(*s) && !have_map.get(v["id"].as_str().unwrap_or("")).is_some_and(|h| h["watched"] == true))).unwrap_or(0);
+            // start at the season you go on in
+            let start = next_season(&videos, &have_map).and_then(|s| seasons.iter().position(|x| *x == s)).or_else(|| seasons.iter().position(|s| videos.iter().any(|v| v["season"].as_i64() == Some(*s) && !have_map.get(v["id"].as_str().unwrap_or("")).is_some_and(|h| h["watched"] == true)))).unwrap_or(0);
             ds.set_seasons(ModelRc::from(Rc::new(VecModel::from(seasons.iter().map(|s| SharedString::from(season_label(*s))).collect::<Vec<_>>()))));
             ds.set_season(start as i32);
             ds.set_loading(false);
@@ -412,6 +412,12 @@ fn open_page(ui: &AppWindow, m: Meta, from: Option<i64>) {
     });
 }
 
+/// "2025-02-01" → "1 Feb 2025".
+pub fn date_words(d: &str) -> String {
+    let p: Vec<&str> = d.split('-').collect();
+    let m = p.get(1).and_then(|m| m.parse::<usize>().ok()).and_then(|m| ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].get(m.wrapping_sub(1)));
+    match (p.as_slice(), m) { ([y, _, d], Some(m)) => format!("{} {m} {y}", d.trim_start_matches('0')), _ => d.to_string() }
+}
 fn ep_status(vid: &str, have: Option<&Value>, now: &mut Option<crate::get::States>) -> (&'static str, f32, bool, f32) {
     let wait = || if ASKED_FOR.with(|p| p.borrow().get(vid).is_some_and(|t| t.elapsed() < Duration::from_secs(90))) { "queued" } else { "remote" };
     let Some(h) = have else { return (wait(), 0.0, false, 0.0) };
@@ -444,7 +450,7 @@ pub fn show_season(ui: &AppWindow, i: usize) {
         let name = v["name"].as_str().or(v["title"].as_str()).unwrap_or("").to_string();
         let mut sub = Vec::new();
         if let Some(e) = e { sub.push(format!("E{e}")); }
-        if let Some(d) = v["released"].as_str().and_then(|d| d.get(0..10)) { sub.push(d.to_string()); }
+        if let Some(d) = v["released"].as_str().and_then(|d| d.get(0..10)) { sub.push(date_words(d)); }
         Episode {
             id: *n as i32,
             title: if name.is_empty() { format!("Episode {}", e.unwrap_or(0)).into() } else { name.into() },
@@ -503,13 +509,16 @@ fn refresh_labels(ui: &AppWindow) {
     ds.set_can_remove(mine);
 }
 
+fn next_season(videos: &[Value], have: &HashMap<String, Value>) -> Option<i64> {
+    let t = Title { typ: String::new(), id: String::new(), name: String::new(), poster: String::new(), videos: videos.to_vec(), seasons: vec![], season: 0, shown: vec![], have: have.clone() };
+    videos[next_episode(&t)?]["season"].as_i64()
+}
 /// The episode to continue with: one you started, else the first you haven't watched (aired ones first).
 fn next_episode(t: &Title) -> Option<usize> {
     let mut order: Vec<usize> = (0..t.videos.len()).collect();
     order.sort_by_key(|n| { let s = t.videos[*n]["season"].as_i64().unwrap_or(1); (if s == 0 { i64::MAX } else { s }, t.videos[*n]["episode"].as_i64().unwrap_or(0)) });
-    let h = |n: &usize| t.have.get(t.videos[*n]["id"].as_str().unwrap_or(""));
-    order.iter().copied().find(|n| h(n).is_some_and(|h| h["watched"] != true && h["position"].as_f64().unwrap_or(0.0) > 10.0))
-        .or_else(|| order.iter().copied().find(|n| !h(n).is_some_and(|h| h["watched"] == true)))
+    let l: Vec<(bool, bool, i64)> = order.iter().map(|n| { let h = t.have.get(t.videos[*n]["id"].as_str().unwrap_or("")); (h.is_some_and(|h| h["watched"] == true), h.is_some_and(|h| h["position"].as_f64().unwrap_or(0.0) > 10.0), h.and_then(|h| h["last_played"].as_i64()).unwrap_or(0)) }).collect();
+    lumen::watching::go_on(&l).map(|n| order[n])
 }
 
 /// Every 2 s while the page is open: what's downloaded / watched.
@@ -564,6 +573,11 @@ pub fn play_resume(ui: &AppWindow) {
     if let Some(n) = next { play(ui, n); }
 }
 
+/// Links that didn't work a moment ago: not those again.
+static DEAD: parking_lot::Mutex<Vec<(String, std::time::Instant)>> = parking_lot::const_mutex(vec![]);
+pub fn skip_link(url: &str) { let mut d = DEAD.lock(); d.retain(|x| x.1.elapsed() < Duration::from_secs(600)); d.push((url.into(), std::time::Instant::now())); }
+fn dead(st: &Value) -> bool { st["url"].as_str().is_some_and(|u| DEAD.lock().iter().any(|d| d.0 == u && d.1.elapsed() < Duration::from_secs(600))) }
+
 /// Finds the best stream (your preferred quality and size), adds it and plays it.
 pub fn play_best(ui: &AppWindow, typ: String, vid: String, title: String) {
     let Some(engine) = engine() else { return };
@@ -572,16 +586,17 @@ pub fn play_best(ui: &AppWindow, typ: String, vid: String, title: String) {
     crate::rt().spawn(async move {
         let r = engine.call("GET", &format!("/api/discover/streams/{}/{}", enc(&typ), enc(&vid)), None).await;
         let streams = r.as_ref().ok().and_then(|v| v["streams"].as_array().cloned()).unwrap_or_default();
+        let streams_dead = streams.iter().any(dead);
         // The best few, best first. Someone has to answer for one before it can play: if that takes long, the next
         // one is asked as well, and the first that answers is played.
-        let mut few: std::collections::VecDeque<Value> = streams.into_iter().filter(|s| s["kind"] != "external" && s["attrs"]["cam"] != true && s["attrs"]["seeders"] != 0).take(5).collect();
+        let mut few: std::collections::VecDeque<Value> = streams.into_iter().filter(|s| s["kind"] != "external" && s["attrs"]["cam"] != true && s["attrs"]["seeders"] != 0 && !dead(s)).take(5).collect();
         if few.is_empty() {
-            let msg = match r { Err(e) => format!("Couldn't look for streams: {e}"), Ok(_) => "No playable stream found for this.".into() };
+            let msg = match r { Err(e) => format!("Couldn't look for streams: {e}"), Ok(_) if streams_dead => "The links for this don't work any more, and there's no other one right now. Try again later, or look under Sources on its page.".into(), Ok(_) => "No playable stream found for this.".into() };
             crate::player::fail_turn(w, msg, turn);
             return;
         }
         let name = title.split(" · ").next().unwrap_or(&title).to_string();
-        crate::player::say_turn(w.clone(), "Looking for people who share this…".into(), turn);
+        if few[0]["kind"] == "torrent" { crate::player::say_turn(w.clone(), "Looking for people who share this…".into(), turn); }
         crate::player::slow_turn(w.clone(), std::time::Duration::from_secs(45), turn);
         let mut asking = tokio::task::JoinSet::new();
         let (mut best, mut why, mut asked) = (None, String::new(), 0);
@@ -617,8 +632,43 @@ pub fn play_best(ui: &AppWindow, typ: String, vid: String, title: String) {
 
 /// Download one episode (`Some(row)`) or the season on screen / the movie (`None`).
 pub fn download(ui: &AppWindow, n: Option<usize>) {
+    if n.is_none() {
+        // A show: how much of it? (One tap took a whole season, which can be 50 GB.)
+        let some = crate::detail::with_title(|t| {
+            if t.typ == "movie" || t.videos.is_empty() { return None; }
+            let vid = |n: &usize| t.videos[*n]["id"].as_str().unwrap_or("").to_string();
+            let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+            let out = |n: &usize| t.videos[*n]["released"].as_str().and_then(|d| d.get(..10)).is_none_or(|d| d <= today.as_str());
+            let have = |n: &usize| t.have.get(&vid(n)).is_some_and(|h| matches!(h["status"].as_str(), Some("done" | "downloading" | "queued" | "paused")));
+            let mut all: Vec<usize> = (0..t.videos.len()).filter(|n| t.videos[*n]["season"].as_i64().unwrap_or(1) > 0).filter(out).collect();
+            all.sort_by_key(|n| (t.videos[*n]["season"].as_i64().unwrap_or(1), t.videos[*n]["episode"].as_i64().unwrap_or(0)));
+            let from = next_episode(t).and_then(|n| all.iter().position(|x| *x == n)).unwrap_or(0);
+            let ids = |l: Vec<usize>| l.iter().map(vid).filter(|v| !v.is_empty()).collect::<Vec<_>>();
+            let next = ids(all.iter().skip(from).filter(|n| !have(n)).take(3).copied().collect());
+            let season = ids(t.shown.iter().filter(|n| out(n) && !have(n)).copied().collect());
+            let new = ids(all.iter().filter(|n| !have(n) && !t.have.get(&vid(n)).is_some_and(|h| h["watched"] == true)).copied().collect());
+            let whole = ids(all.iter().filter(|n| !have(n)).copied().collect());
+            Some((t.name.clone(), season_label(t.seasons.get(t.season).copied().unwrap_or(1)), next, season, new, whole))
+        }).flatten();
+        if let Some((name, label, next, season, new, whole)) = some {
+            use crate::menu::{row, row2};
+            let ic = ui.global::<crate::Icons>();
+            let many = |n: usize| format!("{n} episode{}", if n == 1 { "" } else { "s" });
+            let mut rows = vec![];
+            if next.len() > 1 && next.len() < whole.len() { rows.push(row("next", ic.get_download(), &format!("The next {}", many(next.len())))); }
+            if !season.is_empty() { rows.push(row2("season", ic.get_download(), &label, &many(season.len()))); }
+            if new.len() > season.len() && new.len() < whole.len() { rows.push(row2("new", ic.get_download(), "Everything you haven't watched", &many(new.len()))); }
+            if whole.len() > season.len() { rows.push(row2("whole", ic.get_download(), "The whole show", &many(whole.len()))); }
+            if rows.is_empty() { return crate::toast(ui.as_weak(), "All of it is on your phone, or on its way".into()); }
+            return crate::menu::open(ui, "Download", &name, rows, move |ui, k| fetch(ui, None, match k { "next" => next, "season" => season, "new" => new, _ => whole }));
+        }
+    }
+    fetch(ui, n, vec![]);
+}
+fn fetch(ui: &AppWindow, n: Option<usize>, episodes: Vec<String>) {
     let Some(engine) = engine() else { return };
     let Some((typ, id, body, label)) = crate::detail::with_title(|t| {
+        if !episodes.is_empty() { return (t.typ.clone(), t.id.clone(), json!({ "episodes": episodes }), format!("{} episode{}", episodes.len(), if episodes.len() == 1 { "" } else { "s" })); }
         match n {
             Some(n) => { let v = t.videos.get(n).unwrap_or(&Value::Null); (t.typ.clone(), t.id.clone(), json!({ "episodes": [v["id"]] }), format!("S{} E{}", v["season"].as_i64().unwrap_or(1), v["episode"].as_i64().unwrap_or(1))) }
             None if t.typ == "movie" || t.seasons.is_empty() => (t.typ.clone(), t.id.clone(), json!({ "season": null }), t.name.clone()),
@@ -638,7 +688,7 @@ pub fn download(ui: &AppWindow, n: Option<usize>) {
     let w = ui.as_weak();
     crate::rt().spawn(async move {
         match engine.call("POST", "/api/discover/bulk", Some(body)).await {
-            Ok(_) => crate::toast(w, format!("{label} — picking the best streams; see Downloads")),
+            Ok(_) => crate::toast(w, format!("{label}: finding the best source. See Downloads")),
             Err(e) => crate::toast(w, format!("Couldn't download: {e}")),
         }
     });
