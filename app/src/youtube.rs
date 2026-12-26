@@ -505,7 +505,14 @@ pub fn play_from(ui: &AppWindow, v: Value, at: Option<f64>) {
                 None => crate::player::fail_turn(w.clone(), "Couldn't open this video".into(), turn),
             }
         };
-        let ((), details) = tokio::join!(start, engine.call("GET", &vpath, None));
+        let ((), mut details) = tokio::join!(start, engine.call("GET", &vpath, None));
+        // (the video plays on what was loaded; what's under it is asked for again when the connection is better)
+        for wait in [3, 10, 30] {
+            if details.is_ok() { break; }
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            if lumen::jobs::NO_NET.load(std::sync::atomic::Ordering::Relaxed) { continue; }
+            details = engine.call("GET", &vpath, None).await;
+        }
         let avatar = details.as_ref().ok().and_then(|d| d["avatar"].as_str()).map(String::from);
         // The title without the shouting, and about how many didn't like it: both come after the page, not before it.
         {

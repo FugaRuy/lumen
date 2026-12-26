@@ -4,6 +4,7 @@
 //! (Cinemeta posters for movies and shows, Deezer for album art, Open Library for books).
 //! Nothing is invented: if no real cover exists, the card keeps its plain placeholder.
 
+use crate::again::Again;
 use crate::db::Item;
 use crate::App;
 use serde_json::Value;
@@ -332,7 +333,7 @@ async fn screen_online(app: &App, title: &str, year: Option<i64>, series: bool) 
 }
 
 async fn get(app: &App, url: &str) -> Option<Value> {
-    app.http.get(url).timeout(Duration::from_secs(12)).send().await.ok()?.error_for_status().ok()?.json().await.ok()
+    app.http.get(url).timeout(Duration::from_secs(12)).again().await.ok()?.error_for_status().ok()?.json().await.ok()
 }
 
 /// Deezer's catalogue (no account needed): the album's art, or the album art of the song.

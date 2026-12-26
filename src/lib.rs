@@ -4,6 +4,7 @@
 macro_rules! re { ($p:expr) => {{ static R: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new($p).unwrap()); &*R }}; }
 
 pub mod addons;
+pub mod again;
 pub mod api;
 pub mod auth;
 pub mod backup;

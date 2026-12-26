@@ -1,6 +1,7 @@
 //! Stremio addon support: add any addon by its manifest.json URL, browse catalogs, search,
 //! open titles (seasons/episodes) and get streams. Torrent streams go through Lumen's own
 //! torrent engine, so the kill switch, risky-file blocking and virus scanning still apply.
+use crate::again::Again;
 use crate::{db::{now, Entry}, jobs, protect, torrent, App};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
@@ -103,7 +104,7 @@ async fn get_json(app: &App, url: &str, ttl: Duration) -> Result<Value> {
             return Ok(v.clone());
         }
     }
-    let r = app.http.get(url).header(reqwest::header::USER_AGENT, UA).timeout(Duration::from_secs(25)).send().await
+    let r = app.http.get(url).header(reqwest::header::USER_AGENT, UA).timeout(Duration::from_secs(25)).again().await
         .map_err(|e| anyhow!("Couldn't reach {}: {e}", url.split('/').nth(2).unwrap_or(url)))?;
     if !r.status().is_success() {
         let host = url.split('/').nth(2).unwrap_or(url);

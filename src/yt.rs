@@ -9,6 +9,7 @@
 //!   (only the first 4 characters of a hash of the video id are sent).
 //! - YouTube Music: home shelves, albums / playlists, and radio ("up next") for any song.
 
+use crate::again::Again;
 use crate::{ytaccount, ytjs, ytjs::Edition, App};
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Map, Value};
@@ -140,7 +141,7 @@ pub(crate) async fn who(app: &App, a: &ytaccount::Account) -> Result<Value> {
         .header("User-Agent", UA).header("Origin", origin).header("X-Youtube-Client-Name", "1").header("X-Youtube-Client-Version", WEB_VERSION)
         .timeout(Duration::from_secs(15)).json(&json!({ "context": context("WEB", WEB_VERSION, json!({})), "deviceTheme": "DEVICE_THEME_SELECTED", "userInterfaceTheme": "USER_INTERFACE_THEME_DARK" }));
     for (k, v) in a.headers(origin) { r = r.header(k, v); }
-    let v: Value = r.send().await?.json().await?;
+    let v: Value = r.again().await?.json().await?;
     let h = find(&v, "activeAccountHeaderRenderer").ok_or_else(|| anyhow!("YouTube didn't say who that is"))?;
     let detail = [txt(&h["channelHandle"]), txt(&h["email"])].into_iter().find(|t| !t.is_empty()).unwrap_or_default();
     Ok(json!({ "name": txt(&h["accountName"]), "detail": detail, "photo": best_thumb(&h["accountPhoto"]) }))
@@ -167,7 +168,7 @@ async fn call_q(app: &App, music: bool, endpoint: &str, query: &str, mut body: V
     if let Some(id) = known { r = r.header("X-Goog-Visitor-Id", id); }
     let mut account = None;
     if let Some((headers, id)) = signed_in { for (k, v) in headers { r = r.header(k, v); } account = id; }
-    let resp = r.send().await.context("Couldn't reach YouTube")?;
+    let resp = r.again().await.context("Couldn't reach YouTube")?;
     let status = resp.status();
     if !status.is_success() { bail!("YouTube answered {status}"); }
     if let Some(id) = &account { ytaccount::keep(app, id, resp.headers()); }
@@ -366,7 +367,7 @@ pub async fn search(app: &App, q: &str, filter: &str, how: (&str, &str, &str), c
 
 pub async fn suggestions(app: &App, q: &str) -> Result<Vec<String>> {
     let url = format!("https://suggestqueries-clients6.youtube.com/complete/search?client=youtube&ds=yt&hl=en&q={}", crate::jobs::urlenc(q));
-    let t = app.http.get(url).header("User-Agent", UA).timeout(Duration::from_secs(5)).send().await?.text().await?;
+    let t = app.http.get(url).header("User-Agent", UA).timeout(Duration::from_secs(5)).again().await?.text().await?;
     // window.google.ac.h(["q",[["a",0,[]],…],…])
     let start = t.find('[').ok_or_else(|| anyhow!("no suggestions"))?;
     let end = t.rfind(']').ok_or_else(|| anyhow!("no suggestions"))?;
@@ -477,7 +478,7 @@ pub async fn playlist_feed(app: &App, playlist_id: &str) -> Result<Vec<Value>> {
     feed(app, &format!("playlist_id={playlist_id}")).await
 }
 async fn feed(app: &App, q: &str) -> Result<Vec<Value>> {
-    let xml = app.http.get(format!("{}?{q}", std::env::var("LUMEN_YT_FEED").unwrap_or_else(|_| "https://www.youtube.com/feeds/videos.xml".into()))).header("User-Agent", UA).timeout(Duration::from_secs(10)).send().await?.error_for_status()?.text().await?;
+    let xml = app.http.get(format!("{}?{q}", std::env::var("LUMEN_YT_FEED").unwrap_or_else(|_| "https://www.youtube.com/feeds/videos.xml".into()))).header("User-Agent", UA).timeout(Duration::from_secs(10)).again().await?.error_for_status()?.text().await?;
     let doc = roxmltree::Document::parse(&xml)?;
     let mut out = vec![];
     let author = doc.descendants().find(|n| n.tag_name().name() == "author").and_then(|a| a.children().find(|c| c.tag_name().name() == "name")).and_then(|n| n.text()).unwrap_or("").to_string();
@@ -663,6 +664,8 @@ async fn find_stream(app: &App, id: &str, audio_only: bool) -> Result<Value> {
     let told = errors.iter().map(|(n, e)| format!("{}: {}", PLAYER_CLIENTS[*n].shown, if is_robot(e) { "robot check" } else { e.trim_start_matches("link refused ") })).collect::<Vec<_>>().join(" · ");
     eprintln!("  YouTube {id}: {told}");
     if errors.iter().any(|e| e.1.starts_with("(no answer")) && errors.iter().all(|e| e.1.starts_with("(no answer") || e.1.starts_with("(not signed in")) { bail!("YouTube doesn't answer. Is your internet slow or gone?"); }
+    // Not everyone got an answer: then it isn't sure that signing in would help.
+    if errors.iter().any(|e| e.1.starts_with("(no answer") || e.1 == "link refused no answer") { bail!("The connection to YouTube keeps breaking off. Try again in a moment.\n({told})"); }
     let refused = errors.iter().any(|e| is_robot(&e.1) || e.1.starts_with("link refused"));
     // The plainest reason, if it's about the video itself (e.g. "Video unavailable").
     if let Some((_, e)) = errors.iter().find(|e| !e.1.starts_with("link refused") && !is_robot(&e.1) && !e.1.starts_with("(") && (!refused || PLAYER_CLIENTS[e.0].name == "VISIONOS")) { bail!("{e}"); }
@@ -680,7 +683,7 @@ enum Answer { Works(Value), Later(Instant, Value) }
 async fn opens(app: &App, v: &Value, ua: &str) -> std::result::Result<(), String> {
     let live = v["live"] == true;
     let Some(u) = (if live { v["video"].as_str() } else { v["audio"].as_str() }) else { return Err("no link".into()) };
-    let get = |from: u64, to: u64| app.http.get(u).header("User-Agent", ua).header("Range", format!("bytes={from}-{to}")).timeout(Duration::from_secs(6)).send();
+    let get = |from: u64, to: u64| app.http.get(u).header("User-Agent", ua).header("Range", format!("bytes={from}-{to}")).timeout(Duration::from_secs(6)).again();
     let start = async {
         let mut r = get(0, 16383).await.map_err(|_| "no answer".to_string())?;
         if !r.status().is_success() { return Err(r.status().as_u16().to_string()); }
@@ -728,7 +731,7 @@ async fn ask(app: &App, n: usize, id: &str, audio_only: bool) -> Result<Answer> 
         .header("Origin", "https://www.youtube.com").timeout(Duration::from_secs(10)).json(&body);
     if let Some(v) = &visitor { r = r.header("X-Goog-Visitor-Id", v); }
     if let Some((headers, _)) = &who { for (k, v) in headers { r = r.header(*k, v); } }
-    let r = r.send().await.map_err(|e| anyhow!("(no answer: {})", e.without_url()))?;
+    let r = r.again().await.map_err(|e| anyhow!("(no answer: {})", e.without_url()))?;
     if !r.status().is_success() { bail!("(YouTube answered {})", r.status().as_u16()); }
     if let Some((_, Some(id))) = &who { ytaccount::keep(app, id, r.headers()); }
     let mut v: Value = r.json().await?;
@@ -841,7 +844,7 @@ pub async fn caption(app: &App, id: &str, key: &str) -> Result<std::path::PathBu
     let mut said = String::new();
     for wait in [0, 1500, 4000] {
         tokio::time::sleep(Duration::from_millis(wait)).await;
-        let r = app.http.get(u.clone()).header("User-Agent", st["ua"].as_str().unwrap_or("")).timeout(Duration::from_secs(15)).send().await.map_err(|e| anyhow!("{}", e.without_url()))?;
+        let r = app.http.get(u.clone()).header("User-Agent", st["ua"].as_str().unwrap_or("")).timeout(Duration::from_secs(15)).again().await.map_err(|e| anyhow!("{}", e.without_url()))?;
         let code = r.status().as_u16();
         let body = r.text().await.unwrap_or_default();
         if code == 200 && body.contains("-->") {
@@ -925,9 +928,15 @@ pub mod device {
             *LAST.lock() = Some(Instant::now());
         }
     }
+    /// Asked for a part, no answer yet. How long that takes says something about the way to YouTube, not about how much comes
+    /// through: a fast connection that has to wait a second for its first answer isn't a slow one.
+    pub struct Asking;
+    static ASKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    impl Asking { pub fn start() -> Self { ASKED.fetch_add(1, Relaxed); Asking } }
+    impl Drop for Asking { fn drop(&mut self) { ASKED.fetch_sub(1, Relaxed); } }
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     /// Nothing came in for a few seconds: the connection isn't slow, it's gone.
-    pub fn gone() -> bool { METER.lock().waiting > 0 && LAST.lock().is_some_and(|t| t.elapsed() > Duration::from_secs(3)) }
+    pub fn gone() -> bool { (METER.lock().waiting > 0 || ASKED.load(Relaxed) > 0) && LAST.lock().is_some_and(|t| t.elapsed() > Duration::from_secs(3)) }
     /// Something from YouTube is playing and coming in right now: a download leaves it the room.
     pub fn watching() -> bool { LAST.lock().is_some_and(|t| t.elapsed() < Duration::from_secs(5)) }
     impl Drop for Waiting {
@@ -938,8 +947,8 @@ pub mod device {
             if gone { (m.busy, m.bytes, m.since) = (Duration::ZERO, 0, (m.waiting > 0).then(Instant::now)); return; }
             if m.waiting == 0 { if let Some(t) = m.since.take() { m.busy += t.elapsed(); } }
             let busy = m.busy + m.since.map(|t| t.elapsed()).unwrap_or_default();
-            // Enough to say something: a second of waiting, or a good piece in less.
-            if (busy.as_millis() >= 1000 && m.bytes > 0) || m.bytes >= 2 << 20 {
+            // Enough to say something: a second of waiting with a good piece in it, a few seconds with anything, or a lot in less.
+            if (busy.as_millis() >= 1000 && m.bytes >= 96 << 10) || (busy.as_millis() >= 3000 && m.bytes > 0) || m.bytes >= 2 << 20 {
                 let now = (m.bytes as f64 * 8.0 / busy.as_secs_f64().max(0.02)) as u64;
                 let old = SPEED.load(Relaxed);
                 // The harmonic mean: one slow second counts at once, one fast second not too much.
@@ -1002,7 +1011,7 @@ pub async fn sponsor_segments(app: &App, id: &str) -> Value {
     // (LUMEN_SB_API: a pretend service for tests)
     let at = std::env::var("LUMEN_SB_API").unwrap_or_else(|_| "https://sponsor.ajay.app".into());
     let url = format!("{at}/api/skipSegments/{}?categories={}&actionTypes=%5B%22skip%22%5D", &hash[..4], crate::jobs::urlenc(&cats_json));
-    let got: Value = match app.http.get(url).header("User-Agent", "Lumen").timeout(Duration::from_secs(5)).send().await {
+    let got: Value = match app.http.get(url).header("User-Agent", "Lumen").timeout(Duration::from_secs(5)).again().await {
         Ok(r) if r.status().is_success() => r.json().await.unwrap_or(json!([])),
         _ => json!([]),
     };
@@ -1753,7 +1762,7 @@ impl Link {
     async fn get(&mut self, from: u64, to: u64) -> std::result::Result<reqwest::Response, String> {
         let mut tries = 0;
         loop {
-            let w = device::Waiting::start();
+            let w = device::Asking::start();
             let ask = self.app.http.get(&self.url).header("User-Agent", &self.ua).header("Range", format!("bytes={from}-{to}")).timeout(Duration::from_secs(6 * 3600)).send();
             let resp = tokio::time::timeout(Duration::from_secs(20), ask).await;
             drop(w);

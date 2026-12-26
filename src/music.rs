@@ -4,6 +4,7 @@
 //!
 //! Spotify doesn't let anyone download its audio, so a Spotify playlist or album is read for
 //! its track list and every song is fetched from YouTube Music instead (the way spotDL works).
+use crate::again::Again;
 use crate::{
     db::{now, Track},
     jobs, ytdlp, App,
@@ -117,7 +118,7 @@ async fn ytm_search(app: &App, q: &str, kind: &str) -> Result<Vec<Value>> {
         .header("Origin", "https://music.youtube.com")
         .header("X-Youtube-Client-Name", "67")
         .header("X-Youtube-Client-Version", YTM_VERSION)
-        .json(&body).send().await?.error_for_status()?.json().await?;
+        .json(&body).again().await?.error_for_status()?.json().await?;
     Ok(parse_ytm(&v, kind))
 }
 
@@ -275,7 +276,7 @@ async fn spotify_tracks(app: &App, kind: &str, id: &str) -> Result<(String, Stri
     let html = app.http.get(&url)
         .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
         .header("Accept-Language", "en")
-        .send().await.map_err(|e| anyhow!("Couldn't reach Spotify: {e}"))?
+        .again().await.map_err(|e| anyhow!("Couldn't reach Spotify: {e}"))?
         .error_for_status().map_err(|e| anyhow!("Spotify said no: {e}"))?
         .text().await?;
     parse_spotify_embed(&html, kind)
@@ -455,12 +456,12 @@ pub async fn lyrics(app: &App, id: i64) -> Result<Value> {
     if !it.album.is_empty() { url += &format!("&album_name={}", enc(&it.album)); }
     if let Some(d) = it.duration { url += &format!("&duration={}", d.round() as i64); }
     let mut hit: Option<Value> = None;
-    if let Ok(r) = app.http.get(&url).header("User-Agent", ua).send().await {
+    if let Ok(r) = app.http.get(&url).header("User-Agent", ua).again().await {
         if r.status().is_success() { hit = r.json::<Value>().await.ok(); }
     }
     if hit.is_none() {
         let q = format!("https://lrclib.net/api/search?q={}", enc(&format!("{artist} {title}")));
-        if let Ok(r) = app.http.get(&q).header("User-Agent", ua).send().await {
+        if let Ok(r) = app.http.get(&q).header("User-Agent", ua).again().await {
             if let Ok(Value::Array(list)) = r.json::<Value>().await {
                 hit = list.into_iter().find(|x| x["syncedLyrics"].is_string() || x["plainLyrics"].is_string());
             }

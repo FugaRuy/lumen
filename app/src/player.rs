@@ -1177,6 +1177,8 @@ fn keep_up(ui: &AppWindow, m: &Mpv, loaded: bool, pos: f64) {
     // (a smaller size doesn't help when nothing comes in at all; it goes on when the connection is back)
     if lumen::yt::device::gone() { h.stalled = Duration::ZERO; return; }
     if !slow && !weak { return; }
+    // Far more comes through than this size needs: it's waiting for an answer, and a smaller size would have to wait as long.
+    if !weak && sizes.iter().any(|s| s.0 == size && s.2 as f64 * 2.5 < speed) { h.stalled = Duration::ZERO; return; }
     let smaller: Vec<_> = sizes.iter().filter(|s| s.0 < size && s.0 >= if weak { 480 } else { 240 }).collect();
     let next = if slow { smaller.iter().find(|s| s.2 as f64 * 1.35 < speed).or(if speed > 0.0 { smaller.last() } else { smaller.first() }) } else { smaller.first() };
     h.stalled = Duration::ZERO;

@@ -1,5 +1,6 @@
 //! More for YouTube videos: comments, Watch later (kept in Lumen), calmer titles and pictures (DeArrow), an estimate of
 //! the dislikes (Return YouTube Dislike), and the small pictures you see while dragging through a video.
+use crate::again::Again;
 use crate::yt::{call, find, find_all, txt};
 use crate::{api::R, App};
 use anyhow::{anyhow, Result};
@@ -133,7 +134,7 @@ pub async fn calm(app: &App, id: &str, title: &str) -> Value {
         None => {
             let url = format!("{}/api/branding/{h}", std::env::var("LUMEN_CALM_API").unwrap_or_else(|_| "https://sponsor.ajay.app".into()));
             // (404: nobody wrote one for any of these)
-            let (v, sure) = match app.http.get(url).header("User-Agent", "Lumen").timeout(Duration::from_secs(5)).send().await {
+            let (v, sure) = match app.http.get(url).header("User-Agent", "Lumen").timeout(Duration::from_secs(5)).again().await {
                 Ok(r) if r.status().is_success() => (r.json::<Value>().await.unwrap_or(json!({})), true),
                 Ok(r) => (json!({}), r.status().as_u16() == 404),
                 Err(_) => (json!({}), false),
@@ -150,7 +151,7 @@ pub async fn calm(app: &App, id: &str, title: &str) -> Value {
 pub async fn dislikes(app: &App, id: &str) -> Option<String> {
     if !app.settings().show_dislikes { return None; }
     let url = format!("{}/votes?videoId={id}", std::env::var("LUMEN_VOTES_API").unwrap_or_else(|_| "https://returnyoutubedislikeapi.com".into()));
-    let v: Value = app.http.get(url).header("User-Agent", "Lumen").timeout(Duration::from_secs(6)).send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
+    let v: Value = app.http.get(url).header("User-Agent", "Lumen").timeout(Duration::from_secs(6)).again().await.ok()?.error_for_status().ok()?.json().await.ok()?;
     v["dislikes"].as_u64().map(crate::measure::count)
 }
 

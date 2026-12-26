@@ -1,5 +1,6 @@
 //! What a reader keeps with a book: bookmarks, marked sentences and notes; finding words in it; and what a word means.
 
+use crate::again::Again;
 use crate::App;
 use serde_json::{json, Value};
 
@@ -125,7 +126,7 @@ pub fn meanings(v: &Value, word: &str, lang: &str) -> Vec<Value> {
 async fn ask(app: &App, word: &str) -> anyhow::Result<Value> {
     let base = std::env::var("LUMEN_WORDS_API").unwrap_or_else(|_| "https://en.wiktionary.org".into());
     let r = app.http.get(format!("{base}/api/rest_v1/page/definition/{}?redirect=true", crate::jobs::urlenc(word).replace('+', "%20")))
-        .header("User-Agent", "Lumen (https://github.com/FugaRuy/lumen)").timeout(std::time::Duration::from_secs(10)).send().await.map_err(|_| anyhow::anyhow!("Couldn't reach the dictionary. Is there internet?"))?;
+        .header("User-Agent", "Lumen (https://github.com/FugaRuy/lumen)").timeout(std::time::Duration::from_secs(10)).again().await.map_err(|_| anyhow::anyhow!("Couldn't reach the dictionary. Is there internet?"))?;
     if r.status().as_u16() == 404 { return Ok(Value::Null); }
     Ok(r.error_for_status().map_err(|e| anyhow::anyhow!("The dictionary said {}", e.status().map(|s| s.as_u16()).unwrap_or(0)))?.json().await?)
 }

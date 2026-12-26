@@ -14,6 +14,7 @@
 //! * `manga`: request + `title author artist description genres status cover`.
 //! * `chapters`: request + `list` + `item {name,url,number,date,scanlator}` + `next` + `order`.
 //! * `pages`: request + `images` (or `list` + `image`) + `next`.
+use crate::again::Again;
 use anyhow::{anyhow, bail, Result};
 use regex::Regex;
 use scraper::{ElementRef, Html, Selector};
@@ -291,7 +292,7 @@ async fn fetch(src: &Src, r: &Req) -> Result<(String, String)> {
     if let Some((_, ua)) = passed_for(&host).filter(|x| !x.1.is_empty()) { put("User-Agent", &ua); }
     let mut rb = client().request(method, &r.url).headers(h);
     if let Some(b) = &r.body { rb = rb.body(b.clone()); }
-    let res = rb.send().await.map_err(|e| anyhow!("Couldn't reach {host}: {}", short_err(&e)))?;
+    let res = rb.again().await.map_err(|e| anyhow!("Couldn't reach {host}: {}", short_err(&e)))?;
     keep_cookies(&host, &res);
     let status = res.status();
     let final_url = res.url().to_string();
@@ -1323,7 +1324,7 @@ pub async fn fetch_image(headers: &[(String, String)], url: &str) -> Result<(Vec
     let mut last = None;
     for attempt in 0..3 {
         if attempt > 0 { tokio::time::sleep(Duration::from_millis(700 * attempt)).await; }
-        match client().get(url).headers(h.clone()).timeout(Duration::from_secs(60)).send().await {
+        match client().get(url).headers(h.clone()).timeout(Duration::from_secs(60)).again().await {
             Ok(res) if res.status().is_success() => {
                 let ct = res.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
                 let b = res.bytes().await?.to_vec();

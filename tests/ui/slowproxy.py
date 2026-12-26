@@ -1,23 +1,27 @@
-# python3 slowproxy.py LISTEN TARGET SECONDS : forwards after a wait (/tmp/slow holds the seconds, when it's there)
-import socket,threading,sys,time,os
-L,T,W=int(sys.argv[1]),int(sys.argv[2]),float(sys.argv[3])
-def wait():
-    try: return float(open('/tmp/slow').read())
-    except Exception: return W
-def pipe(a,b,slow):
+# slowproxy.py LISTEN TARGET DELAY_MS KBIT [LOSS%]  — a bad connection between Lumen and a pretend site
+import asyncio, sys, random
+L,T,D,K=int(sys.argv[1]),int(sys.argv[2]),float(sys.argv[3])/1000,float(sys.argv[4])*125
+LOSS=float(sys.argv[5]) if len(sys.argv)>5 else 0
+free=[0.0]
+async def pump(r,w,slow):
+    loop=asyncio.get_event_loop()
     try:
         while True:
-            d=a.recv(65536)
-            if not d: break
-            if slow: time.sleep(wait())
-            b.sendall(d)
-    except OSError: pass
-    for x in (a,b):
-        try: x.shutdown(2)
-        except OSError: pass
-def one(c):
-    try: s=socket.create_connection(('127.0.0.1',T))
-    except OSError: c.close(); return
-    threading.Thread(target=pipe,args=(c,s,True),daemon=True).start(); pipe(s,c,False)
-l=socket.create_server(('127.0.0.1',L)); 
-while True: c,_=l.accept(); threading.Thread(target=one,args=(c,),daemon=True).start()
+            b=await r.read(16384)
+            if not b: break
+            if slow:
+                now=loop.time(); free[0]=max(free[0],now)+len(b)/K; await asyncio.sleep(free[0]-now)
+            w.write(b); await w.drain()
+    except Exception: pass
+    try: w.close()
+    except Exception: pass
+async def on(r,w):
+    await asyncio.sleep(D*2)               # connecting: there and back
+    if random.random()*100<LOSS: w.close(); return
+    try: r2,w2=await asyncio.open_connection('127.0.0.1',T)
+    except Exception: w.close(); return
+    await asyncio.sleep(D*2)
+    await asyncio.gather(pump(r,w2,False),pump(r2,w,True))
+async def main():
+    s=await asyncio.start_server(on,'127.0.0.1',L); await s.serve_forever()
+asyncio.run(main())

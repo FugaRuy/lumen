@@ -4,6 +4,7 @@
 //! a second. The JavaScript runs in QuickJS (on the phone) or Deno/Node (elsewhere), in a process of its own.
 //! yt-dlp itself isn't started for this.
 
+use crate::again::Again;
 use crate::App;
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
@@ -84,7 +85,7 @@ async fn current(app: &App) -> Result<String> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     if let Some((t, id)) = &known { if now.saturating_sub(*t) < 12 * 3600 { return Ok(id.clone()); } }
     let ask = async {
-        let t = app.http.get(format!("{}/iframe_api", base())).timeout(Duration::from_secs(10)).send().await?.text().await?;
+        let t = app.http.get(format!("{}/iframe_api", base())).timeout(Duration::from_secs(10)).again().await?.text().await?;
         version_in(&t).ok_or_else(|| anyhow!("YouTube didn't say which player it uses"))
     };
     match ask.await {
@@ -125,7 +126,7 @@ pub async fn player(app: &App, edition: Edition) -> Result<Player> {
     if let Some((at, why)) = &*failed { if at.elapsed() < Duration::from_secs(600) { bail!("{why}"); } }
     let made = async {
         let t = Instant::now();
-        let script = app.http.get(format!("{}/s/player/{id}/{}", base(), edition.path())).timeout(Duration::from_secs(60)).send().await?.error_for_status().map_err(|e| e.without_url())?.text().await?;
+        let script = app.http.get(format!("{}/s/player/{id}/{}", base(), edition.path())).timeout(Duration::from_secs(60)).again().await?.error_for_status().map_err(|e| e.without_url())?.text().await?;
         let sts = stamp_in(&script).ok_or_else(|| anyhow!("YouTube's player script looks different"))?;
         let v = run(app, &json!({ "type": "player", "player": script, "requests": [], "output_preprocessed": true })).await?;
         let small = v["preprocessed_player"].as_str().ok_or_else(|| anyhow!("YouTube's player script looks different"))?;

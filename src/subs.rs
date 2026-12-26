@@ -1,6 +1,7 @@
 //! Subtitles that aren't in the video itself: files next to it or in its torrent, the ones a subtitle source has, and a file of
 //! your own. The player gets them as files it can read: old Russian, Greek or Polish ones are rewritten (the phone's player
 //! only knows today's way of writing letters).
+use crate::again::Again;
 use crate::db::Item;
 use crate::{torrent, App};
 use anyhow::{anyhow, bail, Result};
@@ -174,7 +175,7 @@ pub async fn inside(app: &App, it: &Item) -> Vec<Value> {
     let mut out = vec![];
     for (i, lang, title) in l.into_iter().take(3) {
         // (a page in the player's own reader, so it comes in before the film does)
-        let get = async { anyhow::Ok(app.http.get(app.here(&format!("/torrent/{hash}/{i}"))).send().await?.error_for_status()?.bytes().await?) };
+        let get = async { anyhow::Ok(app.http.get(app.here(&format!("/torrent/{hash}/{i}"))).again().await?.error_for_status()?.bytes().await?) };
         let Ok(Ok(b)) = tokio::time::timeout(Duration::from_secs(40), get).await else { continue };
         match store(app, it.id, &files[i], &b, lang, title, false) { Ok(v) => out.push(v), Err(e) => eprintln!("subtitles: {}: {e}", files[i]) }
     }
@@ -203,7 +204,7 @@ pub async fn online(app: &App, it: &Item) -> Result<Vec<Value>> {
 /// Gets one of those and keeps it with the video.
 pub async fn take(app: &App, id: i64, url: &str, lang: &str, title: &str, on: bool) -> Result<Value> {
     if !url.starts_with("http") { bail!("That isn't a link"); }
-    let r = app.http.get(url).timeout(Duration::from_secs(30)).send().await?.error_for_status()?;
+    let r = app.http.get(url).timeout(Duration::from_secs(30)).again().await?.error_for_status()?;
     if r.content_length().is_some_and(|n| n > 20 << 20) { bail!("That's too big for subtitles"); }
     let b = r.bytes().await?;
     store(app, id, url, &b, code(lang), title, on)

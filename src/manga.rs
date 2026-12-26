@@ -2,6 +2,7 @@
 //! library with categories, chapter lists with read / bookmark / download state, library updates,
 //! history, migration between sources, reading online through a picture cache, and offline
 //! downloads (CBZ with ComicInfo.xml, like Mihon).
+use crate::again::Again;
 use crate::{
     api::R,
     auth::Local,
@@ -1330,7 +1331,7 @@ async fn history_remove(State(app): State<App>, Json(b): Json<Value>) -> R {
 
 async fn fetch_json(url: &str) -> Result<Value> {
     let res = reqwest::Client::builder().user_agent(msrc::UA).timeout(Duration::from_secs(25)).build()?
-        .get(url).send().await.map_err(|e| anyhow!("Couldn't reach {}: {e}", msrc::host_of(url)))?;
+        .get(url).again().await.map_err(|e| anyhow!("Couldn't reach {}: {e}", msrc::host_of(url)))?;
     if !res.status().is_success() { bail!("{} answered with an error ({})", msrc::host_of(url), res.status()); }
     let t = res.text().await?;
     serde_json::from_str(t.trim_start_matches('\u{feff}')).map_err(|_| anyhow!("That link doesn't lead to a Lumen source or source list (JSON)"))

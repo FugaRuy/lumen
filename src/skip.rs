@@ -1,5 +1,6 @@
 //! Where a series' intro, recap and ending are, so they can be skipped: from free lists made by viewers. They're asked by
 //! the number of the title only: AniSkip for anime, SkipDB and TheIntroDB for the rest. Nothing is ever sent in.
+use crate::again::Again;
 use crate::{addons::split_video_id, api::R, App};
 use axum::{extract::{Path, Query, State}, routing::get, Json, Router};
 use serde_json::{json, Value};
@@ -51,7 +52,7 @@ fn aniskip(v: &Value, dur: f64) -> Vec<Part> {
 
 fn base(name: &str, real: &str) -> String { std::env::var("LUMEN_SKIP_API").map(|b| format!("{b}/{name}")).unwrap_or_else(|_| real.into()) }
 async fn read(app: &App, url: String) -> Value {
-    let r = app.http.get(url).header("User-Agent", "Lumen").timeout(Duration::from_secs(8)).send().await;
+    let r = app.http.get(url).header("User-Agent", "Lumen").timeout(Duration::from_secs(8)).again().await;
     match r { Ok(r) if r.status().is_success() => r.json().await.unwrap_or(Value::Null), _ => Value::Null }
 }
 
@@ -100,7 +101,7 @@ pub async fn live(app: &App) {
         ("theintrodb", "https://api.theintrodb.org/v2/media?imdb_id=tt0903747&season=1&episode=1"),
         ("aniskip", "https://api.aniskip.com/v2/skip-times/40028/1?types[]=op&types[]=ed&types[]=mixed-op&types[]=mixed-ed&types[]=recap&episodeLength=0"),
     ] {
-        let said = match app.http.get(url).header("User-Agent", "Lumen").timeout(Duration::from_secs(8)).send().await { Ok(r) => { let s = r.status().as_u16(); (s, r.text().await.unwrap_or_default()) } Err(e) => (0, e.to_string()) };
+        let said = match app.http.get(url).header("User-Agent", "Lumen").timeout(Duration::from_secs(8)).again().await { Ok(r) => { let s = r.status().as_u16(); (s, r.text().await.unwrap_or_default()) } Err(e) => (0, e.to_string()) };
         let v: Value = serde_json::from_str(&said.1).unwrap_or(Value::Null);
         println!("YT-LIVE {name}: {} {:?} from {}", said.0, if name == "aniskip" { aniskip(&v, 0.0) } else { segments(&v, 0.0) }, said.1.chars().take(260).collect::<String>().replace('\n', " "));
     }

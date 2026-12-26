@@ -1,5 +1,6 @@
 //! "Add a source": one box for every kind. You give a link; Lumen finds out what it is by asking it, tries it, and says
 //! what it found before anything is added. What it can't use, it says why.
+use crate::again::Again;
 use crate::{api::R, auth::Local, manga::one, msrc, App};
 use anyhow::{anyhow, bail, Result};
 use axum::{extract::State, routing::post, Extension, Json, Router};
@@ -19,7 +20,7 @@ async fn get(url: &str, login: Option<(&str, &str)>) -> Result<Got> {
     let mut r = c.get(url).header("Accept", "application/atom+xml, application/json, application/rss+xml, text/html;q=0.9, */*;q=0.8");
     if let Some((u, p)) = login { r = r.basic_auth(u, Some(p)); }
     let host = msrc::host_of(url);
-    let mut r = r.send().await.map_err(|e| if e.is_timeout() { anyhow!("{host} took too long to answer") } else { anyhow!("Couldn't reach {host}. Check the address and your internet") })?;
+    let mut r = r.again().await.map_err(|e| if e.is_timeout() { anyhow!("{host} took too long to answer") } else { anyhow!("Couldn't reach {host}. Check the address and your internet") })?;
     let h = |k: &str| r.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
     let (kind, check, status, last) = (h("content-type"), h("cf-mitigated") == "challenge", r.status().as_u16(), r.url().to_string());
     let mut body = vec![];

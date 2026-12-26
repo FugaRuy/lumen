@@ -2,6 +2,7 @@
 //! free books, Standard Ebooks' open feed, any OPDS catalog you add), audiobooks (LibriVox),
 //! comics & manga from links you paste (via gallery-dl) or your own comic server (OPDS),
 //! web novels (a generic chapter saver) and your own files.
+use crate::again::Again;
 use crate::{
     db::{now, Entry},
     jobs::{self, Job},
@@ -32,7 +33,7 @@ pub fn section_ok(s: &str) -> Result<&str> {
 async fn get_text(app: &App, url: &str, auth: Option<(&str, &str)>) -> Result<String> {
     let mut r = app.http.get(url).header("User-Agent", UA).timeout(Duration::from_secs(30));
     if let Some((u, p)) = auth { r = r.basic_auth(u, Some(p)); }
-    let res = r.send().await.map_err(|e| anyhow!("{}", crate::words::clear(&format!("Couldn't reach {}: {e}", host_of(url)))))?;
+    let res = r.again().await.map_err(|e| anyhow!("{}", crate::words::clear(&format!("Couldn't reach {}: {e}", host_of(url)))))?;
     if res.status() == reqwest::StatusCode::UNAUTHORIZED { bail!("{} wants your name and password. Remove it in Read → Books → Browse and add it again with them", host_of(url)); }
     let res = res.error_for_status().map_err(|e| anyhow!("{}", crate::words::clear(&format!("{}: {e}", host_of(url)))))?;
     Ok(res.text().await?)
@@ -808,9 +809,9 @@ async fn direct_file(app: &App, job: &Job, it: &crate::db::Item, dir: &Path, mut
     let have = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
     let whole = req.try_clone();
     if have > 0 { req = req.header("Range", format!("bytes={have}-")); }
-    let mut res = req.send().await.map_err(|e| anyhow!("Couldn't reach {}: {e}", host_of(&it.url)))?;
+    let mut res = req.again().await.map_err(|e| anyhow!("Couldn't reach {}: {e}", host_of(&it.url)))?;
     // Nothing after what's here already: that part isn't of this file, or it was complete. From the start, then.
-    if let (416, Some(r)) = (res.status().as_u16(), whole) { res = r.send().await?; }
+    if let (416, Some(r)) = (res.status().as_u16(), whole) { res = r.again().await?; }
     if res.status() == reqwest::StatusCode::UNAUTHORIZED { bail!("{} wants your name and password. Remove it in Read → Books → Browse and add it again with them", host_of(&it.url)); }
     let res = res.error_for_status()?;
     let ct = res.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
@@ -1031,7 +1032,7 @@ pub async fn export(app: &App, ids: &[i64], format: &str, name: &str) -> Result<
             let src = items[0].source_id.and_then(|x| app.db.source(x));
             let author = items[0].uploader.clone();
             let cover = match src.as_ref().map(|s| s.thumb.clone()).filter(|t| t.starts_with("http")) {
-                Some(u) => app.http.get(&u).header("User-Agent", UA).send().await.ok().and_then(|r| r.error_for_status().ok()),
+                Some(u) => app.http.get(&u).header("User-Agent", UA).again().await.ok().and_then(|r| r.error_for_status().ok()),
                 None => None,
             };
             let cover = match cover { Some(r) => r.bytes().await.ok().map(|b| b.to_vec()), None => None };

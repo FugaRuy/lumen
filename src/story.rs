@@ -1,5 +1,6 @@
 //! "Same story": an anime's manga, light novel and opening songs; a film's book and its music. From open lists: AniList and
 //! AnimeThemes for anime, Wikidata for what a film is based on, YouTube Music for soundtracks.
+use crate::again::Again;
 use crate::{addons, api::ApiErr, App};
 use anyhow::Result;
 use axum::{extract::{Path, Query, State}, Json};
@@ -12,7 +13,7 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
 /// Letters and numbers only, for comparing titles.
 fn bare(t: &str) -> String { t.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect() }
 
-async fn json_of(r: reqwest::RequestBuilder) -> Result<Value> { Ok(r.header("User-Agent", UA).header("Accept", "application/json").timeout(Duration::from_secs(12)).send().await?.error_for_status()?.json().await?) }
+async fn json_of(r: reqwest::RequestBuilder) -> Result<Value> { Ok(r.header("User-Agent", UA).header("Accept", "application/json").timeout(Duration::from_secs(12)).again().await?.error_for_status()?.json().await?) }
 
 /// The anime on AniList, by MyAnimeList number or by name and year.
 async fn anime(app: &App, mal: Option<u64>, name: &str, year: i64) -> Option<Value> {

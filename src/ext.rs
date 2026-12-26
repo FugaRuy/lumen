@@ -4,6 +4,7 @@
 //! chapters and pages.
 //!
 //! A manga or chapter from such a source is known by "x<number of the source>:<the source's own address for it>".
+use crate::again::Again;
 use crate::{api::R, auth::Local, db::now, manga::{exec, one, q_rows}, mihon::Msg, msrc::{Card, Chap, Info, Src}, App};
 use anyhow::{anyhow, bail, Context, Result};
 use axum::{extract::{Path, Query, State}, http::{header, HeaderValue, StatusCode}, response::{IntoResponse, Response}, routing::{get, post}, Extension, Json, Router};
@@ -244,7 +245,7 @@ fn client() -> &'static reqwest::Client {
 }
 async fn bytes(url: &str, max: usize) -> Result<Vec<u8>> {
     let host = crate::msrc::host_of(url);
-    let mut r = client().get(url).send().await.map_err(|_| anyhow!("Couldn't reach {host}. Check the link and your internet"))?;
+    let mut r = client().get(url).again().await.map_err(|_| anyhow!("Couldn't reach {host}. Check the link and your internet"))?;
     if !r.status().is_success() { bail!("{host} answered with error {} for {url}", r.status().as_u16()); }
     let mut out = vec![];
     while let Some(b) = r.chunk().await.map_err(|_| anyhow!("The download from {host} was cut off. Try again"))? { out.extend_from_slice(&b); if out.len() > max { bail!("{url} is too big to be a source"); } }
