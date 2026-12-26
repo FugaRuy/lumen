@@ -413,7 +413,7 @@ impl Db {
 
     /// Insert a source or return the existing one with the same URL.
     pub fn upsert_source(&self, url: &str, title: &str, kind: &str, thumb: &str) -> Result<i64> {
-        let c = self.c();
+        let (c, title) = (self.c(), crate::links::one_line(title));
         c.execute(
             "INSERT OR IGNORE INTO sources(url,title,kind,added_at,thumb) VALUES(?1,?2,?3,?4,?5)",
             params![url, title, kind, now(), thumb],
@@ -437,7 +437,7 @@ impl Db {
         }
         if let Some(t) = v.get("title").and_then(Value::as_str) {
             if !t.trim().is_empty() {
-                c.execute("UPDATE sources SET title=?2 WHERE id=?1", params![id, t.trim()])?;
+                c.execute("UPDATE sources SET title=?2 WHERE id=?1", params![id, crate::links::one_line(t)])?;
             }
         }
         Ok(())
@@ -494,7 +494,7 @@ impl Db {
         let n = c.execute(
             "INSERT OR IGNORE INTO items(source_id,url,title,uploader,duration,thumb,season,episode,idx,is_audio,added_at)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-            params![source_id, e.url, e.title, e.uploader, e.duration, e.thumb, e.season, e.episode, e.idx, e.audio as i64, now()],
+            params![source_id, e.url, crate::links::one_line(&e.title), crate::links::one_line(&e.uploader), e.duration, e.thumb, e.season, e.episode, e.idx, e.audio as i64, now()],
         )?;
         let id = c.query_row("SELECT id FROM items WHERE url=?1", params![e.url], |r| r.get(0))?;
         if e.date > 0 || !e.about.is_empty() { let _ = c.execute("UPDATE items SET date_upload=CASE WHEN ?2>0 THEN ?2 ELSE date_upload END, about=CASE WHEN ?3='' THEN about ELSE ?3 END WHERE id=?1", params![id, e.date, e.about]); }
@@ -518,7 +518,7 @@ impl Db {
     pub fn move_item(&self, id: i64, source_id: i64, season: Option<i64>, episode: Option<i64>, title: &str, thumb: &str) {
         let c = self.c();
         let _ = c.execute("UPDATE items SET source_id=?2, season=?3, episode=?4, idx=COALESCE(?3,0)*10000+COALESCE(?4,0) WHERE id=?1", params![id, source_id, season, episode]);
-        if !title.is_empty() { let _ = c.execute("UPDATE items SET title=?2 WHERE id=?1", params![id, title]); }
+        if !title.is_empty() { let _ = c.execute("UPDATE items SET title=?2 WHERE id=?1", params![id, crate::links::one_line(title)]); }
         if !thumb.is_empty() { let _ = c.execute("UPDATE items SET thumb=?2 WHERE id=?1", params![id, thumb]); }
     }
 
@@ -1046,8 +1046,22 @@ impl Db {
         Ok((id, new))
     }
 
+    /// Names that were saved before `one_line` was there. Once.
+    pub fn tidy_names(&self) {
+        if self.kv("names_tidied").is_some() { return; }
+        for t in ["items", "sources"] {
+            let odd: Vec<(i64, String)> = {
+                let c = self.c();
+                let Ok(mut st) = c.prepare(&format!("SELECT id, title FROM {t} WHERE title LIKE '%'||char(10)||'%' OR title LIKE '%'||char(9)||'%' OR title LIKE ' %' OR title LIKE '% ' OR title LIKE '%&%;%'")) else { continue };
+                st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+            };
+            for (id, n) in odd { let _ = self.c().execute(&format!("UPDATE {t} SET title=?2 WHERE id=?1"), params![id, crate::links::one_line(&n)]); }
+        }
+        self.set_kv("names_tidied", "1");
+    }
+
     pub fn rename_item(&self, id: i64, title: &str) {
-        let _ = self.c().execute("UPDATE items SET title=?2 WHERE id=?1", params![id, title]);
+        let _ = self.c().execute("UPDATE items SET title=?2 WHERE id=?1", params![id, crate::links::one_line(title)]);
     }
     pub fn set_thumb(&self, id: i64, thumb: &str) {
         let _ = self.c().execute("UPDATE items SET thumb=?2 WHERE id=?1", params![id, thumb]);
@@ -1057,7 +1071,7 @@ impl Db {
     }
 
     pub fn set_item_meta(&self, id: i64, artist: &str, album: &str) {
-        let _ = self.c().execute("UPDATE items SET artist=?2, album=?3 WHERE id=?1", params![id, artist, album]);
+        let _ = self.c().execute("UPDATE items SET artist=?2, album=?3 WHERE id=?1", params![id, crate::links::one_line(artist), crate::links::one_line(album)]);
     }
 
     /// Shelves of one section, with counts and reading progress.

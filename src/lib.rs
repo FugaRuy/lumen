@@ -291,6 +291,7 @@ pub async fn boot(data: PathBuf, port: u16) -> anyhow::Result<(App, axum::Router
         tokio::spawn(async move { addons::ensure_catalog(&app).await; addons::regroup_old(&app).await; });
     }
 
+    app.db.tidy_names();
     news::init(&app);
     app.auth.load(app.db.device_hashes());
     tokio::spawn(torrent::start(app.clone()));

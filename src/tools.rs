@@ -280,8 +280,12 @@ pub fn safe_name(s: &str) -> String {
         .map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c })
         .collect();
     let t = cleaned.trim().trim_matches('.').trim();
-    let t: String = t.chars().take(80).collect();
-    if t.is_empty() { "Other".into() } else { t }
+    // Phones allow 255 bytes for a whole name, and a Japanese letter takes 3, an emoji 4. What comes behind it (" [id].en.vtt.part")
+    // has to fit too.
+    let mut n = 0;
+    let t: String = t.chars().take(80).take_while(|c| { n += c.len_utf8(); n <= 180 }).collect();
+    let t = t.trim_end_matches(['.', ' ']);
+    if t.is_empty() { "Other".into() } else { t.into() }
 }
 
 /// Download the newest yt-dlp release, verify it against the official SHA2-256SUMS,
@@ -370,6 +374,9 @@ mod tests {
         assert_eq!(safe_name("a/b:c?"), "a_b_c_");
         assert_eq!(safe_name("..."), "Other");
         assert_eq!(safe_name(" Course "), "Course");
+        assert_eq!(safe_name(&"進".repeat(100)).len(), 180);
+        assert!(safe_name(&"😀".repeat(100)).len() <= 180);
+        assert_eq!(safe_name(&format!("{}. b", "a".repeat(79))), "a".repeat(79), "no dot or space at the end");
     }
 }
 

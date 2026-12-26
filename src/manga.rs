@@ -227,7 +227,7 @@ pub async fn refresh(app: &App, id: i64, details: bool, chapters: bool) -> Resul
     if details {
         let info = match info { Some(i) => i, None if crate::ext::is(&src) => bail!("The source didn't say anything about this manga"), None => msrc::details(&src, &m.url).await? };
         exec(app, "UPDATE sources SET title=CASE WHEN ?2='' THEN title ELSE ?2 END, thumb=CASE WHEN ?3='' THEN thumb ELSE ?3 END, author=?4, artist=?5, summary=?6, genres=?7, mstatus=?8 WHERE id=?1",
-            &[&id, &info.title, &info.cover, &info.author, &info.artist, &info.description, &info.genres.join(", "), &info.status]);
+            &[&id, &crate::links::one_line(&info.title), &info.cover, &info.author, &info.artist, &info.description, &info.genres.join(", "), &info.status]);
         if !info.cover.is_empty() && info.cover != m.thumb { let _ = std::fs::remove_file(cover_cache(app, id)); }
     }
     if !chapters { return Ok(Refreshed { new: vec![], total: 0 }); }
@@ -245,13 +245,13 @@ pub async fn refresh(app: &App, id: i64, details: bool, chapters: bool) -> Resul
             match existing {
                 Some((iid, Some(sid))) if sid == id => {
                     tx.execute("UPDATE items SET title=?2, idx=?3, chap_num=?4, date_upload=CASE WHEN ?5>0 THEN ?5 ELSE date_upload END, uploader=?6 WHERE id=?1",
-                        params![iid, ch.name, i as i64, ch.number, ch.date, ch.scanlator])?;
+                        params![iid, crate::links::one_line(&ch.name), i as i64, ch.number, ch.date, ch.scanlator])?;
                 }
                 Some(_) => {} // the same chapter belongs to another entry; leave it there
                 None => {
                     tx.execute("INSERT INTO items(source_id, url, title, uploader, idx, added_at, section, preset, chap_num, date_upload, new_at)
                                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, 'manga', 'msrc', ?7, ?8, ?9)",
-                        params![id, ch.url, ch.name, ch.scanlator, i as i64, now(), ch.number, ch.date, if mark_new { now() } else { 0 }])?;
+                        params![id, ch.url, crate::links::one_line(&ch.name), ch.scanlator, i as i64, now(), ch.number, ch.date, if mark_new { now() } else { 0 }])?;
                     new.push(tx.last_insert_rowid());
                 }
             }

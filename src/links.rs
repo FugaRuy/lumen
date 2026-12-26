@@ -113,6 +113,14 @@ pub fn unescape(s: &str) -> String {
     out
 }
 
+/// A name on one line, as it's meant to be read: no line breaks or rows of spaces, "&amp;" as "&", and none of the invisible
+/// characters that turn the rest of the line around.
+pub fn one_line(s: &str) -> String {
+    let odd = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}' | '\u{200b}') || c.is_control() && !c.is_whitespace();
+    if !s.contains('&') && !s.contains(odd) && !s.contains("  ") && !s.contains(['\n', '\r', '\t']) && s.trim().len() == s.len() { return s.to_string(); }
+    unescape(s).chars().filter(|c| !odd(*c)).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The words of a piece of HTML: a line for each paragraph, a dot for each point of a list.
 pub fn words(html: &str, most: usize) -> String {
     let mut out = String::new();
@@ -143,6 +151,11 @@ pub fn words(html: &str, most: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn names_on_one_line() {
+        for (a, b) in [("Line one\nLine two\r\n three", "Line one Line two three"), ("  a &amp; b  ", "a & b"), ("L'\u{202e}été", "L'été"), ("plain & simple", "plain & simple"), ("two  spaces", "two spaces"), ("進撃の巨人　完結編", "進撃の巨人　完結編")] { assert_eq!(super::one_line(a), b); }
+    }
+
     #[test]
     fn html_to_words() {
         assert_eq!(words("<p>In this one: <b>two</b> stories &amp; a song.</p><p>Links: <a href=\"https://x/1\">notes</a></p><ul><li>00:30 The start</li><li>12:10 Halfway</li></ul>", 900),

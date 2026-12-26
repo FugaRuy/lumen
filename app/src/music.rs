@@ -68,6 +68,8 @@ struct Player {
     last_media: (bool, i64),
     /// Start the next song here (seconds), e.g. "Listen" from a video.
     start_at: f64,
+    /// The song that waits in the bar, for which `start_at` is.
+    waits: Option<i64>,
     /// The turn in which a song was already looked up again after its link did not work.
     again: u64,
     /// The song that broke off last, and where.
@@ -208,7 +210,7 @@ thread_local! {
 /// Your music is back where it was, paused.
 fn music_back(ui: &AppWindow) {
     let Some((queue, order, at, shuffle, repeat, pos)) = WAITING.with(|w| w.borrow_mut().take()) else { return };
-    with(|p| { p.queue = queue; p.order = order; p.at = at; p.shuffle = shuffle; p.repeat = repeat; p.start_at = pos; p.loaded = None; });
+    with(|p| { p.queue = queue; p.order = order; p.at = at; p.shuffle = shuffle; p.repeat = repeat; p.start_at = pos; p.waits = current(p).map(|q| q.id); p.loaded = None; });
     let Some(q) = with(|p| current(p)) else { return };
     if let Some(m) = AUDIO.get() { let _ = m.set("pause", "yes"); } // (the next tap on Play loads it, from its place)
     let (ns, turn) = (ui.global::<NowState>(), with(|p| p.turn));
@@ -295,7 +297,7 @@ pub fn play_video_sound(ui: &AppWindow, v: Value, at: f64) {
     let old = with(|p| if p.queue.is_empty() || p.queue.iter().any(|q| q.video) { None } else { Some((p.queue.clone(), p.order.clone(), p.at, p.shuffle, p.repeat, 0.0)) });
     if let Some(mut o) = old { o.5 = AUDIO.get().and_then(|m| m.get_f64("time-pos")).unwrap_or(0.0); WAITING.with(|w| *w.borrow_mut() = Some(o)); }
     ui.global::<NowState>().set_from("".into());
-    with(|p| { p.queue = vec![Q { talk: true, video: true, ..q_of_yt(&v) }]; p.shuffle = false; p.radio = false; p.repeat = 0; p.start_at = at; reorder(p, 0); });
+    with(|p| { p.queue = vec![Q { talk: true, video: true, ..q_of_yt(&v) }]; p.shuffle = false; p.radio = false; p.repeat = 0; p.start_at = at; p.waits = None; reorder(p, 0); });
     crate::player::pause_if_open(ui);
     load_current(ui);
     let ns = ui.global::<NowState>();
@@ -327,7 +329,7 @@ pub fn play_yt(ui: &AppWindow, songs: Vec<Value>, start: usize, at: f64, radio: 
         p.queue = songs.iter().map(q_of_yt).collect();
         p.shuffle = false;
         p.radio = radio;
-        p.start_at = at;
+        p.start_at = at; p.waits = None;
         reorder(p, start.min(p.queue.len() - 1));
     });
     crate::player::pause_if_open(ui);
@@ -575,6 +577,8 @@ pub fn play_ids(ui: &AppWindow, ids: Vec<i64>, start: usize, shuffle: bool) {
         p.queue = queue;
         p.shuffle = shuffle;
         p.radio = false;
+        p.start_at = 0.0; // (what waited in the bar had its own place)
+        p.waits = None;
         reorder(p, start.min(p.queue.len() - 1));
     });
     crate::player::pause_if_open(ui);
@@ -618,6 +622,8 @@ fn load_current(ui: &AppWindow) {
     // The song before it stops now, not when the new one is ready.
     let _ = m.command(&["stop"]);
     let mut start_at = with(|p| std::mem::take(&mut p.start_at));
+    // The next one instead of the one that waited in the bar: that place wasn't in this song. (It began past its end once.)
+    if with(|p| p.waits.take()).is_some_and(|w| w != q.id) { start_at = 0.0; }
     if q.talk && start_at == 0.0 {
         if let Some(i) = engine.app.db.item(q.id).filter(|i| !i.watched && i.position > 10.0) { start_at = i.position; }
     }
@@ -890,7 +896,7 @@ pub fn to_tv() { if let Some(m) = AUDIO.get() { let _ = m.command(&["stop"]); } 
 pub fn from_tv(ui: &AppWindow, at: f64, plays: bool) {
     let ns = ui.global::<NowState>();
     if !ns.get_has() { return; }
-    if plays { with(|p| p.start_at = at); load_current(ui); return; }
+    if plays { with(|p| { p.start_at = at; p.waits = None; }); load_current(ui); return; }
     with(|p| { p.back_at = Some(at); p.last_media = (true, -1); });
     ns.set_loading(false);
     ns.set_playing(false);
@@ -938,7 +944,7 @@ fn events(w: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                     if let Some((q, on_phone)) = of {
                         let again = with(|p| { let a = p.broke.0 == q.id && (at - p.broke.1).abs() < 5.0; p.broke = (q.id, at); a });
                         eprintln!("music: broke off at {at:.1} of {dur:.1} s{}", if again { ", again" } else { "" });
-                        if !on_phone && !again { with(|p| p.start_at = at); return load_current(&ui); }
+                        if !on_phone && !again { with(|p| { p.start_at = at; p.waits = None; }); return load_current(&ui); }
                         if ns.get_talk() && at < dur * 0.9 {
                             save_place(q.id, at, dur, false);
                             crate::toast(ui.as_weak(), format!("“{}” stops here: {}", q.title, if on_phone { "the rest of the file is missing" } else { "the rest doesn't come in" }));
@@ -963,7 +969,7 @@ fn events(w: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                     if let (Some(v), false) = (&vid, again) {
                         lumen::yt::forget(v);
                         let at = ui.global::<NowState>().get_position() as f64;
-                        with(|p| { p.start_at = if at > 1.0 { at } else { 0.0 }; p.again = p.turn + 1; });
+                        with(|p| { p.start_at = if at > 1.0 { at } else { 0.0 }; p.waits = None; p.again = p.turn + 1; });
                         return load_current(&ui);
                     }
                     let why = if vid.is_some() { "YouTube didn't hand it over".to_string() } else { error.map(|e| crate::player::plainly(&e)).unwrap_or_default() };
@@ -1514,7 +1520,7 @@ pub fn wire(ui: &AppWindow) {
         if crate::cast::sound_on() { crate::cast::toggle(); return; }
         let Some(m) = AUDIO.get() else { load_current(&ui); return }; // (still from the last time Lumen was open)
         let paused = m.get_flag("pause").unwrap_or(true);
-        if let Some(at) = with(|p| p.back_at.take()) { with(|p| p.start_at = at); load_current(&ui); return; }
+        if let Some(at) = with(|p| p.back_at.take()) { with(|p| { p.start_at = at; p.waits = None; }); load_current(&ui); return; }
         // a finished queue: start again
         if paused && m.get_f64("time-pos").is_none() { load_current(&ui); return; }
         let _ = m.set("pause", if paused { "no" } else { "yes" });
@@ -1545,7 +1551,7 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ns.on_set_sound(move || { let (Some(ui), Some(m)) = (w.upgrade(), AUDIO.get()) else { return }; song_sound(&ui, m); });
     let w = ui.as_weak();
-    ns.on_seek(move |s| { if crate::cast::sound_on() { crate::cast::jump_to(s as f64); } else if AUDIO.get().is_none_or(|m| m.get_f64("time-pos").is_none()) { if let Some(ui) = w.upgrade() { ui.global::<NowState>().set_position(s); with(|p| if p.back_at.is_some() { p.back_at = Some(s as f64); } else { p.start_at = s as f64; }); } } else if let Some(m) = AUDIO.get() { let _ = m.command(&["seek", &format!("{s}"), "absolute"]); } });
+    ns.on_seek(move |s| { if crate::cast::sound_on() { crate::cast::jump_to(s as f64); } else if AUDIO.get().is_none_or(|m| m.get_f64("time-pos").is_none()) { if let Some(ui) = w.upgrade() { ui.global::<NowState>().set_position(s); with(|p| if p.back_at.is_some() { p.back_at = Some(s as f64); } else { p.start_at = s as f64; p.waits = None; }); } } else if let Some(m) = AUDIO.get() { let _ = m.command(&["seek", &format!("{s}"), "absolute"]); } });
     let w = ui.as_weak();
     ns.on_toggle_shuffle(move || {
         let Some(ui) = w.upgrade() else { return };
