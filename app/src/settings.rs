@@ -195,7 +195,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             ]));
             v.push(tiles("Downloads and storage", vec![
                 page("downloads", ic.get_download_fill(), "Downloads", &format!("{} at once, {}", n("concurrency") as i64, if b("wifi_only") { "only on Wi-Fi" } else { "also on mobile data" })),
-                page("storage", ic.get_storage_fill(), "Storage", &if kept == 0 { "Nothing downloaded".to_string() } else { format!("{} used by Lumen", lumen::measure::size(kept)) }),
+                page("storage", ic.get_storage_fill(), "Storage", &if kept == 0 { "Nothing downloaded".to_string() } else { format!("{} of downloads", lumen::measure::size(kept)) }),
                 page("backup", ic.get_cloud_upload_fill(), "Backup", &if crate::space::inside() { "In the normal Lumen".to_string() } else { l["last_backup"].as_i64().map(|t| format!("Last: {}", lumen::clock::day(t))).unwrap_or("No backup yet".into()) }),
             ]));
             v.push(tiles("App", vec![
