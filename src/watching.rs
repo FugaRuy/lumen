@@ -40,6 +40,14 @@ pub fn hide(app: &App, key: &str, back: bool) {
     app.db.set_kv("continue.out", &json!(h).to_string());
 }
 
+/// These are gone from here: nothing says they were taken out either.
+pub fn unhide(app: &App, keys: &[String]) {
+    let mut h = hidden(app);
+    let n = h.len();
+    h.retain(|k, _| !keys.contains(k));
+    if h.len() != n { app.db.set_kv("continue.out", &json!(h).to_string()); }
+}
+
 /// Everything you're in the middle of, the latest first. Of shows in the second list the next episode isn't known yet
 /// (or not any more): `look_up` asks, and then this has it.
 pub fn going(app: &App, limit: usize) -> (Vec<Going>, Vec<(String, String)>) {

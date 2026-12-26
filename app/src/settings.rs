@@ -118,6 +118,8 @@ pub fn action(key: &str, title: &str, sub: &str, button: &str, danger: bool) -> 
 pub fn note(text: &str) -> SetRow { r("", "note", text, "") }
 /// A wide coloured button.
 pub fn big(key: &str, title: &str, sub: &str) -> SetRow { r(key, "big", title, sub) }
+/// Nothing on this page yet: a round picture with words under it.
+pub fn empty(icon: slint::Image, title: &str, sub: &str) -> SetRow { SetRow { icon, ..r("", "empty", title, sub) } }
 pub fn info(title: &str, sub: &str) -> SetRow { r("", "info", title, sub) }
 
 // Labels for the engine's values.
@@ -233,9 +235,8 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             if !addon_list.iter().any(|a| a["name"] == "Torrentio" || a["url"].as_str().is_some_and(|u| u.contains("torrentio"))) {
                 v.push(action("add-torrentio", "Torrentio", "Torrents for movies, shows and anime", "Add", false));
             }
-            v.push(header("Your add-ons"));
+            if addon_list.is_empty() { v.push(empty(ic.get_extension_fill(), "No add-ons yet", "They bring movies and shows, their details and subtitles.")); } else { v.push(header("Your add-ons")); }
             if !addon_list.is_empty() { v.push(action("test-addons", "Do they work?", "Tests each one and says how fast it is, or why it doesn't work", "Test", false)); }
-            if addon_list.is_empty() { v.push(info("None yet", "")); }
             for a in &addon_list {
                 let res: Vec<String> = a["resources"].as_array().into_iter().flatten().filter_map(|r| r.as_str()).map(|r| match r { "stream" => "sources", "catalog" => "browse", "meta" => "details", "subtitles" => "subtitles", x => x }.to_string()).collect();
                 let sub = if res.is_empty() { String::new() } else { format!("Gives {}", res.join(", ")) };

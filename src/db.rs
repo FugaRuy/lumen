@@ -849,6 +849,8 @@ impl Db {
     pub fn saved_meta(&self, meta_id: &str) -> bool {
         self.c().query_row("SELECT 1 FROM items WHERE meta_id=?1 AND status IN ('done','downloading','queued','paused')", params![meta_id], |_| Ok(())).is_ok()
     }
+    /// A link from an add-on starts with a list of its own, until it's put under its show. What's left of those goes.
+    pub fn no_empty_sources(&self) { let _ = self.c().execute("DELETE FROM sources WHERE url LIKE 'addon:%' AND NOT EXISTS (SELECT 1 FROM items WHERE source_id=sources.id)", []); }
     /// Is there already a usable item for this movie/episode?
     pub fn have_meta(&self, meta_id: &str) -> bool {
         self.c().query_row("SELECT 1 FROM items WHERE meta_id=?1 AND status != 'error'", params![meta_id], |_| Ok(())).is_ok()

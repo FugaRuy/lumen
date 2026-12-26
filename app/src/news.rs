@@ -1,7 +1,7 @@
 //! Notifications: what to tell you about (Settings → Notifications), the "What's new" list (the bell on Watch),
 //! taps on a notification, and the check Android runs while Lumen is closed (Checker.java).
 
-use crate::settings::{action, header, info, page_row, switch};
+use crate::settings::{action, header, page_row, switch};
 use crate::{AppWindow, SetRow, SettingsState};
 use serde_json::Value;
 use slint::ComponentHandle;
@@ -58,7 +58,7 @@ pub fn list(ic: &crate::Icons, v: &mut Vec<SetRow>) {
     let Some(e) = engine() else { return };
     let all = lumen::news::list(&e.app, 150);
     if all.is_empty() {
-        v.push(info("Nothing new yet", "New episodes, videos and chapters of what you follow show up here."));
+        v.push(crate::settings::empty(ic.get_notifications_fill(), "Nothing new yet", "New episodes, videos and chapters of what you follow show up here."));
         return;
     }
     v.push(action("news-check", "Look for more", "", "Check", false));

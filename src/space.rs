@@ -90,8 +90,9 @@ fn locked_with(code: &str, key: &[u8]) -> Result<Lock> {
 pub fn unlock(dir: &Path, code: &str) -> Result<()> {
     let mut l = lock(dir).ok_or_else(|| anyhow!("There's no private space"))?;
     let left = l.until - now();
+    let long = |s: i64| if s > 90 { format!("{} minutes", (s + 59) / 60) } else { format!("{s} seconds") };
     // (a clock that was put back doesn't lock you out for a year)
-    if left > 0 && left <= 3600 { bail!("Too many wrong codes. Try again in {}", if left > 90 { format!("{} minutes", (left + 59) / 60) } else { format!("{left} seconds") }); }
+    if left > 0 && left <= 3600 { bail!("Too many wrong codes. Try again in {}", long(left)); }
     match unseal(&from_code(code, &unhex(&l.salt), l.rounds), &unhex(&l.sealed)) {
         Some(k) => {
             l.key = hex(&k);
@@ -103,6 +104,7 @@ pub fn unlock(dir: &Path, code: &str) -> Result<()> {
             l.wrong += 1;
             if l.wrong >= 5 { l.until = now() + (30i64 << (l.wrong - 5).min(7)).min(3600); }
             save(dir, &l)?;
+            if l.wrong >= 5 { bail!("That's not the code. Try again in {}", long(l.until - now())); }
             bail!("{}", if l.wrong == 4 { "That's not the code. After one more wrong one you have to wait" } else { "That's not the code" });
         }
     }
@@ -136,7 +138,7 @@ pub fn create(app: &App, code: &str, along: bool) -> Result<()> {
     r
 }
 /// How the app looks and plays. (The rest of its settings says what you did: searches, folders, backups.)
-const HOW: [&str; 13] = ["ahead", "adult_sources", "colours", "cover_colours", "decoding", "night_sound", "oled", "remember_searches", "shake", "skip_parts", "talk_speed", "yt_apart", "yt_subs"];
+const HOW: [&str; 19] = ["ahead", "adult_sources", "black_bars", "output_button", "small_window", "sub_scale", "subs_off", "yt_autoplay", "colours", "cover_colours", "decoding", "night_sound", "oled", "remember_searches", "shake", "skip_parts", "talk_speed", "yt_apart", "yt_subs"];
 /// A library with your settings and sources, and nothing of what you did.
 fn blank(app: &App, dir: &Path, along: bool) -> Result<()> {
     let to = dir.join("library.db");
@@ -299,10 +301,17 @@ pub fn carry(app: &App, sources: &[i64]) -> Result<Vec<PathBuf>> {
                         tx.execute("UPDATE items SET position=?2, watched=?3, last_played=?4 WHERE id=?1 AND last_played<?4", rusqlite::params![new, i.get("position"), number(&i, "watched"), number(&i, "last_played")])?;
                         if text(&i, "status") == "done" { tx.execute("UPDATE items SET status='done', file=?2, subs=?3 WHERE id=?1 AND status!='done'", rusqlite::params![new, text(&i, "file"), text(&i, "subs")])?; }
                     }
-                    if let Some(m) = from.query_row("SELECT value FROM settings WHERE key=?1", [format!("kv:marks:{old}")], |r| r.get::<_, String>(0)).optional()? { tx.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?1,?2)", rusqlite::params![format!("kv:marks:{new}"), m])?; }
+                    // Your marks in a book, what a link needs to play, and what a song was called before you changed it.
+                    for k in ["marks", "direct", "song-was"] { if let Some(m) = from.query_row("SELECT value FROM settings WHERE key=?1", [format!("kv:{k}:{old}")], |r| r.get::<_, String>(0)).optional()? { tx.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?1,?2)", rusqlite::params![format!("kv:{k}:{new}"), m])?; } }
+                    // English subtitles the phone wrote for it.
+                    for e in ["json", "srt"] { let f = app.data.join("subs").join(format!("heard-{old}.{e}")); if f.exists() { let _ = std::fs::create_dir_all(to.join("subs")); let _ = std::fs::copy(&f, to.join("subs").join(format!("heard-{new}.{e}"))); } }
                     // "Follow this show" is kept by the show's own number.
                     let meta = text(&i, "meta_id");
-                    if !meta.is_empty() { for m in ["follows", "seen"] { let cols = shared(m); let l = cols.iter().map(|x| format!("\"{x}\"")).collect::<Vec<_>>().join(",");
+                    if !meta.is_empty() {
+                        // (which episode comes next)
+                        let key = format!("kv:next:{}", crate::addons::split_video_id(&meta).0);
+                        if let Some(v) = from.query_row("SELECT value FROM settings WHERE key=?1", [&key], |r| r.get::<_, String>(0)).optional()? { tx.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?1,?2)", [&key, &v])?; }
+                        for m in ["follows", "seen"] { let cols = shared(m); let l = cols.iter().map(|x| format!("\"{x}\"")).collect::<Vec<_>>().join(",");
                         let mut q = from.prepare(&format!("SELECT {l} FROM {m} WHERE meta_id=?1 OR ?1 LIKE meta_id||':%'"))?;
                         let found: Vec<Vec<Sql>> = q.query_map([&meta], |r| (0..cols.len()).map(|k| r.get(k)).collect())?.collect::<rusqlite::Result<_>>()?;
                         for f in found { tx.execute(&format!("INSERT OR IGNORE INTO {m}({l}) VALUES({})", (1..=cols.len()).map(|k| format!("?{k}")).collect::<Vec<_>>().join(",")), rusqlite::params_from_iter(f))?; }
@@ -319,15 +328,41 @@ pub fn carry(app: &App, sources: &[i64]) -> Result<Vec<PathBuf>> {
 }
 /// What else says you had these here: the follows, "What's new", finished downloads. (Before they're removed.)
 pub fn forget(app: &App, sources: &[i64]) {
+    let mut bases = std::collections::HashSet::new();
+    let mut all: Vec<i64> = vec![];
     for sid in sources {
         let items: Vec<i64> = { let c = app.db.conn();
             let _ = c.execute("DELETE FROM follows WHERE meta_id IN (SELECT meta_id FROM items WHERE source_id=?1) OR EXISTS(SELECT 1 FROM items WHERE source_id=?1 AND meta_id LIKE follows.meta_id||':%')", [sid]);
             let _ = c.execute("DELETE FROM seen WHERE meta_id IN (SELECT meta_id FROM items WHERE source_id=?1)", [sid]);
-            let _ = c.execute("DELETE FROM settings WHERE key IN (SELECT 'kv:marks:'||id FROM items WHERE source_id=?1)", [sid]);
+            for k in ["marks", "direct", "song-was"] { let _ = c.execute("DELETE FROM settings WHERE key IN (SELECT 'kv:'||?2||':'||id FROM items WHERE source_id=?1)", rusqlite::params![sid, k]); }
+            let metas: Vec<String> = c.prepare("SELECT DISTINCT meta_id FROM items WHERE source_id=?1 AND meta_id<>''").and_then(|mut q| q.query_map([sid], |r| r.get(0)).map(|m| m.flatten().collect())).unwrap_or_default();
+            bases.extend(metas.iter().map(|m| crate::addons::split_video_id(m).0));
             let title: String = c.query_row("SELECT title FROM sources WHERE id=?1", [sid], |r| r.get(0)).unwrap_or_default();
             if !title.is_empty() { let _ = c.execute("DELETE FROM news WHERE title=?1", [title]); }
             c.prepare("SELECT id FROM items WHERE source_id=?1").and_then(|mut q| q.query_map([sid], |r| r.get(0)).map(|m| m.flatten().collect())).unwrap_or_default() };
         for j in app.jobs.snapshot() { if j.item_id.is_some_and(|i| items.contains(&i)) || j.url.strip_prefix("item:").and_then(|x| x.parse().ok()).is_some_and(|i: i64| items.contains(&i)) { app.jobs.remove(j.id); } }
+        all.extend(items);
+    }
+    // Which episode comes next, what's from the same story, and what you took out of "Continue watching".
+    let mut keys: Vec<String> = sources.iter().map(|s| format!("s:{s}")).chain(all.iter().map(|i| format!("i:{i}"))).collect();
+    {
+        let c = app.db.conn();
+        for b in &bases {
+            keys.push(format!("t:{b}"));
+            let _ = c.execute("DELETE FROM settings WHERE key='kv:next:'||?1 OR (key LIKE 'kv:story%' AND substr(key, -length(?1) - 1)=':'||?1)", [b]);
+        }
+    }
+    crate::watching::unhide(app, &keys);
+    app.db.no_empty_sources();
+    // Pictures, subtitles and lyrics that were kept for it.
+    let starts: Vec<String> = all.iter().flat_map(|i| [format!("i{i}-"), format!("fi{i}-"), format!("{i}."), format!("{i}-"), format!("heard-{i}.")]).chain(sources.iter().map(|s| format!("s{s}-"))).collect();
+    let starts: std::collections::HashSet<&str> = starts.iter().map(String::as_str).collect();
+    for d in ["covers", "covers/found", "subs", "lyrics"] {
+        for f in std::fs::read_dir(app.data.join(d)).into_iter().flatten().flatten() {
+            let n = f.file_name().to_string_lossy().to_string();
+            let cut = n.strip_prefix("heard-").map(|_| 6).unwrap_or(0);
+            if n[cut..].find(['-', '.']).is_some_and(|e| starts.contains(&n[..cut + e + 1])) { let _ = std::fs::remove_file(f.path()); }
+        }
     }
 }
 
@@ -365,6 +400,15 @@ mod tests {
         app.db.set_done(e, &given.to_string_lossy(), &json!([]), false);
         app.db.set_progress(a, 7.0, Some(20.0));
         app.db.set_kv("marks:1", "[]");
+        // What's kept about a show you stream: which one comes next, what you took out, its pictures, subtitles the phone wrote.
+        app.db.conn().execute("UPDATE items SET meta_id='tt77:1:2' WHERE id=?1", [a]).unwrap();
+        app.db.set_kv("next:tt77", r#"{"name":"Quiet Harbour"}"#);
+        app.db.set_kv("story2:series:tt77", "{}");
+        app.db.set_kv("next:tt7", "{}");
+        crate::watching::hide(&app, "t:tt77", false);
+        crate::watching::hide(&app, "t:other", false);
+        app.db.upsert_source("addon:Quiet Harbour S01E02", "Quiet Harbour S01E02", "playlist", "").unwrap();
+        for f in [format!("subs/heard-{a}.srt"), format!("covers/found/i{a}-12.img"), format!("covers/found/i{a}9-12.img"), format!("covers/{a}.jpg")] { let f = main.join(f); std::fs::create_dir_all(f.parent().unwrap()).unwrap(); std::fs::write(f, b"x").unwrap(); }
 
         std::fs::write(main.join("app-settings.json"), r#"{"oled":true,"reader_font":18,"past":{"music":["rain"]},"last_backup":5}"#).unwrap();
         assert!(create(&app, "123", true).is_err());
@@ -401,8 +445,14 @@ mod tests {
         let file = |u: &str| items.iter().find(|i| i.url.ends_with(u)).unwrap().file.clone();
         assert_eq!(file("m/2"), own.to_string_lossy());
         for (u, what) in [("m/3", "far"), ("4.cbz", "given")] { let f = file(u); assert!(f.starts_with(&*dir.join("media").to_string_lossy()) && std::fs::read_to_string(&f).unwrap() == what, "{f}"); }
+        assert!(p.kv("next:tt77").is_some() && dir.join("subs").join(format!("heard-{}.srt", one.id)).exists());
         drop(p);
         app.db.delete_source(sid).unwrap();
+        // Nothing here says it was ever there, and what's about others stays.
+        assert!(["next:tt77", "story2:series:tt77"].iter().all(|k| app.db.kv(k).is_none()) && app.db.kv("next:tt7").is_some());
+        assert_eq!(app.db.kv("continue.out").unwrap().matches(':').count(), 2, "only the other one: {:?}", app.db.kv("continue.out"));
+        assert!(app.db.conn().query_row("SELECT COUNT(*) FROM sources", [], |r| r.get::<_, i64>(0)).unwrap() == 0);
+        for (f, there) in [(format!("subs/heard-{a}.srt"), false), (format!("covers/found/i{a}-12.img"), false), (format!("covers/found/i{a}9-12.img"), true), (format!("covers/{a}.jpg"), false)] { assert_eq!(main.join(&f).exists(), there, "{f}"); }
 
         // In a backup it's locked, and it comes back with the code.
         let made = crate::backup::create(&app).unwrap();

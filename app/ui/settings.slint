@@ -4,7 +4,7 @@ import { Boxes } from "components.slint";
 import { DownloadsButton } from "downloads.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Art, IconButton, Lines, Label, TopBar, ListHeader, Switch, TextButton, Dialog, TextField, StateLayer, LinearProgress, Page } from "components.slint";
+import { Art, EmptyState, IconButton, Lines, Label, TopBar, ListHeader, Switch, TextButton, Dialog, TextField, StateLayer, LinearProgress, Page } from "components.slint";
 
 /// One icon in a grid: its page, a name and what's in there.
 export struct SetTile {
@@ -84,7 +84,7 @@ component Row inherits Rectangle {
     tail := Label { visible: false; text: r.kind == "action" ? r.action : r.value; font-size: Type.label-large; }
     m1 := Label { visible: false; width: root.text-width; text: r.title; font-size: r.kind == "note" ? Type.body-medium : Type.body-large; wrap: word-wrap; }
     m2 := Label { visible: false; width: root.text-width; text: r.sub; font-size: Type.body-medium; wrap: word-wrap; }
-    min-height: r.kind == "logo" ? 176px : r.kind == "big" ? 88px : r.kind == "tiles" ? (r.title == "" ? 134px : 168px) : r.kind == "foot" ? 64px : r.kind == "note" ? m1.preferred-height + 14px : r.kind == "header" ? (r.title == "" ? 16px : 48px) : r.sub == "" ? max(56px, m1.preferred-height + 24px) : max(72px, m1.preferred-height + m2.preferred-height + 24px);
+    min-height: r.kind == "logo" ? 176px : r.kind == "empty" ? 300px : r.kind == "big" ? 88px : r.kind == "tiles" ? (r.title == "" ? 134px : 168px) : r.kind == "foot" ? 64px : r.kind == "note" ? m1.preferred-height + 14px : r.kind == "header" ? (r.title == "" ? 16px : 48px) : r.sub == "" ? max(56px, m1.preferred-height + 24px) : max(72px, m1.preferred-height + m2.preferred-height + 24px);
     if root.r.kind == "tiles": VerticalLayout {
         padding-left: 16px;
         padding-right: 16px;
@@ -122,6 +122,7 @@ component Row inherits Rectangle {
         Label { text: root.r.title; font-family: Theme.display; font-weight: Type.bold; font-size: 22px; horizontal-alignment: center; }
         if root.r.sub != "": Label { text: root.r.sub; font-size: Type.body-small; color: Theme.on-surface-variant; horizontal-alignment: center; }
     }
+    if root.r.kind == "empty": EmptyState { icon: root.r.icon; title: root.r.title; body: root.r.sub; }
     if root.r.kind == "foot": TextButton { text: root.r.title; clicked => { SettingsState.action("page:" + root.r.key); } }
     if root.r.kind == "page": Rectangle {
         StateLayer { pressed: pta.pressed; hover: pta.has-hover; }
@@ -158,7 +159,7 @@ component Row inherits Rectangle {
         font-weight: Type.bold;
         color: Theme.primary;
     }
-    if root.r.kind != "header" && root.r.kind != "page" && root.r.kind != "tiles" && root.r.kind != "foot" && root.r.kind != "logo" && root.r.kind != "big" && root.r.kind != "note": Rectangle {
+    if root.r.kind != "header" && root.r.kind != "page" && root.r.kind != "tiles" && root.r.kind != "foot" && root.r.kind != "logo" && root.r.kind != "empty" && root.r.kind != "big" && root.r.kind != "note": Rectangle {
         StateLayer { pressed: ta.pressed; }
         ta := TouchArea {
             enabled: root.r.kind != "info" && (root.r.kind != "action" || root.r.action == "");

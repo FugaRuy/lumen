@@ -50,6 +50,10 @@ fn ask(ui: &AppWindow, step: &str, note: &str) {
         "change-again" => ("The new code again", ""),
         _ => ("Private space", ""),
     };
+    // Only one of the two libraries is open at a time.
+    let going = if inside() || step != "code" { 0 } else { crate::ENGINE.get().map(|e| e.app.jobs.snapshot().iter().filter(|j| j.finished == 0).count()).unwrap_or(0) };
+    let waits = format!("{} until you're back in the normal Lumen", if going == 1 { "1 download waits".to_string() } else { format!("{going} downloads wait") });
+    let text = if going > 0 { waits.as_str() } else { text };
     s.set_step(step.into());
     s.set_title(title.into());
     s.set_text(text.into());

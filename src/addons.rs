@@ -458,6 +458,7 @@ pub async fn regroup_old(app: &App) {
             let _ = group_under_title(app, it.id, t, id).await;
         }
     }
+    app.db.no_empty_sources();
 }
 
 /// Can this source start? For a torrent: does anyone answer and hand over its details? Nothing is added yet.
