@@ -25,6 +25,7 @@ pub fn look() {
     let on = online();
     let missed = if on { MISSED.store(0, Relaxed); 0 } else { MISSED.fetch_add(1, Relaxed) + 1 };
     let now = missed >= 3 || (OFF.load(Relaxed) && !on);
+    lumen::jobs::NO_NET.store(now, Relaxed);
     if OFF.swap(now, Relaxed) != now { crate::in_window(changed); }
 }
 

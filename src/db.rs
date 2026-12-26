@@ -708,8 +708,12 @@ impl Db {
         ids.into_iter().filter_map(|i| self.item(i)).collect()
     }
 
+    /// What was still being downloaded, or waiting for it, when Lumen stopped: of every kind (songs, chapters and books were
+    /// forgotten here, and stayed "waiting" for ever), what was busy first and then in the order of their list.
     pub fn pending(&self) -> Vec<Item> {
-        self.items(&ItemQuery { status: Some("statuses".into()), limit: Some(100_000), ..Default::default() }).unwrap_or_default()
+        let mut l = self.items(&ItemQuery { section: Some("*".into()), status: Some("statuses".into()), limit: Some(100_000), ..Default::default() }).unwrap_or_default();
+        l.sort_by_key(|i| (i.status != "downloading", i.source_id, i.season, i.idx, i.id));
+        l
     }
 
     pub fn storage_bytes(&self) -> u64 {

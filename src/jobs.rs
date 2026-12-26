@@ -32,8 +32,20 @@ pub struct Job {
 pub static METERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Are downloads waiting for Wi-Fi right now?
 pub fn held(app: &App) -> bool { METERED.load(Ordering::Relaxed) && app.settings.read().wifi_only }
+/// Set by the phone app: there's no internet at all. Downloads wait for it (forty chapters failed one after another).
+pub static NO_NET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const NET: &str = "waiting for the internet";
 /// The stage of a download that was stopped because Wi-Fi went away.
 const WIFI: &str = "waiting for Wi-Fi";
+/// Downloads that lost their connection, or whose site was too busy: tried again after a moment, three times.
+static AGAIN: std::sync::LazyLock<Mutex<HashMap<u64, (u32, std::time::Instant)>>> = std::sync::LazyLock::new(Default::default);
+fn too_soon(id: u64) -> bool { AGAIN.lock().get(&id).is_some_and(|a| a.1 > std::time::Instant::now()) }
+/// Something that's probably over in a minute.
+pub fn passing(e: &str) -> bool {
+    let e = e.to_lowercase();
+    ["error sending request", "connection", "dns error", "timed out", "timeout", "unreachable", "couldn't reach", "can't be reached", "temporary failure", "name resolution", "failed to resolve", "too many requests", "error decoding response body", "service unavailable", "bad gateway"].iter().any(|w| e.contains(w))
+        || crate::re!(r"(?:\(|http error |status |error )(429|50[0-4]|52\d)\b").is_match(&e)
+}
 /// Books and chapters somebody opened to read before they were saved: those come first and don't wait for others or for
 /// Wi-Fi, like a video you start.
 static NOW: std::sync::LazyLock<Mutex<std::collections::HashSet<i64>>> = std::sync::LazyLock::new(Default::default);
@@ -61,6 +73,7 @@ pub fn night_wait(app: &App) -> Option<u32> {
 }
 /// What a download that hasn't started waits for, in words ("" = its turn).
 pub fn waits_for(app: &App, j: &Job) -> String {
+    if NO_NET.load(Ordering::Relaxed) && (j.kind == "download" || j.kind == "gallery") { return "Waiting for the internet".into(); }
     if held(app) && uses_data(j) { return "Waiting for Wi-Fi".into(); }
     match night_wait(app) { Some(h) if !is_now(j) && j.item_id.is_some_and(|i| app.db.is_title(i)) => night_words(app, h), _ => String::new() }
 }
@@ -101,7 +114,8 @@ impl Jobs {
         let id = j.id;
         let mut l = self.lock();
         l.push(j);
-        // Keep the 300 most recent finished jobs as history.
+        // What you stopped is kept for a minute (for "Undo"), and the 300 most recent finished ones as history.
+        l.retain(|j| j.status != "cancelled" || now() - j.finished < 60);
         let finished = l.iter().filter(|j| j.finished > 0).count();
         if finished > 300 {
             let mut drop = finished - 300;
@@ -205,7 +219,8 @@ impl Jobs {
     }
 
     pub fn clear_finished(&self) {
-        self.lock().retain(|j| j.finished == 0);
+        // (what failed stays until you've dealt with it: it has a button of its own)
+        self.lock().retain(|j| j.finished == 0 || j.status == "error");
     }
 
     /// Finished jobs (done, failed, cancelled) as text, so they survive a restart.
@@ -223,7 +238,7 @@ pub fn restore(app: &App) {
     let known: std::collections::HashSet<i64> = old.iter().filter_map(|j| j.item_id).collect();
     for it in app.db.failed_items() {
         if known.contains(&it.id) { continue; }
-        let title = if it.section == "manga" && !it.source_title.is_empty() && !it.title.contains(&it.source_title) { format!("{} · {}", it.source_title, it.title) } else { it.title.clone() };
+        let title = title_of(&it);
         old.push(Job { item_id: Some(it.id), kind: "download".into(), url: it.url.clone(), preset: it.preset.clone(), title, status: "error".into(),
             error: if it.error.is_empty() { "Download failed".into() } else { it.error.clone() }, created: it.added_at, finished: it.added_at.max(1), ..Default::default() });
     }
@@ -278,8 +293,7 @@ pub fn enqueue_download(app: &App, item_id: i64, preset: &str) -> Option<u64> {
     }
     let preset = if preset.is_empty() { app.settings().default_preset } else { preset.to_string() };
     app.db.set_status(item_id, "queued", Some(&preset), "");
-    // Manga chapters say which manga they're from ("Chapter 12" alone isn't much help).
-    let title = if it.section == "manga" && !it.source_title.is_empty() && !it.title.contains(&it.source_title) { format!("{} · {}", it.source_title, it.title) } else { it.title };
+    let title = title_of(&it);
     Some(app.jobs.add(Job {
         item_id: Some(item_id), kind: "download".into(), url: it.url, preset, title, ..Default::default()
     }))
@@ -291,23 +305,30 @@ pub fn enqueue_gallery(app: &App, url: &str) -> u64 {
 
 /// Re-queue anything that was queued or downloading when the app last closed.
 pub fn resume(app: &App) {
+    let mut l = vec![];
     for it in app.db.pending().into_iter().filter(|i| !i.url.starts_with("torrent:")) {
+        // (as they were in the list: nothing to look up or to write for each of a thousand chapters)
+        if it.status == "downloading" { app.db.set_status(it.id, "queued", None, ""); }
+        let preset = if it.preset.is_empty() { app.settings().default_preset } else { it.preset.clone() };
         let paused = it.status == "paused";
-        app.db.set_status(it.id, "remote", None, "");
-        if let Some(j) = enqueue_download(app, it.id, &it.preset) {
-            if paused {
-                app.jobs.pause(j);
-                app.db.set_status(it.id, "paused", None, "");
-            }
-        }
+        l.push(Job { item_id: Some(it.id), kind: "download".into(), url: it.url.clone(), preset, title: title_of(&it), status: if paused { "paused" } else { "queued" }.into(), stage: if paused { "paused".into() } else { String::new() }, created: now(), ..Default::default() });
     }
+    let mut all = app.jobs.lock();
+    for mut j in l { j.id = app.jobs.next.fetch_add(1, Ordering::SeqCst) + 1; all.push(j); }
+    drop(all);
+    app.jobs.wake.notify_one();
 }
+/// Manga chapters say which manga they're from ("Chapter 12" alone isn't much help).
+fn title_of(it: &crate::db::Item) -> String { if it.section == "manga" && !it.source_title.is_empty() && !it.title.contains(&it.source_title) { format!("{} · {}", it.source_title, it.title) } else { it.title.clone() } }
 
 pub async fn dispatcher(app: App) {
     loop {
         let _ = tokio::time::timeout(Duration::from_millis(600), app.jobs.wake.notified()).await;
         let limit = app.settings().concurrency.clamp(1, 8) as usize;
         let held = held(&app);
+        let none = NO_NET.load(Ordering::Relaxed);
+        if none { app.jobs.hold_running(|j| j.kind == "download" || j.kind == "gallery", NET); }
+        let not_yet = |j: &Job| none && (j.kind == "download" || j.kind == "gallery") || too_soon(j.id);
         if held { app.jobs.hold_running(uses_data, WIFI); }
         let night: std::collections::HashSet<i64> = if night_wait(&app).is_some() { app.db.titles_going() } else { Default::default() };
         let big = |j: &Job| j.item_id.is_some_and(|i| night.contains(&i)) && !is_now(j);
@@ -316,10 +337,10 @@ pub async fn dispatcher(app: App) {
             let mut l = app.jobs.lock();
             let mut going = app.jobs.going.lock();
             let mut ids = vec![];
-            for j in l.iter_mut().filter(|j| j.status == "queued" && is_now(j) && !going.contains(&j.id)) { j.status = "running".into(); ids.push(j.id); }
+            for j in l.iter_mut().filter(|j| j.status == "queued" && is_now(j) && !not_yet(j) && !going.contains(&j.id)) { j.status = "running".into(); ids.push(j.id); }
             let running = l.iter().filter(|j| j.status == "running" && !is_now(j)).count();
             let now = ids.len();
-            for j in l.iter_mut().filter(|j| j.status == "queued" && !(held && uses_data(j)) && !big(j) && !going.contains(&j.id)) {
+            for j in l.iter_mut().filter(|j| j.status == "queued" && !(held && uses_data(j)) && !big(j) && !not_yet(j) && !going.contains(&j.id)) {
                 if running + ids.len() - now >= limit {
                     break;
                 }
@@ -357,11 +378,12 @@ async fn run(app: App, id: u64) {
         _ => run_download(&app, &job, rx).await,
     };
     app.jobs.cancels.lock().remove(&id);
+    if res.is_ok() { AGAIN.lock().remove(&id); }
     if let Some(i) = job.item_id { NOW.lock().remove(&i); }
     // Paused and resumed again while it was still stopping: it's in the queue, and goes on from there.
     if app.jobs.get(id).is_some_and(|j| j.status == "queued") { return; }
     let paused = app.jobs.get(id).is_some_and(|j| j.status == "paused");
-    if paused && app.jobs.get(id).is_some_and(|j| j.stage == WIFI || j.stage == NIGHT) {
+    if paused && app.jobs.get(id).is_some_and(|j| j.stage == WIFI || j.stage == NIGHT || j.stage == NET) {
         if let Some(item) = job.item_id {
             if app.db.item(item).is_some_and(|i| i.status != "done") { app.db.set_status(item, "queued", None, ""); }
         }
@@ -384,6 +406,17 @@ async fn run(app: App, id: u64) {
             j.eta.clear();
         }),
         Ok(()) => {}
+        Err(e) if !cancelled && passing(&format!("{e:#}")) && {
+            let mut a = AGAIN.lock();
+            let n = a.get(&id).map_or(0, |a| a.0);
+            // (without internet it doesn't count: then it waits as long as it takes)
+            let more = n < 3 || NO_NET.load(Ordering::Relaxed);
+            if more { a.insert(id, (n + 1, std::time::Instant::now() + Duration::from_secs(*[5, 20, 60].get(n as usize).unwrap_or(&60)))); } else { a.remove(&id); }
+            more
+        } => {
+            app.jobs.update(id, |j| { j.status = "queued".into(); j.stage = "The connection was lost, trying again".into(); j.speed.clear(); j.eta.clear(); });
+            if let Some(item) = job.item_id { app.db.set_status(item, "queued", None, ""); }
+        }
         Err(e) => {
             let mut msg = crate::words::clear(&crate::ytdlp::friendly(&e.to_string()));
             if msg.starts_with("The site gave something else") { msg += "; if it keeps failing, Settings → Advanced → yt-dlp → Update often fixes it"; }
@@ -911,5 +944,32 @@ mod wifi_tests {
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_ne!(app.jobs.get(id).unwrap().status, "queued", "it should start on Wi-Fi");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Songs, chapters and books were forgotten when Lumen was closed: only videos went on.
+    #[tokio::test]
+    async fn every_kind_goes_on_after_a_restart() {
+        let app = crate::test_app();
+        let sid = app.db.upsert_section_source("manga", "https://m/1", "One", "manga", "", "", "").unwrap();
+        let add = |n: i64, section: &str| { let e = crate::db::Entry { url: format!("https://m/{section}/{n}"), title: format!("Chapter {n}"), idx: n, ..Default::default() }; app.db.insert_reading(sid, section, &e, "x").unwrap().0 };
+        let ids: Vec<i64> = ["manga", "music", "book", "", "yt"].iter().enumerate().map(|(n, s)| add(n as i64, s)).collect();
+        for i in &ids { app.db.set_status(*i, "queued", None, ""); }
+        app.db.set_status(ids[2], "paused", None, "");
+        app.db.set_status(ids[4], "downloading", None, "");
+        super::resume(&app);
+        let l = app.jobs.snapshot();
+        assert_eq!(l.iter().map(|j| (j.item_id.unwrap(), j.status.as_str())).collect::<Vec<_>>(), [(ids[4], "queued"), (ids[0], "queued"), (ids[1], "queued"), (ids[2], "paused"), (ids[3], "queued")]);
+        assert_eq!(l[1].title, "One · Chapter 0");
+        // "Clear" next to Finished leaves what failed
+        app.jobs.update(l[0].id, |j| { j.status = "error".into(); j.finished = 5; });
+        app.jobs.update(l[1].id, |j| { j.status = "done".into(); j.finished = 5; });
+        app.jobs.clear_finished();
+        assert_eq!(app.jobs.snapshot().len(), 4);
+    }
+
+    #[test]
+    fn what_passes_by_itself() {
+        for e in ["Couldn't reach x.com: error sending request", "x.com answered with an error (503 Service Unavailable)", "HTTP Error 429: Too Many Requests", "operation timed out", "Mock Scans: (502)"] { assert!(super::passing(e), "{e}"); }
+        for e in ["It isn't there any more (404)", "This video is private", "Chapter 503 has no pages", "The site refused it (403)"] { assert!(!super::passing(e), "{e}"); }
     }
 }

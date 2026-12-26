@@ -2,7 +2,7 @@
 // cancel / retry on each; torrents; storage; and "Add a link".
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, Label, TopBar, EmptyState, StateLayer, ListHeader, TextButton, LinearProgress, FilledButton, OutlinedButton, Dialog, Page } from "components.slint";
+import { IconButton, Label, TopBar, EmptyState, StateLayer, ListHeader, TextButton, LinearProgress, FilledButton, OutlinedButton, Dialog, Page, Lines } from "components.slint";
 
 export struct Job {
     id: int,
@@ -14,6 +14,9 @@ export struct Job {
     can-open: bool,
     can-share: bool,   // a file in Downloads/Lumen
     waits: bool,       // for Wi-Fi or for the night: there's a button to start it now
+    group: int,        // several of one show or manga in one row: how many (0 = just one)
+    open: bool,        // … and those are shown below it
+    inside: bool,      // one of those
 }
 
 export global DownloadsState {
@@ -23,11 +26,17 @@ export global DownloadsState {
     in-out property <[Job]> active;
     in-out property <[Job]> failed;
     in-out property <[Job]> finished;
+    in-out property <int> active-count;      // rows can stand for more than one
+    in-out property <int> failed-count;
     in-out property <[Job]> torrents;     // id = index; title, line, pct, status (running | paused | error | done | kept)
     in-out property <string> storage-line;   // "21 GB free of 128 GB · Lumen uses 4.3 GB"
     in-out property <float> storage-used;    // 0..1 of the disk
     in-out property <bool> any-paused;
     in-out property <bool> any-running;
+    in-out property <bool> any-waits;        // some wait for Wi-Fi or for the night
+    callback start-all();
+    callback unfold(int);                    // a row of several: show them, or put them away
+    callback clear-failed();
     callback pause(int);
     callback resume(int);
     callback cancel(int);
@@ -80,31 +89,31 @@ component JobRow inherits Rectangle {
     callback open();
     callback rest();
     callback share();
-    min-height: 80px;
+    height: 84px;
+    if root.job.inside: Rectangle { x: 35px; width: 2px; background: Theme.outline-variant; }
     StateLayer { pressed: ta.pressed && root.job.can-open; }
     ta := TouchArea { enabled: root.job.can-open; clicked => { root.open(); } }
     HorizontalLayout {
-        padding-left: 16px;
+        padding-left: root.job.inside ? 56px : 16px;
         padding-right: 4px;
-        padding-top: 10px;
-        padding-bottom: 10px;
+        padding-top: 6px;
+        padding-bottom: 6px;
         spacing: 16px;
-        KindIcon { kind: root.job.kind; status: root.job.status; y: (parent.height - 40px) / 2; }
+        if !root.job.inside: KindIcon { kind: root.job.kind; status: root.job.status; y: (parent.height - 40px) / 2; }
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
             spacing: 4px;
-            Label { text: root.job.title; font-size: Type.body-large; overflow: elide; }
-            Label {
-                text: root.job.line;
-                font-size: Type.body-small;
-                color: root.job.status == "error" ? Theme.error : Theme.on-surface-variant;
-                wrap: word-wrap;
-                max-height: 32px;
-                overflow: elide;
+            HorizontalLayout {
+                spacing: 6px;
+                Label { text: root.job.title; font-size: Type.body-large; overflow: elide; }
+                if root.job.group > 0: Image { source: root.job.open ? Icons.expand-less : Icons.expand-more; width: 20px; height: 20px; colorize: Theme.on-surface-variant; }
+                if root.job.group > 0: Rectangle { }
             }
+            Lines { text: root.job.line; font-size: Type.body-small; ink: root.job.status == "error" ? Theme.error : Theme.on-surface-variant; most: 32px; }
             if root.job.status == "running" || root.job.status == "queued" || root.job.status == "paused" || root.job.status == "kept": LinearProgress {
-                value: root.job.waits ? max(0, root.job.pct) : root.job.status == "queued" ? -1 : root.job.pct;
+                // (one that waits its turn stands still: a hundred moving bars say nothing)
+                value: root.job.status == "running" ? root.job.pct : max(0, root.job.pct);
                 ink: root.job.status == "paused" || root.job.status == "kept" ? Theme.outline : Theme.primary;
             }
         }
@@ -119,6 +128,42 @@ component JobRow inherits Rectangle {
             if !root.torrent && (root.job.status == "running" || root.job.status == "queued" || root.job.status == "paused"): IconButton { icon: Icons.close; y: (parent.height - self.height) / 2; clicked => { root.cancel(); } }
             if !root.torrent && (root.job.status == "error" || root.job.status == "done" || root.job.status == "cancelled"): IconButton { icon: Icons.close; y: (parent.height - self.height) / 2; clicked => { root.remove(); } }
             if root.torrent: IconButton { icon: Icons.delete; y: (parent.height - self.height) / 2; clicked => { root.remove(); } }
+        }
+    }
+}
+
+/// Rows of a list that can be a thousand long. Only the ones on the screen exist.
+component JobList inherits Rectangle {
+    in property <[Job]> jobs;
+    in property <bool> torrent;
+    in property <length> top-at;      // where the list begins on the screen
+    in property <length> seen;
+    callback pause(int, Job);
+    callback resume(int, Job);
+    callback cancel(int, Job);
+    callback retry(int, Job);
+    callback remove(int, Job);
+    callback open(int, Job);
+    callback rest(int, Job);
+    callback share(int, Job);
+    property <int> slots: ceil(max(1px, root.seen) / 84px) + 2;
+    property <int> first: max(0, floor(-root.top-at / 84px));
+    height: root.jobs.length * 84px;
+    for k in root.slots: Rectangle {
+        property <int> at: root.first + mod(k + root.slots - mod(root.first, root.slots), root.slots);
+        y: self.at * 84px;
+        height: 84px;
+        if self.at < root.jobs.length: JobRow {
+            job: root.jobs[parent.at];
+            torrent: root.torrent;
+            pause => { root.pause(parent.at, self.job); }
+            resume => { root.resume(parent.at, self.job); }
+            cancel => { root.cancel(parent.at, self.job); }
+            retry => { root.retry(parent.at, self.job); }
+            remove => { root.remove(parent.at, self.job); }
+            open => { root.open(parent.at, self.job); }
+            rest => { root.rest(parent.at, self.job); }
+            share => { root.share(parent.at, self.job); }
         }
     }
 }
@@ -152,7 +197,7 @@ export component DownloadsScreen inherits Page {
             back-clicked => { DownloadsState.open-page = false; }
             IconButton { icon: Icons.add; ink: Theme.on-surface; clicked => { DownloadsState.add-link(); } }
         }
-        Flickable {
+        fl := Flickable {
             vertical-stretch: 1;
             content-height: col.preferred-height;
             col := VerticalLayout {
@@ -195,51 +240,61 @@ export component DownloadsScreen inherits Page {
                 }
 
                 if DownloadsState.active.length > 0: ListHeader {
-                    text: "In progress · " + DownloadsState.active.length;
-                    if DownloadsState.any-running: TextButton { text: "Pause all"; y: 4px; clicked => { DownloadsState.pause-all(); } }
+                    text: "In progress · " + DownloadsState.active-count;
+                    if DownloadsState.any-waits: TextButton { text: "Start all now"; y: 4px; clicked => { DownloadsState.start-all(); } }
+                    if DownloadsState.any-running && !DownloadsState.any-waits: TextButton { text: "Pause all"; y: 4px; clicked => { DownloadsState.pause-all(); } }
                     if DownloadsState.any-paused: TextButton { text: "Resume all"; y: 4px; clicked => { DownloadsState.resume-all(); } }
                 }
-                for j in DownloadsState.active: JobRow {
-                    job: j;
-                    pause => { DownloadsState.pause(j.id); }
-                    resume => { DownloadsState.resume(j.id); }
-                    cancel => { DownloadsState.cancel(j.id); }
-                    open => { DownloadsState.open(j.id); }
+                al := JobList {
+                    jobs: DownloadsState.active;
+                    top-at: fl.content-y + self.y;
+                    seen: fl.height;
+                    pause(i, j) => { DownloadsState.pause(j.id); }
+                    resume(i, j) => { DownloadsState.resume(j.id); }
+                    cancel(i, j) => { DownloadsState.cancel(j.id); }
+                    open(i, j) => { if j.group > 0 { DownloadsState.unfold(j.id); } else { DownloadsState.open(j.id); } }
                 }
 
                 if DownloadsState.torrents.length > 0: ListHeader { text: "Torrents · " + DownloadsState.torrents.length; }
-                for t[i] in DownloadsState.torrents: JobRow {
-                    job: t;
+                tl := JobList {
+                    jobs: DownloadsState.torrents;
                     torrent: true;
-                    pause => { DownloadsState.torrent-toggle(i); }
-                    resume => { DownloadsState.torrent-toggle(i); }
+                    top-at: fl.content-y + self.y;
+                    seen: fl.height;
+                    pause(i, t) => { DownloadsState.torrent-toggle(i); }
+                    resume(i, t) => { DownloadsState.torrent-toggle(i); }
                     // (kept by name: the list can change while the question is open)
-                    remove => { DownloadsState.torrent-about(i); root.remove-name = t.title; root.remove-kept = t.status == "kept"; root.remove-torrent = i; }
-                    rest => { DownloadsState.torrent-rest(i); }
-                    retry => { DownloadsState.torrent-toggle(i); }
-                    open => { DownloadsState.open(t.id); }
+                    remove(i, t) => { DownloadsState.torrent-about(i); root.remove-name = t.title; root.remove-kept = t.status == "kept"; root.remove-torrent = i; }
+                    rest(i, t) => { DownloadsState.torrent-rest(i); }
+                    retry(i, t) => { DownloadsState.torrent-toggle(i); }
+                    open(i, t) => { DownloadsState.open(t.id); }
                 }
 
                 if DownloadsState.failed.length > 0: ListHeader {
-                    text: "Failed · " + DownloadsState.failed.length;
+                    text: "Failed · " + DownloadsState.failed-count;
+                    TextButton { text: "Clear"; y: 4px; clicked => { DownloadsState.clear-failed(); } }
                     TextButton { text: "Retry all"; y: 4px; clicked => { DownloadsState.retry-all(); } }
                 }
-                for j in DownloadsState.failed: JobRow {
-                    job: j;
-                    retry => { DownloadsState.retry(j.id); }
-                    remove => { DownloadsState.remove(j.id); }
-                    open => { DownloadsState.open(j.id); }
+                JobList {
+                    jobs: DownloadsState.failed;
+                    top-at: fl.content-y + self.y;
+                    seen: fl.height;
+                    retry(i, j) => { DownloadsState.retry(j.id); }
+                    remove(i, j) => { DownloadsState.remove(j.id); }
+                    open(i, j) => { if j.group > 0 { DownloadsState.unfold(j.id); } else { DownloadsState.open(j.id); } }
                 }
 
                 if DownloadsState.finished.length > 0: ListHeader {
                     text: "Finished";
                     TextButton { text: "Clear"; y: 4px; clicked => { DownloadsState.clear-finished(); } }
                 }
-                for j in DownloadsState.finished: JobRow {
-                    job: j;
-                    share => { DownloadsState.share(j.id); }
-                    remove => { DownloadsState.remove(j.id); }
-                    open => { DownloadsState.open(j.id); }
+                JobList {
+                    jobs: DownloadsState.finished;
+                    top-at: fl.content-y + self.y;
+                    seen: fl.height;
+                    share(i, j) => { DownloadsState.share(j.id); }
+                    remove(i, j) => { DownloadsState.remove(j.id); }
+                    open(i, j) => { if j.group > 0 { DownloadsState.unfold(j.id); } else { DownloadsState.open(j.id); } }
                 }
             }
         }
