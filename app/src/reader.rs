@@ -56,6 +56,7 @@ pub fn open(ui: &AppWindow, item: i64) {
     with(|o| { *o = Open { item, gen, width_px, manga: it.source_id.unwrap_or(0), ..Default::default() }; });
     rs.set_open(true);
     rs.set_loading(true);
+    rs.set_pictures(it.section == "manga" || ["cbz", "cbr", "cb7", "cbt", "zip", "pdf"].iter().any(|e| it.file.to_lowercase().ends_with(&format!(".{e}"))));
     rs.set_error("".into());
     rs.set_check("".into());
     rs.set_controls(false);
@@ -147,6 +148,7 @@ pub fn open(ui: &AppWindow, item: i64) {
                     with(|o| { o.pages = pages; o.loaded = vec![false; n]; o.english = vec![false; n]; });
                     crate::translate::opened(&ui);
                     rs.set_kind("images".into());
+                    rs.set_pictures(true);
                     with(|o| o.chosen = mode.is_some());
                     let m = mode.unwrap_or_else(|| "ltr".into());
                     let part = if it.watched { 0.0 } else { it.position.fract() };
@@ -167,6 +169,7 @@ pub fn open(ui: &AppWindow, item: i64) {
                     let (ch, frac) = if it.watched { (0, 0.0) } else { (it.position.floor() as usize, it.position.fract()) };
                     with(|o| { o.spine = spine.clone(); o.base = format!("/api/read/item/{item}/f/"); o.chapter = ch.min(spine.len() - 1); o.restore = frac; });
                     rs.set_kind("text".into());
+                    rs.set_pictures(false);
                     load_chapter(&ui);
                 }
                 "pdf" => { rs.set_loading(false); rs.set_error("This PDF can't be shown here. Open it with a PDF app.".into()); }

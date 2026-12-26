@@ -67,6 +67,17 @@ pub(crate) fn past_a_tap(state: &MouseInputState, event: &MouseEvent) -> bool {
 
 pub(crate) fn process_delayed_event(
 """))
+# A finger that went somewhere wasn't a tap: a swipe over a row played its song, one over a page of a manga turned it.
+change(f"{core}/items/input_items.rs", ("""                    && LogicalRect::new(LogicalPoint::default(), geometry.size).contains(*position)
+                    && self.pressed()
+                {
+                    Self::FIELD_OFFSETS.clicked()""", """                    && LogicalRect::new(LogicalPoint::default(), geometry.size).contains(*position)
+                    && self.pressed()
+                    // (Lumen) a thumb may roll a bit
+                    && (position.x - self.pressed_x().get()).abs() < 24 as crate::Coord
+                    && (position.y - self.pressed_y().get()).abs() < 24 as crate::Coord
+                {
+                    Self::FIELD_OFFSETS.clicked()"""))
 # Pull to refresh only watches: what's under the finger gets the touch right away. And it leaves a shelf alone that is being
 # pushed sideways.
 change(f"{core}/items/input_items.rs", ("""                } else if self.is_over_threshold(position) {
