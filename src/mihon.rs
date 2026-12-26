@@ -194,8 +194,8 @@ pub fn import(app: &App, data: &[u8]) -> Result<Value> {
             let iid = match existing {
                 Some(x) => x,
                 None => {
-                    tx.execute("INSERT INTO items(source_id, url, title, uploader, idx, added_at, section, preset, chap_num, date_upload)
-                                VALUES(?1, ?2, ?3, ?4, ?5, ?6, 'manga', 'msrc', ?7, ?8)",
+                    tx.execute(&format!("INSERT INTO items(id, source_id, url, title, uploader, idx, added_at, section, preset, chap_num, date_upload)
+                                VALUES({}, ?1, ?2, ?3, ?4, ?5, ?6, 'manga', 'msrc', ?7, ?8)", crate::db::NEXT_ITEM),
                         params![id, u, ch.name, ch.scanlator, i as i64, now(), num, ch.date_upload / 1000])?;
                     chapters += 1;
                     tx.last_insert_rowid()

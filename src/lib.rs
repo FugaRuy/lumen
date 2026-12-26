@@ -42,6 +42,7 @@ pub mod space;
 pub mod collection;
 pub mod pick;
 pub mod protect;
+pub mod safe;
 pub mod skip;
 pub mod songs;
 pub mod story;
@@ -265,7 +266,7 @@ pub async fn boot(data: PathBuf, port: u16) -> anyhow::Result<(App, axum::Router
     let tools = tokio::task::spawn_blocking(move || tools::prepare(&d)).await?;
 
     backup::apply_pending(&data);
-    let db = db::Db::open(&data.join("library.db"))?;
+    let db = safe::open(&data.join("library.db"))?;
     db.init_reading();
     let mut settings = db.settings();
     if settings.media_dir.is_empty() {
@@ -312,10 +313,12 @@ pub async fn boot(data: PathBuf, port: u16) -> anyhow::Result<(App, axum::Router
     ext::init(&app);
     yt::videos_out_of_music(&app);
     track::init(&app);
+    app.db.tidy_orphans();
     tokio::spawn(track::sync_loop(app.clone()));
     tokio::spawn(manga::update_loop(app.clone()));
     tokio::spawn(ext::care(app.clone()));
     tokio::spawn(jobs::tidy_loop(app.clone()));
+    tokio::spawn(safe::care(app.clone()));
     let router = api::router(app.clone());
     Ok((app, router))
 }

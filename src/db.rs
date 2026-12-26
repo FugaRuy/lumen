@@ -355,6 +355,11 @@ pub struct ItemQuery {
 
 pub struct Db(Mutex<Connection>);
 
+/// The number for something new. Never one that was used before: SQLite gives the number of the last thing you deleted to the
+/// next one, and that one then had its pictures, its subtitles, its marks and its place in your playlists.
+pub const NEXT_ITEM: &str = "(SELECT MAX(IFNULL((SELECT MAX(id) FROM items),0), IFNULL((SELECT CAST(value AS INTEGER) FROM settings WHERE key='kv:top:items'),0))+1)";
+pub const NEXT_SOURCE: &str = "(SELECT MAX(IFNULL((SELECT MAX(id) FROM sources),0), IFNULL((SELECT CAST(value AS INTEGER) FROM settings WHERE key='kv:top:sources'),0))+1)";
+
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
         let c = Connection::open(path)?;
@@ -373,6 +378,12 @@ impl Db {
             let _ = c.execute(sql, []);
         }
         let _ = c.execute("CREATE INDEX IF NOT EXISTS items_meta ON items(meta_id)", []);
+        // The highest number that was ever used (see NEXT_ITEM). A library from before this starts a thousand further: nobody
+        // knows any more what its last deleted things were.
+        for t in ["items", "sources"] {
+            let _ = c.execute(&format!("INSERT OR IGNORE INTO settings(key,value) SELECT 'kv:top:{t}', MAX(id)+1000 FROM {t}"), []);
+            c.execute_batch(&format!("CREATE TEMP TRIGGER top_{t} AFTER DELETE ON main.{t} BEGIN INSERT INTO settings(key,value) VALUES('kv:top:{t}', OLD.id) ON CONFLICT(key) DO UPDATE SET value=MAX(CAST(value AS INTEGER), OLD.id); END;"))?;
+        }
         Ok(Db(Mutex::new(c)))
     }
 
@@ -415,7 +426,7 @@ impl Db {
     pub fn upsert_source(&self, url: &str, title: &str, kind: &str, thumb: &str) -> Result<i64> {
         let (c, title) = (self.c(), crate::links::one_line(title));
         c.execute(
-            "INSERT OR IGNORE INTO sources(url,title,kind,added_at,thumb) VALUES(?1,?2,?3,?4,?5)",
+            &format!("INSERT OR IGNORE INTO sources(id,url,title,kind,added_at,thumb) VALUES({NEXT_SOURCE},?1,?2,?3,?4,?5)"),
             params![url, title, kind, now(), thumb],
         )?;
         if !thumb.is_empty() {
@@ -492,8 +503,8 @@ impl Db {
     pub fn insert_item(&self, source_id: i64, e: &Entry) -> Result<(i64, bool)> {
         let c = self.c();
         let n = c.execute(
-            "INSERT OR IGNORE INTO items(source_id,url,title,uploader,duration,thumb,season,episode,idx,is_audio,added_at)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+            &format!("INSERT OR IGNORE INTO items(id,source_id,url,title,uploader,duration,thumb,season,episode,idx,is_audio,added_at)
+             VALUES({NEXT_ITEM},?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)"),
             params![source_id, e.url, crate::links::one_line(&e.title), crate::links::one_line(&e.uploader), e.duration, e.thumb, e.season, e.episode, e.idx, e.audio as i64, now()],
         )?;
         let id = c.query_row("SELECT id FROM items WHERE url=?1", params![e.url], |r| r.get(0))?;
@@ -685,6 +696,13 @@ impl Db {
         let _ = self.c().execute("UPDATE items SET last_played=?2 WHERE id=?1", params![id, now()]);
     }
 
+    /// What was kept for things that aren't there any more: at the start, when nothing can be undone.
+    pub fn tidy_orphans(&self) {
+        let c = self.c();
+        for k in ["marks", "direct", "song-was", "subs"] { let _ = c.execute("DELETE FROM settings WHERE key LIKE 'kv:'||?1||':%' AND CAST(SUBSTR(key, LENGTH(?1)+5) AS INTEGER) NOT IN (SELECT id FROM items)", params![k]); }
+        let _ = c.execute("DELETE FROM playlist_items WHERE item_id NOT IN (SELECT id FROM items)", []);
+        let _ = c.execute("DELETE FROM track_links WHERE source_id NOT IN (SELECT id FROM sources)", []);
+    }
     pub fn delete_item(&self, id: i64) {
         let _ = self.c().execute("DELETE FROM items WHERE id=?1", params![id]);
     }
@@ -1113,5 +1131,31 @@ impl Db {
     }
     pub fn catalog_remove(&self, id: i64) {
         let _ = self.c().execute("DELETE FROM catalogs WHERE id=?1", params![id]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_number_is_never_used_twice() {
+        let p = std::env::temp_dir().join(format!("lumen-top-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&p);
+        let d = Db::open(&p).unwrap();
+        let s = d.upsert_source("https://a", "A", "feed", "").unwrap();
+        let add = |s: i64, u: &str| d.insert_item(s, &Entry { url: u.into(), title: u.into(), ..Default::default() }).unwrap();
+        let (a, b) = (add(s, "1").0, add(s, "2").0);
+        d.set_kv(&format!("marks:{b}"), "mine");
+        d.delete_item(b);
+        let c = add(s, "3");
+        assert!(a < b && c.0 > b && c.1, "{a} {b} {c:?}");
+        assert_eq!(add(s, "3"), (c.0, false));
+        d.delete_source(s).unwrap();
+        let t = d.upsert_source("https://b", "B", "feed", "").unwrap();
+        assert!(t > s && add(t, "4").0 > c.0);
+        assert_eq!(d.upsert_source("https://b", "B", "feed", "").unwrap(), t);
+        d.tidy_orphans();
+        assert!(d.kv(&format!("marks:{b}")).is_none());
+        let _ = std::fs::remove_file(&p);
     }
 }

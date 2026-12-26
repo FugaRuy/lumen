@@ -206,7 +206,7 @@ pub fn open(app: &App, src: &str, url: &str, title: &str, cover: &str) -> Result
     }
     let c = app.db.conn();
     c.execute(
-        "INSERT INTO sources(url, title, kind, added_at, thumb, section, msrc, in_library) VALUES(?1, ?2, 'manga', ?3, ?4, 'manga', ?5, 0)",
+        &format!("INSERT INTO sources(id, url, title, kind, added_at, thumb, section, msrc, in_library) VALUES({}, ?1, ?2, 'manga', ?3, ?4, 'manga', ?5, 0)", crate::db::NEXT_SOURCE),
         params![url, title, now(), cover, src],
     )?;
     Ok(c.last_insert_rowid())
@@ -252,8 +252,8 @@ pub async fn refresh(app: &App, id: i64, details: bool, chapters: bool) -> Resul
                 }
                 Some(_) => {} // the same chapter belongs to another entry; leave it there
                 None => {
-                    tx.execute("INSERT INTO items(source_id, url, title, uploader, idx, added_at, section, preset, chap_num, date_upload, new_at)
-                                VALUES(?1, ?2, ?3, ?4, ?5, ?6, 'manga', 'msrc', ?7, ?8, ?9)",
+                    tx.execute(&format!("INSERT INTO items(id, source_id, url, title, uploader, idx, added_at, section, preset, chap_num, date_upload, new_at)
+                                VALUES({}, ?1, ?2, ?3, ?4, ?5, ?6, 'manga', 'msrc', ?7, ?8, ?9)", crate::db::NEXT_ITEM),
                         params![id, ch.url, crate::links::one_line(&ch.name), ch.scanlator, i as i64, now(), ch.number, ch.date, if mark_new { now() } else { 0 }])?;
                     new.push(tx.last_insert_rowid());
                 }
@@ -351,7 +351,7 @@ fn refresh_local(app: &App, m: &Manga) -> Result<Refreshed> {
         match has {
             Some(iid) => { tx.execute("UPDATE items SET idx=?2, chap_num=?3, status='done', file=?4, source_id=?5 WHERE id=?1", params![iid, i as i64, num, p.to_string_lossy(), m.id])?; }
             None => {
-                tx.execute("INSERT INTO items(source_id, url, title, idx, added_at, section, preset, chap_num, status, file, new_at) VALUES(?1, ?2, ?3, ?4, ?5, 'manga', 'file', ?6, 'done', ?7, ?8)",
+                tx.execute(&format!("INSERT INTO items(id, source_id, url, title, idx, added_at, section, preset, chap_num, status, file, new_at) VALUES({}, ?1, ?2, ?3, ?4, ?5, 'manga', 'file', ?6, 'done', ?7, ?8)", crate::db::NEXT_ITEM),
                     params![m.id, url, name, i as i64, now(), num, p.to_string_lossy(), if first_time || !m.in_library { 0 } else { now() }])?;
                 new.push(tx.last_insert_rowid());
             }

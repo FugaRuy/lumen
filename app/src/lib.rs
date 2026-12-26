@@ -197,6 +197,9 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
         match engine(data).await {
             Ok(_) => {
                 mark("library open");
+                if let Some(s) = lumen::safe::said() { toast(weak.clone(), s); }
+                let w = weak.clone();
+                tokio::spawn(async move { loop { tokio::time::sleep(std::time::Duration::from_secs(300)).await; if let Some(s) = lumen::safe::said() { toast(w.clone(), s); } } });
                 if reopened { toast(weak.clone(), "Something went wrong, so Lumen opened again. Sorry about that.".into()); }
                 let w = weak.clone();
                 let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { music::refresh(&ui); settings::apply_look(&ui); cast::apply(&ui); if settings::local()["output_button"] == false { jvm::media_plain(true); } space::start(&ui); past::load(&ui); net::show(&ui); welcome::start(&ui); music::restore(&ui); again::start(&ui); player::set_decoding(settings::local()["decoding"].as_str().unwrap_or("")); backup::auto(); own::refresh(ui.as_weak(), true); news::start(&ui); if ui.get_tab() == TAB_MUSIC { account::maybe_ask(&ui, "music"); } } });

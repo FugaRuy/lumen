@@ -369,6 +369,7 @@ pub fn apply_pending(data: &Path) {
             for s in ["-wal", "-shm", ""] { let _ = std::fs::rename(old(s), cur(s)); }
             return;
         }
+        crate::safe::forget(data); // (the daily copy is of the other library)
         // Pictures, lyrics and subtitles are cached by entry number, which now means something else.
         // (your own covers and the subtitles the phone wrote stay with the library they're of)
         let _ = std::fs::remove_dir_all(data.join(OLD_OWN));

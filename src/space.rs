@@ -238,7 +238,8 @@ fn put(c: &Connection, t: &str, cols: &[String], row: &HashMap<String, Sql>) -> 
     if let Some(Sql::Text(u)) = row.get("url") { if let Some(id) = c.query_row(&format!("SELECT id FROM {t} WHERE url=?1"), [u], |r| r.get(0)).optional()? { return Ok((id, true)); } }
     let cols: Vec<&String> = cols.iter().filter(|x| *x != "id").collect();
     let (names, marks) = (cols.iter().map(|x| format!("\"{x}\"")).collect::<Vec<_>>().join(","), (1..=cols.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(","));
-    c.execute(&format!("INSERT INTO {t}({names}) VALUES({marks})"), rusqlite::params_from_iter(cols.iter().map(|x| &row[*x])))?;
+    let next = if t == "items" { crate::db::NEXT_ITEM } else { crate::db::NEXT_SOURCE };
+    c.execute(&format!("INSERT INTO {t}(id,{names}) VALUES({next},{marks})"), rusqlite::params_from_iter(cols.iter().map(|x| &row[*x])))?;
     Ok((c.last_insert_rowid(), false))
 }
 fn text(r: &HashMap<String, Sql>, k: &str) -> String { match r.get(k) { Some(Sql::Text(s)) => s.clone(), _ => String::new() } }
@@ -340,7 +341,10 @@ pub fn forget(app: &App, sources: &[i64]) {
         let items: Vec<i64> = { let c = app.db.conn();
             let _ = c.execute("DELETE FROM follows WHERE meta_id IN (SELECT meta_id FROM items WHERE source_id=?1) OR EXISTS(SELECT 1 FROM items WHERE source_id=?1 AND meta_id LIKE follows.meta_id||':%')", [sid]);
             let _ = c.execute("DELETE FROM seen WHERE meta_id IN (SELECT meta_id FROM items WHERE source_id=?1)", [sid]);
-            for k in ["marks", "direct", "song-was"] { let _ = c.execute("DELETE FROM settings WHERE key IN (SELECT 'kv:'||?2||':'||id FROM items WHERE source_id=?1)", rusqlite::params![sid, k]); }
+            // (what AniList calls it, and that it was looked for there)
+            let _ = c.execute("DELETE FROM track_links WHERE source_id=?1", [sid]);
+            for k in ["nolink", "linktry"] { let _ = c.execute("DELETE FROM settings WHERE key LIKE 'kv:'||?2||':'||?1||':%'", rusqlite::params![sid, k]); }
+            for k in ["marks", "direct", "song-was", "subs"] { let _ = c.execute("DELETE FROM settings WHERE key IN (SELECT 'kv:'||?2||':'||id FROM items WHERE source_id=?1)", rusqlite::params![sid, k]); }
             let pics: Vec<String> = c.prepare("SELECT thumb FROM items WHERE source_id=?1 UNION SELECT thumb FROM sources WHERE id=?1").and_then(|mut q| q.query_map([sid], |r| r.get(0)).map(|m| m.flatten().collect())).unwrap_or_default();
             for u in pics.iter().filter(|u| u.starts_with("http")) { crate::pics::drop(app, u); }
             let metas: Vec<String> = c.prepare("SELECT DISTINCT meta_id FROM items WHERE source_id=?1 AND meta_id<>''").and_then(|mut q| q.query_map([sid], |r| r.get(0)).map(|m| m.flatten().collect())).unwrap_or_default();
@@ -362,6 +366,7 @@ pub fn forget(app: &App, sources: &[i64]) {
     }
     crate::watching::unhide(app, &keys);
     app.db.no_empty_sources();
+    crate::safe::forget(&app.data);
     // Pictures, subtitles and lyrics that were kept for it.
     let starts: Vec<String> = all.iter().flat_map(|i| [format!("i{i}-"), format!("fi{i}-"), format!("{i}."), format!("{i}-"), format!("heard-{i}."), format!("kept-{i}-")]).chain(sources.iter().flat_map(|s| [format!("s{s}-"), format!("m{s}.")])).collect();
     let starts: std::collections::HashSet<&str> = starts.iter().map(String::as_str).collect();
@@ -418,6 +423,7 @@ mod tests {
         app.db.upsert_source("addon:Quiet Harbour S01E02", "Quiet Harbour S01E02", "playlist", "").unwrap();
         for f in [format!("subs/heard-{a}.srt"), format!("covers/found/i{a}-12.img"), format!("covers/found/i{a}9-12.img"), format!("covers/{a}.jpg")] { let f = main.join(f); std::fs::create_dir_all(f.parent().unwrap()).unwrap(); std::fs::write(f, b"x").unwrap(); }
 
+        std::fs::write(main.join("library.safe.db"), b"Quiet Harbour").unwrap(); // (the daily copy)
         std::fs::write(main.join("app-settings.json"), r#"{"oled":true,"reader_font":18,"past":{"music":["rain"]},"last_backup":5}"#).unwrap();
         assert!(create(&app, "123", true).is_err());
         create(&app, "2580", true).unwrap();
@@ -457,6 +463,7 @@ mod tests {
         drop(p);
         app.db.delete_source(sid).unwrap();
         // Nothing here says it was ever there, and what's about others stays.
+        assert!(!main.join("library.safe.db").exists(), "the daily copy still has it");
         assert!(["next:tt77", "story2:series:tt77"].iter().all(|k| app.db.kv(k).is_none()) && app.db.kv("next:tt7").is_some());
         assert_eq!(app.db.kv("continue.out").unwrap().matches(':').count(), 2, "only the other one: {:?}", app.db.kv("continue.out"));
         assert!(app.db.conn().query_row("SELECT COUNT(*) FROM sources", [], |r| r.get::<_, i64>(0)).unwrap() == 0);
