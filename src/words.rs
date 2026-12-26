@@ -28,6 +28,27 @@ pub fn once(m: &str) -> String {
 }
 pub fn time_to_read(m: &str) -> u64 { (m.chars().count() as u64 * 55).clamp(3000, 9000) }
 
+/// "S01E03 · The Lake" → "The Lake"; a bare "S01E03" → "Episode 3" (season and episode are on the line below).
+pub fn bare_title(title: &str, season: Option<i64>, episode: Option<i64>) -> String {
+    let (Some(_), Some(e)) = (season, episode) else { return title.to_string() };
+    let t = title.trim();
+    let b = t.as_bytes();
+    let mut i = 0;
+    if b.first().is_some_and(|c| *c == b'S' || *c == b's') {
+        i = 1;
+        while i < b.len() && b[i].is_ascii_digit() { i += 1; }
+        if i > 1 && i < b.len() && (b[i] == b'E' || b[i] == b'e') {
+            i += 1;
+            let d = i;
+            while i < b.len() && b[i].is_ascii_digit() { i += 1; }
+            if i == d { i = 0; }
+        } else { i = 0; }
+    }
+    if i == 0 { return t.to_string(); }
+    let rest = t[i..].trim_start_matches([' ', '·', '-', '–', ':', '.']).trim();
+    if rest.is_empty() { format!("Episode {e}") } else { rest.to_string() }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

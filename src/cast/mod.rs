@@ -38,6 +38,8 @@ pub struct Status { pub play: Play, pub pos: f64, pub at: Option<Instant>, pub d
 #[derive(Clone, Default, Debug)]
 pub struct Now {
     pub device: String, pub device_id: String,
+    /// It has a screen.
+    pub picture: bool,
     pub item: i64, pub title: String, pub sub: String, pub video: bool,
     /// What it's doing before it plays ("" = it plays).
     pub stage: String,
@@ -91,7 +93,7 @@ pub fn forget() { let mut s = SESSION.lock(); if s.as_ref().is_some_and(|s| s.no
 
 pub fn start(app: &App, device: Device, wish: Wish) {
     let (tx, rx) = mpsc::unbounded_channel();
-    let now = Arc::new(Mutex::new(Now { device: device.name.clone(), device_id: device.id.clone(), item: wish.item, stage: "Connecting…".into(), video: true, ..Default::default() }));
+    let now = Arc::new(Mutex::new(Now { device: device.name.clone(), device_id: device.id.clone(), picture: device.picture, item: wish.item, stage: "Connecting…".into(), video: true, ..Default::default() }));
     if let Some(old) = SESSION.lock().replace(Session { tx, now: now.clone() }) { let _ = old.tx.send(Do::Stop); }
     let app = app.clone();
     tokio::spawn(async move {
@@ -198,7 +200,7 @@ async fn prepare(app: &App, w: Wish) -> Result<Thing> {
     let sounds = info["audio"].as_array().cloned().unwrap_or_default();
     let audio_n = sounds.iter().position(|a| same(a["lang"].as_str().unwrap_or(""), &w.sound)).unwrap_or_else(|| media::pick_audio(&info, app.settings().prefer_dub));
     let (show, season, episode) = (s("show"), src["season"].as_i64(), src["episode"].as_i64());
-    let title = if s("title").is_empty() { it.title.clone() } else { s("title") };
+    let title = crate::words::bare_title(&if s("title").is_empty() { it.title.clone() } else { s("title") }, season, episode);
     let under = if !video { if it.artist.is_empty() { it.uploader.clone() } else { it.artist.clone() } }
         else if let (Some(s), Some(e)) = (season, episode) { format!("{show} · S{s} E{e}") } else if show != title { show } else { String::new() };
     let poster = it.source_id.filter(|_| video && src["youtube"].is_null()).and_then(|i| app.db.source(i)).map(|s| s.thumb).filter(|t| !t.is_empty()).unwrap_or(it.thumb.clone());
@@ -253,17 +255,26 @@ async fn work(app: &App, dev: &Device, mut wish: Wish, now: &Mutex<Now>, mut rx:
     let door = serve::Door::open(app, dev.at, !cast).await?;
     let sinks = link.plays().await;
     loop {
-        { let mut n = now.lock(); let (device, device_id, volume) = (n.device.clone(), n.device_id.clone(), n.volume); *n = Now { device, device_id, volume, item: wish.item, video: n.video, title: std::mem::take(&mut n.title), stage: "Getting the video ready…".into(), pos: wish.from.unwrap_or(0.0), ..Default::default() }; }
-        let mut t = {
+        { let mut n = now.lock(); let (device, device_id, volume, picture) = (n.device.clone(), n.device_id.clone(), n.volume, n.picture); *n = Now { device, device_id, volume, picture, item: wish.item, video: n.video, title: std::mem::take(&mut n.title), stage: "Getting the video ready…".into(), pos: wish.from.unwrap_or(0.0), ..Default::default() }; }
+        let ready = 'one: loop {
             let p = prepare(app, wish.clone());
             tokio::pin!(p);
             loop {
                 tokio::select! {
-                    t = &mut p => break t?,
-                    d = rx.recv() => match d { None | Some(Do::Stop) => { link.stop().await; return Ok(()); } Some(Do::Item(w)) => { wish = w.clone(); break prepare(app, w).await?; } _ => {} },
+                    t = &mut p => break 'one t,
+                    d = rx.recv() => match d {
+                        None | Some(Do::Stop) => { link.stop().await; return Ok(()); }
+                        // (another one was chosen meanwhile: that one, and this can still be stopped)
+                        Some(Do::Item(w)) => { now.lock().item = w.item; wish = w; continue 'one; }
+                        Some(Do::Seek(to)) => { wish.from = Some(to.max(0.0)); now.lock().pos = to.max(0.0); }
+                        Some(Do::Volume(v)) => { let v = v.clamp(0.0, 1.0); now.lock().volume = Some(v); let _ = link.volume(v).await; }
+                        Some(_) => {}
+                    },
                 }
             }
         };
+        // (what played before it doesn't go on there without a remote)
+        let mut t = match ready { Ok(t) => t, Err(e) => { link.stop().await; return Err(e); } };
         if t.video && !dev.picture { link.stop().await; bail!("{} is a speaker: it has no screen for this", dev.name); }
         let mut from = wish.from.unwrap_or(t.src["start"].as_f64().unwrap_or(0.0));
         if t.duration > 0.0 && from > t.duration - 5.0 { from = 0.0; }
@@ -283,7 +294,7 @@ async fn work(app: &App, dev: &Device, mut wish: Wish, now: &Mutex<Now>, mut rx:
             let how = ways[way.min(ways.len() - 1)];
             let last = way + 1 >= ways.len();
             match one(app, dev, &mut link, &door, &mut t, wish.item, how, last, &sinks, from, now, &mut rx).await {
-                Ok(After::Way(no)) => { if no { REFUSED.lock().push((dev.id.clone(), kind.clone(), how)); } way += 1; from = now.lock().pos.max(from); }
+                Ok(After::Way(no)) => { if no { let mut r = REFUSED.lock(); r.push((dev.id.clone(), kind.clone(), how)); if r.len() > 60 { r.remove(0); } } way += 1; from = now.lock().pos.max(from); }
                 Ok(After::Again(at)) => from = at,
                 Ok(o) => break o,
                 Err(e) => { link.stop().await; return Err(e); }

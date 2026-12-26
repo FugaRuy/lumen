@@ -318,7 +318,7 @@ component Player inherits Rectangle {
             IconButton { icon: root.compact ? Icons.keyboard-arrow-down : Icons.arrow-back-ios-new; icon-size: root.compact ? 28px : 22px; ink: #ffffff; clicked => { root.close(); } }
             if root.compact: Rectangle { }
             if !root.compact: VerticalLayout {
-                horizontal-stretch: 1; alignment: center;
+                horizontal-stretch: 1; alignment: center; padding-right: 6px;
                 Label { text: root.title; color: #ffffff; font-family: Theme.display; font-weight: Type.bold; font-size: root.wide ? 20px : 18px; overflow: elide; }
                 if root.subtitle != "": Label { text: root.subtitle; color: #ffffffb8; font-size: 13px; overflow: elide; }
             }

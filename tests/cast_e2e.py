@@ -77,6 +77,16 @@ try:
     go('Living room', 1, **{'from': 52}); n = wait(lambda n: n['item'] == 2 and n['playing'], 50); check('the next one starts', n.get('item') == 2 and n['playing'], n); check('the first is watched', pos(1)[1] == 1, pos(1))
     do('stop'); wait(lambda n: n['over'], 8)
 
+    print('something else, that is not coming')
+    import socket, threading
+    silent = []; mute = socket.create_server(('127.0.0.1', 8799)); threading.Thread(target=lambda: [silent.append(mute.accept()) for _ in iter(int, 1)], daemon=True).start()
+    slow = call('/api/discover/take', {'title': 'Slow movie', 'meta_type': 'movie', 'meta_id': 'tt0000002', 'stream': {'kind': 'direct', 'url': 'http://127.0.0.1:8799/slow.mp4'}})['item']
+    c.execute("insert into items(id,source_id,url,title,status,file,duration,season,episode,idx,is_audio) values(77,1,'x:77','Gone','done','/tmp/not-there.mp4',60,1,9,9,0)"); c.commit()
+    go('Living room', 1, **{'from': 5}); wait(lambda n: n['playing'], 20); do('item', item=77); n = wait(lambda n: n['over'], 20)
+    check('a file that is gone: it says so, and the TV stops', n.get('over') and n['error'] and cast.deck.state != 'on', (n, cast.deck.state))
+    go('Living room', 1, **{'from': 5}); wait(lambda n: n['playing'], 20); do('item', item=slow); time.sleep(1.5); do('item', item=slow); time.sleep(0.5); do('stop'); n = wait(lambda n: n['over'], 6)
+    check('stopped while the next one is being fetched', n.get('over') and not n['error'] and cast.deck.state != 'on', (n, cast.deck.state))
+
     print('a speaker')
     go('Kitchen', 4); n = wait(lambda n: n['playing'], 20); check('a song', n.get('playing') and not n['video'] and 'audio/mpeg' in last('cast: load'), n); do('stop'); wait(lambda n: n['over'], 8)
     go('Kitchen', 1); n = wait(lambda n: n['over'], 20); check('no film on a speaker, and it says why', 'no screen' in (n.get('error') or ''), n)

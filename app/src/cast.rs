@@ -134,15 +134,27 @@ pub fn jump_to(t: f64) { cast::tell(Do::Seek(t.max(0.0))); }
 pub fn jump_by(d: f64) { if let Some(n) = cast::now() { jump_to(n.pos + d); } }
 pub fn volume() -> Option<f64> { cast::now().filter(|n| !n.over).and_then(|n| n.volume) }
 pub fn set_volume(v: f64) {
-    // (a finger moves faster than a TV answers)
-    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
-    let mut l = LAST.lock();
-    if l.is_some_and(|t| t.elapsed() < Duration::from_millis(120)) && v > 0.01 { return; }
-    *l = Some(Instant::now());
-    cast::tell(Do::Volume(v));
+    // (a finger moves faster than a TV answers: about eight times a second, and always where the finger ended)
+    static NEXT: Mutex<(Option<f64>, bool)> = Mutex::new((None, false));
+    let mut n = NEXT.lock();
+    n.0 = Some(v);
+    if std::mem::replace(&mut n.1, true) { return; }
+    drop(n);
+    crate::rt().spawn(async { loop {
+        let v = { let mut n = NEXT.lock(); match n.0.take() { Some(v) => v, None => { n.1 = false; return; } } };
+        cast::tell(Do::Volume(v));
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    } });
 }
 pub fn stop() { QUIET.store(true, Relaxed); HERE.store(false, Relaxed); cast::tell(Do::Stop); }
 
+/// A video was opened while a speaker plays: that has no screen, so the video plays here and the music stops there, like it always
+/// does when you open a video.
+pub fn makes_way() -> bool {
+    if cast::now().is_none_or(|n| n.over || n.picture) { return false; }
+    stop();
+    true
+}
 /// Another video or episode was opened while a TV is playing: it goes there.
 pub fn send(ui: &AppWindow, item: i64, from: Option<f64>) {
     let Some(n) = cast::now() else { return };

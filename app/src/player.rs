@@ -628,7 +628,7 @@ static WAITS: AtomicBool = AtomicBool::new(false);
 
 /// `from`: go on at this second, for the same video in another size; `why` is shown while it loads.
 fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
-    if crate::cast::on() { let _ = ui.upgrade_in_event_loop(move |ui| crate::cast::send(&ui, id, from)); return; }
+    if crate::cast::on() && !crate::cast::makes_way() { let _ = ui.upgrade_in_event_loop(move |ui| crate::cast::send(&ui, id, from)); return; }
     let waits = WAITS.swap(false, Relaxed);
     crate::music::pause();
     let other = LAST.swap(id, Relaxed) != id;
