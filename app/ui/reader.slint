@@ -58,6 +58,7 @@ export global ReaderState {
     in-out property <bool> has-next;
     in-out property <bool> settings-open;
     in-out property <float> restore-frac: -1;   // set by Rust after a chapter loads: where to scroll (0..1)
+    in-out property <int> row-here;             // the line of the contents you're in
     in-out property <bool> jumping;             // on the way to a place in the text
     in-out property <float> line: 1.15;          // room between the lines
     in-out property <bool> serif;                // the book letter (Literata) or the plain one
@@ -550,8 +551,13 @@ export component ReaderScreen inherits Rectangle {
                     text: ReaderState.panel-tab == 0 ? "This book doesn't say what its chapters are." : ReaderState.panel-tab == 1 ? "No bookmarks yet. Tap the middle of a page and choose Mark page." : "Nothing marked yet. Hold your finger on a word: you see what it means, and you can mark the sentence or write a note.";
                 }
             }
-            if ReaderState.rows.length > 0: ListView {
-        mouse-drag-pan-enabled: true;
+            // Begins at the chapter you're in.
+            if ReaderState.rows.length > 0: cl := ListView {
+                mouse-drag-pan-enabled: true;
+                property <int> tab: ReaderState.panel-tab;
+                init => { self.go(); }
+                changed tab => { self.go(); }
+                function go() { self.content-y = ReaderState.panel-tab == 0 ? -max(0, ReaderState.row-here - 4) * 45px : 0px; }
                 vertical-stretch: 1;
                 for r[i] in ReaderState.rows: Rectangle {
                     height: rl.preferred-height;

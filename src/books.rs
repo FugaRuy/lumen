@@ -942,7 +942,8 @@ pub async fn import_folder(app: &App, section: &str, folder: &str) -> Result<Val
             };
             if !ok { continue; }
             let (url, title) = (format!("local:{}", dir.display()), name_of(&dir));
-            let grouped = section == "audiobook" || section == "manga";
+            // (a folder of pages is one novel; the way Lumen saves them itself)
+            let grouped = section == "audiobook" || section == "manga" || section == "novel" && matches!(kind, "text" | "html");
             let sid = if grouped && dir != root {
                 app.db.upsert_section_source(section, &url, &title, "local", "", "", "")?
             } else {
@@ -950,7 +951,7 @@ pub async fn import_folder(app: &App, section: &str, folder: &str) -> Result<Val
                 app.db.upsert_section_source(section, u, t, "shelf", "", "", "")?
             };
             shelves.insert(sid);
-            let mut title = name_of(p);
+            let mut title = if section == "manga" { name_of(p) } else { nice_name(&name_of(p)) };
             if kind == "epub" {
                 if let Ok(info) = reader::epub_info(p) {
                     let t = info["title"].as_str().unwrap_or("");
@@ -961,6 +962,13 @@ pub async fn import_folder(app: &App, section: &str, folder: &str) -> Result<Val
         }
     }
     Ok(json!({ "added": added, "shelves": shelves.len() }))
+}
+
+/// A file's name as a title: "0012 Chapter 12_ The Storm" is "Chapter 12: The Storm".
+fn nice_name(n: &str) -> String {
+    let t = crate::re!(r"(?i)^(?:0\d{2,}[ ._-]+(\D)|\d{3,}[ ._-]+(chapter|hoofdstuk|part|deel)\b)").replace(n, "$1$2").replace("_ ", ": ").replace('_', " ");
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.is_empty() { n.to_string() } else { t }
 }
 
 fn name_of(p: &Path) -> String {
@@ -1080,6 +1088,12 @@ async fn to_jpeg(app: &App, data: &[u8]) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn names_of_files() {
+        assert_eq!(nice_name("0012 Chapter 12_ The Storm"), "Chapter 12: The Storm");
+        assert_eq!((nice_name("1984"), nice_name("2001 A Space Odyssey"), nice_name("my_old_story")), ("1984".into(), "2001 A Space Odyssey".into(), "my old story".into()));
+    }
+
 
     #[test]
     fn files_say_what_they_are() {

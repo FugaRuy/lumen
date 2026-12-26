@@ -226,7 +226,7 @@ export component ThumbRow inherits Rectangle {
                 if root.r.bookmark: Image { source: Icons.bookmark-fill; width: 16px; height: 16px; y: 3px; colorize: Theme.primary; }
                 Label { text: root.r.title; font-size: Type.body-large; overflow: elide; horizontal-stretch: 1; color: root.r.read ? Theme.on-surface-variant.with-alpha(0.6) : Theme.on-surface; }
             }
-            Label { text: root.r.sub; font-size: Type.body-small; color: Theme.on-surface-variant.with-alpha(root.r.read ? 0.6 : 1); overflow: elide; }
+            if root.r.sub != "": Label { text: root.r.sub; font-size: Type.body-small; color: Theme.on-surface-variant.with-alpha(root.r.read ? 0.6 : 1); overflow: elide; }
         }
         if root.r.badge != "": Rectangle {
             y: (parent.height - 26px) / 2; height: 26px; width: max(26px, bb.preferred-width + 16px); border-radius: 13px; background: Theme.primary;

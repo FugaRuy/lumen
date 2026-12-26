@@ -274,6 +274,7 @@ fn show_rows(ui: &AppWindow, tab: i32) {
     let rows: Vec<Value> = book(|b| match tab { 0 => b.toc.clone(), 1 => b.marks.iter().filter(|m| m["kind"] == "bookmark").cloned().collect(), _ => b.marks.iter().filter(|m| m["kind"] == "mark").cloned().collect() });
     let s = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
     let short = |t: String, n: usize| if t.chars().count() > n { format!("{}…", t.chars().take(n).collect::<String>().trim_end()) } else { t };
+    rs.set_row_here(at.unwrap_or(0) as i32);
     let out: Vec<TocRow> = rows.iter().enumerate().map(|(i, r)| match tab {
         0 => TocRow { title: s(r, "title").into(), sub: "".into(), deep: r["deep"].as_i64().unwrap_or(0) as i32, here: at == Some(i), color: -1 },
         1 if !text => TocRow { title: format!("Page {}", r["block"].as_i64().unwrap_or(0) + 1).into(), sub: "".into(), deep: 0, here: r["block"].as_i64() == Some(rs.get_page() as i64), color: -1 },
