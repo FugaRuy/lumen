@@ -23,11 +23,20 @@ export struct Block {
     has-image: bool,
     ratio: float,
     spots: [Spot],
+    has-style: bool,          // slanted or bold words, or links in it
+    styled: styled-text,
 }
 /// A line in Contents, Bookmarks or Notes.
 export struct TocRow { title: string, sub: string, deep: int, here: bool, color: int }
 export struct HitRow { chapter: string, text: styled-text }
 export struct Meaning { head: string, lines: string }
+
+/// A paragraph with slanted or bold words, or links.
+export component Styled inherits StyledText {
+    default-font-family: ReaderState.serif ? "Literata" : Theme.font;
+    default-font-size: ReaderState.font-size * 1px;
+    max-lines: 1000000 + round(ReaderState.line * 1000);      // how far the lines are apart (patches/slint.py)
+}
 
 export global ReaderState {
     in-out property <bool> open;
@@ -72,7 +81,9 @@ export global ReaderState {
     callback seek(float);                        // the bar: 0..1 of the chapter
     in-out property <length> text-y: 0;          // where to scroll to in a text (set by Rust)
     // contents, bookmarks, notes, finding
-    in-out property <string> panel;              // "" | contents | word | note | find
+    in-out property <string> panel;              // "" | contents | word | note | find | footnote
+    in-out property <string> foot;               // a footnote's text
+    callback go-foot();                          // to where it stands
     in-out property <int> panel-tab;             // 0 contents · 1 bookmarks · 2 notes
     in-out property <[TocRow]> rows;
     in-out property <bool> marked;               // this place has a bookmark
@@ -291,17 +302,18 @@ export component ReaderScreen inherits Rectangle {
             padding-bottom: root.bottom-inset + 48px;
             spacing: ReaderState.font-size * 0.8 * 1px;
             for b[i] in ReaderState.blocks: Rectangle {
-                height: b.kind == "img" ? (self.width * b.ratio) : b.kind == "hr" ? 24px : t.preferred-height;
+                height: b.kind == "img" ? (self.width * b.ratio) : b.kind == "hr" ? 24px : b.has-style ? st.preferred-height : t.preferred-height;
                 if b.kind == "img" && b.has-image: Image { source: b.image; width: parent.width; height: parent.height; image-fit: contain; }
                 if b.kind == "hr": Rectangle { height: 1px; width: 40%; background: root.fg.with-alpha(0.3); }
                 for s in b.spots: Rectangle {
                     x: s.x - 2px; y: s.y; width: s.w + 4px; height: s.h; border-radius: 5px;
                     background: s.color < 4 ? ReaderState.inks[s.color].with-alpha(root.light ? 0.55 : 0.34) : Theme.primary.with-alpha(root.light ? 0.35 : 0.45);
                 }
+                st := Styled { visible: b.has-style; width: parent.width; text: b.styled; default-color: root.fg; link-color: root.light ? #1c5d99 : #8fc3ff; }
                 t := Text {
-                    visible: b.kind != "img" && b.kind != "hr";
+                    visible: !b.has-style && b.kind != "img" && b.kind != "hr";
                     width: parent.width;
-                    text: b.text;
+                    text: b.has-style ? "" : b.text;
                     wrap: word-wrap;
                     color: b.kind == "quote" ? root.fg.with-alpha(0.75) : root.fg;
                     font-family: ReaderState.serif ? "Literata" : Theme.font;
@@ -502,6 +514,29 @@ export component ReaderScreen inherits Rectangle {
                     Tool { icon: Icons.content-paste; name: "Copy"; clicked => { ReaderState.copy-it(); } }
                     Tool { icon: Icons.search; name: "Find in book"; clicked => { ReaderState.find-it(); } }
                 }
+            }
+        }
+    }
+
+    // ---------------- a footnote
+    if ReaderState.panel == "footnote": Rectangle {
+        TouchArea { clicked => { ReaderState.close-panel(); } }
+        Rectangle {
+            y: parent.height - self.height;
+            height: fcol.preferred-height;
+            border-top-left-radius: Theme.corner-xl; border-top-right-radius: Theme.corner-xl;
+            background: Theme.surface-container-low;
+            TouchArea { }
+            fcol := VerticalLayout {
+                padding: 24px; padding-top: 12px; padding-bottom: root.bottom-inset + 12px;
+                spacing: 12px;
+                Rectangle { height: 10px; Rectangle { width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant.with-alpha(0.4); } }
+                Flickable {
+                    height: min(root.height * 0.45, ft.preferred-height);
+                    content-height: ft.preferred-height;
+                    ft := Text { width: parent.width; text: ReaderState.foot; wrap: word-wrap; color: Theme.on-surface; font-family: ReaderState.serif ? "Literata" : Theme.font; font-size: ReaderState.font-size * 0.92 * 1px; line-height-factor: 1.35; }
+                }
+                HorizontalLayout { alignment: end; TextButton { text: "Go to it"; clicked => { ReaderState.go-foot(); } } }
             }
         }
     }

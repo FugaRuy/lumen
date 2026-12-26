@@ -1791,9 +1791,11 @@ async fn read_file(State(app): State<App>, Path((id, path)): Path<(i64, String)>
     let Some((it, p)) = item_path(&app, id) else { return StatusCode::NOT_FOUND.into_response() };
     let path = crate::reader::percent_decode(&path);
     let res: anyhow::Result<(String, Vec<u8>)> = tokio::task::spawn_blocking(move || {
+        // (a book's page, not a picture in it: with what its style sheet says about slanted and bold words)
+        let kind = |f: &str| crate::reader::kind_of(&p) == "epub" && crate::reader::mime_of(f).contains("html");
         match crate::reader::kind_of(&p) {
             "text" => { let c = crate::reader::chapter(&p, &it.title, &path)?; Ok((c.0.to_string(), c.1.into_bytes())) }
-            _ if path.contains("~part") => { let c = crate::reader::chapter(&p, &it.title, &path)?; Ok((c.0.to_string(), c.1.into_bytes())) }
+            _ if path.contains("~part") || kind(&path) => { let c = crate::reader::chapter(&p, &it.title, &path)?; Ok((c.0.to_string(), c.1.into_bytes())) }
             "epub" => Ok((crate::reader::mime_of(&path).to_string(), crate::reader::zip_read(&p, &path)?)),
             "html" => Ok(("text/html; charset=utf-8".into(), std::fs::read(&p)?)),
             _ => anyhow::bail!("no"),

@@ -2,9 +2,10 @@
 //! finding words. (Opening things, pages and progress: reader.rs. What is kept: src/reading.rs of the engine.)
 
 use crate::reader::{engine, with};
+use lumen::reader::Run;
 use crate::{AppWindow, Block, HitRow, Meaning, ReaderState, Spot, TocRow};
 use serde_json::{json, Value};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, StyledText, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -13,6 +14,12 @@ use std::rc::Rc;
 pub struct Book {
     pub blocks: Vec<(&'static str, String)>,
     pub anchors: Vec<(String, usize)>,
+    /// Slanted and bold words, and links, of each block.
+    pub runs: Vec<Vec<Run>>,
+    /// Where you were before you followed a link: Back goes there.
+    trail: Vec<(usize, usize)>,
+    /// Where the footnote on the screen stands.
+    foot: Option<(usize, Goto)>,
     pub toc: Vec<Value>,
     pub lang: String,
     marks: Vec<Value>,
@@ -64,12 +71,42 @@ fn pieces(t: &str) -> Vec<(usize, usize)> {
     if let Some(f) = from { out.push((f, t.len())); }
     out
 }
-struct Lines<'a> { ui: &'a AppWindow, text: &'a str, h: bool, q: bool, w: f32, p: Vec<(usize, usize)>, known: std::cell::RefCell<std::collections::HashMap<usize, f32>> }
+/// A paragraph (or bytes `from` to `to` of it) as Slint's styled text.
+fn styled(t: &str, runs: &[Run], from: usize, to: usize) -> StyledText {
+    let o = marked(t, runs, from, to);
+    StyledText::from_markdown(&o).unwrap_or_else(|e| { eprintln!("reader: {e}"); StyledText::from_plain_text(&t[from..to]) })
+}
+/// The same as Markdown: every piece that looks the same in its own marks. Marks only count beside some letters: an invisible
+/// one (a "word joiner") helps where they wouldn't, and keeps two marks and empty lines apart.
+fn marked(t: &str, runs: &[Run], from: usize, to: usize) -> String {
+    const JOIN: char = '\u{2060}';
+    let mut cuts: Vec<usize> = runs.iter().flat_map(|r| [r.from, r.to]).chain(t[from..to].match_indices('\n').flat_map(|(i, _)| [from + i, from + i + 1])).filter(|p| (from..to).contains(p)).chain([from, to]).collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut o = String::with_capacity((to - from) * 5 / 4 + 16);
+    for c in cuts.windows(2) {
+        let bit = &t[c[0]..c[1]];
+        if bit == "\n" { if o.is_empty() || o.ends_with('\n') { o.push(JOIN); } o.push('\n'); continue; }
+        let on = |k: char| runs.iter().any(|r| r.kind == k && r.from <= c[0] && r.to >= c[1]);
+        let stars = if bit.trim().is_empty() { "" } else { match (on('i'), on('b')) { (true, true) => "***", (false, true) => "**", (true, false) => "*", _ => "" } };
+        let link = on('a');
+        if o.ends_with(['*', '>']) && !(stars.is_empty() && !link) { o.push(JOIN); }
+        if link { o += "<u>"; }
+        o += stars;
+        if !stars.is_empty() && !bit.starts_with(char::is_alphanumeric) { o.push(JOIN); }
+        o += &plain(bit);
+        if !stars.is_empty() && !bit.ends_with(char::is_alphanumeric) { o.push(JOIN); }
+        o += stars;
+        if link { o += "</u>"; }
+    }
+    o
+}
+struct Lines<'a> { ui: &'a AppWindow, text: &'a str, runs: &'a [Run], h: bool, q: bool, w: f32, p: Vec<(usize, usize)>, known: std::cell::RefCell<std::collections::HashMap<usize, f32>> }
 impl<'a> Lines<'a> {
-    fn new(ui: &'a AppWindow, kind: &str, text: &'a str, w: f32) -> Self { Lines { ui, text, h: kind == "h", q: kind == "quote", w, p: pieces(text), known: Default::default() } }
+    fn new(ui: &'a AppWindow, kind: &str, text: &'a str, runs: &'a [Run], w: f32) -> Self { Lines { ui, text, runs: if kind == "p" { runs } else { &[] }, h: kind == "h", q: kind == "quote", w, p: pieces(text), known: Default::default() } }
     /// The bottom of the line that piece `i` is on.
-    fn bottom(&self, i: usize) -> f32 { *self.known.borrow_mut().entry(i).or_insert_with(|| self.ui.invoke_measure(self.text[..self.p[i].1].into(), self.h, self.q, self.w)) }
-    fn wide(&self, from: usize, to: usize) -> f32 { if from >= to { 0.0 } else { self.ui.invoke_measure_wide(self.text[from..to].into(), self.h, self.q) } }
+    fn bottom(&self, i: usize) -> f32 { *self.known.borrow_mut().entry(i).or_insert_with(|| if self.runs.is_empty() { self.ui.invoke_measure(self.text[..self.p[i].1].into(), self.h, self.q, self.w) } else { self.ui.invoke_measure_styled(styled(self.text, self.runs, 0, self.p[i].1), self.w) }) }
+    fn wide(&self, from: usize, to: usize) -> f32 { if from >= to { 0.0 } else if !self.runs.is_empty() { self.ui.invoke_measure_styled_wide(styled(self.text, self.runs, from, to)) } else { self.ui.invoke_measure_wide(self.text[from..to].into(), self.h, self.q) } }
     fn first(&self, y: f32) -> usize { let (mut a, mut b) = (0, self.p.len()); while a < b { let m = (a + b) / 2; if self.bottom(m) > y + 0.5 { b = m } else { a = m + 1 } } a }
     /// The word at a place.
     fn at(&self, x: f32, y: f32) -> Option<usize> {
@@ -149,8 +186,8 @@ pub fn paint(ui: &AppWindow) {
     for (i, l) in want.into_iter().enumerate() {
         let Some(mut r) = m.row_data(i) else { continue };
         if l.is_empty() && r.spots.row_count() == 0 { continue; }
-        let (kind, text) = book(|b| b.blocks[i].clone());
-        let lines = Lines::new(ui, kind, &text, w);
+        let ((kind, text), runs) = book(|b| (b.blocks[i].clone(), b.runs.get(i).cloned().unwrap_or_default()));
+        let lines = Lines::new(ui, kind, &text, &runs, w);
         let spots: Vec<Spot> = l.into_iter().flat_map(|(a, z, color)| lines.boxes(a, z).into_iter().map(move |(x, y, w, h)| Spot { x, y, w, h, color })).collect();
         r.spots = ModelRc::from(Rc::new(VecModel::from(spots)));
         m.set_row_data(i, r);
@@ -165,9 +202,10 @@ fn tops(ui: &AppWindow) -> Vec<f32> {
     let gap = state(ui).get_font_size() * 0.8;
     let mut y = ui.invoke_top_inset() + 24.0;
     let mut out = vec![];
+    let runs = book(|b| b.runs.clone());
     for (i, (kind, text)) in book(|b| b.blocks.clone()).iter().enumerate() {
         out.push(y);
-        y += gap + match *kind { "img" => w * rows.row_data(i).map(|r| r.ratio).unwrap_or(0.6), "hr" => 24.0, k => ui.invoke_measure(text.as_str().into(), k == "h", k == "quote", w) };
+        y += gap + match *kind { "img" => w * rows.row_data(i).map(|r| r.ratio).unwrap_or(0.6), "hr" => 24.0, "p" if runs.get(i).is_some_and(|r| !r.is_empty()) => ui.invoke_measure_styled(styled(text, &runs[i], 0, text.len()), w), k => ui.invoke_measure(text.as_str().into(), k == "h", k == "quote", w) };
     }
     book(|b| b.tops = Some(out.clone()));
     out
@@ -347,8 +385,63 @@ pub fn close_panel(ui: &AppWindow) {
     if was != "note" { book(|b| b.held = None); paint(ui); }
     ui.invoke_focus_keys();
 }
-/// Back: is something of this open?
-pub fn back(ui: &AppWindow) -> bool { if state(ui).get_panel().is_empty() { return false; } close_panel(ui); true }
+/// Back: is something of this open? Or did you follow a link: then back to where you were.
+pub fn back(ui: &AppWindow) -> bool {
+    if !state(ui).get_panel().is_empty() { close_panel(ui); return true; }
+    let Some((ch, block)) = book(|b| b.trail.pop()) else { return false };
+    travel(ui, ch, Goto::Block(block));
+    true
+}
+
+// ---------------------------------------------------------------- links and footnotes
+
+/// The link under a finger. A footnote's number is tiny, so near it counts too.
+fn link_at(ui: &AppWindow, kind: &str, text: &str, runs: &[Run], x: f32, y: f32) -> Option<Run> {
+    if !runs.iter().any(|r| r.kind == 'a') { return None; }
+    let l = Lines::new(ui, kind, text, runs, text_width(ui));
+    runs.iter().filter(|r| r.kind == 'a').filter_map(|r| {
+        let far = l.boxes(r.from, r.to).into_iter().map(|(bx, by, bw, bh)| ((bx - x).max(x - bx - bw).max(0.0), (by - y).max(y - by - bh).max(0.0))).map(|(dx, dy)| dx.hypot(dy)).fold(f32::MAX, f32::min);
+        (far <= if r.to - r.from < 12 { 16.0 } else { 3.0 }).then(|| (far, r.clone()))
+    }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
+}
+fn follow(ui: &AppWindow, r: &Run, text: &str) {
+    let href = r.href.clone();
+    if href.starts_with("http://") || href.starts_with("https://") {
+        let host = href.split('/').nth(2).unwrap_or("").trim_start_matches("www.").to_string();
+        return crate::toast_with(ui.as_weak(), format!("A link to {host}"), "Open", move |_| crate::jvm::open_url(&href));
+    }
+    if href.contains(':') { return; }
+    let Some(e) = engine() else { return };
+    let words = text[r.from..r.to].to_string();
+    // "12", "[3]", "*", "¹²": a footnote, shown over the page. (At the start of a line it's the way back from one.)
+    let bare: String = words.chars().filter(|c| !matches!(c, '[' | ']' | '(' | ')' | '.' | ' ')).collect();
+    let foot = r.from > 0 && bare.chars().count() <= 4 && bare.chars().all(|c| c.is_ascii_digit() || matches!(c, '*' | '†' | '‡' | '§' | 'ⁿ' | '⁰'..='⁹' | '¹' | '²' | '³') || bare.chars().count() == 1 && c.is_ascii_lowercase());
+    let (item, gen, ch, spine) = with(|o| (o.item, o.gen, o.chapter, o.spine.clone()));
+    let w = ui.as_weak();
+    crate::rt().spawn_blocking(move || {
+        let to = e.app.db.item(item).and_then(|i| lumen::reader::place(std::path::Path::new(&i.file), &i.title, &spine, spine.get(ch)?, &href));
+        let _ = w.upgrade_in_event_loop(move |ui| {
+            if with(|o| o.gen) != gen { return; }
+            let Some((to, mark, note)) = to else { return crate::toast(ui.as_weak(), "That link goes nowhere in this book".into()) };
+            let goto = if mark.is_empty() { Goto::Block(0) } else { Goto::Mark(mark) };
+            if foot && !note.is_empty() {
+                book(|b| b.foot = Some((to, goto)));
+                let rs = state(&ui);
+                rs.set_controls(false);
+                rs.set_foot(note.as_str().into());
+                rs.set_panel("footnote".into());
+                return;
+            }
+            jump(&ui, to, goto);
+        });
+    });
+}
+/// To where a link goes; Back brings you to where you are now.
+fn jump(ui: &AppWindow, ch: usize, g: Goto) {
+    let now = (chapter(), top_block(ui));
+    book(|b| { if b.trail.last().is_some_and(|t| t.0 == ch && ch != now.0) { b.trail.pop(); } else { b.trail.push(now); if b.trail.len() > 30 { b.trail.remove(0); } } });
+    travel(ui, ch, g);
+}
 
 /// "a*b" as it is, whatever it means to a markup.
 fn plain(t: &str) -> String { t.chars().flat_map(|c| if c.is_ascii_punctuation() { vec!['\\', c] } else { vec![c] }).collect() }
@@ -389,7 +482,8 @@ pub fn wire(ui: &AppWindow) {
     on!(on_held, |ui, i, x, y| {
         let i = i.max(0) as usize;
         let Some((kind, text)) = book(|b| b.blocks.get(i).cloned()) else { return };
-        let word = { let l = Lines::new(ui, kind, &text, text_width(ui)); let Some(k) = l.at(x, y) else { return }; trim(&text, l.p[k]) };
+        let runs = book(|b| b.runs.get(i).cloned().unwrap_or_default());
+        let word = { let l = Lines::new(ui, kind, &text, &runs, text_width(ui)); let Some(k) = l.at(x, y) else { return }; trim(&text, l.p[k]) };
         if word.0 >= word.1 { return; }
         book(|b| { b.held = Some(Held { block: i, word, from: word.0, to: word.1, id: 0 }); b.found = None; });
         let rs = state(ui);
@@ -407,10 +501,12 @@ pub fn wire(ui: &AppWindow) {
         let rs = state(ui);
         // On a marked sentence: that one. Else the menus.
         if let Some((kind, text)) = usize::try_from(i).ok().and_then(|i| book(|b| b.blocks.get(i).cloned())) {
+            let runs = book(|b| b.runs.get(i as usize).cloned().unwrap_or_default());
+            if let Some(r) = link_at(ui, kind, &text, &runs, x, y) { return follow(ui, &r, &text); }
             let ch = chapter() as u64;
             let mine: Vec<Value> = book(|b| b.marks.iter().filter(|m| m["kind"] == "mark" && m["ch"].as_u64() == Some(ch) && m["block"].as_i64() == Some(i as i64)).cloned().collect());
             if !mine.is_empty() {
-                let l = Lines::new(ui, kind, &text, text_width(ui));
+                let l = Lines::new(ui, kind, &text, &runs, text_width(ui));
                 let n = |m: &Value, k: &str| m[k].as_u64().unwrap_or(0) as usize;
                 if let Some(m) = mine.iter().find(|m| n(m, "to") <= text.len() && l.boxes(n(m, "from"), n(m, "to")).iter().any(|r| x >= r.0 - 4.0 && x <= r.0 + r.2 + 4.0 && y >= r.1 && y <= r.1 + r.3)) {
                     let (from, to) = (n(m, "from"), n(m, "to"));
@@ -450,6 +546,7 @@ pub fn wire(ui: &AppWindow) {
     on!(on_copy_it, |ui| { crate::jvm::set_clipboard(&state(ui).get_w_text()); crate::toast(ui.as_weak(), "Copied".into()); close_panel(ui); });
     on!(on_find_it, |ui| { let t = state(ui).get_w_text(); book(|b| b.held = None); paint(ui); state(ui).set_find_text(t.clone()); state(ui).set_panel("find".into()); find(ui, t.to_string()); });
     on!(on_close_panel, |ui| close_panel(ui));
+    on!(on_go_foot, |ui| { let Some((ch, g)) = book(|b| b.foot.take()) else { return }; close_panel(ui); jump(ui, ch, g); });
     on!(on_show_panel, |ui, p| {
         let rs = state(ui);
         if p == "contents" { let text = is_text(ui); let tab = if !text { 1 } else if rs.get_panel_tab() == 0 && book(|b| b.toc.is_empty()) { 0 } else { rs.get_panel_tab() }; show_rows(ui, tab); }
@@ -509,11 +606,20 @@ pub fn wire(ui: &AppWindow) {
 }
 
 /// Empty rows for a chapter's blocks.
-pub fn row(kind: &str, text: &str) -> Block { Block { kind: kind.into(), text: if kind == "img" { "".into() } else { text.into() }, image: Default::default(), has_image: false, ratio: 0.6, spots: ModelRc::default() } }
+pub fn row(kind: &str, text: &str, runs: &[Run]) -> Block { let has_style = kind == "p" && !runs.is_empty(); Block { has_style, styled: if has_style { styled(text, runs, 0, text.len()) } else { Default::default() }, kind: kind.into(), text: if kind == "img" { "".into() } else { text.into() }, image: Default::default(), has_image: false, ratio: 0.6, spots: ModelRc::default() } }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn slanted_words_as_markdown() {
+        let r = |kind, from, to| Run { kind, from, to, href: String::new() };
+        let m = |t: &str, runs: &[Run]| marked(t, runs, 0, t.len()).replace('\u{2060}', "~");
+        assert_eq!(m("She was so*", &[r('i', 4, 7)]), "She *was* so\\*");
+        assert_eq!(m("all of it", &[r('i', 0, 9), r('i', 4, 6), r('b', 7, 9)]), "*all ~*~*of* ***it***");
+        assert_eq!(m("“Go,” x\n\ny", &[r('i', 0, 9), r('a', 10, 11)]), "*~“Go\\,”~* <u>x</u>\n~\ny");
+        assert!(StyledText::from_markdown(&marked("“Go,” he [said]\n\n<and>", &[r('i', 0, 9), r('a', 12, 18)], 0, 24)).is_ok());
+    }
     #[test]
     fn words_and_sentences() {
         let t = "“Mr. Hyde,” she said. “Is it well-known? I don’t think so…” He left";

@@ -237,6 +237,48 @@ pub struct Chapter {
     pub title: String,
     /// Marks the contents point at, and the block they stand before.
     pub anchors: Vec<(String, usize)>,
+    /// The slanted and bold words and the links of each block.
+    pub runs: Vec<Vec<Run>>,
+}
+/// Part of a paragraph (bytes) that looks different: 'i' slanted, 'b' bold, 'a' a link, with where it goes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Run { pub from: usize, pub to: usize, pub kind: char, pub href: String }
+/// While a paragraph is put together, a sign that no book uses stands where such a part begins and ends.
+/// (a link has a number: which one it is)
+const SIGNS: [char; 3] = ['i', 'b', 'a'];
+fn sign(kind: char, on: bool) -> char { char::from_u32(0xF0000 + SIGNS.iter().position(|k| *k == kind).unwrap_or(0) as u32 + if on { 0 } else { 0x10 }).unwrap_or(' ') }
+fn link_sign(n: usize) -> char { char::from_u32(0xF1000 + n.min(0xE000) as u32).unwrap_or(' ') }
+fn is_sign(c: char) -> bool { ('\u{F0000}'..='\u{FFFFD}').contains(&c) }
+/// Takes those signs out again and says where they were.
+fn unsigned(t: &str, links: &[String]) -> (String, Vec<Run>) {
+    if !t.contains(is_sign) { return (t.to_string(), vec![]); }
+    let (mut out, mut runs, mut open) = (String::with_capacity(t.len()), vec![], vec![]);
+    for c in t.chars() {
+        if !is_sign(c) { if c == ' ' && (out.ends_with([' ', '\n']) || out.is_empty()) { continue; } out.push(c); continue; }
+        let n = c as u32 - 0xF0000;
+        if n >= 0x1000 { open.push(('a', out.len(), links.get(n as usize - 0x1000).cloned().unwrap_or_default())); continue; }
+        let kind = SIGNS[(n as usize & 0xF).min(2)];
+        if n < 0x10 { open.push((kind, out.len(), String::new())); continue; }
+        if let Some(i) = open.iter().rposition(|o: &(char, usize, String)| o.0 == kind) { let (kind, from, href) = open.remove(i); runs.push(Run { from, to: out.len(), kind, href }); }
+    }
+    let keep = out.trim_end().len();
+    out.truncate(keep);
+    // (a space at the edge of a link isn't part of it)
+    for r in &mut runs { r.to = r.to.min(keep); while r.from < r.to && out.as_bytes()[r.from] == b' ' { r.from += 1; } while r.to > r.from && out.as_bytes()[r.to - 1] == b' ' { r.to -= 1; } }
+    runs.retain(|r| r.from < r.to && (r.kind != 'a' || !r.href.is_empty()));
+    runs.sort_by_key(|r| (r.from, std::cmp::Reverse(r.to)));
+    (out, runs)
+}
+/// The other way round: a paragraph as HTML.
+fn styled_html(t: &str, runs: &[Run]) -> String {
+    let mut at: Vec<(usize, bool, usize)> = runs.iter().enumerate().flat_map(|(i, r)| [(r.from, true, i), (r.to, false, i)]).collect();
+    at.sort_by_key(|x| (x.0, x.1, if x.1 { x.2 as i64 } else { -(x.2 as i64) }));
+    let (mut o, mut last) = (String::new(), 0);
+    for (pos, on, i) in at {
+        o += &esc(&t[last..pos]); last = pos;
+        o += &match (runs[i].kind, on) { ('i', true) => "<i>".into(), ('i', false) => "</i>".into(), ('b', true) => "<b>".into(), ('b', false) => "</b>".into(), (_, true) => format!("<a href=\"{}\">", esc(&runs[i].href)), _ => "</a>".to_string() };
+    }
+    (o + &esc(&t[last..])).replace('\n', "<br>")
 }
 /// A chapter longer than this (in letters) is read in parts. Books from plain text are often one chapter of a whole book,
 /// and a phone needs seconds to lay out all of that at once.
@@ -286,7 +328,7 @@ fn part_html(c: &Chapter, dir: &str, n: usize) -> String {
     let mut o = format!("<!doctype html><html><head><meta charset=\"utf-8\"><title>{}</title></head><body>", esc(&c.title));
     for (i, (k, t)) in c.blocks.iter().enumerate().take(to).skip(from) {
         for a in c.anchors.iter().filter(|a| a.1 == i) { o += &format!("<a id=\"{}\"></a>", esc(&a.0)); }
-        let words = esc(t).replace('\n', "<br>");
+        let words = styled_html(t, c.runs.get(i).map(Vec::as_slice).unwrap_or_default());
         o += &match *k { "h" => format!("<h2 id=\"~h{i}\">{words}</h2>"), "quote" => format!("<blockquote>{words}</blockquote>"), "hr" => "<hr>".into(), "img" => format!("<img src=\"{}{}\">", if t.starts_with("http") { "" } else { &up }, esc(t)), _ => format!("<p>{words}</p>") };
         o.push('\n');
     }
@@ -303,13 +345,66 @@ pub fn chapter(path: &Path, title: &str, name: &str) -> Result<(&'static str, St
     const PAGE: &str = "text/html; charset=utf-8";
     let (f, part) = part_of(name);
     let whole = match kind_of(path) {
-        "epub" => (mime_of(f), text_of(&zip_read(path, f)?)),
+        "epub" => (mime_of(f), { let t = text_of(&zip_read(path, f)?); if mime_of(f).contains("html") { with_look(path, f, t) } else { t } }),
         "text" => (PAGE, text_to_html(title, &text_of(&std::fs::read(path)?))),
         "html" => (PAGE, text_of(&std::fs::read(path)?)),
         _ => bail!("Not a book"),
     };
     let dir = if kind_of(path) == "epub" { dir_of(f) } else { String::new() };
     Ok(match part { Some(n) => (PAGE, part_html(&blocks(&whole.1, &dir, ""), &dir, n)), None => whole })
+}
+
+/// Many books say which words are slanted or bold in a style sheet ("calibre5"), not on the page. Which classes those are goes in
+/// the page's head.
+fn with_look(path: &Path, f: &str, html: String) -> String {
+    let mut css = String::new();
+    for m in crate::re!(r#"(?is)<link\b[^>]*>"#).find_iter(&html).take(6) {
+        let Some(h) = crate::re!(r#"(?i)\bhref\s*=\s*["']([^"']+\.css)["']"#).captures(m.as_str()) else { continue };
+        if let Ok(b) = zip_read(path, &join_href(&dir_of(f), &h[1])) { css += &text_of(&b); }
+    }
+    for m in crate::re!(r"(?is)<style\b[^>]*>(.*?)</style>").captures_iter(&html).take(4) { css += &m[1]; }
+    let (slanted, bold) = classes(&css);
+    if slanted.is_empty() && bold.is_empty() { return html; }
+    let head = format!("<meta name=\"lumen-slanted\" content=\"{}\"/><meta name=\"lumen-bold\" content=\"{}\"/>", slanted.join(" "), bold.join(" "));
+    match crate::re!(r"(?i)<head\b[^>]*>").find(&html) { Some(m) => format!("{}{head}{}", &html[..m.end()], &html[m.end()..]), None => html }
+}
+/// The classes a style sheet makes slanted, and bold.
+fn classes(css: &str) -> (Vec<String>, Vec<String>) {
+    let css = crate::re!(r"(?s)/\*.*?\*/").replace_all(css, "");
+    let (mut slanted, mut bold) = (vec![], vec![]);
+    for r in crate::re!(r"([^{}]+)\{([^{}]*)\}").captures_iter(&css) {
+        let (i, b) = (crate::re!(r"(?i)font-style\s*:\s*(italic|oblique)").is_match(&r[2]), crate::re!(r"(?i)font-weight\s*:\s*(bold|[6-9]00)").is_match(&r[2]));
+        if !i && !b { continue; }
+        for one in r[1].split(',') {
+            let Some(c) = crate::re!(r"\.([A-Za-z_][\w-]*)\s*$").captures(one) else { continue };
+            if i { slanted.push(c[1].to_string()); }
+            if b { bold.push(c[1].to_string()); }
+        }
+    }
+    (slanted, bold)
+}
+
+/// Where a link in a book goes: the chapter (as `book_info` numbers the files, with the part of a long one), and the words that
+/// stand there, for a footnote.
+pub fn place(path: &Path, title: &str, spine: &[String], from: &str, href: &str) -> Option<(usize, String, String)> {
+    let (file, mark) = match href.split_once('#') { Some((f, m)) => (f, m), None => (href, "") };
+    let here = part_of(from).0;
+    let file = if file.is_empty() { here.to_string() } else { join_href(&dir_of(here), file) };
+    let mark = percent_decode(mark);
+    let first = spine.iter().position(|s| part_of(s).0 == file)?;
+    let whole = blocks(&chapter(path, title, &file).ok()?.1, "", "");
+    let at = if mark.is_empty() { 0 } else { whole.anchors.iter().find(|a| a.0 == mark)?.1 };
+    let cut = cuts(&whole);
+    let n = if cut.len() > 1 { cut.partition_point(|x| *x <= at).saturating_sub(1) } else { 0 };
+    // The note: up to the next one, or a page's worth.
+    let mut words = String::new();
+    for (i, (k, t)) in whole.blocks.iter().enumerate().skip(at).take(6) {
+        if i > at && (*k == "h" || words.chars().filter(|c| c.is_alphabetic()).count() > 3 && whole.anchors.iter().any(|a| a.1 == i)) || matches!(*k, "img" | "hr") { break; }
+        if !words.is_empty() { words.push('\n'); }
+        words += t;
+        if words.len() > 1200 { break; }
+    }
+    Some((first + n, mark, words))
 }
 
 /// Turns a chapter's HTML into paragraphs, headings, quotes, pictures and breaks.
@@ -334,10 +429,32 @@ pub fn blocks(html: &str, dir: &str, base: &str) -> Chapter {
     /// Small numbers above or below the line; anything else as it is.
     fn small(name: &str, t: &str) -> String {
         let of = if name == "sup" { "⁰¹²³⁴⁵⁶⁷⁸⁹" } else { "₀₁₂₃₄₅₆₇₈₉" };
-        let s: Option<String> = t.trim().chars().map(|c| of.chars().nth(c.to_digit(10)? as usize)).collect();
-        s.filter(|s| !s.is_empty() && s.chars().count() < 4).unwrap_or_else(|| t.to_string())
+        let s: Option<String> = t.trim().chars().map(|c| if is_sign(c) { Some(c) } else { of.chars().nth(c.to_digit(10)? as usize) }).collect();
+        s.filter(|s| (1..4).contains(&s.chars().filter(|c| !is_sign(*c)).count())).unwrap_or_else(|| t.to_string())
     }
-    fn inline_text(e: ElementRef, buf: &mut String) {
+    /// Which words are slanted or bold: by their tag, or by a class the book's style sheet says that of (`chapter` puts those
+    /// in the page's head).
+    struct Look { slanted: Vec<String>, bold: Vec<String>, links: Vec<String> }
+    impl Look {
+        fn of(&self, e: &scraper::node::Element) -> (bool, bool) {
+            let (n, style) = (e.name(), e.attr("style").unwrap_or(""));
+            let has = |l: &[String]| !l.is_empty() && e.classes().any(|c| l.iter().any(|x| x == c));
+            (matches!(n, "i" | "em" | "cite" | "dfn" | "var") || has(&self.slanted) || style.contains("italic"), matches!(n, "b" | "strong") || has(&self.bold) || style.contains("bold"))
+        }
+    }
+    /// An element's words, with signs around them when they look different or are a link.
+    fn inline(e: ElementRef, buf: &mut String, look: &mut Look) {
+        let el = e.value();
+        let (i, b) = look.of(el);
+        let link = (el.name() == "a").then(|| el.attr("href")).flatten().filter(|h| !h.trim().is_empty()).map(String::from);
+        let mut on = vec![];
+        if let Some(h) = link { buf.push(link_sign(look.links.len())); look.links.push(h); on.push('a'); }
+        if i { on.push('i'); buf.push(sign('i', true)); }
+        if b { on.push('b'); buf.push(sign('b', true)); }
+        inline_text(e, buf, look);
+        for k in on.iter().rev() { buf.push(sign(*k, false)); }
+    }
+    fn inline_text(e: ElementRef, buf: &mut String, look: &mut Look) {
         for c in e.children() {
             match c.value() {
                 Node::Text(t) => buf.push_str(&t.replace(['\n', '\r', '\t'], " ")),
@@ -347,8 +464,8 @@ pub fn blocks(html: &str, dir: &str, base: &str) -> Chapter {
                     if matches!(name, "script" | "style") { continue; }
                     let Some(ce) = ElementRef::wrap(c) else { continue };
                     // x² and H₂O
-                    if matches!(name, "sup" | "sub") { let mut t = String::new(); inline_text(ce, &mut t); buf.push_str(&small(name, &t)); continue; }
-                    inline_text(ce, buf);
+                    if matches!(name, "sup" | "sub") { let mut t = String::new(); inline_text(ce, &mut t, look); buf.push_str(&small(name, &t)); continue; }
+                    inline(ce, buf, look);
                 }
                 _ => {}
             }
@@ -356,12 +473,15 @@ pub fn blocks(html: &str, dir: &str, base: &str) -> Chapter {
     }
     fn push_text(out: &mut Vec<(&'static str, String)>, kind: &'static str, t: String) {
         let t = t.split('\n').map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n").trim().to_string();
-        if !t.is_empty() { out.push((kind, t)); }
+        if !t.is_empty() { if t.chars().all(|c| is_sign(c) || c.is_whitespace()) { return; } out.push((kind, t)); }
     }
     fn note(e: &scraper::node::Element, at: usize, marks: &mut Vec<(String, usize)>) { if let Some(id) = e.attr("id").or(e.attr("name")) { marks.push((id.to_string(), at)); } }
     fn notes(e: ElementRef, at: usize, marks: &mut Vec<(String, usize)>) { for d in e.descendants() { if let Node::Element(x) = d.value() { note(x, at, marks); } } }
-    fn walk(e: ElementRef, out: &mut Vec<(&'static str, String)>, marks: &mut Vec<(String, usize)>, dir: &str, base: &str) {
+    fn walk(e: ElementRef, out: &mut Vec<(&'static str, String)>, marks: &mut Vec<(String, usize)>, dir: &str, base: &str, look: &mut Look) {
         let block = |n: &str| matches!(n, "p" | "div" | "section" | "article" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" | "ul" | "ol" | "li" | "table" | "tr" | "figure" | "figcaption" | "thead" | "tbody" | "tfoot" | "td" | "th" | "caption" | "pre" | "hr" | "img" | "image" | "svg" | "body" | "main" | "header" | "footer" | "aside" | "nav" | "dl" | "dt" | "dd");
+        // (the whole paragraph, by its own class or that of what it's in)
+        let all = std::iter::once(e).chain(e.ancestors().filter_map(ElementRef::wrap)).map(|x| look.of(x.value())).fold((false, false), |a, b| (a.0 || b.0, a.1 || b.1));
+        let whole = |t: String| { let t = if all.0 { format!("{}{t}{}", sign('i', true), sign('i', false)) } else { t }; if all.1 { format!("{}{t}{}", sign('b', true), sign('b', false)) } else { t } };
         let mut buf = String::new();
         for c in e.children() {
             match c.value() {
@@ -373,16 +493,16 @@ pub fn blocks(html: &str, dir: &str, base: &str) -> Chapter {
                     if name == "br" { buf.push('\n'); continue; }
                     if !block(name) {
                         notes(ce, out.len(), marks);
-                        if matches!(name, "sup" | "sub") { let mut t = String::new(); inline_text(ce, &mut t); buf.push_str(&small(name, &t)); continue; }
+                        if matches!(name, "sup" | "sub") { let mut t = String::new(); inline_text(ce, &mut t, look); buf.push_str(&small(name, &t)); continue; }
                         // an inline element that holds pictures still shows them
-                        if ce.select(&scraper::Selector::parse("img").unwrap()).next().is_some() { push_text(out, "p", std::mem::take(&mut buf)); walk(ce, out, marks, dir, base); } else { inline_text(ce, &mut buf); }
+                        if ce.select(&scraper::Selector::parse("img").unwrap()).next().is_some() { push_text(out, "p", whole(std::mem::take(&mut buf))); walk(ce, out, marks, dir, base, look); } else { inline(ce, &mut buf, look); }
                         continue;
                     }
-                    push_text(out, "p", std::mem::take(&mut buf));
+                    push_text(out, "p", whole(std::mem::take(&mut buf)));
                     if matches!(name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" | "li" | "pre") { notes(ce, out.len(), marks); } else { note(el, out.len(), marks); }
                     match name {
-                        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => { let mut t = String::new(); inline_text(ce, &mut t); push_text(out, "h", t); }
-                        "blockquote" => { let mut t = String::new(); inline_text(ce, &mut t); push_text(out, "quote", t); }
+                        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => { let mut t = String::new(); inline_text(ce, &mut t, look); push_text(out, "h", t); }
+                        "blockquote" => { let mut t = String::new(); inline_text(ce, &mut t, look); push_text(out, "quote", t); }
                         "hr" => out.push(("hr", String::new())),
                         "img" => { if let Some(src) = el.attr("src") { out.push(("img", resolve(dir, base, src))); } }
                         "image" => { if let Some(src) = el.attr("xlink:href").or(el.attr("href")) { out.push(("img", resolve(dir, base, src))); } }
@@ -390,26 +510,29 @@ pub fn blocks(html: &str, dir: &str, base: &str) -> Chapter {
                         "li" => {
                             let sign = if e.value().name() == "ol" { let n = ce.prev_siblings().filter(|x| matches!(x.value(), Node::Element(y) if y.name() == "li")).count() + 1 + e.value().attr("start").and_then(|s| s.parse::<usize>().ok()).unwrap_or(1).saturating_sub(1); format!("{n}.") } else { "•".into() };
                             let from = out.len();
-                            walk(ce, out, marks, dir, base);
+                            walk(ce, out, marks, dir, base, look);
                             match out.get_mut(from) { Some(f) if f.0 == "p" => f.1 = format!("{sign} {}", f.1), _ => {} }
                         }
                         // A row of a table: its cells beside each other, as far as that goes on a phone.
                         "tr" => {
-                            let cells: Vec<String> = ce.children().filter_map(ElementRef::wrap).map(|c| { let mut t = String::new(); inline_text(c, &mut t); t.split_whitespace().collect::<Vec<_>>().join(" ") }).filter(|t| !t.is_empty()).collect();
-                            if ce.select(&Selector::parse("img, table, p + p").unwrap()).next().is_some() { walk(ce, out, marks, dir, base); } else { notes(ce, out.len(), marks); push_text(out, "p", cells.join("  ·  ")); }
+                            let cells: Vec<String> = ce.children().filter_map(ElementRef::wrap).map(|c| { let mut t = String::new(); inline_text(c, &mut t, look); t.split_whitespace().collect::<Vec<_>>().join(" ") }).filter(|t| !t.is_empty()).collect();
+                            if ce.select(&Selector::parse("img, table, p + p").unwrap()).next().is_some() { walk(ce, out, marks, dir, base, look); } else { notes(ce, out.len(), marks); push_text(out, "p", cells.join("  ·  ")); }
                         }
                         "pre" => { let t: String = ce.text().collect(); if !t.trim().is_empty() { out.push(("p", t)); } }
-                        _ => walk(ce, out, marks, dir, base),
+                        _ => walk(ce, out, marks, dir, base, look),
                     }
                 }
                 _ => {}
             }
         }
-        push_text(out, "p", buf);
+        push_text(out, "p", whole(buf));
     }
     let mut marks = vec![];
-    walk(root, &mut out, &mut marks, dir, base);
-    Chapter { blocks: out, title, anchors: marks }
+    let head = |n: &str| Selector::parse(&format!("meta[name={n}]")).ok().and_then(|x| doc.select(&x).next()).and_then(|m| m.value().attr("content")).map(|c| c.split_whitespace().map(String::from).collect()).unwrap_or_default();
+    let mut look = Look { slanted: head("lumen-slanted"), bold: head("lumen-bold"), links: vec![] };
+    walk(root, &mut out, &mut marks, dir, base, &mut look);
+    let (blocks, runs) = out.into_iter().map(|(k, t)| { let (t, r) = if k == "img" { (t, vec![]) } else { unsigned(&t, &look.links) }; ((k, t), r) }).unzip();
+    Chapter { blocks, title, anchors: marks, runs }
 }
 
 // ---------------- images (CBZ / folders) ----------------
@@ -861,6 +984,25 @@ mod tests {
         let b = std::fs::read(&pdf).unwrap();
         assert!(b.starts_with(b"%PDF-1.4") && b.ends_with(b"%%EOF\n"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn slanted_bold_and_links() {
+        let html = r##"<html><head><meta name="lumen-slanted" content="calibre5 it"/></head><body>
+            <p>She <i>was</i> <b>very </b>sure<a href="notes.xhtml#n1"><sup>12</sup></a>, <span class="calibre5">really <em>so</em></span>.</p>
+            <a href="x"></a><p>Plain &amp; simple</p><p class="it">All of it</p><div class="it"><p>And this</p></div>
+            <ul><li>One <a href="#two">two</a></li></ul><p><a id="n1"/><a href="#back">1</a> The note.</p><p>More of it.</p></body></html>"##;
+        let c = blocks(html, "", "");
+        let t: Vec<&str> = c.blocks.iter().map(|b| b.1.as_str()).collect();
+        assert_eq!(t, ["She was very sure¹², really so.", "Plain & simple", "All of it", "And this", "• One two", "1 The note.", "More of it."]);
+        let r = |i: usize| c.runs[i].iter().map(|r| (r.kind, &t[i][r.from..r.to], r.href.as_str())).collect::<Vec<_>>();
+        assert_eq!(r(0), [('i', "was", ""), ('b', "very", ""), ('a', "¹²", "notes.xhtml#n1"), ('i', "really so", ""), ('i', "so", "")]);
+        assert_eq!((r(1), r(2), r(3)), (vec![], vec![('i', "All of it", "")], vec![('i', "And this", "")]));
+        assert_eq!(r(4), [('a', "two", "#two")]);
+        assert_eq!(r(5), [('a', "1", "#back")]);
+        // … and there and back again, for a long chapter in parts
+        assert_eq!(blocks(&format!("<body><p>{}</p></body>", styled_html(t[0], &c.runs[0])), "", "").runs[0], c.runs[0]);
+        assert_eq!(classes(".a, p.b { font-style: italic } /* .x{font-style:italic} */ h1 .c{font-weight:700;color:red} .d{font-style:normal}"), (vec!["a".into(), "b".into()], vec!["c".to_string()]));
     }
 
     #[test]

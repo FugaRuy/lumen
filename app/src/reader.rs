@@ -407,7 +407,7 @@ pub fn load_chapter(ui: &AppWindow) {
     let chapter_dir = path.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
     crate::rt().spawn(async move {
         let html = engine.bytes(&path).await.map(|b| lumen::reader::text_of(&b));
-        let lumen::reader::Chapter { blocks, title, anchors } = match &html { Ok(h) => lumen::reader::blocks(h, &chapter_dir, &base), Err(_) => Default::default() };
+        let lumen::reader::Chapter { blocks, title, anchors, runs } = match &html { Ok(h) => lumen::reader::blocks(h, &chapter_dir, &base), Err(_) => Default::default() };
         let imgs: Vec<(usize, String)> = blocks.iter().enumerate().filter(|(_, b)| b.0 == "img").map(|(i, b)| (i, b.1.clone())).collect();
         let err = html.as_ref().err().map(|e| e.to_string());
         let w2 = w.clone();
@@ -421,8 +421,8 @@ pub fn load_chapter(ui: &AppWindow) {
             if blocks.is_empty() && n == 1 { rs.set_error("There's nothing in this file.".into()); return; }
             if !title.is_empty() && n > 1 { rs.set_chapter(title.as_str().into()); }
             let restore = with(|o| std::mem::take(&mut o.restore));
-            rs.set_blocks(ModelRc::from(Rc::new(VecModel::from(blocks.iter().map(|(k, t)| book::row(k, t)).collect::<Vec<_>>()))));
-            let asked = book::book(|b| { b.blocks = blocks; b.anchors = anchors; b.goto.is_some() });
+            rs.set_blocks(ModelRc::from(Rc::new(VecModel::from(blocks.iter().enumerate().map(|(i, (k, t))| book::row(k, t, runs.get(i).map(Vec::as_slice).unwrap_or_default())).collect::<Vec<_>>()))));
+            let asked = book::book(|b| { b.blocks = blocks; b.anchors = anchors; b.runs = runs; b.goto.is_some() });
             rs.set_where_label(if n > 1 { format!("Chapter {} of {}", ch + 1, n) } else { String::new() }.into());
             // scroll to the saved place (or the top) once the text is laid out, then let go
             if asked { rs.set_restore_frac(-1.0); } else { rs.set_text_y(rs.get_text_y() + 0.01); rs.set_restore_frac(restore as f32); }

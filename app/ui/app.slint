@@ -23,7 +23,7 @@ import { AddScreen, AddState, Pick } from "addlink.slint";
 import { SettingsScreen, SettingsState, SetRow, SetTile, SetTile } from "settings.slint";
 import { ReadTab, ReadState, PageState, BrowseState, BookSearchState, FindState, FindScreen, Row, ReadPageScreen, BrowseScreen, BookSearchScreen } from "read.slint";
 import { PickScreen, PickState, PickCard } from "pick.slint";
-import { ReaderScreen, ReaderState, PageImg, Block, Spot, TocRow, HitRow, Meaning } from "reader.slint";
+import { ReaderScreen, ReaderState, Styled, PageImg, Block, Spot, TocRow, HitRow, Meaning } from "reader.slint";
 import { YouTubeTab, YtState, YtPage, YtWatch, Vid, Comment, YtPageScreen, YtWatchPanel, YtFilterSheet } from "youtube.slint";
 import { AccountState, Acc, AccountSheet, SignInQuestion } from "account.slint";
 import { ListenScreen } from "listen.slint";
@@ -170,6 +170,11 @@ export component AppWindow inherits Window {
     /// How tall a piece of a book is at this width, and how wide it is on one line: the reader finds the word under your finger with it.
     public function measure(t: string, heading: bool, quote: bool, w: length) -> length { ruler.heading = heading; ruler.quote = quote; ruler.text = t; ruler.width = w; return ruler.preferred-height; }
     public function measure-wide(t: string, heading: bool, quote: bool) -> length { ruler1.heading = heading; ruler1.quote = quote; ruler1.text = t; return ruler1.preferred-width; }
+    // (the same for a paragraph with slanted or bold words)
+    public function measure-styled(t: styled-text, w: length) -> length { srule.text = t; srule.width = w; return srule.preferred-height; }
+    public function measure-styled-wide(t: styled-text) -> length { srule1.text = t; return srule1.preferred-width; }
+    srule := Styled { visible: false; x: 0; y: 0; }
+    srule1 := Styled { visible: false; x: 0; y: 0; }
     ruler := Ruler { visible: false; wrap: word-wrap; }
     ruler1 := Ruler { visible: false; wrap: no-wrap; }
     /// The status bar's height (for the watch page's picture box).

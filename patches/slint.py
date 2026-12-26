@@ -78,6 +78,27 @@ change(f"{core}/items/input_items.rs", ("""                } else if self.is_ove
                 )
 """, """                InputEventFilterResult::ForwardAndInterceptGrab // (Lumen) was: held back for 100 ms
 """))
+# Styled text (a book's paragraph with slanted words) has no say in how far its lines are apart. Lumen says it with a "most
+# lines" that nobody has: a million and the factor in thousandths. (Slint as it comes: just no limit.)
+change(f"{core}/items/text.rs", ("""        PlainOrStyledText::Styled(self.text())
+    }
+
+    fn max_lines(self: Pin<&Self>) -> i32 {
+        Self::FIELD_OFFSETS.max_lines().apply_pin(self).get()
+    }
+""", """        PlainOrStyledText::Styled(self.text())
+    }
+
+    fn max_lines(self: Pin<&Self>) -> i32 {
+        let n = Self::FIELD_OFFSETS.max_lines().apply_pin(self).get();
+        if n >= 1_000_000 { 0 } else { n }
+    }
+
+    fn line_height_factor(self: Pin<&Self>) -> Option<f32> {
+        let n = Self::FIELD_OFFSETS.max_lines().apply_pin(self).get();
+        (n >= 1_000_000).then(|| (n - 1_000_000) as f32 / 1000.)
+    }
+"""))
 change(f"{core}/items/flickable.rs",
 # A finger that rested on the list for half a second couldn't scroll it any more.
 ("pub(super) const DURATION_THRESHOLD: Duration = Duration::from_millis(500);", "pub(super) const DURATION_THRESHOLD: Duration = Duration::from_secs(60); // (Lumen) was: 500 ms"),
