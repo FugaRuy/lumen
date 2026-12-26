@@ -126,6 +126,39 @@ export component Label inherits Text {
     font-size: Type.body-medium;
 }
 
+/// One line to type in. A long one moves along with the cursor, and never runs on over what's beside it.
+component TypeLine inherits Rectangle {
+    in-out property <string> text;
+    in property <InputType> input-type: InputType.text;
+    out property <bool> has-focus: input.has-focus;
+    callback accepted(string);
+    callback edited(string);
+    public function focus-input() { input.focus(); }
+    min-width: 0px; preferred-width: 0px;
+    clip: true;
+    input := TextInput {
+        property <length> at: 0px;
+        property <length> edge: 12px;
+        x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.at));
+        width: max(parent.width - self.text-cursor-width, self.preferred-width);
+        height: parent.height;
+        text <=> root.text;
+        font-size: Type.body-large;
+        color: Theme.on-surface;
+        selection-background-color: Theme.primary-container;
+        selection-foreground-color: Theme.on-primary-container;
+        vertical-alignment: center;
+        single-line: true;
+        input-type: root.input-type;
+        accepted => { root.accepted(self.text); }
+        edited => { root.edited(self.text); }
+        cursor-position-changed(p) => {
+            if p.x + self.at < self.edge { self.at = self.edge - p.x; }
+            else if p.x + self.at > parent.width - self.edge - self.text-cursor-width { self.at = parent.width - p.x - self.edge - self.text-cursor-width; }
+        }
+    }
+}
+
 /// The bar at the top of every search: back, what you type, and a cross to empty it.
 export component SearchBar inherits Rectangle {
     in property <length> top-inset;
@@ -134,7 +167,7 @@ export component SearchBar inherits Rectangle {
     callback back();
     callback accepted(string);
     callback edited(string);
-    public function focus-input() { input.focus(); }
+    public function focus-input() { input.focus-input(); }
     height: 72px + root.top-inset;
     Rectangle {
         x: 16px; y: root.top-inset + 8px;
@@ -145,23 +178,11 @@ export component SearchBar inherits Rectangle {
             padding-left: 4px; padding-right: 4px;
             IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; y: 4px; clicked => { root.back(); } }
             Rectangle {
-                horizontal-stretch: 1;
-                clip: true;
-                input := TextInput {
-                    width: parent.width; height: parent.height;
-                    text <=> root.text;
-                    font-size: Type.body-large;
-                    color: Theme.on-surface;
-                    selection-background-color: Theme.primary-container;
-                    selection-foreground-color: Theme.on-primary-container;
-                    vertical-alignment: center;
-                    single-line: true;
-                    accepted => { root.accepted(self.text); }
-                    edited => { root.edited(self.text); }
-                }
+                horizontal-stretch: 1; min-width: 0px;
+                input := TypeLine { width: parent.width; height: parent.height; text <=> root.text; accepted(t) => { root.accepted(t); } edited(t) => { root.edited(t); } }
                 if root.text == "": Label { x: 0; width: parent.width; height: parent.height; text: root.hint; color: Theme.on-surface-variant; font-size: Type.body-large; vertical-alignment: center; overflow: elide; }
             }
-            if root.text != "": IconButton { icon: Icons.close; y: 4px; clicked => { root.text = ""; root.edited(""); input.focus(); } }
+            if root.text != "": IconButton { icon: Icons.close; y: 4px; clicked => { root.text = ""; root.edited(""); input.focus-input(); } }
         }
     }
 }
@@ -938,7 +959,7 @@ export component TextField inherits Rectangle {
     background: Theme.surface-container-highest;
     border-width: input.has-focus ? 2px : 0px;
     border-color: Theme.primary;
-    public function focus-input() { input.focus(); }
+    public function focus-input() { input.focus-input(); }
     VerticalLayout {
         padding-left: 16px;
         padding-right: 16px;
@@ -953,19 +974,13 @@ export component TextField inherits Rectangle {
                     if e.text == Key.Back || e.text == Key.Escape { AppKeys.back(); return EventResult.accept; }
                     EventResult.reject
                 }
-            input := TextInput {
+            input := TypeLine {
                 width: parent.width;
                 height: parent.height;
                 text <=> root.text;
-                font-size: Type.body-large;
-                color: Theme.on-surface;
-                vertical-alignment: center;
-                single-line: true;
                 input-type: root.password ? InputType.password : root.input-type;
-                selection-background-color: Theme.primary-container;
-                selection-foreground-color: Theme.on-primary-container;
-                accepted => { root.accepted(self.text); }
-                edited => { root.edited(self.text); }
+                accepted(t) => { root.accepted(t); }
+                edited(t) => { root.edited(t); }
             }
             }
             if root.text == "": Label {
