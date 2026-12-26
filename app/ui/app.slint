@@ -417,6 +417,7 @@ export component AppWindow inherits Window {
         }
 
         if FilterState.open && BrowseState.open && !PageState.open: FilterSheet { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
+        if TrackState.open: TrackSheet { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
         if ConnectState.open && !PlayerState.open: ConnectScreen {
             width: parent.width; height: parent.height;
             top-inset: root.top; bottom-inset: root.bottom;
@@ -458,7 +459,6 @@ export component AppWindow inherits Window {
     if ReportState.open: ReportScreen { width: parent.width; height: parent.height; top-inset: root.top; bottom-inset: root.bottom; }
     // Which TV or speaker, for a song (in the video player it's one of its own panels).
     if PlayerState.sheet == "cast" && !PlayerState.open: PlayPanel { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
-    if TrackState.open: TrackSheet { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
     if MenuState.open: MenuSheet { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
 
     // Snackbar

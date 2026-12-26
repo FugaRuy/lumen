@@ -437,7 +437,6 @@ pub fn fmt_duration(secs: f64) -> String {
 /// that). Each says whether there was something to close. In another order Back closes a page you can't see.
 #[allow(clippy::type_complexity)]
 const BACK: [(&str, fn(&AppWindow) -> bool); 35] = [
-    ("TrackSheet", |ui| tracking::back(ui)),
     ("MenuSheet", |ui| ui.global::<MenuState>().get_open() && { menu::close(ui); true }),
     ("PlayPanel", |ui| !ui.global::<PlayerState>().get_open() && player::menu::back(ui)), // (which TV, for a song)
     ("ReportScreen", |ui| ui.global::<ReportState>().get_open() && { ui.global::<ReportState>().invoke_close(); true }),
@@ -455,6 +454,7 @@ const BACK: [(&str, fn(&AppWindow) -> bool); 35] = [
     ("YtFilterSheet", |ui| ui.global::<YtPage>().get_open() && ui.global::<YtPage>().get_filtering() && { ui.global::<YtPage>().set_filtering(false); true }),
     ("PlayerScreen", |ui| ui.global::<PlayerState>().get_open() && { player::back(ui); true }),
     ("ConnectScreen", |ui| ui.global::<ConnectState>().get_open() && { ui.global::<ConnectState>().invoke_back(); true }),
+    ("TrackSheet", |ui| tracking::back(ui)),
     ("FilterSheet", |ui| ui.global::<FilterState>().get_open() && { ui.global::<FilterState>().invoke_close(); true }),
     ("ExportSheet", |ui| ui.global::<ExportState>().get_open() && { ui.global::<ExportState>().set_open(false); true }),
     ("SongSheet", music::sheet_back),
