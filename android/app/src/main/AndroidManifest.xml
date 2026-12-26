@@ -68,6 +68,13 @@
                 <data android:scheme="tachiyomi" android:host="add-repo" />
                 <data android:scheme="mihon" android:host="extension-store" />
             </intent-filter>
+            <!-- AniList and MyAnimeList send you back here after you signed in on their page -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="lumen" android:host="track" />
+            </intent-filter>
             <!-- "Open with Lumen" and "Share": videos and songs -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

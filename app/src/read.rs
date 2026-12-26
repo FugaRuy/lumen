@@ -1080,6 +1080,7 @@ fn page_menu(ui: &AppWindow, what: &str, i: i32) {
             if read < list.len() { rows.push(row("read", ic.get_done_all(), "Mark everything as read")); }
             if read > 0 { rows.push(row("unread", ic.get_visibility_off(), "Mark everything as unread")); }
             if list.iter().any(|r| r["status"] == "done") { rows.push(row("export", ic.get_folder_open(), "Save copies in Downloads")); }
+            if manga && !local && engine().is_some_and(|e| crate::tracking::there(&e.app)) { rows.push(row("track", ic.get_sync(), "Tracking")); }
             if manga && !local { rows.push(row("site", ic.get_public(), "Open its page on the web")); }
             if manga { rows.push(row("move", ic.get_swap_horiz(), "Move to another source")); }
             let sp = ui.global::<crate::SpaceState>();
@@ -1098,6 +1099,7 @@ fn page_menu(ui: &AppWindow, what: &str, i: i32) {
                     "private" => ps.invoke_to_private(),
                     "export" => ps.invoke_export(-1),
                     "site" => ps.invoke_open_site(),
+                    "track" => crate::tracking::open(ui, id as i64, &title),
                     "read" | "unread" => mark_all(ui, manga, ids, k == "read"),
                     "files" => away(ui, "POST", "/api/items/bulk".into(), Some(json!({ "ids": saved, "action": "remove-file" })), "Deleted from this phone".into(), false),
                     _ => away(ui, "DELETE", format!("/api/sources/{id}?files=true"), None, format!("Removed “{title}”"), true),

@@ -1,0 +1,147 @@
+// "Tracking" of one manga or show: what AniList and MyAnimeList have of it, and which title it is there (app/src/tracking.rs).
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Label, StateLayer, Chip, IconButton, TextButton, FilledButton, TextField, LinearProgress } from "components.slint";
+
+export struct TrackSvc {
+    svc: string,        // anilist | mal
+    name: string,
+    link: int,          // 0 = not linked yet
+    title: string,      // what it's called there
+    status: int,        // which of the chips; -1 = none
+    progress: int,
+    total: int,         // 0 = nobody knows
+    score: int,         // 0 = none
+    said: string,       // what's wrong, or that it waits for the internet
+}
+export struct TrackHit { title: string, sub: string }
+
+export global TrackState {
+    in-out property <bool> open;
+    in-out property <string> title;
+    in-out property <string> unit;          // Chapters read | Episodes watched
+    in-out property <bool> busy;
+    in-out property <[TrackSvc]> services;
+    in property <[string]> statuses;
+    // looking for the title on one of them
+    in-out property <string> finding;       // its svc, "" = not now
+    in-out property <string> finding-name;
+    in-out property <string> query;
+    in-out property <[TrackHit]> hits;
+    in-out property <string> note;
+    callback close();
+    callback find(string);
+    callback search();
+    callback pick(int);
+    callback set-status(int, int);
+    callback step(int, string, int);
+    callback stop(int);
+    callback web(int);
+}
+
+component Steps inherits Rectangle {
+    in property <string> title;
+    in property <string> value;
+    callback less;
+    callback more;
+    height: 48px;
+    Label { x: 24px; y: (parent.height - self.height) / 2; text: root.title; font-size: Type.body-large; }
+    HorizontalLayout {
+        x: parent.width - self.preferred-width - 12px; width: self.preferred-width;
+        IconButton { icon: Icons.expand-more; ink: Theme.primary; clicked => { root.less(); } }
+        Rectangle { width: 76px; Label { width: parent.width; height: parent.height; text: root.value; horizontal-alignment: center; vertical-alignment: center; font-size: Type.body-large; font-weight: Type.medium; } }
+        IconButton { icon: Icons.expand-less; ink: Theme.primary; clicked => { root.more(); } }
+    }
+}
+
+export component TrackSheet inherits Rectangle {
+    in property <length> bottom-inset;
+    property <float> up;
+    init => { self.up = 1; }
+    animate up { duration: 220ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+    background: Colors.black.with-alpha(0.55 * root.up);
+    TouchArea { clicked => { TrackState.close(); } }
+    Rectangle {
+        y: parent.height - self.height * root.up;
+        height: TrackState.finding != "" ? parent.height - 80px : min(col.preferred-height + root.bottom-inset, parent.height - 80px);
+        border-top-left-radius: Theme.corner-xl;
+        border-top-right-radius: Theme.corner-xl;
+        background: Theme.surface-container-low;
+        clip: true;
+        TouchArea { }
+        fl := Flickable {
+            visible: TrackState.finding == "";
+            content-height: col.preferred-height + root.bottom-inset;
+            col := VerticalLayout {
+                y: 0;
+                height: self.preferred-height;
+                padding-bottom: 12px;
+                Rectangle { height: 22px; Rectangle { width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant.with-alpha(0.4); } }
+                VerticalLayout {
+                    padding-left: 24px; padding-right: 24px; padding-top: 4px; padding-bottom: 6px; spacing: 2px;
+                    Label { text: "Tracking"; font-family: Theme.display; font-weight: Type.bold; font-size: 20px; }
+                    Label { text: TrackState.title; font-size: Type.body-medium; color: Theme.on-surface-variant; overflow: elide; }
+                }
+                Rectangle { height: 4px; if TrackState.busy: LinearProgress { track: transparent; } }
+                for s in TrackState.services: VerticalLayout {
+                    padding-top: 12px;
+                    HorizontalLayout {
+                        padding-left: 24px; padding-right: 12px; height: 40px;
+                        Label { text: s.name; font-size: Type.title-medium; font-weight: Type.bold; color: Theme.primary; vertical-alignment: center; }
+                        Rectangle { horizontal-stretch: 1; }
+                        if s.link > 0: IconButton { icon: Icons.open-in-new; clicked => { TrackState.web(s.link); } }
+                    }
+                    if s.link == 0: HorizontalLayout {
+                        padding-left: 24px; padding-right: 24px; padding-bottom: 8px; padding-top: 4px; alignment: start;
+                        FilledButton { tonal: true; icon: Icons.search; text: "Find it on " + s.name; clicked => { TrackState.find(s.svc); } }
+                    }
+                    if s.link > 0: VerticalLayout {
+                        HorizontalLayout { padding-left: 24px; padding-right: 24px; padding-bottom: 10px; Label { text: s.title; font-size: Type.body-large; overflow: elide; } }
+                        chips := Flickable {
+                            height: 40px;
+                            content-width: cl.preferred-width;
+                            cl := HorizontalLayout { padding-left: 24px; padding-right: 24px; spacing: 8px; alignment: start; for t[i] in TrackState.statuses: Chip { text: t; selected: s.status == i; clicked => { TrackState.set-status(s.link, i); } } }
+                        }
+                        Steps { title: TrackState.unit; value: s.progress + (s.total > 0 ? " / " + s.total : ""); less => { TrackState.step(s.link, "progress", -1); } more => { TrackState.step(s.link, "progress", 1); } }
+                        Steps { title: "Your score"; value: s.score > 0 ? s.score + " / 10" : "None"; less => { TrackState.step(s.link, "score", -1); } more => { TrackState.step(s.link, "score", 1); } }
+                        if s.said != "": HorizontalLayout { padding-left: 24px; padding-right: 24px; padding-bottom: 4px; Label { text: s.said; font-size: Type.body-small; color: Theme.on-surface-variant; wrap: word-wrap; } }
+                        HorizontalLayout {
+                            padding-left: 12px; padding-right: 12px; alignment: start;
+                            TextButton { text: "It's another title"; clicked => { TrackState.find(s.svc); } }
+                            TextButton { text: "Stop tracking"; ink: Theme.error; clicked => { TrackState.stop(s.link); } }
+                        }
+                    }
+                }
+            }
+        }
+        if TrackState.finding != "": VerticalLayout {
+            padding-bottom: root.bottom-inset;
+            Rectangle { height: 22px; Rectangle { width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant.with-alpha(0.4); } }
+            HorizontalLayout {
+                padding-left: 8px; padding-right: 24px; height: 48px;
+                IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { TrackState.finding = ""; } }
+                Label { text: "Which one on " + TrackState.finding-name + "?"; font-family: Theme.display; font-weight: Type.bold; font-size: 20px; vertical-alignment: center; }
+            }
+            HorizontalLayout { padding-left: 16px; padding-right: 16px; padding-top: 8px; padding-bottom: 4px; TextField { placeholder: "Title"; text <=> TrackState.query; accepted => { TrackState.search(); } } }
+            Rectangle { height: 4px; if TrackState.busy: LinearProgress { track: transparent; } }
+            if TrackState.note != "" && !TrackState.busy: HorizontalLayout { padding: 24px; Label { text: TrackState.note; color: Theme.on-surface-variant; wrap: word-wrap; } }
+            Flickable {
+                vertical-stretch: 1;
+                content-height: list.preferred-height;
+                list := VerticalLayout {
+                    y: 0; height: self.preferred-height; padding-bottom: 12px;
+                    for h[i] in TrackState.hits: Rectangle {
+                        height: 64px;
+                        StateLayer { pressed: ta.pressed; }
+                        ta := TouchArea { clicked => { TrackState.pick(i); } }
+                        VerticalLayout {
+                            padding-left: 24px; padding-right: 24px; alignment: center; spacing: 2px;
+                            Label { text: h.title; font-size: Type.body-large; overflow: elide; }
+                            Label { text: h.sub; font-size: 13px; color: Theme.on-surface-variant; overflow: elide; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -143,6 +143,7 @@ fn go(ui: &AppWindow, o: &Value, tapped: bool) {
         // (the preview has no other apps to go to)
         "away" if !cfg!(target_os = "android") => crate::space::left(),
         "open" if !cfg!(target_os = "android") => crate::shared(ui, format!("lumen-media:{}", o["file"].as_str().unwrap_or(""))),
+        "link" if !cfg!(target_os = "android") => crate::shared(ui, o["file"].as_str().unwrap_or("").into()),
         "copied" if !cfg!(target_os = "android") => crate::opened(ui, vec![o["file"].as_str().unwrap_or("").into()]),
         "back" if !cfg!(target_os = "android") => crate::space::returned(),
         "video" => { tab(crate::TAB_YOUTUBE); crate::youtube::play(ui, o["video"].clone()) }

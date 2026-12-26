@@ -13,6 +13,7 @@ mod connect;
 mod covers;
 mod filters;
 pub mod fit;
+mod tracking;
 mod menu;
 mod stores;
 mod tester;
@@ -185,6 +186,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     past::wire(&ui);
     places::wire(&ui);
     menu::wire(&ui);
+    tracking::wire(&ui);
     tester::wire(&ui);
     report::wire(&ui);
     welcome::wire(&ui);
@@ -348,6 +350,7 @@ fn reload_tab(ui: &AppWindow, t: i32) {
 fn shared(ui: &AppWindow, link: String) {
     let l = link.trim();
     if let Some(m) = l.strip_prefix("lumen-media:") { return own::open_media(ui, m); }
+    if l.starts_with("lumen://track/") { return tracking::returned(ui, l.into()); }
     if l.starts_with("tachiyomi:") || l.starts_with("mihon:") || lumen::ext::looks_like_store(l) || l.starts_with("stremio:") { connect::open(ui, l); }
     else { addlink::open(ui, "", link); }
 }
@@ -430,7 +433,8 @@ pub fn fmt_duration(secs: f64) -> String {
 /// What Android's Back closes, the page on top first: the order in which app.slint draws them, turned around (a test checks
 /// that). Each says whether there was something to close. In another order Back closes a page you can't see.
 #[allow(clippy::type_complexity)]
-const BACK: [(&str, fn(&AppWindow) -> bool); 34] = [
+const BACK: [(&str, fn(&AppWindow) -> bool); 35] = [
+    ("TrackSheet", |ui| tracking::back(ui)),
     ("MenuSheet", |ui| ui.global::<MenuState>().get_open() && { menu::close(ui); true }),
     ("PlayPanel", |ui| !ui.global::<PlayerState>().get_open() && player::menu::back(ui)), // (which TV, for a song)
     ("ReportScreen", |ui| ui.global::<ReportState>().get_open() && { ui.global::<ReportState>().invoke_close(); true }),

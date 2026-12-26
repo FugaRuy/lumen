@@ -516,6 +516,7 @@ fn refresh_labels(ui: &AppWindow) {
     ds.set_getting(if going.is_empty() { "".into() } else { format!("{:.0} %", (going.iter().sum::<f32>() / going.len() as f32 * 100.0 + 0.01).floor()).into() });
     ds.set_all_offline(all_done);
     ds.set_any_offline(!downloaded(None).is_empty());
+    ds.set_can_track(crate::detail::with_title(|t| t.typ != "movie" && !t.videos.is_empty()).unwrap_or(false) && crate::ENGINE.get().is_some_and(|e| crate::tracking::there(&e.app)) && !crate::detail::in_library().is_empty());
     let mine = !crate::detail::in_library().is_empty();
     ds.set_can_move(mine);
     ds.set_can_remove(mine);

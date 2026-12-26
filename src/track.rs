@@ -46,7 +46,20 @@ fn save_acct(app: &App, svc: &str, v: &Value) { app.db.set_kv(&format!("track:{s
 fn s(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").to_string() }
 pub fn connected(app: &App, svc: &str) -> bool { !s(&acct(app, svc), "token").is_empty() }
 
-pub fn redirect(app: &App, svc: &str) -> String { format!("http://localhost:{}/api/track/{svc}/callback", app.port) }
+/// (On a phone: a link that opens Lumen. The browser stays in front meanwhile, and Android puts Lumen to sleep after a few
+/// seconds, so an address of Lumen itself often didn't answer any more.)
+pub fn redirect(app: &App, svc: &str) -> String { if cfg!(target_os = "android") { format!("lumen://track/{svc}") } else { format!("http://localhost:{}/api/track/{svc}/callback", app.port) } }
+/// What came back that way: "lumen://track/anilist#access_token=…" or "lumen://track/mal?code=…&state=…". Gives the name of the
+/// service and of your account.
+pub async fn returned(app: &App, link: &str) -> Result<(String, String)> {
+    let rest = link.strip_prefix("lumen://track/").ok_or_else(|| anyhow!("not a sign-in"))?;
+    let (svc, said) = rest.split_once(['#', '?']).unwrap_or((rest, ""));
+    let svc = svc.trim_matches('/');
+    let get = |k: &str| said.split(['&', '#', '?']).find_map(|p| p.split_once('=').filter(|x| x.0 == k)).map(|x| crate::reader::percent_decode(x.1)).unwrap_or_default();
+    if !get("error").is_empty() { bail!("{} didn't let Lumen in: {}", name(svc), match get("error").as_str() { "access_denied" => "you said no there".into(), e => e.to_string() }); }
+    let user = match svc { "anilist" => anilist_token(app, &get("access_token")).await?, "mal" => mal_callback(app, &get("code"), &get("state")).await?, _ => bail!("not a sign-in") };
+    Ok((name(svc).into(), user))
+}
 
 /// What Settings shows (never the keys or tokens themselves).
 pub fn services(app: &App) -> Value {
@@ -292,11 +305,11 @@ pub async fn search(app: &App, svc: &str, kind: &str, q: &str) -> Result<Value> 
     let manga = kind == "manga";
     match svc {
         "anilist" => {
-            let v = anilist(app, "query($q:String,$t:MediaType){Page(perPage:15){media(search:$q,type:$t,sort:SEARCH_MATCH){id title{romaji english} format episodes chapters status coverImage{medium} startDate{year} siteUrl}}}",
+            let v = anilist(app, "query($q:String,$t:MediaType){Page(perPage:15){media(search:$q,type:$t,sort:SEARCH_MATCH){id synonyms title{romaji english native} format episodes chapters status coverImage{medium} startDate{year} siteUrl}}}",
                 json!({ "q": q, "t": if manga { "MANGA" } else { "ANIME" } })).await?;
             Ok(Value::Array(v["Page"]["media"].as_array().cloned().unwrap_or_default().iter().map(|m| json!({
                 "id": m["id"], "title": m["title"]["english"].as_str().filter(|x| !x.is_empty()).or(m["title"]["romaji"].as_str()).unwrap_or(""),
-                "alt": m["title"]["romaji"], "format": m["format"], "total": if manga { m["chapters"].clone() } else { m["episodes"].clone() },
+                "alt": m["title"]["romaji"], "names": [m["title"]["native"], m["synonyms"]], "format": m["format"], "total": if manga { m["chapters"].clone() } else { m["episodes"].clone() },
                 "cover": m["coverImage"]["medium"], "year": m["startDate"]["year"], "url": m["siteUrl"], "state": m["status"] })).collect()))
         }
         "mal" => {
@@ -305,7 +318,7 @@ pub async fn search(app: &App, svc: &str, kind: &str, q: &str) -> Result<Value> 
             let v = mal_req(app, reqwest::Method::GET, &format!("/{kind}?q={}&limit=15&fields=num_episodes,num_chapters,media_type,start_date,status,alternative_titles", enc(&q)), None).await?;
             Ok(Value::Array(v["data"].as_array().cloned().unwrap_or_default().iter().map(|d| {
                 let n = &d["node"];
-                json!({ "id": n["id"], "title": n["alternative_titles"]["en"].as_str().filter(|x| !x.is_empty()).or(n["title"].as_str()).unwrap_or(""), "alt": n["title"],
+                json!({ "id": n["id"], "title": n["alternative_titles"]["en"].as_str().filter(|x| !x.is_empty()).or(n["title"].as_str()).unwrap_or(""), "alt": n["title"], "names": [n["alternative_titles"]["ja"], n["alternative_titles"]["synonyms"]],
                     "format": n["media_type"], "total": if manga { n["num_chapters"].clone() } else { n["num_episodes"].clone() }, "cover": n["main_picture"]["medium"],
                     "year": n["start_date"].as_str().and_then(|x| x.get(..4)).and_then(|x| x.parse::<i64>().ok()),
                     "url": format!("https://myanimelist.net/{kind}/{}", n["id"]), "state": n["status"] })
@@ -388,9 +401,8 @@ pub fn source_kind(app: &App, source_id: i64) -> &'static str {
     if app.db.source_section(source_id) == "manga" { "manga" } else if s.url.starts_with("movie:") || s.kind == "movie" { "movie" } else { "anime" }
 }
 
-/// Link a manga / show (or one season of a show) to an entry. Pulls your progress from there too.
-pub async fn add_link(app: &App, source_id: i64, season: i64, svc: &str, remote: &Value) -> Result<Value> {
-    if !connected(app, svc) { bail!("Connect {} first (Settings → Advanced → Tracking)", name(svc)); }
+fn insert_link(app: &App, source_id: i64, season: i64, svc: &str, remote: &Value) -> Result<i64> {
+    if !connected(app, svc) { bail!("Connect {} first (Settings → Accounts)", name(svc)); }
     let kind = if source_kind(app, source_id) == "manga" { "manga" } else { "anime" };
     let rid = remote["id"].as_i64().ok_or_else(|| anyhow!("Pick an entry"))?;
     {
@@ -400,12 +412,58 @@ pub async fn add_link(app: &App, source_id: i64, season: i64, svc: &str, remote:
             params![source_id, season, svc, kind, rid, remote["title"].as_str().unwrap_or(""), remote["cover"].as_str().unwrap_or(""), remote["url"].as_str().unwrap_or(""), remote["total"].as_i64().unwrap_or(0)])?;
     }
     let lid: i64 = app.db.conn().query_row("SELECT id FROM track_links WHERE source_id=?1 AND service=?2 AND season=?3", params![source_id, svc, season], |r| r.get(0))?;
+    Ok(lid)
+}
+/// Link a manga / show (or one season of a show) to an entry. Pulls your progress from there too.
+pub async fn add_link(app: &App, source_id: i64, season: i64, svc: &str, remote: &Value) -> Result<Value> {
+    let lid = insert_link(app, source_id, season, svc, remote)?;
+    let _ = app.db.conn().execute("DELETE FROM settings WHERE key=?1", params![format!("kv:nolink:{source_id}:{svc}")]);
     let pulled = refresh_link(app, lid, true).await?;
     Ok(json!({ "id": lid, "marked": pulled }))
 }
 
 pub fn remove_link(app: &App, id: i64) {
+    // (and Lumen doesn't put it back by itself)
+    if let Some(l) = link(app, id) { app.db.set_kv(&format!("nolink:{}:{}", l.source_id, l.service), "1"); }
     let _ = app.db.conn().execute("DELETE FROM track_links WHERE id=?1", params![id]);
+}
+
+/// Letters and digits only: "Re:Zero − Chapter 1!" and "re zero chapter 1" are the same.
+fn plain(t: &str) -> String { t.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect() }
+/// Of what a search found: the one that has exactly this name, in any language it's known by. A novel only for a novel.
+pub fn same_name<'a>(title: &str, found: &'a [Value]) -> Option<&'a Value> {
+    let want = plain(title);
+    if want.is_empty() { return None; }
+    let is = |v: &Value| -> bool { match v { Value::String(s) => plain(s) == want, Value::Array(a) => a.iter().any(|x| matches!(x, Value::String(s) if plain(s) == want) || matches!(x, Value::Array(b) if b.iter().any(|y| y.as_str().is_some_and(|s| plain(s) == want)))), _ => false } };
+    let fits: Vec<&Value> = found.iter().filter(|m| is(&m["title"]) || is(&m["alt"]) || is(&m["names"])).collect();
+    let novel = |m: &Value| m["format"].as_str().unwrap_or("").to_lowercase().contains("novel");
+    fits.iter().find(|m| !novel(m)).or(fits.first()).copied()
+}
+/// A manga you read, or an anime you watch, is found by itself on AniList and MyAnimeList when it has the very same name there.
+/// Everything else you point out yourself.
+pub async fn find_itself(app: &App, source_id: i64) {
+    let Some(src) = app.db.source(source_id) else { return };
+    let kind = source_kind(app, source_id);
+    let japanese = ["kitsu:", "mal:", "anilist:"].iter().any(|p| src.url.contains(p));
+    if kind == "movie" || kind == "anime" && !japanese { return; }
+    for svc in ["anilist", "mal"] {
+        if !connected(app, svc) || app.db.kv(&format!("nolink:{source_id}:{svc}")).is_some() { continue; }
+        if links_json(app, source_id).as_array().is_some_and(|l| l.iter().any(|x| x["service"] == svc)) { continue; }
+        // (one try a week)
+        let key = format!("linktry:{source_id}:{svc}");
+        if app.db.kv(&key).and_then(|t| t.parse::<i64>().ok()).is_some_and(|t| now() - t < 7 * 86400) { continue; }
+        let Ok(found) = search(app, svc, kind, &src.title).await else { continue };
+        app.db.set_kv(&key, &now().to_string());
+        let list = found.as_array().cloned().unwrap_or_default();
+        if let Some(m) = same_name(&src.title, &list) {
+            if let Err(e) = add_link_quietly(app, source_id, svc, m).await { eprintln!("tracking: {}", crate::words::once(&e.to_string())); }
+        }
+    }
+}
+/// (what you read elsewhere isn't marked here by it: only when you link it yourself)
+async fn add_link_quietly(app: &App, source_id: i64, svc: &str, remote: &Value) -> Result<()> {
+    let id = insert_link(app, source_id, -1, svc, remote)?;
+    refresh_link(app, id, false).await.map(|_| ())
 }
 
 /// Items of a source in order with their numbers: (id, season, number, watched).
@@ -501,6 +559,10 @@ pub fn watched(app: &App, ids: &[i64]) {
         if trakt && it.section.is_empty() && it.meta_id.as_deref().is_some_and(|m| m.starts_with("tt")) {
             let _ = app.db.conn().execute("INSERT OR IGNORE INTO trakt_queue(item_id, watched_at) VALUES(?1, ?2)", params![id, now()]);
         }
+    }
+    if connected(app, "anilist") || connected(app, "mal") {
+        let (app, l) = (app.clone(), sources.iter().copied().collect::<Vec<_>>());
+        tokio::spawn(async move { for s in l { find_itself(&app, s).await; } });
     }
     let mut any = trakt;
     for s in sources {
@@ -634,6 +696,14 @@ mod tests {
         assert_eq!(to_mal("planning", true), "plan_to_read");
         assert_eq!(to_mal("current", false), "watching");
     }
+    #[test]
+    fn the_very_same_name() {
+        let l = [json!({ "id": 1, "title": "Winter Garden: Side Story", "alt": "Fuyu no Niwa Gaiden", "format": "MANGA" }), json!({ "id": 2, "title": "Winter Garden", "alt": "Fuyu no Niwa", "format": "NOVEL" }),
+            json!({ "id": 3, "title": "The Garden", "alt": "Fuyu no Niwa", "names": ["冬の庭", ["Winter Garden", "WG"]], "format": "MANGA" })];
+        let id = |t: &str| same_name(t, &l).and_then(|m| m["id"].as_i64());
+        assert_eq!((id("winter garden!"), id("Fuyu no Niwa"), id("冬の庭"), id("Winter Garden Side Story"), id("Winter"), id("")), (Some(3), Some(3), Some(3), Some(1), None, None));
+    }
+
     #[test]
     fn trakt_history_body() {
         let items = vec![("tt0111161".to_string(), 1), ("tt0944947:1:2".to_string(), 2), ("tt0944947:1:3".to_string(), 3), ("tt0944947:2:1".to_string(), 4), ("kitsu:1:1".to_string(), 5)];

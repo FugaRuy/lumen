@@ -153,6 +153,7 @@ pub fn open_library(ui: &AppWindow, source: i64) {
     ds.set_all_offline(!items.is_empty() && offline == items.len());
     ds.set_getting("".into());
     ds.set_any_offline(offline > 0);
+    ds.set_can_track(!talk && matches!(src.kind.as_str(), "show" | "series") && crate::ENGINE.get().is_some_and(|e| crate::tracking::there(&e.app)));
     ds.set_can_move(true);
     ds.set_loading(false);
     ds.set_titles(false);
@@ -509,6 +510,12 @@ pub fn wire(ui: &AppWindow) {
             let r = engine.call("POST", &format!("/api/items/{id}/download"), Some(serde_json::json!({}))).await;
             if let Err(e) = r { crate::toast(w, format!("Couldn't download: {e}")); }
         });
+    });
+    let w = ui.as_weak();
+    ds.on_track(move || {
+        let Some(ui) = w.upgrade() else { return };
+        let source = if is_title() { in_library().first().copied() } else { PAGE.with(|p| p.borrow().as_ref().map(|p| p.source)) };
+        if let Some(s) = source { let t = ui.global::<DetailState>().get_title(); crate::tracking::open(&ui, s, &t); }
     });
     let w = ui.as_weak();
     ds.on_remove(move || {

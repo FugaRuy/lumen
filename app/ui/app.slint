@@ -2,6 +2,7 @@
 import { Boxes } from "components.slint";
 import { SpaceState, Dialog, AppKeys, Art, Glow, TabInk, Hero, HeroCard, Tops, Places, Scroller, Pull, Past, Net, NetLine, TextButton, Touch } from "components.slint";
 import { MenuState, MenuRow, MenuSheet } from "menu.slint";
+import { TrackState, TrackSvc, TrackHit, TrackSheet } from "track.slint";
 import { Warm } from "warm.slint";
 import { ReportState, ReportScreen } from "report.slint";
 import { WelcomeState, WelcomeScreen, BackRow } from "welcome.slint";
@@ -32,7 +33,7 @@ import { MusicTab, MusicState, MusicPage, MusicPageScreen, Tile, MShelf, ListSta
 
 import { CastState, CastBar } from "cast.slint";
 import { PlayPanel } from "playpanel.slint";
-export { Boxes, CastState, SpaceState, ClipState, StoryCard, PickState, PickCard, SongEdit, ReportState, WelcomeState, BackRow, MenuState, MenuRow, Touch, TestState, TestRow, TestStep, Tops, Places, Past, Net, ConnectState, StoreState, StoreItem, FilterState, FilterRow, CatalogState, CatRow, Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, PanelState, Piece, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block, Spot, TocRow, HitRow, Meaning, YtState, YtPage, YtWatch, Vid, Comment, AppKeys, Icons }
+export { TrackState, TrackSvc, TrackHit, Boxes, CastState, SpaceState, ClipState, StoryCard, PickState, PickCard, SongEdit, ReportState, WelcomeState, BackRow, MenuState, MenuRow, Touch, TestState, TestRow, TestStep, Tops, Places, Past, Net, ConnectState, StoreState, StoreItem, FilterState, FilterRow, CatalogState, CatRow, Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, PanelState, Piece, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block, Spot, TocRow, HitRow, Meaning, YtState, YtPage, YtWatch, Vid, Comment, AppKeys, Icons }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;
@@ -457,6 +458,7 @@ export component AppWindow inherits Window {
     if ReportState.open: ReportScreen { width: parent.width; height: parent.height; top-inset: root.top; bottom-inset: root.bottom; }
     // Which TV or speaker, for a song (in the video player it's one of its own panels).
     if PlayerState.sheet == "cast" && !PlayerState.open: PlayPanel { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
+    if TrackState.open: TrackSheet { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
     if MenuState.open: MenuSheet { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
 
     // Snackbar

@@ -340,6 +340,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             let name = t["name"].as_str().unwrap_or(id).to_string();
             if t["connected"] == true {
                 v.push(info("Connected", t["user"].as_str().unwrap_or("")));
+                v.push(note(if id == "trakt" { "Movies and episodes you finish in Lumen are added to your history there, and what you watched elsewhere is marked here." } else { "A manga you read is found there by itself when it has the same name. For the others, and to change your score: open the manga → ⋮ → Tracking." }));
                 v.push(action(&format!("track-off:{id}"), "Disconnect", "", "Disconnect", false));
                 return (name, v);
             }
@@ -350,7 +351,8 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             let secret = id != "anilist";
             v.push(text(&format!("track-key:{id}"), if secret { "3. Type its Client ID here" } else { "3. Type its ID here" }, if t["has_keys"] == true { "Done. Tap to change it" } else { "" }, ""));
             if secret && t["has_keys"] == true { v.push(text(&format!("track-secret:{id}"), "4. And its Client Secret", if t["has_secret"] == true { "Done. Tap to change it" } else if id == "mal" { "Leave it if there is none" } else { "" }, "")); }
-            if t["has_keys"] == true && (id != "trakt" || t["has_secret"] == true) { v.push(big(&format!("track-on:{id}"), &format!("Connect {name}"), t["error"].as_str().filter(|e| !e.is_empty()).unwrap_or("Opens its page in your browser"))); }
+            if let Some(code) = crate::tracking::code(id) { v.push(action(&format!("copy:{code}"), &format!("Your code: {code}"), &format!("Type it on the page that opened. This goes on by itself once {name} lets Lumen in"), "Copy", false)); }
+            if t["has_keys"] == true && (id != "trakt" || t["has_secret"] == true) { v.push(SetRow { icon: ic.get_link(), ..big(&format!("track-on:{id}"), &format!("Connect {name}"), t["error"].as_str().filter(|e| !e.is_empty()).unwrap_or("Opens its page in your browser")) }); }
             return (name, v);
         }
         "own" => { crate::own::rows(&mut v); "My files" }
@@ -686,9 +688,10 @@ pub fn wire(ui: &AppWindow) {
                     match engine.call("POST", &format!("/api/track/{svc}/connect"), None).await {
                         Ok(r) => {
                             if let Some(code) = r["code"].as_str() {
-                                crate::jvm::set_clipboard(code); // (the browser hides this message)
+                                crate::jvm::set_clipboard(code); // (the browser hides this message: the code stays on the page too)
                                 crate::toast(w.clone(), format!("Your code is {code}. It's copied: paste it on the page that opens"));
                             }
+                            crate::tracking::wait(w.clone(), svc.clone(), r["code"].as_str().unwrap_or("").into());
                             if let Some(u) = r["url"].as_str() { crate::jvm::open_url(u); }
                         }
                         Err(e) => crate::toast(w.clone(), format!("Couldn't connect: {e}")),

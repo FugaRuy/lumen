@@ -55,6 +55,8 @@ export global DetailState {
     in-out property <bool> can-remove;          // a library entry that can be taken out
     in-out property <bool> removing;            // the question is open
     callback remove();
+    in-out property <bool> can-track;
+    callback track();
     callback to-private();
     in-out property <bool> can-move;            // there's something of it in your library
     callback export(int);                       // an episode, or -1 for all that's downloaded here
@@ -430,6 +432,15 @@ export component DetailScreen inherits Page {
         height: 48px;
         Rectangle { width: 40px; height: 40px; border-radius: 20px; background: #00000066; }
         IconButton { icon: SpaceState.inside ? Icons.lock-open : Icons.lock; ink: #ffffff; clicked => { DetailState.to-private(); } }
+    }
+    // Its place on AniList and MyAnimeList (when one is connected)
+    if DetailState.can-track: Rectangle {
+        x: parent.width - 52px - (DetailState.any-offline ? 48px : 0px) - (DetailState.can-remove ? 48px : 0px) - (SpaceState.exists && DetailState.can-move ? 48px : 0px);
+        y: root.top-inset + 4px;
+        width: 48px;
+        height: 48px;
+        Rectangle { width: 40px; height: 40px; border-radius: 20px; background: #00000066; }
+        IconButton { icon: Icons.sync; ink: #ffffff; clicked => { DetailState.track(); } }
     }
     if DetailState.removing: Dialog {
         title: "Remove from your library?";
