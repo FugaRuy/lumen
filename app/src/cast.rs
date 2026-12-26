@@ -261,7 +261,7 @@ fn tick(ui: &AppWindow) {
     if LOUD.swap(v, Relaxed) != v || !TOLD.swap(true, Relaxed) { jvm::media_tv(Some(v as f64 / 100.0)); }
     if n.ended && !ENDED.swap(true, Relaxed) {
         if sound { music::song_ended(ui); }
-        else if player::menu::goes_on() && (crate::youtube::active() && crate::youtube::play_next(ui, false) || player::menu::go(ui, 1)) { }
+        else if player::menu::goes_on(crate::youtube::active()) && (crate::youtube::active() && crate::youtube::play_next(ui, false) || player::menu::go(ui, 1)) { }
     }
 }
 static TOLD: AtomicBool = AtomicBool::new(false);

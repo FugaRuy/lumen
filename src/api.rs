@@ -1075,7 +1075,7 @@ pub async fn refresh_versions(app: App) {
     let v = json!({
         "yt-dlp": app.tools.version_of(&app.tools.ytdlp()).await,
         "gallery-dl": app.tools.version_of(&app.tools.gallerydl).await,
-        "ffmpeg": tools::version(&ff, "-version").await,
+        "ffmpeg": if app.tools.python.is_some() { "built in".into() } else { tools::version(&ff, "-version").await },
         "deno": match (&app.tools.deno, &app.tools.qjs) { (Some(d), _) => tools::version(d, "--version").await, (None, Some(_)) => "QuickJS (Android)".into(), _ => "not found".into() },
     });
     *app.versions.lock() = v;

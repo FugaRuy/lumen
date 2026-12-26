@@ -1,5 +1,6 @@
 // Downloads tab: everything downloading, paused, failed or finished, with pause / resume /
 // cancel / retry on each; torrents; storage; and "Add a link".
+import { Boxes } from "components.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { IconButton, Label, TopBar, EmptyState, StateLayer, ListHeader, TextButton, LinearProgress, FilledButton, OutlinedButton, Dialog, Page, Lines } from "components.slint";
@@ -264,7 +265,7 @@ export component DownloadsScreen inherits Page {
                     pause(i, t) => { DownloadsState.torrent-toggle(i); }
                     resume(i, t) => { DownloadsState.torrent-toggle(i); }
                     // (kept by name: the list can change while the question is open)
-                    remove(i, t) => { DownloadsState.torrent-about(i); root.remove-name = t.title; root.remove-kept = t.status == "kept"; root.remove-torrent = i; }
+                    remove(i, t) => { DownloadsState.torrent-about(i); root.remove-name = t.title; root.remove-kept = t.status == "kept"; root.remove-torrent = i; Boxes.open = "torrent"; }
                     rest(i, t) => { DownloadsState.torrent-rest(i); }
                     retry(i, t) => { DownloadsState.torrent-toggle(i); }
                     open(i, t) => { DownloadsState.open(t.id); }
@@ -300,20 +301,20 @@ export component DownloadsScreen inherits Page {
         }
     }
 
-    if root.remove-torrent >= 0 && root.remove-kept: Dialog {
+    if Boxes.open == "torrent" && root.remove-torrent >= 0 && root.remove-kept: Dialog {
         title: "Remove what you watched?";
         body: root.remove-name + "\n\nThe part that's on this phone goes. The movie or show stays in your library, and you can watch it again any time.";
         confirm: "Remove";
-        confirmed => { DownloadsState.torrent-remove(true); root.remove-torrent = -1; }
-        dismissed => { root.remove-torrent = -1; }
+        confirmed => { DownloadsState.torrent-remove(true); Boxes.open = ""; }
+        dismissed => { Boxes.open = ""; }
     }
-    if root.remove-torrent >= 0 && !root.remove-kept: Dialog {
+    if Boxes.open == "torrent" && root.remove-torrent >= 0 && !root.remove-kept: Dialog {
         title: "Remove this torrent?";
         body: root.remove-name + "\n\nStops it and takes it out of Lumen. Choose whether to keep what it downloaded.";
         confirm: "Delete files too";
         dismiss: "Keep files";
-        confirmed => { DownloadsState.torrent-remove(true); root.remove-torrent = -1; }
-        dismissed => { DownloadsState.torrent-remove(false); root.remove-torrent = -1; }
-        closed => { root.remove-torrent = -1; }
+        confirmed => { DownloadsState.torrent-remove(true); Boxes.open = ""; }
+        dismissed => { DownloadsState.torrent-remove(false); Boxes.open = ""; }
+        closed => { Boxes.open = ""; }
     }
 }

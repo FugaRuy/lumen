@@ -565,13 +565,13 @@ pub fn wire(ui: &AppWindow) {
     rs.on_setting_changed(move || {
         let Some(ui) = w.upgrade() else { return };
         let rs = ui.global::<ReaderState>();
-        let mut l = crate::settings::local();
-        l["reader_font"] = json!(rs.get_font_size());
-        l["reader_theme"] = json!(rs.get_theme());
-        l["reader_line"] = json!((rs.get_line() * 100.0).round() / 100.0);
-        l["reader_serif"] = json!(rs.get_serif());
-        l["reader_speed"] = json!(rs.get_speed());
-        crate::settings::save_local_pub(&l);
+        crate::settings::keep_with(|l| {
+            l["reader_font"] = json!(rs.get_font_size());
+            l["reader_theme"] = json!(rs.get_theme());
+            l["reader_line"] = json!((rs.get_line() * 100.0).round() / 100.0);
+            l["reader_serif"] = json!(rs.get_serif());
+            l["reader_speed"] = json!(rs.get_speed());
+        });
         // Other letters: every word is somewhere else, but you stay where you were.
         if rs.get_kind() == "text" { let at = rs.get_scroll(); book::changed_shape(); book::paint(&ui); rs.set_restore_frac(at); let w = ui.as_weak(); slint::Timer::single_shot(std::time::Duration::from_millis(300), move || { if let Some(ui) = w.upgrade() { ui.global::<ReaderState>().set_restore_frac(-1.0); } }); }
     });
@@ -579,11 +579,8 @@ pub fn wire(ui: &AppWindow) {
     rs.on_paging_changed(move || {
         let Some(ui) = w.upgrade() else { return };
         let rs = ui.global::<ReaderState>();
-        let mut l = crate::settings::local();
-        let again = (l["reader_cut"] != false) != rs.get_cut();
-        l["reader_two"] = json!(rs.get_two());
-        l["reader_cut"] = json!(rs.get_cut());
-        crate::settings::save_local_pub(&l);
+        let again = (crate::settings::local()["reader_cut"] != false) != rs.get_cut();
+        crate::settings::keep_with(|l| { l["reader_two"] = json!(rs.get_two()); l["reader_cut"] = json!(rs.get_cut()); });
         if again { with(|o| o.loaded.iter_mut().for_each(|x| *x = false)); load_around(&ui, rs.get_page() as usize); }
         pair(&ui);
     });

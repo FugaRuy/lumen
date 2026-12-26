@@ -529,7 +529,7 @@ fn update_next(ui: &AppWindow) {
 
 /// Called by the player when a YouTube video ends (autoplay) or Next is pressed. False = nothing.
 pub fn play_next(ui: &AppWindow, by_user: bool) -> bool {
-    if !by_user && !crate::settings::engine_flag("autoplay_next") { return false; }
+    if !by_user && !crate::settings::yt_autoplay() { return false; }
     let Some(v) = next_video() else { return false };
     with(|s| { if !s.queue.is_empty() { s.queue.remove(0); } });
     show_queue(ui);

@@ -21,11 +21,11 @@ fn put(mut l: Vec<String>, q: &str) -> Vec<String> {
 }
 
 fn change(ui: &AppWindow, of: &str, f: impl FnOnce(Vec<String>) -> Vec<String>) {
-    let mut l = crate::settings::local();
-    let new = f(list(&l, of));
-    if !l["past"].is_object() { l["past"] = json!({}); }
-    l["past"][of] = json!(new);
-    crate::settings::save_local_pub(&l);
+    crate::settings::keep_with(|l| {
+        let new = f(list(l, of));
+        if !l["past"].is_object() { l["past"] = json!({}); }
+        l["past"][of] = json!(new);
+    });
     load(ui);
 }
 
@@ -46,10 +46,7 @@ pub fn load(ui: &AppWindow) {
 
 /// Settings: remember them or not. Not: what's there goes too.
 pub fn switch(ui: &AppWindow, on: bool) {
-    let mut l = crate::settings::local();
-    l["remember_searches"] = json!(on);
-    if !on { l["past"] = json!({}); }
-    crate::settings::save_local_pub(&l);
+    crate::settings::keep_with(|l| { l["remember_searches"] = json!(on); if !on { l["past"] = json!({}); } });
     load(ui);
 }
 

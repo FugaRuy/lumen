@@ -39,11 +39,7 @@ async fn make(auto: bool) -> anyhow::Result<u64> {
     }).await?
 }
 
-fn saved() {
-    let mut l = crate::settings::local();
-    l["last_backup"] = json!(lumen::db::now());
-    crate::settings::save_local_pub(&l);
-}
+fn saved() { crate::settings::keep("last_backup", json!(lumen::db::now())); }
 
 /// "Back up now".
 pub fn now(ui: &AppWindow) {
@@ -68,7 +64,7 @@ pub fn auto() {
     crate::rt().spawn(async {
         tokio::time::sleep(std::time::Duration::from_secs(60)).await; // not while the app is starting
         match make(true).await {
-            Ok(_) => { let mut l = crate::settings::local(); l["last_auto_backup"] = json!(lumen::db::now()); crate::settings::save_local_pub(&l); saved(); }
+            Ok(_) => { crate::settings::keep("last_auto_backup", json!(lumen::db::now())); saved(); }
             Err(e) => eprintln!("automatic backup: {e:#}"),
         }
     });

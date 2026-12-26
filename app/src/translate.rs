@@ -35,9 +35,7 @@ fn set(ui: &AppWindow, on: bool) {
     let mut l = mangas();
     l.retain(|x| *x != id);
     if on && id > 0 { l.push(id); }
-    let mut s = crate::settings::local();
-    s["english_manga"] = json!(l);
-    crate::settings::save_local_pub(&s);
+    crate::settings::keep("english_manga", json!(l));
     if on { go_on(ui); } else { reader::again(ui); }
 }
 

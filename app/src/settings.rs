@@ -3,7 +3,7 @@
 
 use crate::{AppWindow, SetRow, SetTile, SettingsState};
 use serde_json::{json, Value};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -25,8 +25,23 @@ fn local_path() -> Option<std::path::PathBuf> { engine().map(|e| e.app.data.join
 pub fn local() -> Value {
     local_path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(json!({}))
 }
-pub fn save_local_pub(v: &Value) { save_local(v) }
-fn save_local(v: &Value) { if let Some(p) = local_path() { let _ = std::fs::write(p, serde_json::to_vec_pretty(v).unwrap_or_default()); } }
+/// (first next to it: the phone may close Lumen halfway, and half a file is no file)
+fn save_local(v: &Value) {
+    let Some(p) = local_path() else { return };
+    let (Ok(b), new) = (serde_json::to_vec_pretty(v), p.with_extension("new")) else { return };
+    if std::fs::write(&new, b).is_ok() { let _ = std::fs::rename(&new, &p); }
+}
+/// Changes one of them; the others stay what they are, also when two things are saved at the same moment.
+pub fn keep(key: &str, v: Value) { keep_with(|l| l[key] = v) }
+pub fn keep_with(f: impl FnOnce(&mut Value)) {
+    static ONE: parking_lot::Mutex<()> = parking_lot::const_mutex(());
+    let _one = ONE.lock();
+    let mut l = local();
+    f(&mut l);
+    save_local(&l);
+}
+/// Whether the next YouTube video starts by itself. Its own switch: the one for episodes was the same one before.
+pub fn yt_autoplay() -> bool { local()["yt_autoplay"].as_bool().unwrap_or_else(|| engine_flag("autoplay_next")) }
 
 /// A yes/no setting of the engine (e.g. "autoplay_next").
 pub fn engine_flag(key: &str) -> bool {
@@ -51,6 +66,9 @@ fn choice(key: &str, title: &str, sub: &str, value: &str, options: &[&str]) -> S
 pub fn choice_row(key: &str, title: &str, sub: &str, value: &str, options: &[String]) -> SetRow { let o: Vec<&str> = options.iter().map(|x| x.as_str()).collect(); choice(key, title, sub, value, &o) }
 /// "96": the number in the name of the file it was installed from.
 fn lumen_number(info: &Value) -> String { match lumen::update::number() { "" => info["version"].as_str().unwrap_or("").to_string(), n => n.to_string() } }
+
+/// The yt-dlp that's used now ("2026.12.08").
+fn ytdlp_version(info: &Value) -> Option<&str> { info["tools"]["yt-dlp"].as_str().filter(|v| v.starts_with(|c: char| c.is_ascii_digit())) }
 
 /// Amounts you choose from a list instead of typing them: what there is to choose, and how one reads.
 const AMOUNTS: &[(&str, &[f64])] = &[
@@ -143,7 +161,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
     let quality = st("pref_quality").trim_end_matches('p').to_string();
     let mut v = vec![];
     let addon_list: Vec<Value> = addons.as_array().cloned().unwrap_or_default();
-    let streams_from: Vec<String> = addon_list.iter().filter(|a| a["resources"].as_array().is_some_and(|r| r.iter().any(|y| y == "stream"))).filter_map(|a| a["name"].as_str().map(String::from)).collect();
+    let streams_from: Vec<String> = addon_list.iter().filter(|a| a["resources"].as_array().is_some_and(|r| r.iter().any(|y| y == "stream"))).filter_map(|a| a["name"].as_str().map(String::from)).fold(vec![], |mut l, n| { if !l.contains(&n) { l.push(n); } l });
     if at.starts_with("manga-") { let t = crate::manga::rows(at, extra, ic, &mut v); return (t, v); }
     let title = match at {
         "" => {
@@ -198,9 +216,8 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(switch("small_window", "Small window when you leave", "Go to your home screen or another app while a video plays, and it goes on in a corner", l["small_window"] != false));
             let names: Vec<&str> = crate::player::DECODING.iter().map(|d| d.1).collect();
             v.push(choice("decoding", "Video decoding", "If videos stutter or the phone gets hot, try Direct: less work for the phone. No picture? Go back to Standard.", l["decoding"].as_str().unwrap_or(names[0]), &names));
-            v.push(header("Playing on other devices"));
+            v.push(header("On a TV or speaker"));
             v.push(switch("casting", "Cast to a TV or speaker", "A button in the player and in music that finds Chromecasts and TVs on your Wi-Fi. Off: no button anywhere.", l["casting"] == true));
-            v.push(switch("output_button", "Speaker and TV button on the music card", "Your phone puts it on the card in your notifications, to play on something else. Off: a smaller card, without that button and without the time bar.", l["output_button"] != false));
             "Playback"
         }
         "sources" => {
@@ -269,13 +286,15 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(switch("sponsorblock", "Skip sponsors (SponsorBlock)", "Jumps over sponsors, self-promotion and subscribe reminders, and cuts them from downloads", b("sponsorblock")));
             v.push(switch("calm_titles", "Calmer titles and pictures", "Without shouting and bait: from viewers (DeArrow, dearrow.ajay.app). The video's own title is under …more", b("calm_titles")));
             v.push(switch("show_dislikes", "Dislikes", "About how many: an estimate by Return YouTube Dislike (returnyoutubedislike.com)", b("show_dislikes")));
-            v.push(switch("autoplay_next", "Autoplay", "Plays the next video when one ends", b("autoplay_next")));
+            v.push(switch("yt_autoplay", "Autoplay", "Plays the next video when one ends", yt_autoplay()));
             v.push(action("yt-test", "Videos or songs start slowly?", "Tries every way to play one and shows how long each takes", "Test", false));
             "YouTube"
         }
         "music" => {
             let opts = labels(MUSIC);
             v.push(choice("music_format", "Song format", "For downloaded songs", label(MUSIC, &st("music_format")), &opts.iter().map(String::as_str).collect::<Vec<_>>()));
+            v.push(header("While it plays"));
+            v.push(switch("output_button", "Speaker and TV button on the music card", "Your phone puts it on the card in your notifications, to play on something else. Off: a smaller card, without that button and without the time bar.", l["output_button"] != false));
             "Music"
         }
         "reading" => {
@@ -363,7 +382,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(tiles("", vec![
                 page("torrents", ic.get_swap_horiz_fill(), "Torrents", if b("killswitch") { "Only with a VPN" } else { "Work without a VPN" }),
                 page("network", ic.get_speed_fill(), "Speed limits", &if n("dl_limit_kb") > 0.0 { format!("{} down", amount_words("dl_limit_kb", n("dl_limit_kb"))) } else { "No limit".to_string() }),
-                page("tools", ic.get_update_fill(), "yt-dlp", &info_v["tools"]["ytdlp"].as_str().map(|x| format!("Version {x}")).unwrap_or_else(|| "Update it here".into())),
+                page("tools", ic.get_update_fill(), "yt-dlp", &ytdlp_version(info_v).map(|x| format!("Version {x}")).unwrap_or_else(|| "Update it here".into())),
             ]));
             v.push(header("Privacy"));
             v.push(switch("remember_searches", "Remember my searches", "Shows what you searched for before. Off: the list is thrown away.", crate::past::on()));
@@ -400,9 +419,8 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             "Speed limits"
         }
         "tools" => {
-            let tools = &info_v["tools"];
             // (only used for downloads)
-            v.push(info("Downloads from websites", &tools["ytdlp"].as_str().map(|x| format!("With yt-dlp, version {x}")).unwrap_or_else(|| "With yt-dlp".into())));
+            v.push(info("Downloads from websites", &ytdlp_version(info_v).map(|x| format!("With yt-dlp, version {x}")).unwrap_or_else(|| "With yt-dlp".into())));
             v.push(action("ytdlp-update", "A site stopped working?", "The newest version often fixes it", "Update", false));
             "yt-dlp"
         }
@@ -448,23 +466,22 @@ pub fn wire(ui: &AppWindow) {
     ss.on_set_switch(move |k, on| {
         let Some(ui) = w.upgrade() else { return };
         if crate::space::set(&k, on) { load(&ui); return; }
-        if k == "small_window" || k == "output_button" || k == "casting" {
-            let mut l = local(); l[k.as_str()] = json!(on); save_local(&l);
+        shown(&ui, &k, |r| r.on = on);
+        if matches!(k.as_str(), "small_window" | "output_button" | "casting" | "yt_autoplay") {
+            keep(k.as_str(), json!(on));
             if k == "output_button" { crate::jvm::media_plain(!on); }
             if k == "casting" { crate::cast::apply(&ui); }
             load(&ui);
             return;
         }
         if k == "oled" {
-            let mut l = local(); l["oled"] = json!(on); save_local(&l);
+            keep("oled", json!(on));
             ui.global::<crate::Theme>().set_oled(on);
             load(&ui);
             return;
         }
         if k == "tab_colours" || k == "cover_colours" {
-            let mut l = local();
-            if k == "tab_colours" { l["colours"] = json!(if on { "tabs" } else { "one" }); } else { l["cover_colours"] = json!(on); }
-            save_local(&l);
+            if k == "tab_colours" { keep("colours", json!(if on { "tabs" } else { "one" })); } else { keep("cover_colours", json!(on)); }
             crate::look::again(&ui);
             load(&ui);
             return;
@@ -473,9 +490,9 @@ pub fn wire(ui: &AppWindow) {
         if k.starts_with("xpref:") { crate::stores::set_pref(&ui, &k, json!(on)); return; }
         if let Some(i) = k.strip_prefix("xmany:").and_then(|i| i.parse().ok()) { crate::stores::many_set(&ui, i, on); return; }
         if k == "remember_searches" { crate::past::switch(&ui, on); load(&ui); return; }
-        if k == "shake" { let mut l = local(); l["shake"] = json!(on); save_local(&l); crate::jvm::watch_shaking(on); load(&ui); return; }
+        if k == "shake" { keep("shake", json!(on)); crate::jvm::watch_shaking(on); load(&ui); return; }
         if k == "auto_backup" {
-            let mut l = local(); l["auto_backup"] = json!(on); save_local(&l);
+            keep("auto_backup", json!(on));
             if on { crate::backup::auto(); }
             load(&ui);
             return;
@@ -490,6 +507,7 @@ pub fn wire(ui: &AppWindow) {
         let k = k.to_string();
         if k.starts_with("xpref:") { crate::stores::set_pref(&ui, &k, json!(val.as_str())); return; }
         let val = val.trim().to_string();
+        if !k.starts_with("track-") && !k.starts_with("manga-") { shown(&ui, &k, |r| if r.kind == "choice" { r.value = val.as_str().into(); }); }
         if let Some(svc) = k.strip_prefix("track-key:").or_else(|| k.strip_prefix("track-secret:")) {
             let (svc, secret) = (svc.to_string(), k.starts_with("track-secret:"));
             let Some(engine) = engine() else { return };
@@ -502,24 +520,24 @@ pub fn wire(ui: &AppWindow) {
             return;
         }
         if k == "skip_parts" {
-            let mut l = local(); l["skip_parts"] = json!(crate::player::SKIP.iter().find(|x| x.1 == val).unwrap_or(&crate::player::SKIP[0]).0); save_local(&l);
+            keep("skip_parts", json!(crate::player::SKIP.iter().find(|x| x.1 == val).unwrap_or(&crate::player::SKIP[0]).0));
             reload(w.clone());
             return;
         }
         if k == "black_bars" {
-            let mut l = local(); l["black_bars"] = json!(crate::fit::BARS.iter().find(|x| x.1 == val).unwrap_or(&crate::fit::BARS[0]).0); save_local(&l);
+            keep("black_bars", json!(crate::fit::BARS.iter().find(|x| x.1 == val).unwrap_or(&crate::fit::BARS[0]).0));
             crate::fit::fresh();
             reload(w.clone());
             return;
         }
         if k == "ahead" {
-            let mut l = local(); l["ahead"] = json!(val); save_local(&l);
+            keep("ahead", json!(val));
             reload(w.clone());
             return;
         }
         if k == "decoding" {
             crate::player::set_decoding(&val);
-            let mut l = local(); l["decoding"] = json!(val); save_local(&l);
+            keep("decoding", json!(val));
             reload(w.clone());
             return;
         }
@@ -709,19 +727,53 @@ pub fn refresh_vpn(ui: &AppWindow) {
 /// What went wrong last (lib.rs writes it down).
 fn problem() -> Option<String> { engine().and_then(|e| std::fs::read_to_string(e.app.data.join("last-problem.txt")).ok()).filter(|p| !p.trim().is_empty()) }
 
-/// Changes the engine's settings and saves them.
+thread_local! {
+    /// Goes up with every change and every reading of the settings: one that was read before a change is old news.
+    static TURN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+fn turn() -> u64 { TURN.set(TURN.get() + 1); TURN.get() }
+
+/// Changes the engine's settings and saves them. Two switches right after each other: both are kept.
 fn change(ui: &AppWindow, f: impl FnOnce(&mut Value) -> Result<(), String> + Send + 'static) {
+    static WANT: parking_lot::Mutex<Value> = parking_lot::const_mutex(Value::Null);
+    static SAVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let Some(engine) = engine() else { return };
     let mut s = CUR.with(|c| c.borrow().clone());
     if s.is_null() { return; }
     if let Err(e) = f(&mut s) { crate::toast(ui.as_weak(), e); return; }
     CUR.with(|c| *c.borrow_mut() = s.clone());
+    *WANT.lock() = s;
+    turn();
     let w = ui.as_weak();
     crate::rt().spawn(async move {
+        let one = SAVING.lock().await;
+        let s = WANT.lock().clone(); // (the last one asked for, whoever gets here first)
         if let Err(e) = engine.call("POST", "/api/settings", Some(s)).await { crate::toast(w.clone(), format!("Couldn't save: {e}")); }
+        drop(one);
         crate::news::schedule();
         reload(w);
     });
+}
+
+/// What you just changed shows straight away, not only once it's saved.
+fn shown(ui: &AppWindow, key: &str, f: impl Fn(&mut SetRow)) {
+    let rows = ui.global::<SettingsState>().get_rows();
+    for i in 0..rows.row_count() {
+        if let Some(mut r) = rows.row_data(i).filter(|r| r.key == key) { f(&mut r); rows.set_row_data(i, r); }
+    }
+}
+
+/// The rows of a page that's already there: only what changed is made anew, so a switch slides over instead of being replaced.
+fn put_rows(ss: &SettingsState, new: Vec<SetRow>) {
+    let old = ss.get_rows();
+    let Some(m) = old.as_any().downcast_ref::<VecModel<SetRow>>() else { ss.set_rows(ModelRc::from(Rc::new(VecModel::from(new)))); return };
+    let same = |a: &SetRow, b: &SetRow| a.kind == b.kind && a.key == b.key && (!a.key.is_empty() || a.title == b.title);
+    let was: Vec<SetRow> = m.iter().collect();
+    let head = was.iter().zip(&new).take_while(|(a, b)| same(a, b)).count();
+    let tail = was[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(a, b)| same(a, b)).count();
+    for _ in head..was.len() - tail { m.remove(head); }
+    for (i, r) in new[head..new.len() - tail].iter().enumerate() { m.insert(head + i, r.clone()); }
+    for (i, r) in new.into_iter().enumerate() { if m.row_data(i).as_ref() != Some(&r) { m.set_row_data(i, r); } }
 }
 
 /// The Settings tab, at its start.
@@ -752,6 +804,7 @@ fn load(ui: &AppWindow) {
     let Some(engine) = engine() else { return };
     let w = ui.as_weak();
     let here = at();
+    let my = turn();
     crate::rt().spawn(async move {
         let s = engine.call("GET", "/api/settings", None).await.unwrap_or(Value::Null);
         let addons = engine.call("GET", "/api/addons", None).await.unwrap_or(Value::Null);
@@ -764,12 +817,14 @@ fn load(ui: &AppWindow) {
             let Some(ui) = w.upgrade() else { return };
             let ss = ui.global::<SettingsState>();
             ss.set_busy(false);
-            if s.is_null() || at() != here { return; } // another page was opened meanwhile
+            if s.is_null() || at() != here || TURN.get() != my { return; } // (another page, or something changed meanwhile)
             let (title, rows) = build(&here, &s, &addons, &track, &info_v, &extra, &ui.global::<crate::Icons>());
             CUR.with(|c| *c.borrow_mut() = s);
+            thread_local!(static ON_IT: RefCell<String> = const { RefCell::new(String::new()) });
+            let same = ON_IT.with(|o| o.replace(here.clone())) == here && ss.get_rows().row_count() > 0;
             ss.set_deep(!here.is_empty());
             ss.set_title(title.into());
-            ss.set_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
+            if same { put_rows(&ss, rows); } else { ss.set_rows(ModelRc::from(Rc::new(VecModel::from(rows)))); }
             // Seen now; the marks stay until the list is opened again.
             if here == "news" { lumen::news::mark_seen(&engine2.app); crate::news::bell(&ui); }
         });

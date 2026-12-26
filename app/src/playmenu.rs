@@ -82,7 +82,7 @@ const PLACES: [(&str, u8); 3] = [("Bottom", 0), ("A bit higher", 6), ("Higher", 
 
 fn loud_now() -> usize { LOUDER.load(Relaxed) as usize % LOUD.len() }
 fn look(key: &str) -> usize { crate::settings::local()[key].as_u64().unwrap_or(0) as usize }
-fn save(key: &str, v: Value) { let mut l = crate::settings::local(); l[key] = v; crate::settings::save_local_pub(&l); }
+fn save(key: &str, v: Value) { crate::settings::keep(key, v); }
 /// How much higher than the bottom you want them.
 pub fn raised() -> u8 { PLACES[look("sub_place").min(2)].1 }
 static LOUDER: AtomicU8 = AtomicU8::new(0);
@@ -399,9 +399,9 @@ pub fn nap_there(ui: &AppWindow) {
 }
 pub fn last_one() -> bool { LAST_ONE.load(Relaxed) }
 /// The end of a video: does the next one start by itself? (asked once)
-pub fn goes_on() -> bool {
+pub fn goes_on(youtube: bool) -> bool {
     let (stay, last) = (STAY.swap(false, Relaxed), LAST_ONE.swap(false, Relaxed));
-    !stay && !last && crate::settings::engine_flag("autoplay_next")
+    !stay && !last && if youtube { crate::settings::yt_autoplay() } else { crate::settings::engine_flag("autoplay_next") }
 }
 /// The card for the next one may show.
 pub fn card() -> bool { !STAY.load(Relaxed) && !LAST_ONE.load(Relaxed) && !REPEAT.load(Relaxed) && crate::settings::engine_flag("autoplay_next") }

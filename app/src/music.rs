@@ -155,7 +155,8 @@ pub fn play_talk(ui: &AppWindow, id: i64) {
     if it.section != "audiobook" { all.reverse(); }
     let mut ids: Vec<i64> = all.iter().skip_while(|i| i.id != id).filter(|i| i.id == id || !i.watched).map(|i| i.id).collect();
     if ids.is_empty() { ids.push(id); }
-    if !crate::settings::engine_flag("autoplay_next") { ids.truncate(1); }
+    // (a book goes on: its chapters aren't things of their own)
+    if it.section != "audiobook" && !crate::settings::engine_flag("autoplay_next") { ids.truncate(1); }
     play_ids(ui, ids, 0, false);
 }
 
@@ -1478,7 +1479,7 @@ pub fn wire(ui: &AppWindow) {
         if let Some(m) = AUDIO.get() { let _ = m.set("speed", &format!("{s:.2}")); }
         ui.global::<NowState>().set_speed(s);
         if ui.global::<NowState>().get_kind() == "video" { return; }
-        let mut l = crate::settings::local(); l["talk_speed"] = json!((s as f64 * 100.0).round() / 100.0); crate::settings::save_local_pub(&l);
+        crate::settings::keep("talk_speed", json!((s as f64 * 100.0).round() / 100.0));
     });
     let w = ui.as_weak();
     ns.on_set_sound(move || { let (Some(ui), Some(m)) = (w.upgrade(), AUDIO.get()) else { return }; song_sound(&ui, m); });

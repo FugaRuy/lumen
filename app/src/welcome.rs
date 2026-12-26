@@ -42,7 +42,7 @@ pub fn start(ui: &AppWindow) {
     if l["welcomed"] == true || std::env::var("LUMEN_NO_WELCOME").is_ok() { return; }
     if empty(&e.app) { ws.set_back(false); ws.set_open(true); } else { welcomed(); }
 }
-fn welcomed() { let mut l = crate::settings::local(); l["welcomed"] = serde_json::json!(true); crate::settings::save_local_pub(&l); }
+fn welcomed() { crate::settings::keep("welcomed", serde_json::json!(true)); }
 
 /// "312 songs, 14 shows and films, 23 manga and 5 playlists are back."
 fn what(app: &App) -> String {

@@ -409,7 +409,11 @@ const BACK: [(&str, fn(&AppWindow) -> bool); 34] = [
     ("MenuSheet", |ui| ui.global::<MenuState>().get_open() && { menu::close(ui); true }),
     ("PlayPanel", |ui| !ui.global::<PlayerState>().get_open() && player::menu::back(ui)), // (which TV, for a song)
     ("ReportScreen", |ui| ui.global::<ReportState>().get_open() && { ui.global::<ReportState>().invoke_close(); true }),
-    ("Dialog", |ui| ui.global::<SettingsState>().get_confirm_key() != "" && { ui.global::<SettingsState>().set_confirm_key("".into()); true }),
+    ("Dialog", |ui| {
+        let (b, s) = (ui.global::<crate::Boxes>(), ui.global::<SettingsState>());
+        if b.get_open() != "" { b.set_open("".into()); return true; }
+        s.get_confirm_key() != "" && { s.set_confirm_key("".into()); true }
+    }),
     ("SignInQuestion", |ui| ui.global::<AccountState>().get_ask() != "" && { ui.global::<AccountState>().invoke_later(); true }),
     ("AccountSheet", |ui| {
         let a = ui.global::<AccountState>();
@@ -483,5 +487,16 @@ mod tests {
         for d in &drawn { assert!(back.contains(d), "Back doesn't know {d} (BACK in lib.rs)"); }
         let but = |l: &[&str]| l.iter().filter(|x| **x != "DetailScreen").map(|x| x.to_string()).collect::<Vec<_>>();
         assert_eq!(but(&back), but(&drawn), "Back, turned around, isn't the order in which the pages lie on each other");
+    }
+
+    /// Every question on the screen goes away with Back. (Its page went, with the question, when that was kept inside the page.)
+    #[test]
+    fn back_closes_every_question() {
+        let known = ["Boxes.open == ", "SettingsState.confirm-key", "AccountState.leaving", "DetailState.removing", "NowState.asking", "PageState.picking-cats", "FindState.confirm"];
+        for f in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/ui")).unwrap().flatten() {
+            for l in std::fs::read_to_string(f.path()).unwrap_or_default().lines().filter(|l| l.trim().starts_with("if ") && l.contains(": Dialog {")) {
+                assert!(known.iter().any(|k| l.contains(k)), "{}: Back doesn't close this one: {}", f.path().display(), l.trim());
+            }
+        }
     }
 }

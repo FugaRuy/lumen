@@ -1,5 +1,6 @@
 // Settings: one scrolling list of groups. Rows are built in Rust (settings.rs) so the list can
 // change (add-ons, trackers) without new screens.
+import { Boxes } from "components.slint";
 import { DownloadsButton } from "downloads.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
@@ -139,7 +140,7 @@ component Row inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
-                Label { text: root.r.title; font-size: Type.body-large; color: Theme.on-surface; }
+                Label { text: root.r.title; font-size: Type.body-large; color: Theme.on-surface; overflow: elide; }
                 if root.r.sub != "": Lines { text: root.r.sub; font-size: Type.body-medium; ink: Theme.on-surface-variant; most: 40px; }
             }
             // (something new)
@@ -169,7 +170,7 @@ component Row inherits Rectangle {
         }
         HorizontalLayout {
             padding-left: 16px;
-            padding-right: 16px;
+            padding-right: root.r.kind == "action" && root.r.action != "" ? 4px : 16px;     // (its word ends where the others do)
             padding-top: 8px;
             padding-bottom: 8px;
             spacing: 16px;
@@ -181,6 +182,7 @@ component Row inherits Rectangle {
             }
             if root.r.kind == "switch": Switch {
                 checked: root.r.on;
+                own: false;
                 y: (parent.height - self.height) / 2;
                 toggled(v) => { SettingsState.set-switch(root.r.key, v); }
             }
@@ -204,11 +206,10 @@ export component SettingsScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
     property <SetRow> editing;
-    property <bool> choosing;
-    property <bool> typing;
     property <string> draft;
+    property <length> chosen-at;
     property <string> page-title: SettingsState.title;
-    changed page-title => { fl.content-y = 0; root.choosing = false; root.typing = false; }
+    changed page-title => { fl.content-y = 0; Boxes.open = ""; Boxes.open = ""; }
     TouchArea { }
 
     VerticalLayout {
@@ -225,8 +226,8 @@ export component SettingsScreen inherits Page {
                     r: x;
                     pick => {
                         root.editing = x;
-                        if x.kind == "choice" { root.choosing = true; }
-                        else { root.draft = x.value; root.typing = true; }
+                        if x.kind == "choice" { root.chosen-at = 0px; Boxes.open = "set-choose"; }
+                        else { root.draft = x.value; Boxes.open = "set-type"; }
                     }
                 }
             }
@@ -234,17 +235,19 @@ export component SettingsScreen inherits Page {
     }
 
     // A choice: radio list.
-    if root.choosing: Dialog {
+    if Boxes.open == "set-choose": Dialog {
         title: root.editing.title;
+        show-at: root.chosen-at;
         confirm: "Close";
         dismiss: "";
-        confirmed => { root.choosing = false; }
-        dismissed => { root.choosing = false; }
+        confirmed => { Boxes.open = ""; }
+        dismissed => { Boxes.open = ""; }
         VerticalLayout {
-            for o in root.editing.options: Rectangle {
+            for o[i] in root.editing.options: Rectangle {
                 height: 48px;
+                init => { if o == root.editing.value { root.chosen-at = 60px + i * 48px; } }
                 StateLayer { pressed: ota.pressed; border-radius: 24px; }
-                ota := TouchArea { clicked => { SettingsState.set-value(root.editing.key, o); root.choosing = false; } }
+                ota := TouchArea { clicked => { SettingsState.set-value(root.editing.key, o); Boxes.open = ""; } }
                 HorizontalLayout {
                     spacing: 16px;
                     Rectangle {
@@ -261,14 +264,14 @@ export component SettingsScreen inherits Page {
     }
 
     // Text.
-    if root.typing: Dialog {
+    if Boxes.open == "set-type": Dialog {
         title: root.editing.title;
         confirm: "Save";
-        confirmed => { SettingsState.set-value(root.editing.key, root.draft); root.typing = false; }
-        dismissed => { root.typing = false; }
+        confirmed => { SettingsState.set-value(root.editing.key, root.draft); Boxes.open = ""; }
+        dismissed => { Boxes.open = ""; }
         TextField {
             text <=> root.draft;
-            accepted(t) => { SettingsState.set-value(root.editing.key, t); root.typing = false; }
+            accepted(t) => { SettingsState.set-value(root.editing.key, t); Boxes.open = ""; }
             init => { self.focus-input(); }
         }
     }

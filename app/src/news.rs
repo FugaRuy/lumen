@@ -125,7 +125,7 @@ fn go(ui: &AppWindow, o: &Value, tapped: bool) {
     let tab = |t: i32| if tapped { ui.set_tab(t); };
     let to = o["to"].as_str().unwrap_or("news");
     if to == "news" { crate::settings::open_page(ui, "news"); return; }
-    if to == "settings" { tab(crate::TAB_SETTINGS); crate::settings::open_page(ui, o["page"].as_str().unwrap_or("")); return; } // (for tests)
+    if to == "settings" { crate::settings::open_page(ui, o["page"].as_str().unwrap_or("")); return; } // (for tests)
     if to == "pick" { crate::pick::open(ui, 0); return; } // (for tests)
     let id = o["id"].as_i64().unwrap_or(0);
     // It may have been removed since.

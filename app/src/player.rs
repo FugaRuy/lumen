@@ -1049,13 +1049,13 @@ fn start_polling(ui: &AppWindow) {
             let (next, youtube) = NOW.lock().as_ref().map(|n| (n.next.clone(), n.youtube)).unwrap_or_default();
             save_progress(dur, dur);
             let last = menu::last_one();
-            let on = menu::goes_on();
+            let on = menu::goes_on(youtube);
             // Not the next one by itself: it waits here, with a button to see it again.
             let wait = || { let _ = m.set("pause", "yes"); ps.set_ended(true); ps.set_controls(true); true };
             let waits = match next {
                 _ if last => wait(),
                 Some((n, _)) if on => { open(ui.as_weak(), n); false }
-                None if youtube && crate::youtube::play_next(&ui, false) => false,
+                None if on && youtube && crate::youtube::play_next(&ui, false) => false,
                 None if on && !youtube && menu::go(&ui, 1) => false,
                 None if !youtube && !ps.get_has_next() => { close(&ui); false }
                 _ => wait(),
@@ -1346,7 +1346,7 @@ fn caption(ui: slint::Weak<AppWindow>, key: String, quiet: bool) {
         }
     });
 }
-fn remember_caption(lang: &str) { let mut l = crate::settings::local(); l["yt_subs"] = lang.into(); crate::settings::save_local_pub(&l); }
+fn remember_caption(lang: &str) { crate::settings::keep("yt_subs", lang.into()); }
 fn cap_title(c: &(String, String, String, bool)) -> String { let l = lang_name(&c.1); if l.is_empty() { "Subtitles".into() } else { l } }
 fn cap_detail(c: &(String, String, String, bool)) -> String {
     if !c.2.is_empty() { format!("Translated by YouTube from {}", lang_name(&c.2)) } else if c.3 { "Made by YouTube from the sound".into() } else { "From the maker of the video".into() }

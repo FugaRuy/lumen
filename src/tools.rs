@@ -140,6 +140,7 @@ impl Tools {
     pub fn gallerydl_cmd(&self) -> Command { self.cmd_for(&self.gallerydl) }
 
     pub async fn version_of(&self, prog: &Path) -> String {
+        if let Some(v) = self.python.as_ref().and_then(|_| written(prog)) { return v; }
         let mut c = self.cmd_for(prog);
         c.arg("--version");
         version_cmd(c).await
@@ -160,6 +161,14 @@ fn unpacked(zip: &Path) -> Option<PathBuf> {
 fn which(zip: &Path) -> Option<String> {
     let m = zip.metadata().ok()?;
     Some(format!("{} {}", m.len(), m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis()))
+}
+/// The version a Python program has written in itself. (Starting it only to ask takes the phone seconds, every time Lumen opens.)
+fn written(zip: &Path) -> Option<String> {
+    let of = |t: String| Some(t.split("__version__ = ").nth(1)?.trim_start().trim_start_matches(['"', '\'']).split(['"', '\'']).next()?.to_string()).filter(|v| !v.is_empty());
+    let names = ["yt_dlp/version.py", "gallery_dl/version.py"];
+    if let Some(d) = unpacked(zip) { return names.iter().find_map(|n| of(std::fs::read_to_string(d.join(n)).ok()?)); }
+    let mut z = zip::ZipArchive::new(std::fs::File::open(zip).ok()?).ok()?;
+    names.iter().find_map(|n| { use std::io::Read; let mut t = String::new(); z.by_name(n).ok()?.read_to_string(&mut t).ok()?; of(t) })
 }
 fn unpack(zip: &Path) -> anyhow::Result<()> {
     if unpacked(zip).is_some() { return Ok(()); }
@@ -339,6 +348,21 @@ mod tests {
         assert_eq!(split_args(r#"-f "bv*+ba/b" -S res:720"#), vec!["-f", "bv*+ba/b", "-S", "res:720"]);
         assert_eq!(split_args("  "), Vec::<String>::new());
         assert_eq!(split_args("--x ''"), vec!["--x", ""]);
+    }
+
+    #[test]
+    fn version_from_the_file() {
+        use std::io::Write;
+        let p = std::env::temp_dir().join(format!("lumen-ver-{}.pyz", std::process::id()));
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&p).unwrap());
+        z.start_file("yt_dlp/version.py", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b"# made by a script\n\n__version__ = '2026.12.08'\n\nRELEASE = 1\n").unwrap();
+        z.finish().unwrap();
+        assert_eq!(written(&p).as_deref(), Some("2026.12.08"));
+        unpack(&p).unwrap();
+        assert_eq!(written(&p).as_deref(), Some("2026.12.08"));
+        let _ = (std::fs::remove_dir_all(p.with_extension("d")), std::fs::remove_file(&p));
+        assert_eq!(written(&p), None);
     }
 
     #[test]

@@ -169,7 +169,7 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     st.on_pick_lang(move |i| { if let Some(ui) = w.upgrade() { ui.global::<StoreState>().set_lang(i); with(|x| x.lang = if i > 0 { x.langs.get(i as usize - 1).cloned().unwrap_or_default() } else { String::new() }); load(&ui); } });
     let w = ui.as_weak();
-    st.on_set_adult(move |on| { if let Some(ui) = w.upgrade() { ui.global::<StoreState>().set_adult(on); let mut l = crate::settings::local(); l["adult_sources"] = json!(on); crate::settings::save_local_pub(&l); with(|x| x.langs.clear()); load(&ui); } });
+    st.on_set_adult(move |on| { if let Some(ui) = w.upgrade() { ui.global::<StoreState>().set_adult(on); crate::settings::keep("adult_sources", json!(on)); with(|x| x.langs.clear()); load(&ui); } });
     let w = ui.as_weak();
     st.on_get(move |i| { if let Some(ui) = w.upgrade() { get(&ui, i as usize); } });
     let w = ui.as_weak();

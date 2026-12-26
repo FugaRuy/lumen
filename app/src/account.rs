@@ -29,7 +29,7 @@ pub fn wire(ui: &AppWindow) {
     s.on_never(move || {
         let Some(ui) = w.upgrade() else { return };
         ui.global::<AccountState>().set_ask("".into());
-        let mut l = crate::settings::local(); l["yt_no_ask"] = json!(true); crate::settings::save_local_pub(&l);
+        crate::settings::keep("yt_no_ask", json!(true));
         crate::toast(ui.as_weak(), "You can always sign in with the round button at the top".into());
     });
     let w = ui.as_weak();
@@ -43,7 +43,7 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     s.on_set_same(move |on| {
         let (Some(ui), Some(e)) = (w.upgrade(), engine()) else { return };
-        let mut l = crate::settings::local(); l["yt_apart"] = json!(!on); crate::settings::save_local_pub(&l);
+        crate::settings::keep("yt_apart", json!(!on));
         let s = ui.global::<AccountState>();
         s.set_same(on);
         // One for both again: the one of the tab you're on.
@@ -157,7 +157,7 @@ fn poll(w: slint::Weak<AppWindow>) {
                 match r {
                     Ok(v) => {
                         let now = engine().map(|e| lumen::ytaccount::list(&e.app)).unwrap_or_default();
-                        if now["same"] != true { let mut l = crate::settings::local(); l["yt_apart"] = json!(true); crate::settings::save_local_pub(&l); }
+                        if now["same"] != true { crate::settings::keep("yt_apart", json!(true)); }
                         crate::toast(ui.as_weak(), format!("Signed in as {}", v["name"].as_str().unwrap_or("you"))); changed(&ui);
                         crate::player::try_again(&ui);
                     }

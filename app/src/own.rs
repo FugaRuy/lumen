@@ -1,7 +1,7 @@
 //! Settings → My files: folders of videos and music on the phone (they stay where they are),
 //! and books, novels, comics and audiobooks chosen from anywhere (copied in).
 
-use crate::settings::{action, header, info, local, save_local_pub};
+use crate::settings::{action, header, info, local};
 use crate::{AppWindow, SetRow, SettingsState};
 use serde_json::json;
 use slint::{ComponentHandle, Weak};
@@ -20,9 +20,7 @@ fn added() -> Vec<(String, PathBuf)> {
     local()["own_folders"].as_array().into_iter().flatten().filter_map(|x| x.as_str()?.split_once(':').map(|(k, p)| (k.to_string(), PathBuf::from(p)))).collect()
 }
 fn save_added(v: &[(String, PathBuf)]) {
-    let mut l = local();
-    l["own_folders"] = json!(v.iter().map(|(k, p)| format!("{k}:{}", p.display())).collect::<Vec<_>>());
-    save_local_pub(&l);
+    crate::settings::keep("own_folders", json!(v.iter().map(|(k, p)| format!("{k}:{}", p.display())).collect::<Vec<_>>()));
 }
 
 /// The phone's files per folder, without Lumen's own.

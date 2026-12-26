@@ -1,6 +1,7 @@
 // Music. Home (your mix as a record, songs picked for you, artists, moods), your songs, playlists and albums; the pages of
 // an album, playlist or artist; search; the small player above the bottom bar and the big one (queue, lyrics).
 // The colours come from the covers (src/look.rs), and what moves only moves while music plays.
+import { Boxes } from "components.slint";
 import { DownloadsButton } from "downloads.slint";
 import { AccountButton } from "account.slint";
 import { Theme, Type } from "theme.slint";
@@ -806,7 +807,6 @@ component AlbumsPart inherits Scroller {
 
 export component MusicTab inherits Rectangle {
     in property <length> top-inset;
-    property <bool> naming;
     property <string> new-name;
 
     VerticalLayout {
@@ -834,16 +834,16 @@ export component MusicTab inherits Rectangle {
         // (without internet: the songs on the phone)
         if MusicState.filter == 0 && !MusicState.asking && Net.off: SongsPart { vertical-stretch: 1; }
         if MusicState.filter == 1: AlbumsPart { vertical-stretch: 1; }
-        if MusicState.filter == 2: PlaylistsPart { vertical-stretch: 1; new => { root.new-name = ""; root.naming = true; } }
+        if MusicState.filter == 2: PlaylistsPart { vertical-stretch: 1; new => { root.new-name = ""; Boxes.open = "new-list"; } }
         if MusicState.filter == 3: SongsPart { vertical-stretch: 1; }
     }
 
-    if root.naming: Dialog {
+    if Boxes.open == "new-list": Dialog {
         title: "New playlist";
         confirm: "Create";
-        confirmed => { MusicState.new-playlist(root.new-name); root.naming = false; }
-        dismissed => { root.naming = false; }
-        TextField { label: "Name"; text <=> root.new-name; init => { self.focus-input(); } accepted(t) => { MusicState.new-playlist(t); root.naming = false; } }
+        confirmed => { MusicState.new-playlist(root.new-name); Boxes.open = ""; }
+        dismissed => { Boxes.open = ""; }
+        TextField { label: "Name"; text <=> root.new-name; init => { self.focus-input(); } accepted(t) => { MusicState.new-playlist(t); Boxes.open = ""; } }
     }
 }
 
@@ -876,8 +876,6 @@ export component ListScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
     light: 1.15;
-    property <bool> renaming;
-    property <bool> deleting;
     property <string> new-name;
     property <bool> album: ListState.kind == "album";
     property <bool> artist: ListState.kind == "artist";
@@ -958,8 +956,8 @@ export component ListScreen inherits Page {
                 padding: 16px;
                 spacing: 8px;
                 alignment: center;
-                TextButton { text: "Rename"; clicked => { root.new-name = ListState.title; root.renaming = true; } }
-                TextButton { text: "Delete playlist"; ink: Theme.error; clicked => { root.deleting = true; } }
+                TextButton { text: "Rename"; clicked => { root.new-name = ListState.title; Boxes.open = "rename-list"; } }
+                TextButton { text: "Delete playlist"; ink: Theme.error; clicked => { Boxes.open = "delete-list"; } }
             }
         }
     }
@@ -973,19 +971,19 @@ export component ListScreen inherits Page {
         Display { x: 56px; y: root.top-inset; height: 56px; width: parent.width - 116px; text: ListState.title; font-size: 19px; overflow: elide; vertical-alignment: center; opacity: clamp((-fl.content-y - root.art - 20px) / 60px, 0, 1); }
         if !ListState.remote && ListState.songs.length > 0: IconButton { x: parent.width - 52px; y: root.top-inset + 4px; icon: Icons.folder-open; ink: Theme.on-surface; clicked => { ListState.export(); } }
     }
-    if root.renaming: Dialog {
+    if Boxes.open == "rename-list": Dialog {
         title: "Rename playlist";
         confirm: "Save";
-        confirmed => { ListState.rename(root.new-name); root.renaming = false; }
-        dismissed => { root.renaming = false; }
+        confirmed => { ListState.rename(root.new-name); Boxes.open = ""; }
+        dismissed => { Boxes.open = ""; }
         TextField { label: "Name"; text <=> root.new-name; init => { self.focus-input(); } }
     }
-    if root.deleting: Dialog {
+    if Boxes.open == "delete-list": Dialog {
         title: "Delete “" + ListState.title + "”?";
         body: "The playlist goes; the songs stay in your library.";
         confirm: "Delete";
-        confirmed => { ListState.delete(); root.deleting = false; }
-        dismissed => { root.deleting = false; }
+        confirmed => { ListState.delete(); Boxes.open = ""; }
+        dismissed => { Boxes.open = ""; }
     }
 }
 
@@ -1535,7 +1533,6 @@ export component SongSheet inherits Rectangle {
     in property <length> bottom-inset;
     background: #00000088;
     property <string> new-name;
-    property <bool> naming;
     TouchArea { clicked => { SongMenu.open = false; SongMenu.picking = false; } }
     Rectangle {
         y: parent.height - self.height;
@@ -1581,17 +1578,17 @@ export component SongSheet inherits Rectangle {
                     if SongMenu.offline: SongLine { icon: Icons.delete; text: "Delete download"; clicked => { SongMenu.act("remove-file"); } }
                 }
                 if SongMenu.picking: VerticalLayout {
-                    SongLine { icon: Icons.add; text: "New playlist"; strong: true; clicked => { root.new-name = ""; root.naming = true; } }
+                    SongLine { icon: Icons.add; text: "New playlist"; strong: true; clicked => { root.new-name = ""; Boxes.open = "new-list-for"; } }
                     for p in SongMenu.playlists: SongLine { icon: Icons.queue-music; text: p.title; side: p.sub; clicked => { SongMenu.add-to(p.id); } }
                 }
             }
         }
     }
-    if root.naming: Dialog {
+    if Boxes.open == "new-list-for": Dialog {
         title: "New playlist";
         confirm: "Create";
-        confirmed => { SongMenu.new-and-add(root.new-name); root.naming = false; }
-        dismissed => { root.naming = false; }
+        confirmed => { SongMenu.new-and-add(root.new-name); Boxes.open = ""; }
+        dismissed => { Boxes.open = ""; }
         TextField { label: "Name"; text <=> root.new-name; init => { self.focus-input(); } }
     }
 }

@@ -824,6 +824,7 @@ export component OutlinedButton inherits Rectangle {
 export component Switch inherits Rectangle {
     in-out property <bool> checked;
     in property <bool> enabled: true;
+    in property <bool> own: true;      // flips itself; false: only shows what it's told, and says what you want
     callback toggled(bool);
     width: 52px;
     height: 32px;
@@ -847,7 +848,7 @@ export component Switch inherits Rectangle {
     ta := TouchArea {
         width: 64px; height: 48px;
         enabled: root.enabled;
-        clicked => { root.checked = !root.checked; root.toggled(root.checked); }
+        clicked => { if root.own { root.checked = !root.checked; root.toggled(root.checked); } else { root.toggled(!root.checked); } }
     }
 }
 
@@ -975,6 +976,9 @@ export component ListHeader inherits Rectangle {
 }
 
 /// Material 3 basic dialog over a scrim.
+/// Which question is on the screen ("" = none). In one place, so that Back can close any of them.
+export global Boxes { in-out property <string> open; }
+
 export component Dialog inherits Rectangle {
     in property <string> title;
     in property <string> body;
@@ -982,6 +986,8 @@ export component Dialog inherits Rectangle {
     in property <string> dismiss: "Cancel";
     callback confirmed;
     callback dismissed;
+    /// What should be in sight when it opens (how far down), in a long list.
+    in property <length> show-at;
     /// Tap outside the dialog (or Back): nothing chosen.
     callback closed;
     closed => { root.dismissed(); }
@@ -997,10 +1003,14 @@ export component Dialog inherits Rectangle {
             padding: 24px;
             spacing: 16px;
             // (longer than the screen: it scrolls, and the buttons stay in sight)
-            Flickable {
+            fl := Flickable {
                 height: min(all.preferred-height, root.height - 220px);
                 content-height: all.preferred-height;
                 interactive: all.preferred-height > self.height;
+                property <bool> placed;
+                changed content-height => {
+                    if !self.placed && self.content-height > self.height && self.height > 0 && root.show-at > self.height * 0.6 { self.placed = true; self.content-y = -min(self.content-height - self.height, root.show-at - self.height / 2); }
+                }
                 all := VerticalLayout {
                     spacing: 16px;
                     alignment: start;
@@ -1008,6 +1018,11 @@ export component Dialog inherits Rectangle {
                     if root.body != "": Label { text: root.body; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; }
                     @children
                 }
+            }
+            // (more below: the last line fades)
+            Rectangle {
+                height: 0;
+                Rectangle { y: -56px; height: 40px; width: parent.width; visible: fl.content-height + fl.content-y > fl.height + 8px; background: @linear-gradient(0deg, Theme.surface-container-high 0%, Theme.surface-container-high.with-alpha(0) 100%); }
             }
             HorizontalLayout {
                 alignment: end;

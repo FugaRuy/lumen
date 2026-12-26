@@ -1,5 +1,6 @@
 // Storage: how much space Lumen uses, and ways to free it up. Only Lumen's own downloads are
 // ever deleted — never files you brought in yourself.
+import { Boxes } from "components.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { IconButton, Label, TopBar, ListHeader, ListRow, TextButton, LinearProgress, Dialog, StateLayer, Page } from "components.slint";
@@ -33,7 +34,6 @@ export component StorageScreen inherits Page {
     in property <length> bottom-inset;
     property <StoreRow> confirm;
     property <bool> confirm-item;
-    property <bool> asking;
     TouchArea { }
 
     VerticalLayout {
@@ -92,7 +92,7 @@ export component StorageScreen inherits Page {
                     if c.action != "": TextButton {
                         text: c.action;
                         y: (parent.height - self.height) / 2;
-                        clicked => { root.confirm = c; root.confirm-item = false; root.asking = true; }
+                        clicked => { root.confirm = c; root.confirm-item = false; Boxes.open = "clear-out"; }
                     }
                 }
 
@@ -104,14 +104,14 @@ export component StorageScreen inherits Page {
                     if b.action != "": IconButton {
                         icon: Icons.delete;
                         y: (parent.height - self.height) / 2;
-                        clicked => { root.confirm = b; root.confirm-item = true; root.asking = true; }
+                        clicked => { root.confirm = b; root.confirm-item = true; Boxes.open = "clear-out"; }
                     }
                 }
             }
         }
     }
 
-    if root.asking: Dialog {
+    if Boxes.open == "clear-out": Dialog {
         title: root.confirm-item ? "Delete this download?" : root.confirm.action + "?";
         body: root.confirm-item
             ? "“" + root.confirm.title + "” is deleted from this phone. It stays in your library, so you can download it again later."
@@ -119,8 +119,8 @@ export component StorageScreen inherits Page {
         confirm: "Delete";
         confirmed => {
             if root.confirm-item { StorageState.remove-file(root.confirm.key); } else { StorageState.clean(root.confirm.key); }
-            root.asking = false;
+            Boxes.open = "";
         }
-        dismissed => { root.asking = false; }
+        dismissed => { Boxes.open = ""; }
     }
 }
