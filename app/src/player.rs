@@ -855,7 +855,10 @@ fn events_thread(ui: slint::Weak<AppWindow>, m: Arc<Mpv>) {
             Event::Shutdown => break,
             Event::FileLoaded => {
                 let subs = NOW.lock().as_ref().map(|n| n.subs.clone()).unwrap_or_default();
-                for s in subs { m.command_async(&["sub-add", &s, "auto"]); }
+                // (files next to the video come in by themselves: not a second time)
+                let list: serde_json::Value = m.get_string("track-list").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+                let there: Vec<&str> = list.as_array().into_iter().flatten().filter_map(|t| t["external-filename"].as_str()).collect();
+                for s in subs.iter().filter(|s| !there.contains(&s.as_str())) { m.command_async(&["sub-add", s, "auto"]); }
                 let _ = m.set("start", "none");
                 crate::ears::loaded(ui.clone());
                 look_for_parts(ui.clone(), m.clone());
@@ -967,13 +970,13 @@ fn start_polling(ui: &AppWindow) {
                 ui.global::<crate::YtWatch>().set_skipped(n as i32);
             }
         }
-        // Subtitles go up for as long as something lies over them: the bar with the time, or the panel for putting them right.
+        // Subtitles go up for as long as the bar with the time lies over them.
         {
             static UP: AtomicU8 = AtomicU8::new(100);
             let size = ui.window().size();
             let wide = size.width > size.height;
             let bar = ps.get_controls() && !ps.get_locked() && ps.get_sheet().is_empty();
-            let to = if ps.get_sync() && wide { 40 } else if bar && ps.get_page() { 80 } else if bar && wide { 72 } else { 100 - menu::raised() } - if ps.get_page() { 0 } else { crate::fit::lift(&m) };
+            let to = if ps.get_sync() { 100 } else if bar && ps.get_page() { 80 } else if bar && wide { 72 } else { 100 - menu::raised() } - if ps.get_page() { 0 } else { crate::fit::lift(&m) };
             if UP.swap(to, Relaxed) != to { let _ = m.set("sub-pos", &to.to_string()); }
             // While sliding, the little picture is where they are.
             static AWAY_NOW: AtomicBool = AtomicBool::new(false);

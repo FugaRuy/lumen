@@ -81,8 +81,9 @@ pub fn apply(ui: &AppWindow, m: &Mpv) {
     set.push(("video-margin-ratio-bottom", format!("{:.4}", (1.0 - (room.y + room.h) / h).clamp(0.0, 0.95))));
     set.push(("video-margin-ratio-right", format!("{:.4}", (1.0 - room.w / w).clamp(0.0, 0.95))));
     S.with_borrow_mut(|s| {
-        // (a watch page shows the video as it is)
-        let (mode, bars) = if page { (0, (0.0, 0.0)) } else { (s.mode, s.bars) };
+        // (a watch page shows the video as it is; beside a panel all of it is there, never stretched)
+        let less = room.w < w - 1.0 || room.h < h - 1.0;
+        let (mode, bars) = if page { (0, (0.0, 0.0)) } else { (if less { 0 } else { s.mode }, s.bars) };
         let (sx, sy) = if dw > 0.0 && dh > 0.0 { scale(mode, (room.w, room.h), dw / dh, bars) } else { (1.0, 1.0) };
         set.push(("video-scale-x", format!("{sx:.4}")));
         set.push(("video-scale-y", format!("{sy:.4}")));

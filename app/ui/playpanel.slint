@@ -137,7 +137,9 @@ export component PlayPanel inherits Rectangle {
     property <length> wants: 68px + root.bottom-inset + 12px + (root.tiles ? ceil(PanelState.rows.length / 3) * root.tile-h : list.preferred-height);
     init => { root.there = 1; }
     animate there { duration: 260ms; easing: cubic-bezier(0.2, 0, 0, 1); }
-    background: black.with-alpha((root.beside ? 0.25 : 0.5) * root.there);
+    // (where you choose by looking at the picture, that stays as it is)
+    in property <bool> clear;
+    background: root.clear ? transparent : black.with-alpha((root.beside ? 0.25 : 0.5) * root.there);
     TouchArea { clicked => { PanelState.close(); } scroll-event(e) => { accept } }
 
     card := Rectangle {
@@ -152,8 +154,10 @@ export component PlayPanel inherits Rectangle {
         background: Theme.surface-container;
         clip: true;
         TouchArea { }   // (a tap in it isn't a tap beside it)
-        init => { PanelState.wide = root.beside ? self.width + 16px + root.side-inset : 0px; PanelState.high = root.beside ? 0px : self.height; }
-        changed height => { PanelState.high = root.beside ? 0px : self.height; }
+        function tell() { PanelState.wide = root.beside ? self.width + 16px + root.side-inset : 0px; PanelState.high = root.beside ? 0px : self.height; }
+        init => { self.tell(); }
+        changed height => { self.tell(); }
+        changed width => { self.tell(); }
 
         HorizontalLayout {
             y: 8px; height: 52px; padding-left: PanelState.nested ? 8px : 24px; padding-right: 8px; spacing: 4px;

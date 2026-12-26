@@ -220,7 +220,7 @@ component Player inherits Rectangle {
     property <bool> tiny: !root.compact && (root.height < 230px || root.width < 230px);
     property <length> edge: (root.compact ? 12px : root.wide ? 28px : 18px) + root.side-inset;
     property <bool> sliding: root.seek-preview >= 0;
-    property <bool> show: root.controls && PlayerState.sheet == "" && !root.locked && root.error == "" && !root.tiny;
+    property <bool> show: root.controls && PlayerState.sheet == "" && !PlayerState.sync && !root.locked && root.error == "" && !root.tiny;
     // (they come and go softly)
     property <float> seen: root.show ? 1 : 0;
     animate seen { duration: 170ms; easing: ease-in-out; }
@@ -664,16 +664,25 @@ component SyncButton inherits Rectangle {
     Label { text: root.text; font-size: Type.label-large; font-weight: Type.medium; color: root.strong ? Theme.on-primary : Theme.on-surface; horizontal-alignment: center; }
     sba := TouchArea { clicked => { root.clicked(); } }
 }
-/// At the bottom without covering the picture, so you see right away whether it fits.
+/// Under the picture, or beside it when the phone is sideways: you see right away whether it fits.
 component SyncPanel inherits Rectangle {
     in property <length> bottom-inset;
-    height: sp.preferred-height;
+    in property <length> side-inset;
+    in property <bool> beside;
+    out property <length> wants: sp.preferred-height;
     background: Theme.surface-container-high;
-    border-top-left-radius: Theme.corner-xl;
-    border-top-right-radius: Theme.corner-xl;
+    border-top-left-radius: 30px;
+    border-top-right-radius: 30px;
+    border-bottom-left-radius: root.beside ? 30px : 0px;
+    border-bottom-right-radius: root.beside ? 30px : 0px;
+    function tell() { PanelState.wide = root.beside ? self.width + 16px + root.side-inset : 0px; PanelState.high = root.beside ? 0px : self.height; }
+    init => { root.tell(); }
+    changed width => { root.tell(); }
+    changed height => { root.tell(); }
     TouchArea { }
     sp := VerticalLayout {
-        padding: 20px; padding-top: 10px; padding-bottom: root.bottom-inset + 16px;
+        alignment: start;
+        padding: 20px; padding-top: 10px; padding-bottom: root.beside ? 16px : root.bottom-inset + 16px;
         spacing: 12px;
         HorizontalLayout {
             height: 44px;
@@ -759,7 +768,14 @@ export component PlayerScreen inherits Rectangle {
     // the status bar above the small player
     if PlayerState.page: Rectangle { y: 0; height: root.top-inset; background: #000000; }
     @children
-    if PlayerState.sync: SyncPanel { width: min(root.width, 560px); x: (root.width - self.width) / 2; y: root.height - self.height; bottom-inset: root.bottom-inset; }
+    if PlayerState.sync: SyncPanel {
+        beside: root.width > root.height;
+        width: self.beside ? min(392px, root.width * 0.52) : min(root.width, 560px);
+        height: self.beside ? root.height - 16px : self.wants;
+        x: self.beside ? root.width - self.width - 8px - root.side-inset : (root.width - self.width) / 2;
+        y: self.beside ? 8px : root.height - self.height;
+        side-inset: root.side-inset; bottom-inset: root.bottom-inset;
+    }
     // "Make a clip": under the picture, or beside it when the phone is sideways
     if ClipState.open: ClipPanel {
         beside: root.width > root.height;
@@ -773,5 +789,5 @@ export component PlayerScreen inherits Rectangle {
         changed width => { ClipState.wide = self.width; }
         init => { ClipState.high = self.height; ClipState.wide = self.width; }
     }
-    if PlayerState.sheet != "": PlayPanel { width: 100%; height: 100%; beside: root.width > root.height; bottom-inset: root.bottom-inset; side-inset: root.side-inset; }
+    if PlayerState.sheet != "": PlayPanel { width: 100%; height: 100%; clear: !PlayerState.page && (PlayerState.sheet == "sub" || PlayerState.sheet == "audio" || PlayerState.sheet == "look" || PlayerState.sheet == "picture"); beside: root.width > root.height; bottom-inset: root.bottom-inset; side-inset: root.side-inset; }
 }

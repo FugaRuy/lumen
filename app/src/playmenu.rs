@@ -317,6 +317,7 @@ fn pick(ui: &AppWindow, m: &Mpv, t: Track) {
                 HEARD.with(|h| h.set(None));
                 ps.set_sync_heard(false);
                 show_sync(&ps, m);
+                ps.set_controls(false);
                 ps.set_sync(true);
             }
             _ => {}
