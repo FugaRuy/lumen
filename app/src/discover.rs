@@ -60,6 +60,12 @@ pub fn wire(ui: &AppWindow) {
         DEBOUNCE.with(|d| *d.borrow_mut() = Some(t));
     });
     let w = ui.as_weak();
+    ss.on_hold_card(move |mut c| {
+        let (Some(ui), Some(m)) = (w.upgrade(), CARDS.with(|cs| cs.borrow().get(c.id as usize).cloned())) else { return };
+        (c.id, c.is_source) = (m.id.parse().unwrap_or(0), m.typ == "your-source");
+        crate::watch::held(&ui, c, false);
+    });
+    let w = ui.as_weak();
     ss.on_open_card(move |c| {
         let Some(ui) = w.upgrade() else { return };
         let m = CARDS.with(|cs| cs.borrow().get(c.id as usize).cloned());
@@ -196,6 +202,9 @@ pub fn popular(ui: &AppWindow) {
     });
 }
 
+/// Something of yours changed while its search is still open.
+pub fn found_again(ui: &AppWindow) { let ss = ui.global::<SearchState>(); if ss.get_open() && !ss.get_query().is_empty() { search(ui, ss.get_query().to_string()); } }
+
 /// Empty query = the popular catalogs; otherwise search every add-on.
 fn search(ui: &AppWindow, q: String) {
     let Some(engine) = engine() else { return };
@@ -256,7 +265,7 @@ fn show_found(w: &slint::Weak<AppWindow>, n: u64, groups: Vec<(String, Vec<Meta>
         let mut all = Vec::new();
         let rows: Vec<Shelf> = groups.iter().map(|(label, metas)| {
             let cards: Vec<Card> = metas.iter().map(|m| { all.push(m.clone()); Card { id: all.len() as i32 - 1, title: m.name.as_str().into(), sub: m.sub.as_str().into(), ..Default::default() } }).collect();
-            Shelf { title: label.as_str().into(), kind: if label == PODCASTS { "square" } else { "poster" }.into(), key: "".into(), cards: ModelRc::from(Rc::new(VecModel::from(cards))) }
+            Shelf { title: label.as_str().into(), kind: if label == PODCASTS { "square" } else { "poster" }.into(), key: if label == YOURS { "yours" } else { "" }.into(), cards: ModelRc::from(Rc::new(VecModel::from(cards))) }
         }).collect();
         CARDS.with(|c| *c.borrow_mut() = all);
         ss.set_rows(ModelRc::from(Rc::new(VecModel::from(rows))));

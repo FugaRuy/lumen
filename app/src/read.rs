@@ -653,14 +653,18 @@ fn book_search(ui: &AppWindow, q: String) {
             bs.set_busy(false);
             match r {
                 Ok(v) => {
-                    let list = v["results"].as_array().cloned().unwrap_or_default();
+                    let mut list = own_books(&q, section);
+                    let mine = list.len();
+                    list.extend(v["results"].as_array().cloned().unwrap_or_default());
                     let errs: Vec<String> = v["errors"].as_array().into_iter().flatten().filter_map(|e| e.as_str().map(String::from)).collect();
                     if list.is_empty() { bs.set_note(if errs.is_empty() { format!("Nothing found for “{q}”") } else { errs.join("\n") }.into()); }
                     bs.set_results(model(list.iter().enumerate().map(|(i, x)| {
                         let mut sub = vec![];
                         if let Some(a) = x["author"].as_str().filter(|a| !a.is_empty()) { sub.push(a.to_string()); }
                         if let Some(f) = x["from"].as_str().filter(|a| !a.is_empty()) { sub.push(f.to_string()); }
-                        row(i as i64, x["title"].as_str().unwrap_or(""), sub.join(" · "))
+                        let mut r = row(i as i64, x["title"].as_str().unwrap_or(""), sub.join(" · "));
+                        r.read = i < mine;
+                        r
                     }).collect()));
                     load_rows(&ui, "search", list.iter().map(|x| x["thumb"].as_str().or(x["cover"].as_str()).unwrap_or("").to_string()).collect());
                     with(|s| s.results = list);
@@ -671,9 +675,29 @@ fn book_search(ui: &AppWindow, q: String) {
     });
 }
 
+/// What you have of it already: books that stand alone, and series.
+fn own_books(q: &str, section: &str) -> Vec<Value> {
+    let Some(e) = engine() else { return vec![] };
+    let low = q.trim().to_lowercase();
+    if low.is_empty() { return vec![]; }
+    let fits = |t: &str| t.to_lowercase().contains(&low);
+    let shelves = e.app.db.shelves(section);
+    let mut l: Vec<Value> = shelves.iter().filter(|s| !s["url"].as_str().unwrap_or("").starts_with("lumen:") && (fits(s["title"].as_str().unwrap_or("")) || fits(s["author"].as_str().unwrap_or(""))))
+        .map(|s| json!({ "own_shelf": s["id"], "title": s["title"], "author": s["author"], "from": "In your library", "cover": format!("/api/cover/s/{}", s["id"]) })).collect();
+    let alone = shelves.iter().filter(|s| s["url"].as_str().unwrap_or("").starts_with("lumen:")).filter_map(|s| s["id"].as_i64()).next();
+    if let Some(sid) = alone {
+        let items = e.app.db.items(&lumen::db::ItemQuery { source: Some(sid), q: Some(q.trim().into()), sort: Some("title".into()), limit: Some(200), ..Default::default() }).unwrap_or_default();
+        l.extend(items.iter().filter(|i| fits(&i.title) || fits(&i.uploader)).map(|i| json!({ "own": i.id, "title": i.title, "author": i.uploader, "from": "In your library", "cover": if i.status == "done" { format!("/api/read/item/{}/cover", i.id) } else { i.thumb.clone() } })));
+    }
+    l.truncate(8);
+    l
+}
+
 fn book_add(ui: &AppWindow, i: usize, download: bool) {
     let Some(engine) = engine() else { return };
     let Some(x) = with(|s| s.results.get(i).cloned()) else { return };
+    if let Some(id) = x["own"].as_i64() { return open_item(ui, id); }
+    if let Some(id) = x["own_shelf"].as_i64() { return open_page(ui, false, id); }
     let section = SECTIONS[(ui.global::<ReadState>().get_section().clamp(1, 3)) as usize];
     let url = x["url"].as_str().or(x["link"].as_str()).unwrap_or("").to_string();
     let w = ui.as_weak();
@@ -943,6 +967,18 @@ pub fn wire(ui: &AppWindow) {
     ks.on_back(move || { if let Some(ui) = w.upgrade() { ui.global::<BookSearchState>().set_open(false); ui.invoke_focus_keys(); } });
     let w = ui.as_weak();
     ks.on_search(move |q| { if let Some(ui) = w.upgrade() { crate::past::add(&ui, "read", &q); book_search(&ui, q.to_string()); } });
+    let w = ui.as_weak();
+    // While typing: what you have. The catalogs are asked with Enter.
+    ks.on_typed(move |q| {
+        let Some(ui) = w.upgrade() else { return };
+        let section = SECTIONS[(ui.global::<ReadState>().get_section().clamp(1, 3)) as usize];
+        let list = own_books(&q, section);
+        let bs = ui.global::<BookSearchState>();
+        bs.set_note("".into());
+        bs.set_results(model(list.iter().enumerate().map(|(i, x)| { let a = x["author"].as_str().unwrap_or(""); let mut r = row(i as i64, x["title"].as_str().unwrap_or(""), if a.is_empty() { "In your library".into() } else { format!("{a} · In your library") }); r.read = true; r }).collect()));
+        load_rows(&ui, "search", list.iter().map(|x| x["cover"].as_str().unwrap_or("").to_string()).collect());
+        with(|s| s.results = list);
+    });
     let w = ui.as_weak();
     ks.on_add(move |i, dl| { if let Some(ui) = w.upgrade() { book_add(&ui, i as usize, dl); } });
 }

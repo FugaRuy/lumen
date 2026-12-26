@@ -4,7 +4,7 @@ import { DownloadsButton } from "downloads.slint";
 import { AccountButton } from "account.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { WordTabs, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Page, Tops, Past, PastList, Net, HoldArea, ListHeader } from "components.slint";
+import { WordTabs, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Page, Tops, Past, PastList, Net, HoldArea, ListHeader, SearchBar } from "components.slint";
 import { ListView } from "std-widgets.slint";
 
 export struct Vid {
@@ -314,34 +314,14 @@ export component YtPageScreen inherits Page {
         }
     VerticalLayout {
         // header
-        if YtPage.kind == "search": Rectangle {
-            height: 72px + root.top-inset;
-            Rectangle {
-                x: Theme.margin; y: root.top-inset + 8px;
-                width: parent.width - 2 * Theme.margin; height: 56px;
-                border-radius: 28px;
-                background: Theme.surface-container-high;
-                HorizontalLayout {
-                    padding-left: 4px; padding-right: 4px;
-                    IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; y: 4px; clicked => { YtPage.back(); } }
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        input := TextInput {
-                            width: parent.width; height: parent.height;
-                            text <=> YtPage.query;
-                            font-size: Type.body-large;
-                            color: Theme.on-surface;
-                            vertical-alignment: center;
-                            single-line: true;
-                            accepted => { YtPage.search(self.text); }
-                            edited => { YtPage.typed(self.text); }
-                            init => { if YtPage.items.length == 0 { self.focus(); } }
-                        }
-                        if YtPage.query == "": Label { x: 0; height: parent.height; text: "Search YouTube"; color: Theme.on-surface-variant; font-size: Type.body-large; vertical-alignment: center; }
-                    }
-                    if YtPage.query != "": IconButton { icon: Icons.close; y: 4px; clicked => { YtPage.query = ""; YtPage.typed(""); input.focus(); } }
-                }
-            }
+        if YtPage.kind == "search": SearchBar {
+            top-inset: root.top-inset;
+            hint: "Search YouTube, or paste a link";
+            text <=> YtPage.query;
+            back => { YtPage.back(); }
+            accepted(q) => { YtPage.search(q); }
+            edited(q) => { YtPage.typed(q); }
+            init => { if YtPage.items.length == 0 { self.focus-input(); } }
         }
         if YtPage.kind != "search": TopBar { title: YtPage.kind == "playlist" ? YtPage.title : ""; top-inset: root.top-inset; back: true; back-clicked => { YtPage.back(); } }
         // channel header

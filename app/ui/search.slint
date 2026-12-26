@@ -1,7 +1,7 @@
 // Search & Discover: a Material search bar; popular catalogs while empty, results as you type.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, Shelf, ShelfRow, IconButton, Label, EmptyState, Page, Past, PastChips } from "components.slint";
+import { Card, Shelf, ShelfRow, IconButton, Label, EmptyState, Page, Past, PastChips, SearchBar } from "components.slint";
 
 export global SearchState {
     in-out property <bool> open;
@@ -14,14 +14,14 @@ export global SearchState {
     callback search(string);
     callback edited(string);
     callback open-card(Card);
+    callback hold-card(Card);        // only what's in your library
     callback back();
 }
 
 export component SearchScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
-    forward-focus: input;
-    init => { input.focus(); }
+    init => { input.focus-input(); }
 
     // Swallow touches so nothing under this screen reacts.
     TouchArea { }
@@ -33,52 +33,13 @@ export component SearchScreen inherits Page {
             EventResult.reject
         }
     VerticalLayout {
-        // Search bar (56 dp, fully rounded) under the status bar
-        Rectangle {
-            height: 56px + 16px + root.top-inset;
-            Rectangle {
-                x: Theme.margin;
-                y: root.top-inset + 8px;
-                width: parent.width - 2 * Theme.margin;
-                height: 56px;
-                border-radius: 28px;
-                background: Theme.surface-container-high;
-                HorizontalLayout {
-                    padding-left: 4px;
-                    padding-right: 4px;
-                    IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; y: 4px; clicked => { SearchState.back(); } }
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        input := TextInput {
-                            width: parent.width;
-                            height: parent.height;
-                            text <=> SearchState.query;
-                            font-size: Type.body-large;
-                            color: Theme.on-surface;
-                            selection-background-color: Theme.primary-container;
-                            selection-foreground-color: Theme.on-primary-container;
-                            vertical-alignment: center;
-                            single-line: true;
-                            input-type: text;
-                            accepted => { SearchState.search(self.text); }
-                            edited => { SearchState.edited(self.text); }
-                        }
-                        if SearchState.query == "": Label {
-                            x: 0;
-                            height: parent.height;
-                            text: "Movies, shows, anime, podcasts…";
-                            color: Theme.on-surface-variant;
-                            font-size: Type.body-large;
-                            vertical-alignment: center;
-                        }
-                    }
-                    if SearchState.query != "": IconButton {
-                        icon: Icons.close;
-                        y: 4px;
-                        clicked => { SearchState.query = ""; SearchState.edited(""); input.focus(); }
-                    }
-                }
-            }
+        input := SearchBar {
+            top-inset: root.top-inset;
+            hint: "Movies, shows, anime, podcasts…";
+            text <=> SearchState.query;
+            back => { SearchState.back(); }
+            edited(q) => { SearchState.edited(q); }
+            accepted(q) => { SearchState.search(q); }
         }
         if SearchState.busy: Rectangle {
             height: 4px;
@@ -104,7 +65,9 @@ export component SearchScreen inherits Page {
                 for s in SearchState.rows: ShelfRow {
                     shelf: s;
                     more: false;
+                    can-hold: s.key == "yours";
                     open(c) => { SearchState.open-card(c); }
+                    held(c, k) => { SearchState.hold-card(c); }
                 }
             }
         }

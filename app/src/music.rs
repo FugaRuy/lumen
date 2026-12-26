@@ -995,11 +995,12 @@ fn tick(ui: &AppWindow) {
 
 // ---------------------------------------------------------------- search
 
-fn search(ui: &AppWindow, q: String, kind: i32) {
+/// `typing`: by itself after a pause. The keyboard stays then (it went away in the middle of a word).
+fn search(ui: &AppWindow, q: String, kind: i32, typing: bool) {
     let Some(engine) = engine() else { return };
     let q = q.trim().to_string();
     if q.is_empty() { return; }
-    ui.invoke_focus_keys();
+    if !typing { ui.invoke_focus_keys(); }
     let ss = ui.global::<MusicSearchState>();
     ss.set_busy(true);
     ss.set_note("".into());
@@ -1029,8 +1030,12 @@ fn search(ui: &AppWindow, q: String, kind: i32) {
     let scale = ui.window().scale_factor();
     crate::rt().spawn(async move {
         let r = engine.call("GET", &format!("/api/ytm/search?q={}&filter={}", enc(&q), ["songs", "albums", "artists", "playlists"][kind.clamp(0, 3) as usize]), None).await;
-        let list: Vec<Value> = r.as_ref().ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
-        let note = match &r { Err(e) => lumen::words::once(&format!("Couldn't search: {e}")), Ok(_) if list.is_empty() => format!("Nothing found for “{q}”"), _ => String::new() };
+        let found: Vec<Value> = r.as_ref().ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        // What you have comes first, also without internet.
+        let mut list = yours(&engine, &q, kind);
+        let have: std::collections::HashSet<(String, String)> = list.iter().map(|v| (low(v, "title"), low(v, "artist"))).collect();
+        list.extend(found.into_iter().filter(|v| kind != 0 || !have.contains(&(low(v, "title"), low(v, "artist")))));
+        let note = match &r { Err(_) if !list.is_empty() => String::new(), Err(e) => lumen::words::once(&format!("Couldn't search: {e}")), Ok(_) if list.is_empty() => format!("Nothing found for “{q}”"), _ => String::new() };
         let l2 = list.clone();
         let w2 = w.clone();
         let _ = slint::invoke_from_event_loop(move || {
@@ -1043,7 +1048,8 @@ fn search(ui: &AppWindow, q: String, kind: i32) {
             ss.set_results(model(l2.iter().enumerate().map(|(i, v)| {
                 let mut sub = vec![];
                 if let Some(a) = v["artist"].as_str().filter(|a| !a.is_empty()) { sub.push(a.to_string()); }
-                if let Some(a) = v["album"].as_str().filter(|a| !a.is_empty() && kind == 0) { sub.push(a.to_string()); }
+                if v["mine"] == true { sub.push("In your library".into()); }
+                else if let Some(a) = v["album"].as_str().filter(|a| !a.is_empty() && kind == 0) { sub.push(a.to_string()); }
                 Song { id: -1 - i as i32, title: v["title"].as_str().unwrap_or("").into(), sub: sub.join(" · ").into(), duration: v["duration"].as_str().map(String::from).unwrap_or_else(|| crate::fmt_duration(v["duration"].as_f64().unwrap_or(0.0))).into(), offline: false, current: false, status: remote_state(v).0.into(), pct: remote_state(v).1, image: Default::default(), has_image: false }
             }).collect()));
         });
@@ -1060,6 +1066,26 @@ fn search(ui: &AppWindow, q: String, kind: i32) {
             });
         }
     });
+}
+
+fn low(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").trim().to_lowercase() }
+/// What of your own fits a search: songs, or playlists and albums.
+fn yours(engine: &lumen::Embedded, q: &str, kind: i32) -> Vec<Value> {
+    let ql = q.to_lowercase();
+    match kind {
+        0 => {
+            // (the ones called that first, and the same song once: the one on the phone)
+            let mut l = engine.app.db.music_items(q, 60);
+            let t = |i: &lumen::db::Item| i.title.to_lowercase();
+            l.sort_by_key(|i| (!t(i).starts_with(&ql), !t(i).contains(&ql), i.status != "done"));
+            let mut seen = std::collections::HashSet::new();
+            l.retain(|i| seen.insert((t(i), if i.artist.is_empty() { i.uploader.to_lowercase() } else { i.artist.to_lowercase() })));
+            l.into_iter().take(5).map(|i| json!({ "kind": "song", "id": "", "item": i.id, "title": i.title, "artist": if i.artist.is_empty() { i.uploader.clone() } else { i.artist.clone() }, "album": i.album, "thumb": if i.thumb.is_empty() { format!("/api/cover/i/{}", i.id) } else { i.thumb.clone() }, "duration": i.duration.map(crate::fmt_duration), "mine": true })).collect()
+        }
+        1 => engine.app.db.music_sources().into_iter().filter(|a| low(a, "title").contains(&ql) || low(a, "author").contains(&ql)).take(5).map(|a| json!({ "kind": "own-album", "id": a["id"], "title": a["title"], "artist": a["author"], "thumb": format!("/api/cover/s/{}", a["id"]), "mine": true })).collect(),
+        3 => engine.app.db.playlists().into_iter().filter(|p| low(p, "name").contains(&ql)).take(5).map(|p| json!({ "kind": "own-playlist", "id": p["id"], "title": p["name"], "artist": songs_n(p["tracks"].as_i64().unwrap_or(0)), "thumb": p["thumb"], "mine": true })).collect(),
+        _ => vec![],
+    }
 }
 
 pub fn enc(s: &str) -> String {
@@ -1084,6 +1110,8 @@ pub fn open_yt(ui: &AppWindow, v: Value) {
             let all: Vec<i64> = engine().map(|e| e.app.db.music_items("", 3000)).unwrap_or_default().iter().map(|i| i.id).collect();
             match all.iter().position(|i| *i == id) { Some(at) => play_ids(ui, all, at, false), None => play_ids(ui, vec![id], 0, false) }
         }
+        "own-album" => open_list(ui, false, v["id"].as_i64().unwrap_or(0)),
+        "own-playlist" => open_list(ui, true, v["id"].as_i64().unwrap_or(0)),
         "song" | "video" => play_yt(ui, vec![v], 0, 0.0, true),
         _ => open_remote(ui, v["id"].as_str().unwrap_or("").to_string(), v["title"].as_str().unwrap_or("").to_string(), v["thumb"].as_str().unwrap_or("").to_string()),
     }
@@ -1093,6 +1121,8 @@ pub fn open_yt(ui: &AppWindow, v: Value) {
 /// work with it.
 fn more_of(ui: &AppWindow, v: &Value) -> bool {
     let Some(engine) = engine() else { return false };
+    if let Some(i) = v["item"].as_i64().filter(|_| v["id"] == "") { ui.global::<MusicState>().invoke_more(i as i32, "".into()); return true; }
+    if v["mine"] == true { return false; }
     let by = ["artist", "channel"].iter().filter_map(|k| v[*k].as_str()).find(|a| !a.is_empty()).unwrap_or("");
     let body = json!({ "id": v["id"], "title": v["title"], "artist": by, "album": v["album"], "channel": by, "thumb": v["thumb"], "duration": q_of_yt(v).duration, "audio": true });
     let Ok(item) = lumen::yt::item_for(&engine.app, &body) else { return false };
@@ -1540,15 +1570,17 @@ pub fn wire(ui: &AppWindow) {
         let w = w.clone();
         slint::Timer::single_shot(Duration::from_millis(500), move || {
             if SEARCH_N.with(|s| *s.borrow()) != n { return; }
-            if let Some(ui) = w.upgrade() { let k = ui.global::<MusicSearchState>().get_kind(); search(&ui, q, k); }
+            if let Some(ui) = w.upgrade() { let k = ui.global::<MusicSearchState>().get_kind(); search(&ui, q, k, true); }
         });
     });
     let w = ui.as_weak();
-    ss.on_search(move |q, k| { if let Some(ui) = w.upgrade() { crate::past::add(&ui, "music", &q); search(&ui, q.to_string(), k); } });
+    ss.on_search(move |q, k| { if let Some(ui) = w.upgrade() { crate::past::add(&ui, "music", &q); search(&ui, q.to_string(), k, false); } });
     let w = ui.as_weak();
     ss.on_play(move |i| {
         let Some(ui) = w.upgrade() else { return };
         let Some(v) = RESULTS.with(|r| r.borrow().get(i as usize).cloned()) else { return };
+        // (found while typing, without Enter: that was a search too)
+        crate::past::add(&ui, "music", &ui.global::<MusicSearchState>().get_query());
         open_yt(&ui, v);
     });
     let w = ui.as_weak();

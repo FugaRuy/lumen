@@ -4,7 +4,7 @@
 import { DownloadsButton } from "downloads.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, MediaCard, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, WordTabs, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader, Page, Tops, Scroller, Past, PastList, Net, SpaceState, HoldArea, Lines } from "components.slint";
+import { Card, MediaCard, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, WordTabs, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader, Page, Tops, Scroller, Past, PastList, Net, SpaceState, HoldArea, Lines, SearchBar } from "components.slint";
 
 export struct Row {
     id: int,            // item / manga / source id, or result index
@@ -114,6 +114,7 @@ export global FindState {
     in-out property <[Row]> results;
     callback back();
     callback search();
+    callback typed(string);
     callback pick(int);
     callback move-now();
 }
@@ -152,6 +153,7 @@ export global BookSearchState {
     in-out property <[Row]> results;
     callback back();
     callback search(string);
+    callback typed(string);
     callback add(int, bool);      // index, download
 }
 
@@ -242,7 +244,7 @@ export component ThumbRow inherits Rectangle {
     callback more();
     min-height: 64px;
     StateLayer { pressed: ta.pressed; }
-    ta := HoldArea { tapped => { root.clicked(); } held => { root.more(); } }
+    ta := HoldArea { can-hold: root.show-more; tapped => { root.clicked(); } held => { root.more(); } }
     HorizontalLayout {
         padding-left: 16px;
         padding-right: root.show-more || root.r.status != "" ? 4px : 16px;
@@ -735,17 +737,14 @@ export component BookSearchScreen inherits Page {
             EventResult.reject
         }
     VerticalLayout {
-        TopBar { title: BookSearchState.listen ? "Find an audiobook" : "Find a book"; top-inset: root.top-inset; back: true; back-clicked => { BookSearchState.back(); } }
-        HorizontalLayout {
-            padding-left: 16px;
-            padding-right: 16px;
-            TextField {
-                horizontal-stretch: 1;
-                placeholder: "Title or author";
-                text <=> BookSearchState.query;
-                accepted(t) => { BookSearchState.search(t); }
-                init => { self.focus-input(); }
-            }
+        SearchBar {
+            top-inset: root.top-inset;
+            hint: BookSearchState.listen ? "Audiobook or writer" : "Book or writer";
+            text <=> BookSearchState.query;
+            back => { BookSearchState.back(); }
+            accepted(q) => { BookSearchState.search(q); }
+            edited(q) => { BookSearchState.typed(q); }
+            init => { self.focus-input(); }
         }
         HorizontalLayout { padding-left: 16px; height: 32px; Label { text: BookSearchState.hint; font-size: Type.body-small; color: Theme.on-surface-variant; vertical-alignment: center; } }
         if BookSearchState.busy: LinearProgress { track: transparent; }
@@ -767,6 +766,8 @@ export component BookSearchScreen inherits Page {
                 padding-bottom: root.bottom-inset + 24px;
                 for r[i] in BookSearchState.results: Rectangle {
                     min-height: 80px;
+                    StateLayer { pressed: rta.pressed; }
+                    rta := TouchArea { clicked => { BookSearchState.add(i, true); } }
                     HorizontalLayout {
                         padding-left: 16px;
                         padding-right: 8px;
@@ -788,7 +789,7 @@ export component BookSearchScreen inherits Page {
                         }
                         VerticalLayout {
                             alignment: center;
-                            TextButton { text: BookSearchState.listen ? "Listen" : "Read"; clicked => { BookSearchState.add(i, true); } }
+                            TextButton { text: r.read ? "Open" : BookSearchState.listen ? "Listen" : "Read"; clicked => { BookSearchState.add(i, true); } }
                         }
                     }
                 }
@@ -808,19 +809,16 @@ export component FindScreen inherits Page {
             EventResult.reject
         }
     VerticalLayout {
-        TopBar { title: FindState.moving ? "Move to another source" : "Search all sources"; top-inset: root.top-inset; back: true; back-clicked => { FindState.back(); } }
-        HorizontalLayout {
-            padding-left: 16px;
-            padding-right: 16px;
-            padding-bottom: 8px;
-            TextField {
-                horizontal-stretch: 1;
-                placeholder: "Manga title";
-                text <=> FindState.query;
-                accepted(t) => { FindState.search(); }
-                init => { if !FindState.moving { self.focus-input(); } }
-            }
+        SearchBar {
+            top-inset: root.top-inset;
+            hint: "Manga title";
+            text <=> FindState.query;
+            back => { FindState.back(); }
+            accepted(q) => { FindState.search(); }
+            edited(q) => { FindState.typed(q); }
+            init => { if !FindState.moving { self.focus-input(); } }
         }
+        if FindState.moving: HorizontalLayout { padding-left: 20px; padding-right: 20px; padding-bottom: 8px; Label { text: "Move it to one of these. What you've read comes along."; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; } }
         if FindState.busy: LinearProgress { track: transparent; }
         if FindState.results.length == 0 && !FindState.busy && FindState.note == "" && Past.read.length > 0 && !FindState.moving: PastList {
             vertical-stretch: 1;

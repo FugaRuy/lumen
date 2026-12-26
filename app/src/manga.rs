@@ -296,10 +296,7 @@ fn search(ui: &AppWindow) {
     crate::rt().spawn(async move {
         let own = if moving { engine.call("GET", &format!("/api/manga/m/{me}"), None).await.unwrap_or(Value::Null) } else { Value::Null };
         // What you have already comes first (and without internet it's all there is).
-        let lib = if moving { Value::Null } else { engine.call("GET", "/api/manga/library", None).await.unwrap_or(Value::Null) };
-        let low = q.to_lowercase();
-        let mine: Vec<Value> = lib["manga"].as_array().into_iter().flatten().filter(|m| s(m, "title").to_lowercase().contains(&low)).take(12)
-            .map(|m| json!({ "id": m["id"], "title": m["title"], "cover": format!("/api/manga/cover/{}", m["id"]), "in_library": true, "mine": true })).collect();
+        let mine = if moving { vec![] } else { have_of(&engine, &q).await };
         let have: std::collections::HashSet<String> = mine.iter().map(|m| s(m, "title").to_lowercase()).collect();
         if !mine.is_empty() { show_found(&w, &engine, String::new(), "In your library".into(), mine, gen, scale); }
         let list = engine.call("GET", "/api/manga/sources", None).await.unwrap_or(Value::Null);
@@ -341,6 +338,31 @@ fn search(ui: &AppWindow) {
                 (false, true) => String::new(),
             }.into());
         });
+    });
+}
+
+/// Of your library.
+async fn have_of(engine: &lumen::Embedded, q: &str) -> Vec<Value> {
+    let lib = engine.call("GET", "/api/manga/library", None).await.unwrap_or(Value::Null);
+    let low = q.trim().to_lowercase();
+    lib["manga"].as_array().into_iter().flatten().filter(|m| s(m, "title").to_lowercase().contains(&low)).take(12)
+        .map(|m| json!({ "id": m["id"], "title": m["title"], "cover": format!("/api/manga/cover/{}", m["id"]), "in_library": true, "mine": true })).collect()
+}
+/// While typing: what you have. The sources are asked with Enter.
+fn typed(ui: &AppWindow, q: String) {
+    let Some(engine) = engine() else { return };
+    let fs = ui.global::<FindState>();
+    if fs.get_moving() { return; }
+    let gen = GEN.with(|g| { let mut g = g.borrow_mut(); *g += 1; *g });
+    (fs.set_busy(false), fs.set_note("".into()));
+    if q.trim().is_empty() { fs.set_results(ModelRc::default()); FOUND.with(|f| f.borrow_mut().clear()); return; }
+    let (w, scale) = (ui.as_weak(), ui.window().scale_factor());
+    crate::rt().spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        let mine = have_of(&engine, &q).await;
+        let w2 = w.clone();
+        let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w2.upgrade() { if GEN.with(|g| *g.borrow()) == gen { FOUND.with(|f| f.borrow_mut().clear()); ui.global::<FindState>().set_results(ModelRc::default()); } } });
+        if !mine.is_empty() { show_found(&w, &engine, String::new(), "In your library".into(), mine, gen, scale); }
     });
 }
 
@@ -420,6 +442,8 @@ pub fn wire(ui: &AppWindow) {
     fs.on_back(move || { if let Some(ui) = w.upgrade() { back(&ui); } });
     let w = ui.as_weak();
     fs.on_search(move || { if let Some(ui) = w.upgrade() { crate::past::add(&ui, "read", &ui.global::<FindState>().get_query()); search(&ui); } });
+    let w = ui.as_weak();
+    fs.on_typed(move |q| { if let Some(ui) = w.upgrade() { typed(&ui, q.to_string()); } });
     let w = ui.as_weak();
     fs.on_pick(move |i| { if let Some(ui) = w.upgrade() { pick(&ui, i as usize); } });
     let w = ui.as_weak();

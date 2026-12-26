@@ -158,6 +158,7 @@ pub fn held(ui: &AppWindow, c: Card, going: bool) {
 /// The lists again after something changed.
 fn again(ui: &AppWindow) {
     refresh(ui.as_weak());
+    crate::discover::found_again(ui);
     if ui.global::<crate::GridState>().get_open() { see_all(ui, GRID.with(|g| g.borrow().clone())); }
 }
 fn mark(ui: &AppWindow, ids: Vec<i64>, on: bool) {
@@ -166,7 +167,7 @@ fn mark(ui: &AppWindow, ids: Vec<i64>, on: bool) {
     crate::rt().spawn(async move { crate::undo::call(w, "POST", "/api/items/bulk", Some(serde_json::json!({ "ids": ids, "action": if on { "watched" } else { "unwatched" } })), move |_| words, again).await; });
 }
 pub fn held_hero(ui: &AppWindow) {
-    let Some(id) = HERO.get() else { return };
+    let Some(id) = HERO.get() else { return crate::discover::open_hero(ui) };
     let h = ui.get_watch_hero();
     held(ui, Card { id: id as i32, title: h.title, sub: h.sub, ..Default::default() }, true);
 }

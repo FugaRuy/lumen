@@ -126,6 +126,46 @@ export component Label inherits Text {
     font-size: Type.body-medium;
 }
 
+/// The bar at the top of every search: back, what you type, and a cross to empty it.
+export component SearchBar inherits Rectangle {
+    in property <length> top-inset;
+    in property <string> hint;
+    in-out property <string> text;
+    callback back();
+    callback accepted(string);
+    callback edited(string);
+    public function focus-input() { input.focus(); }
+    height: 72px + root.top-inset;
+    Rectangle {
+        x: 16px; y: root.top-inset + 8px;
+        width: parent.width - 32px; height: 56px;
+        border-radius: 28px;
+        background: Theme.surface-container-high;
+        HorizontalLayout {
+            padding-left: 4px; padding-right: 4px;
+            IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; y: 4px; clicked => { root.back(); } }
+            Rectangle {
+                horizontal-stretch: 1;
+                clip: true;
+                input := TextInput {
+                    width: parent.width; height: parent.height;
+                    text <=> root.text;
+                    font-size: Type.body-large;
+                    color: Theme.on-surface;
+                    selection-background-color: Theme.primary-container;
+                    selection-foreground-color: Theme.on-primary-container;
+                    vertical-alignment: center;
+                    single-line: true;
+                    accepted => { root.accepted(self.text); }
+                    edited => { root.edited(self.text); }
+                }
+                if root.text == "": Label { x: 0; width: parent.width; height: parent.height; text: root.hint; color: Theme.on-surface-variant; font-size: Type.body-large; vertical-alignment: center; overflow: elide; }
+            }
+            if root.text != "": IconButton { icon: Icons.close; y: 4px; clicked => { root.text = ""; root.edited(""); input.focus(); } }
+        }
+    }
+}
+
 /// Text of a few lines at most: what doesn't fit ends in "…". (A `max-height` alone lets the words run on over what's below.)
 export component Lines inherits Rectangle {
     in property <string> text;
@@ -520,6 +560,7 @@ export component MediaCard inherits Rectangle {
     in property <image> placeholder: Icons.movie;
     callback clicked(Card);
     callback held(Card);
+    in property <bool> can-hold: true;     // without a menu, a slow finger is just a tap
     property <float> ratio: kind == "video" ? 9 / 16 : kind == "square" ? 1 : 1.5;
     VerticalLayout {
         spacing: 6px;
@@ -538,7 +579,7 @@ export component MediaCard inherits Rectangle {
             overflow: elide;
         }
     }
-    ta := HoldArea { tapped => { root.clicked(root.card); } held => { root.held(root.card); } }
+    ta := HoldArea { can-hold: root.can-hold; tapped => { root.clicked(root.card); } held => { root.held(root.card); } }
 }
 
 /// Section title with an optional "See all".
@@ -578,6 +619,7 @@ export component ShelfRow inherits VerticalLayout {
     in property <bool> more: true;
     callback open(Card);
     callback held(Card, string);
+    in property <bool> can-hold: true;
     callback see-all(string);
     property <length> card-width: shelf.kind == "video" ? 220px : shelf.kind == "square" ? 140px : 120px;
     SectionHeader {
@@ -600,6 +642,7 @@ export component ShelfRow inherits VerticalLayout {
                 kind: root.shelf.kind;
                 placeholder: root.shelf.kind == "video" ? Icons.smart-display : root.shelf.kind == "square" ? Icons.music-note : Icons.movie;
                 clicked(card) => { root.open(card); }
+                can-hold: root.can-hold;
                 held(card) => { root.held(card, root.shelf.key); }
             }
         }

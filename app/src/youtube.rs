@@ -366,14 +366,18 @@ fn suggest(ui: &AppWindow, q: String) {
         return;
     }
     let gen = with(|s| { s.suggest_gen += 1; s.suggest_gen });
+    let low = q.trim().to_lowercase();
+    let before: Vec<SharedString> = ui.global::<crate::Past>().get_youtube().iter().filter(|p| p.to_lowercase().contains(&low) && p.to_lowercase() != low).take(3).collect();
+    yp.set_suggestions(ModelRc::from(Rc::new(VecModel::from(before.clone()))));
     let w = ui.as_weak();
     let t = slint::Timer::default();
     t.start(slint::TimerMode::SingleShot, Duration::from_millis(200), move || {
         let Some(engine) = engine() else { return };
-        let (q, w) = (q.clone(), w.clone());
+        let (q, w, before) = (q.clone(), w.clone(), before.clone());
         crate::rt().spawn(async move {
             let r = engine.call("GET", &format!("/api/yt/suggest?q={}", enc(&q)), None).await.unwrap_or(json!([]));
-            let list: Vec<SharedString> = r.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(SharedString::from)).collect();
+            let mut list = before;
+            for x in r.as_array().into_iter().flatten().filter_map(|x| x.as_str()) { if !list.iter().any(|l| l == x) { list.push(x.into()); } }
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(ui) = w.upgrade() else { return };
                 if with(|s| s.suggest_gen) != gen { return; }

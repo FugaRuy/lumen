@@ -6,7 +6,7 @@ import { AccountButton } from "account.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { CastState, CastButton } from "cast.slint";
-import { Art, HoldArea, WordTabs, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Dialog, TextField, Page, Tops, Scroller, Past, PastList, Net, Switch } from "components.slint";
+import { Art, HoldArea, WordTabs, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Dialog, TextField, Page, Tops, Scroller, Past, PastList, Net, Switch, SearchBar } from "components.slint";
 
 export struct Song {
     id: int,             // item id (library) or result index (search)
@@ -993,7 +993,7 @@ export component ListScreen inherits Page {
 export component MusicSearchScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
-    init => { input.focus(); }
+    init => { input.focus-input(); }
     TouchArea { }
     FocusScope {
         key-pressed(e) => {
@@ -1001,33 +1001,13 @@ export component MusicSearchScreen inherits Page {
             EventResult.reject
         }
     VerticalLayout {
-        Rectangle {
-            height: 56px + 16px + root.top-inset;
-            Rectangle {
-                x: 16px; y: root.top-inset + 8px;
-                width: parent.width - 32px; height: 56px;
-                border-radius: 28px;
-                background: Theme.surface-container-high;
-                HorizontalLayout {
-                    padding-left: 4px; padding-right: 4px;
-                    IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; y: 4px; clicked => { MusicSearchState.back(); } }
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        input := TextInput {
-                            width: parent.width; height: parent.height;
-                            text <=> MusicSearchState.query;
-                            font-size: Type.body-large;
-                            color: Theme.on-surface;
-                            vertical-alignment: center;
-                            single-line: true;
-                            edited => { MusicSearchState.typed(self.text); }
-                            accepted => { MusicSearchState.search(self.text, MusicSearchState.kind); }
-                        }
-                        if MusicSearchState.query == "": Label { x: 0; height: parent.height; text: "Songs, artists, or paste a link"; color: Theme.on-surface-variant; font-size: Type.body-large; vertical-alignment: center; }
-                    }
-                    if MusicSearchState.query != "": IconButton { icon: Icons.close; y: 4px; clicked => { MusicSearchState.query = ""; MusicSearchState.typed(""); input.focus(); } }
-                }
-            }
+        input := SearchBar {
+            top-inset: root.top-inset;
+            hint: "Songs, artists, or paste a link";
+            text <=> MusicSearchState.query;
+            back => { MusicSearchState.back(); }
+            edited(q) => { MusicSearchState.typed(q); }
+            accepted(q) => { MusicSearchState.search(q, MusicSearchState.kind); }
         }
         HorizontalLayout {
             padding-left: 16px;
