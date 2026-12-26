@@ -19,9 +19,9 @@ def up(data,welcome=False,wait=8,**env):
     ensure(); mocks(); sh('pkill -x lumen-preview'); time.sleep(1)
     try: os.remove('/tmp/news-tap')
     except OSError: pass
-    e=dict(os.environ,**ENV,**env)
+    e=dict(os.environ); e.update(ENV); e.update({k:str(v) for k,v in env.items()})
     if not welcome: e['LUMEN_NO_WELCOME']='1'
-    subprocess.Popen(['target/debug/lumen-preview','--data',data],cwd='/home/claude/lumen',env=e,stdout=open('/tmp/w/app.log','a' if env.get('keep') else 'w'),stderr=subprocess.STDOUT,start_new_session=True); time.sleep(wait)
+    subprocess.Popen([os.environ.get('BIN','target/debug/lumen-preview'),'--data',data],cwd='/home/claude/lumen',env=e,stdout=open('/tmp/w/app.log','a' if env.get('keep') else 'w'),stderr=subprocess.STDOUT,start_new_session=True); time.sleep(wait)
 def alive(): return bool(sh('pgrep -x lumen-preview').strip())
 def xd(*a): subprocess.run(['xdotool',*map(str,a)],capture_output=True)
 def tap(x,y,wait=1.0):

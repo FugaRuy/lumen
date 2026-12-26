@@ -169,6 +169,23 @@ impl PieceTracker {
         P: Fn(ValidPieceIndex) -> bool,
         S: Fn(ValidPieceIndex) -> bool,
     {
+        // 0. (Lumen) A piece this peer began because a video was waiting for it. The video went on or stopped, so nobody
+        // asks for the rest any more, and nobody else may take it: a download stood still at 99 % because of that.
+        let lengths = self.chunks.get_lengths();
+        let left: Vec<ValidPieceIndex> = self
+            .inflight
+            .iter()
+            .filter(|(p, i)| i.peer == req.peer && (req.peer_has_piece)(**p))
+            .filter(|(p, i)| {
+                (0..lengths.chunks_per_piece(**p) as usize)
+                    .any(|c| !self.chunk_have(**p, c) && i.asked.get(c).is_none_or(Vec::is_empty))
+            })
+            .map(|(p, _)| *p)
+            .collect();
+        if let Some(piece) = left.into_iter().min_by_key(|p| p.get()) {
+            return AcquireResult::Reserved(piece);
+        }
+
         // 1. Try steal with 10x threshold (very slow peer)
         if let Some(result) = self.try_steal(&req, 10.0) {
             return result;

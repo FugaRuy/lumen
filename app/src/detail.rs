@@ -362,13 +362,44 @@ fn hold(ui: &AppWindow, id: i32) {
     let mut l = vec![if e.watched { crate::menu::row("no", ic.get_visibility_off(), &format!("Mark as not {seen}")) } else { crate::menu::row("yes", ic.get_check_circle(), &format!("Mark as {seen}")) }];
     if before.len() > 1 { l.push(crate::menu::row2("before", ic.get_done_all(), "Watched up to here", &if before.len() == 2 { "This one and the one before it".to_string() } else { format!("This one and the {} before it", before.len() - 1) })); }
     if all.len() > 1 { if eps.iter().all(|e| e.watched) { l.push(crate::menu::row2("none", ic.get_undo(), if talk { "Hear it all again" } else { "Watch it all again" }, &format!("Marks all {} here as not {seen}", all.len()))); } else { l.push(crate::menu::row2("all", ic.get_done_all(), if talk { "Heard all of them" } else if show { "Watched the whole season" } else { "Watched all of them" }, &format!("All {} in this list", all.len()))); } }
+    // What you can do with the file, first.
+    let title = is_title();
+    let mut own = vec![];
+    match e.status.as_str() {
+        "done" => { own.push(crate::menu::row("export", ic.get_folder_open(), "Save a copy in Downloads")); own.push(crate::menu::danger("gone", ic.get_delete(), "Delete the download", "")); }
+        "queued" | "downloading" | "paused" => own.push(crate::menu::row("stop", ic.get_close(), "Stop the download")),
+        _ => own.push(crate::menu::row("get", ic.get_download(), "Download")),
+    }
+    if title { own.insert(0, crate::menu::row2("source", ic.get_tune(), "Choose a source", "Another quality, or when this one doesn't work")); }
+    l.splice(0..0, own);
     if e.progress > 0.01 || e.watched { l.push(crate::menu::row("start", ic.get_replay(), "Play from the start")); }
     let sub = e.sub.to_string();
     let about = if talk { crate::ENGINE.get().map(|e| e.app.db.about(id as i64)).unwrap_or_default() } else { String::new() };
     crate::menu::read(ui, &e.title, &sub, &about, l, move |ui, k| match k {
         "yes" => mark(ui, vec![id], true, false), "no" => mark(ui, vec![id], false, false), "before" => mark(ui, before, true, false),
-        "all" => mark(ui, all, true, false), "none" => mark(ui, all, false, false), _ => mark(ui, vec![id], false, true),
+        "all" => mark(ui, all, true, false), "none" => mark(ui, all, false, false),
+        "source" => crate::discover::episode_sources(ui, id as usize),
+        "get" => ui.global::<DetailState>().invoke_download(id),
+        "export" => ui.global::<DetailState>().invoke_export(id),
+        "stop" | "gone" => let_go(ui, id, k == "gone"),
+        _ => mark(ui, vec![id], false, true),
     });
+}
+/// Deletes the download of one episode or video, or stops it.
+fn let_go(ui: &AppWindow, id: i32, done: bool) {
+    let Some(engine) = crate::ENGINE.get().cloned() else { return };
+    let ids: Vec<i64> = if is_title() { with_title(|t| t.videos.get(id as usize).and_then(|v| v["id"].as_str()).and_then(|v| t.have.get(v)).and_then(|h| h["id"].as_i64())).flatten().into_iter().collect() } else { vec![id as i64] };
+    if ids.is_empty() { return; }
+    if let Some(v) = with_title(|t| t.videos.get(id as usize).and_then(|v| v["id"].as_str()).map(String::from)).flatten() { crate::discover::not_asked(&[&v]); }
+    let w = ui.as_weak();
+    if done {
+        crate::rt().spawn(async move { crate::undo::call(w, "POST", "/api/items/bulk", Some(serde_json::json!({ "ids": ids, "action": "remove-file" })), |_| "Deleted from this phone".into(), update).await; });
+    } else {
+        crate::rt().spawn(async move {
+            match engine.call("POST", "/api/items/bulk", Some(serde_json::json!({ "ids": ids, "action": "stop" }))).await { Ok(_) => crate::toast(w.clone(), "Stopped".into()), Err(e) => crate::toast(w.clone(), format!("Couldn't stop it: {e}")) }
+            let _ = w.upgrade_in_event_loop(|ui| update(&ui));
+        });
+    }
 }
 /// This episode and all before it, also of earlier seasons.
 fn earlier(id: i32) -> Option<Vec<i32>> {

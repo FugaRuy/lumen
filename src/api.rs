@@ -627,11 +627,12 @@ async fn download_item(State(app): State<App>, Path(id): Path<i64>, body: Option
     Ok(Json(json!({ "job": jobs::enqueue_download(&app, id, &p) })))
 }
 
-pub(crate) fn remove_files_pub(it: &crate::db::Item) { remove_files(it) }
-fn remove_files(it: &crate::db::Item) {
+pub(crate) fn remove_files_pub(app: &App, it: &crate::db::Item) { remove_files(app, it) }
+fn remove_files(app: &App, it: &crate::db::Item) {
     // Files you brought in yourself (imported folders) are never deleted — only Lumen's own downloads.
     if it.url.starts_with("file:") || it.preset == "file" { return; }
     if !it.file.is_empty() { crate::undo::delete(std::path::Path::new(&it.file)); }
+    if it.status == "done" { crate::torrent::file_gone(app, it); }
     for s in it.subs.as_array().into_iter().flatten() {
         if let Some(p) = s["path"].as_str() { crate::undo::delete(std::path::Path::new(p)); }
     }
@@ -642,7 +643,7 @@ fn imported(it: &crate::db::Item) -> bool { it.url.starts_with("file:") || it.pr
 async fn remove_file(State(app): State<App>, Path(id): Path<i64>) -> R {
     if let Some(it) = app.db.item(id) {
         if imported(&it) { return Err(anyhow::anyhow!("That's one of your own files — Lumen never deletes those").into()); }
-        remove_files(&it);
+        remove_files(&app, &it);
         app.db.clear_file(id);
     }
     Ok(Json(json!({ "ok": true })))
@@ -650,7 +651,7 @@ async fn remove_file(State(app): State<App>, Path(id): Path<i64>) -> R {
 
 async fn delete_item(State(app): State<App>, Path(id): Path<i64>) -> R {
     if let Some(it) = app.db.item(id) {
-        remove_files(&it);
+        remove_files(&app, &it);
         app.db.delete_item(id);
     }
     Ok(Json(json!({ "ok": true })))
@@ -674,14 +675,18 @@ async fn bulk(State(app): State<App>, Json(b): Json<BulkB>) -> R {
             if b.action == "watched" { crate::track::watched(&app, &b.ids); }
             n = b.ids.len();
         }
+        "stop" => {
+            for j in app.jobs.snapshot() { if j.finished == 0 && j.kind != "export" && j.item_id.is_some_and(|i| b.ids.contains(&i)) { app.jobs.cancel(j.id); n += 1; } }
+            for id in &b.ids { if let Some(it) = app.db.item(*id).filter(|i| i.url.starts_with("torrent:") && i.status == "downloading") { torrent::stop_file(&app, &it); n += 1; } }
+        }
         "remove-file" => {
             for id in &b.ids {
-                if let Some(it) = app.db.item(*id).filter(|i| !imported(i)) { remove_files(&it); app.db.clear_file(*id); n += 1; }
+                if let Some(it) = app.db.item(*id).filter(|i| !imported(i)) { remove_files(&app, &it); app.db.clear_file(*id); n += 1; }
             }
         }
         "delete" => {
             for id in &b.ids {
-                if let Some(it) = app.db.item(*id) { remove_files(&it); app.db.delete_item(*id); n += 1; }
+                if let Some(it) = app.db.item(*id) { remove_files(&app, &it); app.db.delete_item(*id); n += 1; }
             }
         }
         _ => return Err(anyhow::anyhow!("unknown action").into()),
@@ -721,7 +726,7 @@ async fn delete_source(State(app): State<App>, Path(id): Path<i64>, Query(q): Qu
     }
     let items = app.db.delete_source(id)?;
     if q.files.unwrap_or(false) {
-        items.iter().for_each(remove_files);
+        items.iter().for_each(|i| remove_files(&app, i));
     }
     Ok(Json(json!({ "ok": true })))
 }

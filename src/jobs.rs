@@ -771,7 +771,7 @@ pub fn tidy_watched(app: &App) -> (usize, u64) {
     for it in app.db.downloaded_items() {
         if !(it.section.is_empty() || it.section == "yt" || it.section == "audiobook") || !it.watched || it.last_played == 0 || now() - it.last_played < days * 86_400 || !crate::export::owned(app, &it) { continue; }
         bytes += std::fs::metadata(&it.file).map(|m| m.len()).unwrap_or(0);
-        crate::api::remove_files_pub(&it);
+        crate::api::remove_files_pub(app, &it);
         app.db.clear_file(it.id);
         n += 1;
     }

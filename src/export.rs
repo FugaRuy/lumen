@@ -501,7 +501,7 @@ pub fn cleanup(app: &App, what: &str) -> Result<(usize, u64)> {
                 // Bookmarked manga chapters are kept.
                 if what == "read_manga" && app.db.is_bookmarked(it.id) { continue; }
                 bytes += file_size(&it.file);
-                crate::api::remove_files_pub(&it);
+                crate::api::remove_files_pub(app, &it);
                 app.db.clear_file(it.id);
                 n += 1;
             }

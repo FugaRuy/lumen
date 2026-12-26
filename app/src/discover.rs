@@ -433,8 +433,11 @@ fn ep_status(vid: &str, have: Option<&Value>, now: &mut Option<crate::get::State
     let watched = h["watched"] == true;
     let prog = match (h["position"].as_f64(), h["duration"].as_f64()) { (Some(p), Some(d)) if d > 0.0 => (p / d) as f32, _ => 0.0 };
     let (st, pct) = match (h["id"].as_i64(), now) { _ if h["status"] == "done" => ("done", 1.0), (Some(id), Some(s)) => s.of(id), _ => ("remote", 0.0) };
+    if st != "remote" { not_asked(&[vid]); }
     (if st == "remote" { wait() } else { st }, pct, watched, prog)
 }
+/// It began (or was stopped): nothing to wait for any more.
+pub fn not_asked(ids: &[&str]) { ASKED_FOR.with(|p| { let mut p = p.borrow_mut(); for i in ids { p.remove(*i); } }); }
 thread_local! {
     /// Episodes and movies you just asked to download: finding a stream takes a moment, and the button shows it.
     static ASKED_FOR: RefCell<HashMap<String, std::time::Instant>> = RefCell::new(HashMap::new());

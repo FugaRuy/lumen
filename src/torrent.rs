@@ -498,6 +498,8 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>, watch: bool) -> Resu
         first.get_or_insert(id);
     }
     app.db.add_torrent(hash, &name, src, &folder.to_string_lossy(), &chosen, &watch_only)?;
+    // It had everything it was asked for before, so it stood still: there's something to do again (sync_loop starts it).
+    if handle(app, hash).is_ok_and(|h| h.is_paused()) { app.db.set_auto_paused(hash, true); }
     // The player will be there in a moment.
     if watch { app.torrents.watched.lock().entry(hash.to_string()).or_insert((0, std::time::Instant::now())).1 = std::time::Instant::now(); }
     app.torrents.pending.lock().remove(hash);
@@ -526,7 +528,7 @@ pub fn get_rest(app: &App, hash: &str, file: Option<i64>) -> bool {
     let (get, left): (Vec<i64>, Vec<i64>) = t.watch_only.iter().partition(|f| file.is_none() || file == Some(**f));
     if get.is_empty() { return false; }
     app.db.set_watch_only(hash, &left);
-    if let Ok(h) = handle(app, hash) { h.set_watch_only(left.iter().map(|f| *f as usize).collect()); }
+    if let Ok(h) = handle(app, hash) { h.set_watch_only(left.iter().map(|f| *f as usize).collect()); if h.is_paused() { app.db.set_auto_paused(hash, true); } }
     for f in get {
         if let Some(it) = app.db.item_by_url(&format!("torrent:{hash}/{f}")).and_then(|id| app.db.item(id)) {
             if it.status != "done" { app.db.set_status(it.id, "downloading", Some("torrent"), ""); }
@@ -534,6 +536,17 @@ pub fn get_rest(app: &App, hash: &str, file: Option<i64>) -> bool {
     }
     // (sync_loop wakes it if it was asleep)
     true
+}
+
+/// Stop downloading one file: what's there of it stays, for when you watch it or go on.
+pub fn stop_file(app: &App, it: &crate::db::Item) {
+    let Some((hash, idx)) = it.url.strip_prefix("torrent:").and_then(|r| r.split_once('/')).and_then(|(h, i)| Some((h, i.parse::<i64>().ok()?))) else { return };
+    app.db.set_status(it.id, "remote", None, "");
+    let Some(t) = app.db.torrents().into_iter().find(|t| t.hash == hash) else { return };
+    let mut only = t.watch_only.clone();
+    if !only.contains(&idx) { only.push(idx); }
+    app.db.set_watch_only(hash, &only);
+    if let Ok(h) = handle(app, hash) { h.set_watch_only(only.iter().map(|f| *f as usize).collect()); }
 }
 
 /// Sort "Lecture 2" before "Lecture 10".
@@ -569,6 +582,9 @@ pub fn list(app: &App) -> Value {
             Some(h) => {
                 let stats = h.stats();
                 let far = far(t, &h, &stats);
+                // How far each file is that's wanted: {"12": 0.4}
+                let lens: Vec<u64> = h.with_metadata(|m| m.file_infos.iter().map(|f| f.len).collect()).unwrap_or_default();
+                v["each"] = t.files.iter().filter(|f| !t.watch_only.contains(f)).filter_map(|f| Some((f.to_string(), json!(*stats.file_progress.get(*f as usize)? as f64 / (*lens.get(*f as usize)?).max(1) as f64)))).collect::<serde_json::Map<_, _>>().into();
                 let st = serde_json::to_value(stats).unwrap_or(Value::Null);
                 v["state"] = st["state"].clone();
                 v["error"] = st["error"].clone();
@@ -623,6 +639,32 @@ pub async fn remove(app: &App, hash: &str, delete_files: bool) -> Result<()> {
     if delete_files { for i in app.db.items_with_url_prefix(&format!("torrent:{hash}/")) { app.db.clear_file(i.id); } }
     app.db.delete_torrent(hash);
     Ok(())
+}
+
+/// A finished file of a torrent was deleted: the torrent has to know, or it would say "I have that" for ever and never fetch it
+/// again. It's let go (the other files stay), and goes on with what was still being downloaded.
+pub fn file_gone(app: &App, it: &crate::db::Item) {
+    let Some(hash) = it.url.strip_prefix("torrent:").and_then(|r| r.split_once('/')).map(|x| x.0.to_string()) else { return };
+    let (app, id) = (app.clone(), it.id);
+    tokio::spawn(async move {
+        static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _one = ONE.lock().await;
+        let Ok(h) = handle(&app, &hash) else { return };
+        let Ok((bytes, files)) = h.with_metadata(|m| (m.torrent_bytes.clone(), m.file_infos.iter().enumerate().map(|(i, f)| (i, f.relative_filename.to_string_lossy().replace('\\', "/"), f.len)).collect::<Vec<_>>())) else { return };
+        let name = h.name().unwrap_or_default();
+        let peers: Vec<SocketAddr> = vec![];
+        drop(h);
+        let left: Vec<usize> = app.db.items_with_url_prefix(&format!("torrent:{hash}/")).into_iter().filter(|i| i.id != id && i.status == "downloading").filter_map(|i| i.url.rsplit('/').next()?.parse().ok()).collect();
+        let Ok(sess) = session(&app) else { return };
+        if let Ok(k) = parse_hash(&hash) { let _ = sess.delete(TorrentIdOrHash::Hash(k), false).await; }
+        app.db.delete_torrent(&hash);
+        if left.is_empty() { return; }
+        let paths: Vec<String> = files.iter().map(|f| f.1.clone()).collect();
+        let mut pick = left.clone();
+        for v in left { if let Some(p) = paths.get(v) { pick.extend(crate::subs::belongs(p, &paths).into_iter().map(|x| x.0)); } }
+        app.torrents.pending.lock().insert(hash.clone(), (bytes, name, files, peers));
+        if let Err(e) = add(&app, &hash, pick, false).await { eprintln!("torrent: {}", crate::words::once(&e.to_string())); }
+    });
 }
 
 /// Every 2 seconds: kill switch, finished files → library (after a virus scan), seeding rules.
@@ -709,6 +751,8 @@ pub async fn sync_loop(app: App) {
                 let (Some(len), Some(done)) = (lens.get(idx), stats.file_progress.get(idx)) else { continue };
                 if done < len { continue; }
                 let path = Path::new(&t.folder).join(&paths[idx]);
+                // (deleted a moment ago)
+                if !path.exists() { if item.status == "downloading" { file_gone(&app, &crate::db::Item { id: 0, ..item }); } continue; }
                 scanning.insert(item.id);
                 match protect::check_file(&app, &path, true).await {
                     Ok(()) => { app.db.set_done(item.id, &path.to_string_lossy(), &json!([]), false); crate::subs::after_download(&app, item.id); }
