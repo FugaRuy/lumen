@@ -16,7 +16,13 @@ fn android_main(app: AndroidApp) {
     crate::jvm::quick_touch();
     slint::android::init_with_event_listener(app.clone(), |e| {
         use slint::android::android_activity::{MainEvent, PollEvent};
-        match e { PollEvent::Main(MainEvent::InputAvailable) => crate::smooth::moving(), PollEvent::Main(MainEvent::Stop) => crate::space::left(), PollEvent::Main(MainEvent::Start) => crate::space::returned(), _ => {} }
+        match e {
+            PollEvent::Main(MainEvent::InputAvailable) => crate::smooth::moving(),
+            PollEvent::Main(MainEvent::Stop) => { crate::space::left(); lighter(); }
+            PollEvent::Main(MainEvent::Start) => crate::space::returned(),
+            PollEvent::Main(MainEvent::LowMemory) => lighter(),
+            _ => {}
+        }
     }).expect("Slint Android backend");
     // (the phone test's own YouTube)
     if let Some(u) = crate::jvm::test_switch("debug.lumen.ytapi") { for k in ["LUMEN_YT_API", "LUMEN_SB_API"] { std::env::set_var(k, &u); } }
@@ -40,6 +46,15 @@ fn android_main(app: AndroidApp) {
             if started.elapsed().as_secs() > 20 { let _ = std::fs::write(files.join("lumen").join("reopened"), ""); crate::jvm::restart(); }
         }
     }
+}
+
+/// Not on the screen, or the phone runs short of memory: what can be read again is let go. Android closes the biggest
+/// apps first, and Lumen has to stay open (a queue, a page you were on).
+fn lighter() {
+    crate::images::let_go();
+    extern "C" { fn mallopt(what: i32, value: i32) -> i32; }
+    // (M_PURGE: memory that's free again goes back to the phone. On its own thread: it can take a moment.)
+    std::thread::spawn(|| unsafe { mallopt(-101, 0); });
 }
 
 /// Everything printed (the engine's messages, mpv's warnings) goes to the phone's log too.

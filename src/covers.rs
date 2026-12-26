@@ -73,8 +73,13 @@ pub async fn item(app: &App, it: &Item) -> Option<Cover> {
         if f.is_some() { return f; }
     }
     // An episode or chapter without its own picture shows its show's / book's cover.
-    let s = app.db.source(it.source_id?)?;
-    source(app, &s).await
+    let group = match it.source_id.and_then(|n| app.db.source(n)) { Some(s) => source(app, &s).await, None => None };
+    if group.is_some() { return group; }
+    // Something you downloaded that nobody has a picture of (a plain link to a video).
+    if it.status == "done" && it.section.is_empty() && !it.is_audio && Path::new(&it.file).exists() {
+        return remembered(app, &format!("f{key}"), async { frame(app, Path::new(&it.file), it.duration.unwrap_or(0.0)).await.map(Cover::Bytes) }).await;
+    }
+    None
 }
 
 async fn item_own(app: &App, it: &Item) -> Option<Cover> {

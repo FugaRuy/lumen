@@ -86,6 +86,9 @@ static CACHE: std::sync::LazyLock<Mutex<Cache>> = std::sync::LazyLock::new(Defau
 /// 1/64 of the phone's memory: 64 MB with 4 GB, at most 128 MB.
 fn cache_max() -> usize { static M: OnceLock<usize> = OnceLock::new(); *M.get_or_init(|| ((crate::memory_kb() * 1024 / 64) as usize).clamp(24 << 20, 128 << 20)) }
 
+/// The ones on a page stay (it holds them itself), the rest is read again when needed.
+pub fn let_go() { *CACHE.lock() = Cache::default(); }
+
 /// Google's pictures say in their address how big they come ("=w120-h120-l90-rj", "=s88-c"), and lists give small ones. This
 /// asks for one that's sharp at `px`, in a few fixed steps so the same file serves several places.
 pub fn sharp(url: &str, px: u32) -> String {
