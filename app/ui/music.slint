@@ -1119,7 +1119,7 @@ export component MiniPlayer inherits Rectangle {
                 horizontal-stretch: 1;
                 spacing: 1px;
                 Label { text: NowState.title; font-size: 15px; font-weight: Type.medium; color: NowState.tint-ink; overflow: elide; }
-                if NowState.artist != "": Label { text: NowState.artist; font-size: 13px; color: NowState.tint-ink.with-alpha(0.84); overflow: elide; }
+                if NowState.artist != "" || CastState.on: Label { text: CastState.on && CastState.sound ? "On " + CastState.device : NowState.artist; font-size: 13px; color: NowState.tint-ink.with-alpha(0.84); overflow: elide; }
             }
             IconButton { icon: NowState.playing ? Icons.pause-fill : Icons.play-arrow-fill; icon-size: 30px; ink: NowState.tint-ink; y: 6px; clicked => { NowState.toggle(); } }
             if NowState.kind == "": IconButton { icon: Icons.skip-next-fill; icon-size: 28px; ink: NowState.tint-ink; y: 6px; clicked => { NowState.next(); } }

@@ -79,7 +79,7 @@ pub fn rows(ui: &AppWindow) -> Vec<Track> {
     let l = LOOK.lock();
     let mut v = vec![Track { icon: ic.get_smartphone(), selected: now.is_none(), ..row("device", 0, "This phone", if now.is_some() { "Goes on here, from the same place" } else { "" }) }];
     if let Some(n) = now.as_ref().filter(|n| !l.found.iter().any(|d| d.id == n.device_id)) { v.push(Track { icon: ic.get_cast_connected(), selected: true, ..row("device", -1, &n.device, "") }); }
-    let video = !(SOUND.load(Relaxed) && now.is_some()) && ui.global::<PlayerState>().get_open();
+    let video = !(SOUND.load(Relaxed) && now.is_some()) && ui.global::<PlayerState>().get_open() && !ui.global::<PlayerState>().get_only_sound();
     for (i, d) in l.found.iter().enumerate().filter(|(_, d)| d.picture || !video) {
         let kind = match &d.kind { cast::Kind::Cast if !d.picture => "Speaker", cast::Kind::Cast => "Chromecast", _ => "TV" };
         let detail = if d.model.is_empty() || d.model.eq_ignore_ascii_case(kind) || d.model == d.name { kind.to_string() } else { d.model.clone() };

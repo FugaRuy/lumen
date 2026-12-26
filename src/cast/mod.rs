@@ -77,8 +77,12 @@ static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 pub fn now() -> Option<Now> {
     let s = SESSION.lock();
     let mut n = s.as_ref()?.now.lock().clone();
-    if let (true, Some(at)) = (n.playing, n.at) { n.pos = (n.pos + at.elapsed().as_secs_f64().min(15.0)).min(if n.dur > 0.0 { n.dur } else { f64::MAX }); }
+    n.pos = here(&n);
     Some(n)
+}
+fn here(n: &Now) -> f64 {
+    let Some(at) = n.at.filter(|_| n.playing) else { return n.pos };
+    (n.pos + at.elapsed().as_secs_f64().min(15.0)).min(if n.dur > 0.0 { n.dur } else { f64::MAX })
 }
 pub fn on() -> bool { SESSION.lock().as_ref().is_some_and(|s| !s.now.lock().over) }
 pub fn tell(d: Do) { if let Some(s) = &*SESSION.lock() { let _ = s.tx.send(d); } }
@@ -95,6 +99,7 @@ pub fn start(app: &App, device: Device, wish: Wish) {
         let mut w = now.lock();
         if let Err(e) = r { let e = crate::words::once(&e.to_string()); eprintln!("cast: {e}"); w.error = Some(e); }
         w.over = true;
+        w.pos = here(&w); // (the phone goes on from there)
         w.playing = false;
     });
 }
