@@ -14,6 +14,7 @@ use std::sync::Arc;
 pub struct Open {
     pub item: i64,
     pub manga: i64,          // series (manga source id) for reading mode, 0 for books
+    pub chosen: bool,        // how it's read is known (you chose it, or the source says so)
     pub pages: Vec<String>,  // image paths (engine) for images
     pub prev: Option<i64>,
     pub next: Option<i64>,
@@ -27,6 +28,9 @@ pub struct Open {
     pub width_px: u32,
     pub gen: u64,
     pub last_saved: f64,
+    pub ended: bool,         // seen to the last bit
+    pub anchor: Option<(usize, f32)>, // a place in a strip to go to, while the pages around it come in
+    pub anchor_y: f32,
     pub height: f32,     // of the text or strip, as scrolled last
     // in English (translate.rs): where you are, which pages are done, and whether one is being done
     pub at: usize,
@@ -61,6 +65,8 @@ pub fn open(ui: &AppWindow, item: i64) {
     rs.set_page(0);
     rs.set_zoom(1.0);
     rs.set_scroll(0.0);
+    rs.set_anchored(false);
+    rs.set_where_label("".into());
     rs.set_restore_frac(-1.0);
     // A book on its own: its shelf ("Books") says nothing.
     let alone = it.section != "manga" && it.source_id.and_then(|s| engine.app.db.source(s)).is_none_or(|s| s.url.starts_with("lumen:"));
@@ -104,7 +110,7 @@ pub fn open(ui: &AppWindow, item: i64) {
         };
         let mode = if it.section == "manga" {
             engine.call("GET", &format!("/api/manga/m/{}", it.source_id.unwrap_or(0)), None).await.ok()
-                .and_then(|m| m["reader"]["mode"].as_str().map(String::from))
+                .and_then(|m| m["reader"]["mode"].as_str().map(String::from).or_else(|| guess_mode(&m).map(String::from)))
         } else { None };
         if it.section == "manga" { let _ = engine.call("POST", &format!("/api/manga/chapter/{item}/opened"), None).await; }
         let _ = slint::invoke_from_event_loop(move || {
@@ -141,15 +147,18 @@ pub fn open(ui: &AppWindow, item: i64) {
                     with(|o| { o.pages = pages; o.loaded = vec![false; n]; o.english = vec![false; n]; });
                     crate::translate::opened(&ui);
                     rs.set_kind("images".into());
-                    let m = mode.unwrap_or_else(|| guess_mode(&it.source_title));
+                    with(|o| o.chosen = mode.is_some());
+                    let m = mode.unwrap_or_else(|| "ltr".into());
+                    let part = if it.watched { 0.0 } else { it.position.fract() };
+                    with(|o| o.restore = part);
                     rs.set_mode(m.as_str().into());
-                    rs.set_pages(ModelRc::from(Rc::new(VecModel::from(vec![PageImg { image: Default::default(), has_image: false, ratio: 1.45, failed: false }; n]))));
+                    rs.set_pages(ModelRc::from(Rc::new(VecModel::from(vec![PageImg { ratio: 1.45, ..Default::default() }; n]))));
                     rs.set_page(start as i32);
                     pair(&ui);
                     book::moved(&ui);
                     rs.set_jump_y(0.0);
                     rs.set_loading(false);
-                    if m == "webtoon" && start > 0 { jump_to(&ui, start); }
+                    if m == "webtoon" { jump_in(&ui, start, part as f32); }
                     load_around(&ui, start);
                 }
                 "epub" | "html" => {
@@ -188,16 +197,49 @@ async fn fetch(engine: &lumen::Embedded, item: i64, gen: u64) -> Result<(), Stri
 }
 
 /// Webtoon: scroll so page `p` is at the top.
-pub fn jump_to(ui: &AppWindow, p: usize) {
+pub fn jump_to(ui: &AppWindow, p: usize) { jump_in(ui, p, 0.0); }
+/// … or a part of it (0..1). Its height, and of those above it, is a guess until they're loaded: `settle` puts it right then.
+fn jump_in(ui: &AppWindow, p: usize, part: f32) {
     let rs = ui.global::<ReaderState>();
+    with(|o| o.anchor = Some((p, part)));
+    rs.set_anchored(true);
+    let view = ui.window().size().height as f32 / ui.window().scale_factor();
+    let y = strip_y(ui, p, part).min(strip_y(ui, usize::MAX, 0.0) + 160.0 - view).max(0.0);
+    with(|o| o.anchor_y = y);
+    book::book(|b| b.y = y);
+    rs.set_jump_y(if (rs.get_jump_y() - y).abs() < 0.005 { y + 0.01 } else { y }); // always a change, so it scrolls
+}
+fn strip_y(ui: &AppWindow, p: usize, part: f32) -> f32 {
     let width = ui.window().size().width as f32 / ui.window().scale_factor();
-    let m = rs.get_pages();
-    let y: f32 = (0..p.min(m.row_count())).map(|i| width * m.row_data(i).map(|x| x.ratio).unwrap_or(1.45)).sum();
-    rs.set_jump_y(y + 0.01 * (p as f32 % 2.0)); // always a change, so it scrolls
+    let m = ui.global::<ReaderState>().get_pages();
+    let h = |i: usize| width * m.row_data(i).map(|x| x.ratio).unwrap_or(1.45);
+    (0..p.min(m.row_count())).map(h).sum::<f32>() + part * h(p)
+}
+/// The slider under a strip: a part of all of it, not a page.
+pub fn strip_to(ui: &AppWindow, f: f32) {
+    let view = ui.window().size().height as f32 / ui.window().scale_factor();
+    let (at, part) = strip_at(ui, f * (strip_y(ui, usize::MAX, 0.0) - view).max(0.0));
+    jump_in(ui, at, part);
+}
+/// Which page is at the top of the screen, and how much of it is gone above it.
+fn strip_at(ui: &AppWindow, y: f32) -> (usize, f32) {
+    let width = ui.window().size().width as f32 / ui.window().scale_factor();
+    let m = ui.global::<ReaderState>().get_pages();
+    let mut top = 0.0;
+    for (i, p) in m.iter().enumerate() { let h = width * p.ratio; if y < top + h - 0.5 { return (i, ((y - top) / h).clamp(0.0, 0.999)); } top += h; }
+    (m.row_count().saturating_sub(1), 0.999)
 }
 
-/// Webtoon for Korean/Chinese-looking titles is a guess the user can change; default left-to-right.
-fn guess_mode(_title: &str) -> String { "ltr".into() }
+/// How this series is read, for its other chapters too.
+fn keep_mode(manga: i64, m: String) {
+    let Some(engine) = engine() else { return };
+    crate::rt().spawn(async move { let _ = engine.call("POST", &format!("/api/manga/m/{manga}/set"), Some(json!({ "reader": { "mode": m } }))).await; });
+}
+/// A webtoon says so itself: it's read by scrolling, until you choose something else.
+fn guess_mode(m: &Value) -> Option<&'static str> {
+    let g = format!("{} {}", m["genres"].as_str().unwrap_or(""), m["reading"].as_str().unwrap_or("")).to_lowercase();
+    ["manhwa", "manhua", "webtoon", "long strip", "webcomic"].iter().any(|w| g.contains(w)).then_some("webtoon")
+}
 
 /// Loads pages near `at` and drops far ones.
 fn load_around(ui: &AppWindow, at: usize) {
@@ -207,13 +249,16 @@ fn load_around(ui: &AppWindow, at: usize) {
     let (pages, gen, width) = with(|o| (o.pages.clone(), o.gen, o.width_px));
     let cut = ui.global::<ReaderState>().get_cut() && ui.global::<ReaderState>().get_mode() != "webtoon";
     let n = pages.len();
-    let want: Vec<usize> = (at.saturating_sub(2)..(at + 6).min(n)).collect();
     let rs = ui.global::<ReaderState>();
     let model = rs.get_pages();
+    // (one long strip is as much as ten pages)
+    let long = model.row_data(at).is_some_and(|p| p.has_image && p.ratio > 4.0);
+    let (back, on) = if long { (1, 3) } else { (2, 6) };
+    let want: Vec<usize> = (at.saturating_sub(back)..(at + on).min(n)).collect();
     // drop far pages
     for i in 0..n {
-        if (i + 4 < at || i > at + 8) && with(|o| o.loaded.get(i).copied().unwrap_or(false)) {
-            if let Some(mut p) = model.row_data(i) { p.image = Default::default(); p.has_image = false; model.set_row_data(i, p); }
+        if (i + back + 2 < at || i > at + on + 2) && with(|o| o.loaded.get(i).copied().unwrap_or(false)) {
+            if let Some(mut p) = model.row_data(i) { p.image = Default::default(); p.parts = Default::default(); p.has_image = false; model.set_row_data(i, p); }
             with(|o| { o.loaded[i] = false; if let Some(x) = o.english.get_mut(i) { *x = false; } });
         }
     }
@@ -226,8 +271,10 @@ fn load_around(ui: &AppWindow, at: usize) {
     crate::rt().spawn(async move {
         for i in todo {
             let path = pages[i].clone();
-            let px = match engine.bytes(&path).await {
-                Ok(b) => tokio::task::spawn_blocking(move || decode_page(&b, width, cut)).await.ok().flatten(),
+            // (once more after a moment: one lost connection shouldn't leave a hole in the chapter)
+            let got = match engine.bytes(&path).await { Err(_) if CURRENT.load(std::sync::atomic::Ordering::Relaxed) == gen => { tokio::time::sleep(std::time::Duration::from_millis(1200)).await; engine.bytes(&path).await } r => r };
+            let px = match got {
+                Ok(b) => tokio::task::spawn_blocking(move || pieces(&b, width, cut)).await.ok().flatten(),
                 Err(_) => None,
             };
             let w = w.clone();
@@ -237,7 +284,25 @@ fn load_around(ui: &AppWindow, at: usize) {
                 let m = ui.global::<ReaderState>().get_pages();
                 let Some(mut p) = m.row_data(i) else { return };
                 match px {
-                    Some((pix, ratio)) => { p.image = pix.to_image(); p.has_image = true; p.ratio = ratio; p.failed = false; }
+                    Some((pix, ratio)) => {
+                        let rs = ui.global::<ReaderState>();
+                        // Pages of a long strip, and nobody chose how to read this series: that's a webtoon.
+                        if ratio > 2.2 && with(|o| !o.chosen && o.manga > 0) && rs.get_mode() != "webtoon" {
+                            let (manga, part) = with(|o| { o.chosen = true; (o.manga, std::mem::take(&mut o.restore) as f32) });
+                            rs.set_mode("webtoon".into());
+                            jump_in(&ui, rs.get_page().max(0) as usize, part);
+                            keep_mode(manga, "webtoon".into());
+                        }
+                        // (a page above the one you read turns out higher: what you're reading stays where it is)
+                        if rs.get_mode() == "webtoon" && (ratio - p.ratio).abs() > 0.01 {
+                            let (at, part) = with(|o| o.anchor).unwrap_or_else(|| strip_at(&ui, book::book(|b| b.y)));
+                            p.ratio = ratio;
+                            m.set_row_data(i, p.clone());
+                            if i < at || i == at && part > 0.0 && with(|o| o.anchor.is_some()) { let keep = with(|o| o.anchor.is_some()); jump_in(&ui, at, part); if !keep { with(|o| o.anchor = None); rs.set_anchored(false); } }
+                        }
+                        if pix.len() == 1 { p.image = pix[0].to_image(); p.parts = Default::default(); } else { p.tall = pix.iter().map(|x| x.h as i32).sum(); p.parts = ModelRc::from(Rc::new(VecModel::from(pix.iter().map(|x| x.to_image()).collect::<Vec<_>>()))); }
+                        p.has_image = true; p.ratio = ratio; p.failed = false;
+                    }
                     None => { p.failed = true; with(|o| o.loaded[i] = false); }
                 }
                 m.set_row_data(i, p);
@@ -284,6 +349,28 @@ fn without_borders(img: image::DynamicImage) -> image::DynamicImage {
     let k = |v: usize| v.saturating_sub(air) as u32;
     if (k(left) + k(right)) as usize * 40 < w && (k(top) + k(bottom)) as usize * 40 < h { return img; }
     img.crop_imm(k(left), k(top), w as u32 - k(left) - k(right), h as u32 - k(top) - k(bottom))
+}
+
+/// A page for the screen; a long strip in pieces, so its letters stay sharp.
+fn pieces(b: &[u8], width: u32, cut: bool) -> Option<(Vec<crate::images::Pixels>, f32)> {
+    const MOST: u32 = 4096;
+    let (w0, h0) = image::ImageReader::new(std::io::Cursor::new(b)).with_guessed_format().ok()?.into_dimensions().ok()?;
+    let tw = w0.min(width).max(1);
+    if (tw as f32 * h0 as f32 / w0.max(1) as f32) < 8000.0 { let (p, r) = decode_page(b, width, cut)?; return Some((vec![p], r)); }
+    let img = image::load_from_memory(b).ok()?.to_rgba8();
+    // Each piece gets its own part of the strip, made as wide as the screen.
+    let each = (MOST as u64 * w0 as u64 / tw as u64).max(1) as u32;
+    let mut out = vec![];
+    let mut y = 0;
+    while y < h0 {
+        let h = each.min(h0 - y);
+        let part = image::imageops::crop_imm(&img, 0, y, w0, h).to_image();
+        let th = ((h as u64 * tw as u64) / w0 as u64).max(1) as u32;
+        let part = if tw == w0 { part } else { image::imageops::resize(&part, tw, th, image::imageops::FilterType::Triangle) };
+        out.push(crate::images::Pixels::new(part.width(), part.height(), &part));
+        y += h;
+    }
+    Some((out, h0 as f32 / w0 as f32))
 }
 
 /// Decodes a page at the screen's width (keeping its shape); very tall strips are capped.
@@ -398,6 +485,8 @@ pub fn wire(ui: &AppWindow) {
     rs.on_scrolled(move |y, h| {
         let Some(ui) = w.upgrade() else { return };
         let rs = ui.global::<ReaderState>();
+        // (the pages were put in a moment ago, and the strip doesn't have their height yet)
+        if rs.get_kind() == "images" && ((h - 160.0 - strip_y(&ui, usize::MAX, 0.0)).abs() > 4.0 || with(|o| o.anchor.is_some() && (-y - o.anchor_y).abs() > 3.0)) { return; }
         let view = ui.window().size().height as f32 / ui.window().scale_factor();
         let max = (h - view).max(1.0);
         let frac = (-y / max).clamp(0.0, 1.0) + 0.0;      // (never "-0%")
@@ -416,13 +505,17 @@ pub fn wire(ui: &AppWindow) {
                 acc += width * r;
                 at = i;
             }
-            if at as i32 != rs.get_page() {
-                rs.set_page(at as i32);
-                book::moved(&ui);
-                load_around(&ui, at);
-                let n = m.row_count();
-                save_progress(at as f64, n as f64, at + 1 >= n && frac > 0.98);
-            }
+            let n = m.row_count();
+            rs.set_where_label(format!("{} / {n}", at + 1).into());
+            let turned = at as i32 != rs.get_page();
+            if turned { rs.set_page(at as i32); book::moved(&ui); load_around(&ui, at); }
+            // Kept to a tenth of a page: one page of a strip can be fifteen screens high.
+            let (top, part) = strip_at(&ui, -y);
+            let pos = if top == at { top as f64 + (part as f64).min(0.99) } else { at as f64 };
+            let end = at + 1 >= n && frac > 0.98 && m.row_data(at).is_some_and(|p| p.has_image);
+            // (not while the pages above still come in and push it down)
+            let save = !with(|o| o.anchor.is_some() && !(0..=at).all(|i| m.row_data(i).is_some_and(|p| p.has_image || p.ratio != 1.45))) && with(|o| { let d = turned || (pos - o.last_saved).abs() > 0.1 || end && !o.ended; if d { o.last_saved = pos; } o.ended |= end; d });
+            if save { save_progress(pos, n as f64, end); }
         } else {
             book::moved(&ui);
             let (ch, n) = with(|o| (o.chapter, o.spine.len()));
@@ -433,6 +526,8 @@ pub fn wire(ui: &AppWindow) {
             if changed { save_progress(pos, n as f64, ch + 1 == n && frac > 0.98 && with(|o| o.next.is_none())); }
         }
     });
+    let w = ui.as_weak();
+    rs.on_let_go(move || { if let Some(ui) = w.upgrade() { if with(|o| o.anchor.take().is_some()) { ui.global::<ReaderState>().set_anchored(false); } } });
     let w = ui.as_weak();
     rs.on_chapter_step(move |d| {
         let Some(ui) = w.upgrade() else { return };
@@ -450,16 +545,21 @@ pub fn wire(ui: &AppWindow) {
         }
     });
     let w = ui.as_weak();
+    rs.on_page_again(move || {
+        let Some(ui) = w.upgrade() else { return };
+        let m = ui.global::<ReaderState>().get_pages();
+        for i in 0..m.row_count() { if let Some(mut p) = m.row_data(i).filter(|p| p.failed) { p.failed = false; m.set_row_data(i, p); with(|o| o.loaded[i] = false); } }
+        load_around(&ui, ui.global::<ReaderState>().get_page().max(0) as usize);
+    });
+    let w = ui.as_weak();
     rs.on_set_mode(move |m| {
         let Some(ui) = w.upgrade() else { return };
         let rs = ui.global::<ReaderState>();
         rs.set_zoom(1.0);
         if m == "webtoon" { jump_to(&ui, rs.get_page() as usize); }
         rs.set_mode(m.clone());
-        let manga = with(|o| o.manga);
-        if let Some(engine) = engine() {
-            crate::rt().spawn(async move { let _ = engine.call("POST", &format!("/api/manga/m/{manga}/set"), Some(json!({ "reader": { "mode": m.as_str() } }))).await; });
-        }
+        let manga = with(|o| { o.chosen = true; o.manga });
+        keep_mode(manga, m.to_string());
     });
     let w = ui.as_weak();
     rs.on_setting_changed(move || {
@@ -517,3 +617,20 @@ pub fn back(ui: &AppWindow) -> bool {
     true
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A strip of 13000 pixels comes in pieces that fit together; a normal page in one.
+    #[test]
+    fn long_strips() {
+        let png = |w, h| { let mut b = std::io::Cursor::new(vec![]); image::DynamicImage::new_rgb8(w, h).write_to(&mut b, image::ImageFormat::Png).unwrap(); b.into_inner() };
+        let (p, r) = pieces(&png(800, 13_000), 1440, true).unwrap();
+        assert_eq!((p.iter().map(|x| (x.w, x.h)).collect::<Vec<_>>(), r), (vec![(800, 4096), (800, 4096), (800, 4096), (800, 712)], 16.25));
+        let (p, _) = pieces(&png(1600, 26_000), 800, true).unwrap();
+        assert_eq!(p.iter().map(|x| x.h).sum::<u32>(), 13_000);
+        assert_eq!(pieces(&png(800, 1200), 1440, false).unwrap().0.len(), 1);
+        assert_eq!(guess_mode(&json!({ "genres": "Action, Manhwa" })), Some("webtoon"));
+        assert_eq!(guess_mode(&json!({ "genres": "Action" })), None);
+    }
+}

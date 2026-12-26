@@ -4,7 +4,7 @@
 import { DownloadsButton } from "downloads.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, MediaCard, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, WordTabs, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader, Page, Tops, Scroller, Past, PastList, Net, SpaceState } from "components.slint";
+import { Card, MediaCard, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, WordTabs, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader, Page, Tops, Scroller, Past, PastList, Net, SpaceState, HoldArea, Lines } from "components.slint";
 
 export struct Row {
     id: int,            // item / manga / source id, or result index
@@ -52,6 +52,13 @@ export global ReadState {
     callback open-catalog(int);
     callback remove-catalog(int);
     callback pick-cat(int);
+    in-out property <bool> arranged;          // not everything is shown
+    callback arrange();                       // order and filter of the library
+    callback everything();                    // no filter any more
+    callback near(int);                       // the first poster on the screen
+    callback held(int, bool);                 // a finger held on a poster: its id, and whether it's a series or one book
+    callback get-row(int);                    // the download button of a row in Updates
+    callback held-row(int);                   // … on a chapter in Updates or History
 }
 
 export global PageState {
@@ -90,6 +97,10 @@ export global PageState {
     callback mark(int, string);   // row, read | unread | read_before | bookmark
     callback refresh();
     callback flip-order();
+    callback menu(string, int);   // which one (row, page, get, order), and the row
+    in-out property <string> order-words: "Oldest first";
+    in-out property <bool> filtered;
+    in-out property <int> total;
 }
 
 /// Search in every manga source at once; also used to move a manga to another source.
@@ -126,6 +137,8 @@ export global BrowseState {
     callback search(string);
     callback set-mode(int);
     callback open-result(int);
+    callback held(int);
+    callback near(int);
     callback more();
 }
 
@@ -145,9 +158,10 @@ export global BookSearchState {
 component Poster inherits Rectangle {
     in property <Card> card;
     callback clicked();
+    callback held();
     height: col.preferred-height;
     StateLayer { pressed: ta.pressed; border-radius: Theme.corner-s; }
-    ta := TouchArea { clicked => { root.clicked(); } }
+    ta := HoldArea { tapped => { root.clicked(); } held => { root.held(); } }
     col := VerticalLayout {
         spacing: 4px;
         Rectangle {
@@ -156,7 +170,9 @@ component Poster inherits Rectangle {
             clip: true;
             background: root.card.has-image ? Theme.surface-container-highest : @linear-gradient(145deg, Theme.primary-container 0%, Theme.secondary-container 100%);
             if root.card.has-image: Image { source: root.card.image; width: parent.width; height: parent.height; image-fit: cover; }
-            if !root.card.has-image: Image { source: Icons.auto-stories; width: 32px; height: 32px; colorize: Theme.on-primary-container.with-alpha(0.75); }
+            // No cover: the title is on it, like on a book from a library.
+            if !root.card.has-image: Label { x: 11px; y: 40px; width: parent.width - 22px; height: parent.height - 78px; text: root.card.title; font-family: "Literata"; font-size: 15px; font-weight: 600; color: Theme.on-primary-container.with-alpha(0.92); wrap: word-wrap; overflow: elide; vertical-alignment: top; }
+            if !root.card.has-image: Image { x: 11px; y: parent.height - 31px; source: Icons.auto-stories; width: 20px; height: 20px; colorize: Theme.on-primary-container.with-alpha(0.55); }
             if root.card.badge != "": Rectangle {
                 // A circle for one digit, a pill for more.
                 x: 7px; y: 7px;
@@ -177,20 +193,43 @@ component Poster inherits Rectangle {
     }
 }
 
+/// Posters in rows. Only the ones on the screen exist, so a library of a thousand scrolls like one of ten.
 export component PosterGrid inherits Flickable {
     in property <[Card]> cards;
     in property <length> pad-bottom: 24px;
+    in property <bool> subs: true;                  // a second line under the titles
+    in property <length> top-at: self.content-y;    // inside a page that scrolls itself: where the grid begins on it
+    in property <length> seen: self.height;         // and how much of that page you see
     callback open(Card);
+    callback held(Card);
+    callback near(int);                             // the first poster you see (to load the pictures around it)
     property <int> cols: max(3, floor((self.width - 32px + 12px) / (104px + 12px)));
     property <length> cell: (self.width - 32px - (root.cols - 1) * 12px) / root.cols;
-    property <length> row-h: root.cell * 1.45 + 64px;
+    property <length> row-h: root.cell * 1.45 + (root.subs ? 64px : 50px);
+    property <int> slots: ceil(max(1px, root.seen) / root.row-h) + 2;
+    property <int> first: max(0, floor(-root.top-at / root.row-h));
+    changed first => { root.near(root.first * root.cols); }
     content-height: ceil(root.cards.length / root.cols) * root.row-h + root.pad-bottom;
-    for c[i] in root.cards: Poster {
-        x: 16px + mod(i, root.cols) * (root.cell + 12px);
-        y: floor(i / root.cols) * root.row-h;
-        width: root.cell;
-        card: c;
-        clicked => { root.open(c); }
+    // (a row that goes off at the top comes back at the bottom with the next posters)
+    for k in root.slots: Rectangle {
+        property <int> at: root.first + mod(k + root.slots - mod(root.first, root.slots), root.slots);
+        y: self.at * root.row-h;
+        height: root.row-h;
+        width: root.width;
+        for c in root.cols: Rectangle {
+            property <int> n: parent.at * root.cols + c;
+            x: 16px + c * (root.cell + 12px);
+            y: 0;
+            width: root.cell;
+            height: root.row-h;
+            if self.n < root.cards.length: Poster {
+                y: 0;
+                width: parent.width;
+                card: root.cards[parent.n];
+                clicked => { root.open(self.card); }
+                held => { root.held(self.card); }
+            }
+        }
     }
 }
 
@@ -203,10 +242,10 @@ export component ThumbRow inherits Rectangle {
     callback more();
     min-height: 64px;
     StateLayer { pressed: ta.pressed; }
-    ta := TouchArea { clicked => { root.clicked(); } }
+    ta := HoldArea { tapped => { root.clicked(); } held => { root.more(); } }
     HorizontalLayout {
         padding-left: 16px;
-        padding-right: 4px;
+        padding-right: root.show-more || root.r.status != "" ? 4px : 16px;
         padding-top: 6px;
         padding-bottom: 6px;
         spacing: root.show-thumb ? 16px : 4px;
@@ -234,6 +273,36 @@ export component ThumbRow inherits Rectangle {
         }
         if root.r.status != "": GetButton { width: 60px; status: root.r.status; pct: root.r.pct; clicked => { root.act(); } }
         if root.show-more: IconButton { y: (parent.height - self.height) / 2; icon: Icons.more-vert; clicked => { root.more(); } }
+    }
+}
+
+/// Rows of a long list (chapters, updates) in a page that scrolls. Only the ones on the screen exist.
+component RowList inherits Rectangle {
+    in property <[Row]> rows;
+    in property <bool> show-thumb: true;
+    in property <bool> show-more;
+    in property <length> top-at;      // where the list begins on the screen (goes below 0 as you scroll)
+    in property <length> seen;        // how high the screen is
+    callback clicked(int);
+    callback act(int);
+    callback more(int);
+    property <length> row-h: root.show-thumb ? 70px : 64px;
+    property <int> slots: ceil(max(1px, root.seen) / root.row-h) + 2;
+    property <int> first: max(0, floor(-root.top-at / root.row-h));
+    height: root.rows.length * root.row-h;
+    for k in root.slots: Rectangle {
+        property <int> at: root.first + mod(k + root.slots - mod(root.first, root.slots), root.slots);
+        y: self.at * root.row-h;
+        height: root.row-h;
+        if self.at < root.rows.length: ThumbRow {
+            height: parent.height;
+            r: root.rows[parent.at];
+            show-thumb: root.show-thumb;
+            show-more: root.show-more;
+            clicked => { root.clicked(parent.at); }
+            act => { root.act(parent.at); }
+            more => { root.more(parent.at); }
+        }
     }
 }
 
@@ -281,6 +350,8 @@ export component ReadTab inherits Rectangle {
             top-inset: root.top-inset;
             if ReadState.section == 0 && ReadState.manga-view == 1: IconButton { icon: Icons.refresh; ink: Theme.on-surface; clicked => { ReadState.check-updates(); } }
             IconButton { icon: Icons.casino; ink: Theme.on-surface; clicked => { Tops.pick(1); } }
+            // The order of your library, and what's in it.
+            if (ReadState.section == 0 ? ReadState.manga-view == 0 : ReadState.section == 2 || ReadState.book-view == 0) && (ReadState.library.length > 1 || ReadState.arranged): IconButton { icon: Icons.tune; ink: ReadState.arranged ? Theme.primary : Theme.on-surface; clicked => { ReadState.arrange(); } }
             if ReadState.section > 0 || ReadState.manga-view == 3: IconButton { icon: Icons.link; ink: Theme.on-surface; clicked => { ReadState.add-link(); } }
             IconButton { icon: Icons.search; ink: Theme.on-surface; clicked => { ReadState.search(); } }
             DownloadsButton { }
@@ -341,7 +412,14 @@ export component ReadTab inherits Rectangle {
                 for c[i] in ReadState.cats: Chip { y: 8px; text: c; selected: ReadState.cat == i; clicked => { ReadState.pick-cat(i); } }
             }
         }
-        if ReadState.section == 0 && ReadState.manga-view == 0 && ReadState.library.length == 0 && !ReadState.loading: EmptyState {
+        if ReadState.library.length == 0 && ReadState.arranged && !Net.off && !ReadState.loading && (ReadState.section == 0 ? ReadState.manga-view == 0 : ReadState.section == 2 || ReadState.book-view == 0): EmptyState {
+            vertical-stretch: 1;
+            icon: Icons.tune;
+            title: "Nothing fits your filter";
+            body: "Your library isn't empty: only some of it is shown.";
+            action: "Show everything"; clicked => { ReadState.everything(); }
+        }
+        if ReadState.section == 0 && ReadState.manga-view == 0 && ReadState.library.length == 0 && !ReadState.loading && (!ReadState.arranged || Net.off): EmptyState {
             vertical-stretch: 1;
             icon: Icons.auto-stories;
             title: Net.off ? "No downloaded chapters" : "Your manga library is empty";
@@ -356,6 +434,8 @@ export component ReadTab inherits Rectangle {
             changed up => { self.content-y = 0; }
             cards: ReadState.library;
             open(c) => { ReadState.open-manga(c.id); }
+            held(c) => { ReadState.held(c.id, true); }
+            near(n) => { ReadState.near(n); }
         }
         // ---- Updates
         if ReadState.section == 0 && ReadState.manga-view == 1 && ReadState.updates.length == 0 && !ReadState.loading: EmptyState {
@@ -365,13 +445,10 @@ export component ReadTab inherits Rectangle {
             body: "Lumen checks the manga in your library by itself.";
             action: Net.off || ReadState.updating ? "" : "Check now"; clicked => { ReadState.check-updates(); }
         }
-        if ReadState.section == 0 && ReadState.manga-view == 1 && ReadState.updates.length > 0: Scroller {
+        if ReadState.section == 0 && ReadState.manga-view == 1 && ReadState.updates.length > 0: uf := Scroller {
             vertical-stretch: 1;
-            content-height: ul.preferred-height;
-            ul := VerticalLayout {
-                padding-bottom: 24px;
-                for r in ReadState.updates: ThumbRow { r: r; clicked => { ReadState.open-item(r.id); } }
-            }
+            content-height: ul.height + 24px;
+            ul := RowList { y: 0; width: parent.width; rows: ReadState.updates; top-at: uf.content-y; seen: uf.height; clicked(i) => { ReadState.open-item(self.rows[i].id); } act(i) => { ReadState.get-row(i); } more(i) => { ReadState.held-row(self.rows[i].id); } }
         }
         // ---- History
         if ReadState.section == 0 && ReadState.manga-view == 2 && ReadState.history.length == 0 && !ReadState.loading: EmptyState {
@@ -380,13 +457,10 @@ export component ReadTab inherits Rectangle {
             title: "Nothing read yet";
             body: "Chapters you open show up here, so you can go on where you were.";
         }
-        if ReadState.section == 0 && ReadState.manga-view == 2 && ReadState.history.length > 0: Scroller {
+        if ReadState.section == 0 && ReadState.manga-view == 2 && ReadState.history.length > 0: hf := Scroller {
             vertical-stretch: 1;
-            content-height: hl.preferred-height;
-            hl := VerticalLayout {
-                padding-bottom: 24px;
-                for r in ReadState.history: ThumbRow { r: r; clicked => { ReadState.open-item(r.id); } }
-            }
+            content-height: hl.height + 24px;
+            hl := RowList { y: 0; width: parent.width; rows: ReadState.history; top-at: hf.content-y; seen: hf.height; clicked(i) => { ReadState.open-item(self.rows[i].id); } more(i) => { ReadState.held-row(self.rows[i].id); } }
         }
         // ---- Browse: sources
         if ReadState.section == 0 && ReadState.manga-view == 3: Scroller {
@@ -407,7 +481,7 @@ export component ReadTab inherits Rectangle {
         }
 
         // ---- Books / novels / audiobooks
-        if ReadState.section > 0 && (ReadState.section == 2 || ReadState.book-view == 0) && ReadState.library.length == 0 && ReadState.continue-items.length == 0 && ReadState.recent.length == 0 && !ReadState.loading: EmptyState {
+        if ReadState.section > 0 && (ReadState.section == 2 || ReadState.book-view == 0) && ReadState.library.length == 0 && ReadState.continue-items.length == 0 && ReadState.recent.length == 0 && !ReadState.loading && (!ReadState.arranged || Net.off): EmptyState {
             vertical-stretch: 1;
             icon: ReadState.section == 3 ? Icons.headphones : Icons.menu-book;
             title: Net.off ? "Nothing downloaded here" : ReadState.section == 3 ? "No audiobooks yet" : ReadState.section == 2 ? "No novels yet" : "No books yet";
@@ -430,7 +504,7 @@ export component ReadTab inherits Rectangle {
                         padding-right: 16px;
                         alignment: start;
                         spacing: 12px;
-                        for c in ReadState.continue-items: Poster { width: 112px; card: c; clicked => { ReadState.open-item(c.id); } }
+                        for c in ReadState.continue-items: Poster { width: 112px; card: c; clicked => { ReadState.open-item(c.id); } held => { ReadState.held(c.id, false); } }
                     }
                 }
                 if ReadState.recent.length > 0: ListHeader { text: "Recently added"; }
@@ -443,14 +517,18 @@ export component ReadTab inherits Rectangle {
                         padding-right: 16px;
                         alignment: start;
                         spacing: 12px;
-                        for c in ReadState.recent: Poster { width: 112px; card: c; clicked => { ReadState.open-item(c.id); } }
+                        for c in ReadState.recent: Poster { width: 112px; card: c; clicked => { ReadState.open-item(c.id); } held => { ReadState.held(c.id, false); } }
                     }
                 }
-                if ReadState.library.length > 0: ListHeader { text: ReadState.section == 3 ? "Your audiobooks" : ReadState.section == 2 ? "Your novels" : "Shelves"; }
-                if ReadState.library.length > 0: PosterGrid {
+                if ReadState.library.length > 0: ListHeader { text: ReadState.section == 3 ? "Your audiobooks" : ReadState.section == 2 ? "Your novels" : "Your books"; }
+                if ReadState.library.length > 0: gr := PosterGrid {
                     width: root.width;
                     height: self.content-height;
                     interactive: false;
+                    top-at: bf.content-y + gr.y;
+                    seen: bf.height;
+                    held(c) => { ReadState.held(c.id, c.is-source); }
+                    near(n) => { ReadState.near(n); }
                     cards: ReadState.library;
                     open(c) => { if c.is-source { ReadState.open-shelf(c.id); } else { ReadState.open-item(c.id); } }
                 }
@@ -463,9 +541,6 @@ export component ReadTab inherits Rectangle {
 export component ReadPageScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
-    property <int> menu-row: -1;
-    property <bool> dl-menu;
-    property <bool> more-menu;
     property <string> new-cat;
     light: 1.1;
     TouchArea { }
@@ -503,7 +578,7 @@ export component ReadPageScreen inherits Page {
                     ink: PageState.in-library ? Theme.primary : Theme.on-surface-variant;
                     clicked => { PageState.toggle-library(); }
                 }
-                GetButton { width: 56px; size: 48px; clicked => { root.dl-menu = true; } }
+                GetButton { width: 56px; size: 48px; clicked => { PageState.menu("get", -1); } }
             }
             if PageState.warning != "": HorizontalLayout { padding-left: 16px; padding-right: 16px; Label { text: PageState.warning; color: Theme.error; wrap: word-wrap; font-size: Type.body-small; } }
             if PageState.check != "": HorizontalLayout { padding: 16px; alignment: start; FilledButton { text: "Open the site"; icon: Icons.public; clicked => { PageState.open-check(); } } }
@@ -511,20 +586,42 @@ export component ReadPageScreen inherits Page {
                 padding-left: 16px;
                 padding-right: 16px;
                 padding-bottom: 8px;
-                Label { text: PageState.summary; color: Theme.on-surface-variant; wrap: word-wrap; max-height: 100px; overflow: elide; }
+                about := Lines {
+                    property <bool> all;
+                    text: PageState.summary;
+                    ink: Theme.on-surface-variant;
+                    font-size: Type.body-large;
+                    most: self.all ? 4000px : 100px;
+                    TouchArea { clicked => { about.all = !about.all; } }
+                }
             }
             if PageState.loading: LinearProgress { track: transparent; }
             ListHeader {
-                text: PageState.rows.length + " " + PageState.unit + (PageState.rows.length == 1 ? "" : "s");
-                TextButton { y: 4px; text: PageState.newest-first ? "Newest first" : "Oldest first"; clicked => { PageState.flip-order(); } }
+                text: (PageState.filtered ? PageState.rows.length + " of " + PageState.total : PageState.rows.length) + " " + PageState.unit + ((PageState.filtered ? PageState.total : PageState.rows.length) == 1 ? "" : "s");
+                TextButton { y: 4px; text: PageState.order-words; clicked => { PageState.menu("order", -1); } }
             }
-            for r[i] in PageState.rows: ThumbRow {
-                r: r;
+            // A thousand chapters: straight to a hundred of them.
+            if PageState.rows.length > 150: Flickable {
+                height: 48px;
+                content-width: jr.preferred-width;
+                jr := HorizontalLayout {
+                    padding-left: 16px; padding-right: 16px; spacing: 8px; alignment: start;
+                    for n in ceil(PageState.rows.length / 100): Chip {
+                        text: PageState.newest-first ? PageState.rows.length - n * 100 : n * 100 + 1;
+                        clicked => { pfl.content-y = -min(rl.y + n * 6400px - root.top-inset - 56px, max(0px, pfl.content-height - pfl.height)); }
+                    }
+                }
+            }
+            if PageState.rows.length == 0 && PageState.filtered && !PageState.loading: HorizontalLayout { padding: 16px; Label { text: "None of them fit your filter."; color: Theme.on-surface-variant; } }
+            rl := RowList {
+                rows: PageState.rows;
                 show-thumb: false;
-                clicked => { PageState.open-row(i); }
                 show-more: true;
-                act => { PageState.download(i); }
-                more => { root.menu-row = i; }
+                top-at: pfl.content-y + self.y;
+                seen: pfl.height;
+                clicked(i) => { PageState.open-row(i); }
+                act(i) => { PageState.download(i); }
+                more(i) => { PageState.menu("row", i); }
             }
         }
     }
@@ -533,73 +630,16 @@ export component ReadPageScreen inherits Page {
         height: root.top-inset + 56px;
         background: Theme.surface-container.with-alpha(clamp((-pfl.content-y - 20px) / 100px, 0, 0.97));
         IconButton { x: 4px; y: root.top-inset + 4px; icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { PageState.back(); } }
-        IconButton { x: parent.width - 52px; y: root.top-inset + 4px; icon: Icons.folder-open; clicked => { PageState.export(-1); } }
-        IconButton { x: parent.width - 100px; y: root.top-inset + 4px; icon: Icons.more-vert; clicked => { root.more-menu = true; } }
+        // (its name comes along once the big one is off the screen)
+        Label { x: 56px; y: root.top-inset + 4px; width: parent.width - 112px; height: 48px; text: PageState.title; font-size: Type.title-medium; font-weight: Type.medium; vertical-alignment: center; overflow: elide; opacity: clamp((-pfl.content-y - 150px) / 40px, 0, 1); }
+        IconButton { x: parent.width - 52px; y: root.top-inset + 4px; icon: Icons.more-vert; clicked => { PageState.menu("page", -1); } }
     }
 
-    // chapter menu
-    if root.menu-row >= 0: Rectangle {
-        background: #00000088;
-        TouchArea { clicked => { root.menu-row = -1; } }
-        Rectangle {
-            y: parent.height - self.height;
-            height: mcol.preferred-height + root.bottom-inset;
-            border-radius: Theme.corner-xl;
-            background: Theme.surface-container-low;
-            TouchArea { }
-            mcol := VerticalLayout {
-                y: 0;
-                padding-top: 16px;
-                padding-bottom: 8px;
-                for o in [
-                    { key: "download", label: "Download" },
-                    { key: "read", label: "Mark as read" },
-                    { key: "unread", label: "Mark as unread" },
-                    { key: "read_before", label: "Mark everything before as read" },
-                    { key: "bookmark", label: "Bookmark" },
-                    { key: "export", label: "Export to Downloads" },
-                    { key: "remove-file", label: "Delete download" },
-                ]: Rectangle {
-                    // Only what makes sense for this chapter.
-                    property <Row> r: PageState.rows[root.menu-row];
-                    visible: o.key == "download" ? self.r.status != "done" : o.key == "remove-file" || o.key == "export" ? self.r.status == "done" : o.key == "read" ? !self.r.read : o.key == "unread" ? self.r.read : true;
-                    height: self.visible ? 52px : 0px;
-                    StateLayer { pressed: ota.pressed; }
-                    ota := TouchArea { clicked => { if o.key == "download" { PageState.download(root.menu-row); } else if o.key == "export" { PageState.export(root.menu-row); } else { PageState.mark(root.menu-row, o.key); } root.menu-row = -1; } }
-                    Label { x: 24px; text: o.label; font-size: Type.body-large; }
-                }
-            }
-        }
-    }
-    // the manga's own menu
-    if root.more-menu: Rectangle {
-        background: #00000088;
-        TouchArea { clicked => { root.more-menu = false; } }
-        Rectangle {
-            y: parent.height - self.height;
-            height: ocol.preferred-height + root.bottom-inset;
-            border-radius: Theme.corner-xl;
-            background: Theme.surface-container-low;
-            TouchArea { }
-            ocol := VerticalLayout {
-                y: 0;
-                padding-top: 16px;
-                padding-bottom: 8px;
-                for o in [{ key: "refresh", label: "Look for new chapters", icon: Icons.refresh }, { key: "cats", label: "Categories", icon: Icons.label }, { key: "move", label: "Move to another source", icon: Icons.swap-horiz }, { key: "private", label: SpaceState.inside ? "Move to the normal Lumen" : "Move to my private space", icon: SpaceState.inside ? Icons.lock-open : Icons.lock }]: Rectangle {
-                    visible: o.key == "private" ? SpaceState.exists : PageState.manga || o.key == "refresh";
-                    height: self.visible ? 56px : 0px;
-                    StateLayer { pressed: mta.pressed; }
-                    mta := TouchArea { clicked => { root.more-menu = false; if o.key == "refresh" { PageState.refresh(); } else if o.key == "cats" { root.new-cat = ""; PageState.choose-cats(); } else if o.key == "private" { PageState.to-private(); } else { PageState.move-source(); } } }
-                    HorizontalLayout { padding-left: 24px; spacing: 16px; Image { source: o.icon; width: 24px; height: 24px; y: 16px; colorize: Theme.on-surface-variant; } Label { text: o.label; font-size: Type.body-large; vertical-alignment: center; } }
-                }
-            }
-        }
-    }
     if PageState.picking-cats: Dialog {
         title: "Categories";
         body: PageState.in-library ? "" : "This also adds it to your library.";
         confirm: "Save";
-        confirmed => { PageState.save-cats(root.new-cat); }
+        confirmed => { PageState.save-cats(root.new-cat); root.new-cat = ""; }
         dismissed => { PageState.picking-cats = false; }
         Flickable {
             height: min(root.height * 0.4, list.preferred-height);
@@ -625,19 +665,6 @@ export component ReadPageScreen inherits Page {
             }
         }
         TextField { label: "New category (optional)"; text <=> root.new-cat; }
-    }
-    if root.dl-menu: Dialog {
-        title: "Download";
-        confirm: "Close";
-        dismiss: "";
-        confirmed => { root.dl-menu = false; }
-        dismissed => { root.dl-menu = false; }
-        for o in [{ key: "5", label: "Next 5" }, { key: "10", label: "Next 10" }, { key: "unread", label: "Everything unread" }, { key: "all", label: "Everything" }]: Rectangle {
-            height: 48px;
-            StateLayer { pressed: dta.pressed; border-radius: 24px; }
-            dta := TouchArea { clicked => { PageState.download-what(o.key); root.dl-menu = false; } }
-            Label { x: 8px; text: o.label; font-size: Type.body-large; }
-        }
     }
 }
 
@@ -685,8 +712,11 @@ export component BrowseScreen inherits Page {
         if BrowseState.results.length > 0: grid := PosterGrid {
             vertical-stretch: 1;
             cards: BrowseState.results;
+            subs: false;
             pad-bottom: root.bottom-inset + 72px;
             open(c) => { BrowseState.open-result(c.id); }
+            held(c) => { BrowseState.held(c.id); }
+            near(n) => { BrowseState.near(n); }
             // near the end: next page
             changed content-y => { if BrowseState.has-next && !BrowseState.busy && -self.content-y + self.height > self.content-height - 400px { BrowseState.more(); } }
         }

@@ -295,6 +295,13 @@ fn search(ui: &AppWindow) {
     let (w, scale) = (ui.as_weak(), ui.window().scale_factor());
     crate::rt().spawn(async move {
         let own = if moving { engine.call("GET", &format!("/api/manga/m/{me}"), None).await.unwrap_or(Value::Null) } else { Value::Null };
+        // What you have already comes first (and without internet it's all there is).
+        let lib = if moving { Value::Null } else { engine.call("GET", "/api/manga/library", None).await.unwrap_or(Value::Null) };
+        let low = q.to_lowercase();
+        let mine: Vec<Value> = lib["manga"].as_array().into_iter().flatten().filter(|m| s(m, "title").to_lowercase().contains(&low)).take(12)
+            .map(|m| json!({ "id": m["id"], "title": m["title"], "cover": format!("/api/manga/cover/{}", m["id"]), "in_library": true, "mine": true })).collect();
+        let have: std::collections::HashSet<String> = mine.iter().map(|m| s(m, "title").to_lowercase()).collect();
+        if !mine.is_empty() { show_found(&w, &engine, String::new(), "In your library".into(), mine, gen, scale); }
         let list = engine.call("GET", "/api/manga/sources", None).await.unwrap_or(Value::Null);
         let srcs: Vec<(String, String)> = list["sources"].as_array().into_iter().flatten()
             .filter(|x| x["enabled"] != false && x["has_search"] != false && !(moving && (x["kind"] == "local" || x["id"] == own["src"])))
@@ -316,35 +323,9 @@ fn search(ui: &AppWindow) {
             }
             let Some(r) = set.join_next().await else { break };
             let Ok((id, name, r)) = r else { continue };
-            let items: Vec<Value> = match r { Ok(v) => v["items"].as_array().cloned().unwrap_or_default().into_iter().take(6).collect(), Err(_) => { failed.push(name); continue; } };
+            let items: Vec<Value> = match r { Ok(v) => v["items"].as_array().cloned().unwrap_or_default().into_iter().take(6).filter(|i| !(i["in_library"] == true && have.contains(&s(i, "title").to_lowercase()))).collect(), Err(_) => { failed.push(name); continue; } };
             if items.is_empty() { continue; }
-            let (w2, engine2) = (w.clone(), engine.clone());
-            let _ = slint::invoke_from_event_loop(move || {
-                let Some(ui) = w2.upgrade() else { return };
-                if GEN.with(|g| *g.borrow()) != gen { return; }
-                let m = ui.global::<FindState>().get_results();
-                let mut all: Vec<Row> = m.iter().collect();
-                let start = all.len();
-                for it in &items {
-                    all.push(Row { id: all.len() as i32, title: s(it, "title").into(), sub: SharedString::from(name.as_str()), badge: if it["in_library"] == true { "In library".into() } else { "".into() }, ..Default::default() });
-                    FOUND.with(|f| f.borrow_mut().push((id.clone(), it.clone())));
-                }
-                ui.global::<FindState>().set_results(ModelRc::from(Rc::new(VecModel::from(all))));
-                // covers
-                let w3 = ui.as_weak();
-                crate::rt().spawn(async move {
-                    for (k, it) in items.iter().enumerate() {
-                        let Some(img) = images::load(&engine2, s(it, "cover"), (40.0 * scale) as u32, (56.0 * scale) as u32, Slot::Shaped).await else { continue };
-                        let w = w3.clone();
-                        let _ = slint::invoke_from_event_loop(move || {
-                            let Some(ui) = w.upgrade() else { return };
-                            if GEN.with(|g| *g.borrow()) != gen { return; }
-                            let m = ui.global::<FindState>().get_results();
-                            if let Some(mut r) = m.row_data(start + k) { r.image = img.to_image(); r.has_image = true; m.set_row_data(start + k, r); }
-                        });
-                    }
-                });
-            });
+            show_found(&w, &engine, id, name, items, gen, scale);
         }
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = w.upgrade() else { return };
@@ -359,6 +340,37 @@ fn search(ui: &AppWindow) {
                 (false, false) => format!("No answer from {}", failed.join(", ")),
                 (false, true) => String::new(),
             }.into());
+        });
+    });
+}
+
+/// Puts what one source found below the rest, and gets its covers.
+fn show_found(w: &slint::Weak<AppWindow>, engine: &std::sync::Arc<lumen::Embedded>, id: String, name: String, items: Vec<Value>, gen: u64, scale: f32) {
+    let (w2, engine2) = (w.clone(), engine.clone());
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(ui) = w2.upgrade() else { return };
+        if GEN.with(|g| *g.borrow()) != gen { return; }
+        let m = ui.global::<FindState>().get_results();
+        let mut all: Vec<Row> = m.iter().collect();
+        let start = all.len();
+        for it in &items {
+            all.push(Row { id: all.len() as i32, title: s(it, "title").into(), sub: SharedString::from(name.as_str()), badge: if it["in_library"] == true && it["mine"] != true { "In library".into() } else { "".into() }, ..Default::default() });
+            FOUND.with(|f| f.borrow_mut().push((id.clone(), it.clone())));
+        }
+        ui.global::<FindState>().set_results(ModelRc::from(Rc::new(VecModel::from(all))));
+        // covers
+        let w3 = ui.as_weak();
+        crate::rt().spawn(async move {
+            for (k, it) in items.iter().enumerate() {
+                let Some(img) = images::load(&engine2, s(it, "cover"), (40.0 * scale) as u32, (56.0 * scale) as u32, Slot::Shaped).await else { continue };
+                let w = w3.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = w.upgrade() else { return };
+                    if GEN.with(|g| *g.borrow()) != gen { return; }
+                    let m = ui.global::<FindState>().get_results();
+                    if let Some(mut r) = m.row_data(start + k) { r.image = img.to_image(); r.has_image = true; m.set_row_data(start + k, r); }
+                });
+            }
         });
     });
 }

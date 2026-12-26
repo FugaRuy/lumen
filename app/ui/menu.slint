@@ -9,6 +9,7 @@ export struct MenuRow {
     sub: string,
     icon: image,
     danger: bool,
+    on: bool,           // the one that's chosen now (a check behind it)
 }
 
 export global MenuState {
@@ -54,10 +55,12 @@ export component MenuSheet inherits Rectangle {
                     Label { text: MenuState.body; font-size: Type.body-medium; color: Theme.on-surface.with-alpha(0.86); wrap: word-wrap; }
                 }
                 for r in MenuState.rows: Rectangle {
-                    height: r.sub == "" ? 54px : 64px;
-                    StateLayer { pressed: ta.pressed; }
-                    ta := TouchArea { clicked => { MenuState.pick(r.key); } }
-                    HorizontalLayout {
+                    height: r.key == "" ? 40px : r.sub == "" ? 54px : 64px;
+                    // (without a key: the name of the rows below it)
+                    if r.key == "": Label { x: 24px; y: 14px; text: r.title; font-size: 14px; font-weight: Type.medium; color: Theme.on-surface-variant; }
+                    if r.key != "": StateLayer { pressed: ta.pressed; }
+                    ta := TouchArea { enabled: r.key != ""; clicked => { MenuState.pick(r.key); } }
+                    if r.key != "": HorizontalLayout {
                         padding-left: 24px; padding-right: 24px; spacing: 20px;
                         Image { source: r.icon; width: 24px; height: 24px; y: (parent.height - self.height) / 2; colorize: r.danger ? Theme.error : Theme.primary; }
                         VerticalLayout {
@@ -66,6 +69,7 @@ export component MenuSheet inherits Rectangle {
                             Label { text: r.title; font-size: Type.body-large; color: r.danger ? Theme.error : Theme.on-surface; overflow: elide; }
                             if r.sub != "": Label { text: r.sub; font-size: 13px; color: Theme.on-surface-variant; overflow: elide; }
                         }
+                        if r.on: Image { source: Icons.check; width: 24px; height: 24px; y: (parent.height - self.height) / 2; colorize: Theme.primary; }
                     }
                 }
             }

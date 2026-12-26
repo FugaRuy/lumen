@@ -9,6 +9,8 @@ export struct PageImg {
     image: image,
     has-image: bool,
     ratio: float,     // height / width (until loaded: a guess)
+    parts: [image],   // of a very long page, top to bottom, and how high they are together
+    tall: int,
     failed: bool,
 }
 
@@ -59,6 +61,9 @@ export global ReaderState {
     in-out property <bool> settings-open;
     in-out property <float> restore-frac: -1;   // set by Rust after a chapter loads: where to scroll (0..1)
     in-out property <int> row-here;             // the line of the contents you're in
+    callback page-again();                      // a page that didn't load
+    callback let-go();
+    in-out property <bool> anchored;            // … and in a strip
     in-out property <bool> jumping;             // on the way to a place in the text
     in-out property <float> line: 1.15;          // room between the lines
     in-out property <bool> serif;                // the book letter (Literata) or the plain one
@@ -120,7 +125,9 @@ component PageView inherits Rectangle {
     in property <PageImg> p;
     in property <ImageHorizontalAlignment> side: center;
     clip: true;
-    if root.p.has-image: Image { source: root.p.image; width: parent.width; height: parent.height; image-fit: contain; horizontal-alignment: root.side; }
+    // (a very long page comes in pieces, each as big as a graphics chip can show)
+    if root.p.has-image && root.p.parts.length > 0: VerticalLayout { for i in root.p.parts: Image { source: i; width: root.width; height: root.height * i.height / root.p.tall; image-fit: fill; } }
+    if root.p.has-image && root.p.parts.length == 0: Image { source: root.p.image; width: parent.width; height: parent.height; image-fit: contain; horizontal-alignment: root.side; }
     if !root.p.has-image && !root.p.failed: LinearProgress { width: 120px; }
     if root.p.failed: Label { text: "This page didn't load"; color: #bbbbbb; }
 }
@@ -240,8 +247,11 @@ export component ReaderScreen inherits Rectangle {
         property <length> j: ReaderState.jump-y;
         init => { self.content-y = -ReaderState.jump-y; }
         changed j => { self.content-y = -self.j; }
+        changed content-height => { if ReaderState.anchored { self.content-y = -self.j; } ReaderState.scrolled(self.content-y, self.content-height); }
         changed content-y => { ReaderState.scrolled(self.content-y, self.content-height); }
-        Rolling { at: wf.content-y; end: wf.height - wf.content-height + 160px; move(y) => { wf.content-y = y; } }
+        // (moved by a finger: from here on nothing has to be put right)
+        flicked => { ReaderState.let-go(); }
+        Rolling { at: wf.content-y; end: wf.height - wf.content-height + 160px; move(y) => { ReaderState.let-go(); wf.content-y = y; } }
         strip := VerticalLayout {
             for p in ReaderState.pages: PageView { height: root.width * p.ratio; p: p; }
             Rectangle {
@@ -251,6 +261,11 @@ export component ReaderScreen inherits Rectangle {
             }
         }
         TouchArea { clicked => { ReaderState.controls = !ReaderState.controls; } }
+    }
+
+    if ReaderState.kind == "images" && ReaderState.pages.length > 0 && ReaderState.pages[ReaderState.page].failed && !ReaderState.controls: VerticalLayout {
+        y: (parent.height - self.height) / 2 + 60px; height: 48px; alignment: center;
+        HorizontalLayout { alignment: center; TextButton { text: "Try again"; ink: #ffffff; clicked => { ReaderState.page-again(); } } }
     }
 
     // ---------------- text

@@ -3,10 +3,11 @@
 //! browsing and book search.
 
 use crate::images::{self, Slot};
-use crate::{AppWindow, BookSearchState, BrowseState, Card, PageState, ReadState, Row};
+use crate::{AppWindow, Icons, BookSearchState, BrowseState, Card, PageState, ReadState, Row};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,6 +23,9 @@ struct St {
     // page
     page_rows: Vec<Value>,     // chapters / items in display order
     page_newest: bool,
+    page_only: usize,          // everything, unread, downloaded, bookmarked
+    page_from: Value,          // the shelf or manga the page is about
+    covers: HashMap<&'static str, Covers>,
     catalogs: Vec<Value>,
     // browse
     browse_src: String,
@@ -53,6 +57,117 @@ fn ago(ts: i64) -> String {
     if ts <= 0 { String::new() } else if d < 3600 { format!("{} min ago", (d / 60).max(1)) } else if d < 86400 { format!("{} h ago", d / 3600) } else if d < 86400 * 2 { "1 day ago".into() } else if d < 86400 * 30 { format!("{} days ago", d / 86400) } else if d < 86400 * 60 { "1 month ago".into() } else if d < 86400 * 365 { format!("{} months ago", d / (86400 * 30)) } else if d < 86400 * 730 { "1 year ago".into() } else { format!("{} years ago", d / (86400 * 365)) }
 }
 
+/// The pictures of a grid of posters: only those around what you see are kept (a library of 500 manga would be half a
+/// gigabyte of covers).
+#[derive(Default)]
+struct Covers { paths: Vec<String>, have: HashSet<usize>, asked: HashSet<usize>, gen: u64, at: usize }
+
+fn grid_of(ui: &AppWindow, which: &str) -> ModelRc<Card> { if which == "library" { ui.global::<ReadState>().get_library() } else { ui.global::<BrowseState>().get_results() } }
+/// Pictures that were there stay when a list comes again (it blinked every time you closed a book).
+fn carry(old: ModelRc<Card>, mut new: Vec<Card>) -> Vec<Card> {
+    let had: HashMap<(bool, i32), slint::Image> = old.iter().filter(|c| c.has_image).map(|c| ((c.is_source, c.id), c.image.clone())).collect();
+    for c in new.iter_mut() { if let Some(i) = had.get(&(c.is_source, c.id)) { c.image = i.clone(); c.has_image = true; } }
+    new
+}
+/// The pictures of a new list, in its order.
+fn covers(ui: &AppWindow, which: &'static str, paths: Vec<String>, more: bool) {
+    let have = grid_of(ui, which).iter().enumerate().filter(|(_, c)| c.has_image).map(|(i, _)| i).collect();
+    let at = with(|s| { let c = s.covers.entry(which).or_default(); c.paths = paths; c.have = have; if !more { c.gen += 1; c.asked.clear(); } c.at.min(c.paths.len()) });
+    near(ui, which, at);
+}
+/// Loads the pictures around poster `at`, the nearest first, and lets go of those far away.
+fn near(ui: &AppWindow, which: &'static str, at: usize) {
+    let Some(engine) = engine() else { return };
+    let m = grid_of(ui, which);
+    let (todo, far, gen) = with(|s| {
+        let c = s.covers.entry(which).or_default();
+        c.at = at;
+        let mut todo: Vec<(usize, String)> = (at.saturating_sub(15)..(at + 42).min(c.paths.len())).filter(|i| !c.have.contains(i) && !c.asked.contains(i) && !c.paths[*i].is_empty()).map(|i| (i, c.paths[i].clone())).collect();
+        todo.sort_by_key(|(i, _)| if *i >= at { i - at } else { (at - i) * 3 });
+        c.asked.extend(todo.iter().map(|t| t.0));
+        let far: Vec<usize> = c.have.iter().copied().filter(|i| i + 60 < at || *i > at + 100).collect();
+        for i in &far { c.have.remove(i); }
+        (todo, far, c.gen)
+    });
+    for i in far { if let Some(mut c) = m.row_data(i) { c.image = Default::default(); c.has_image = false; m.set_row_data(i, c); } }
+    let w = ui.as_weak();
+    let scale = ui.window().scale_factor();
+    let (pw, ph) = ((110.0 * scale) as u32, (160.0 * scale) as u32);
+    let list = Arc::new(parking_lot::Mutex::new(todo.into_iter().collect::<std::collections::VecDeque<_>>()));
+    for _ in 0..3 {
+        let (engine, w, list) = (engine.clone(), w.clone(), list.clone());
+        crate::rt().spawn(async move {
+            loop {
+                let Some((i, p)) = list.lock().pop_front() else { break };
+                let img = images::load(&engine, &p, pw, ph, Slot::Shaped).await;
+                let w = w.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = w.upgrade() else { return };
+                    // (another list by now, or scrolled far past it)
+                    let ok = with(|s| { let c = s.covers.entry(which).or_default(); if c.gen != gen { return false; } c.asked.remove(&i); if img.is_none() { c.paths[i].clear(); } let near = i + 60 >= c.at && i <= c.at + 100; if near && img.is_some() { c.have.insert(i); } near });
+                    let (true, Some(img)) = (ok, img) else { return };
+                    let m = grid_of(&ui, which);
+                    if let Some(mut c) = m.row_data(i) { c.image = img.to_image(); c.has_image = true; m.set_row_data(i, c); }
+                });
+            }
+        });
+    }
+}
+
+// ---------------------------------------------------------------- the order of a library
+
+/// The order of a library and what of it is shown. Kept for each part of the tab.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+struct View { order: usize, only: usize }
+fn orders(sec: usize) -> &'static [&'static str] { if sec == 0 { &["Last read", "A to Z", "Most unread", "Newest chapters", "Last added"] } else { &["Last opened", "A to Z", "By writer", "Last added"] } }
+fn onlys(sec: usize) -> &'static [&'static str] { if sec == 0 { &["Everything", "Unread", "Started", "Downloaded"] } else { &["Everything", "Not finished", "On this phone"] } }
+fn view(sec: usize) -> View {
+    let v = engine().and_then(|e| e.app.db.kv(&format!("read.view.{}", SECTIONS[sec]))).unwrap_or_default();
+    let mut n = v.split(' ').map(|x| x.parse().unwrap_or(0));
+    let (order, only) = (n.next().unwrap_or(0), n.next().unwrap_or(0));
+    View { order: if order < orders(sec).len() { order } else { 0 }, only: if only < onlys(sec).len() { only } else { 0 } }
+}
+fn arranged(mut l: Vec<Value>, sec: usize, v: View) -> Vec<Value> {
+    let n = |x: &Value, k: &str| x[k].as_i64().unwrap_or(0);
+    let t = |x: &Value, k: &str| { let s = x[k].as_str().unwrap_or("").trim().to_lowercase(); if k == "title" { ["the ", "a ", "an ", "de ", "het ", "een "].iter().find_map(|a| s.strip_prefix(a)).map(String::from).unwrap_or(s) } else { s } };
+    let added = |x: &Value| n(x, "fav_at").max(n(x, "added_at"));
+    l.retain(|x| match (sec, v.only) {
+        (0, 1) => n(x, "unread") > 0,
+        (0, 2) => x["started"] == true || n(x, "unread") > 0 && n(x, "unread") < n(x, "total"),
+        (0, 3) => n(x, "downloaded") > 0,
+        (1.., 1) => if x["item"].is_i64() { x["watched"] != true } else { n(x, "read") < n(x, "total") },
+        (1.., 2) => if x["item"].is_i64() { x["status"] == "done" } else { n(x, "downloaded") > 0 },
+        _ => true,
+    });
+    let by_name = |a: &Value, b: &Value| lumen::reader::natural_cmp(&t(a, "title"), &t(b, "title"));
+    match (sec, v.order) {
+        (_, 1) => l.sort_by(by_name),
+        (0, 2) => l.sort_by(|a, b| n(b, "unread").cmp(&n(a, "unread")).then_with(|| by_name(a, b))),
+        (0, 3) => l.sort_by_key(|x| std::cmp::Reverse(n(x, "latest_chapter").max(n(x, "last_update")))),
+        // (no writer: at the end)
+        (1.., 2) => l.sort_by(|a, b| (t(a, "author").is_empty(), t(a, "author")).cmp(&(t(b, "author").is_empty(), t(b, "author"))).then_with(|| by_name(a, b))),
+        (0, 4) | (1.., 3) => l.sort_by_key(|x| std::cmp::Reverse(added(x))),
+        _ => l.sort_by_key(|x| std::cmp::Reverse(n(x, "last_read").max(added(x)))),
+    }
+    l
+}
+fn section(ui: &AppWindow) -> usize { ui.global::<ReadState>().get_section().clamp(0, 3) as usize }
+fn set_view(ui: &AppWindow, v: View) {
+    let sec = section(ui);
+    if let Some(e) = engine() { e.app.db.set_kv(&format!("read.view.{}", SECTIONS[sec]), &format!("{} {}", v.order, v.only)); }
+    if sec == 0 { show_library(ui); } else { refresh(ui); }
+}
+fn arrange(ui: &AppWindow) {
+    use crate::menu::{choice, head};
+    let (sec, ic) = (section(ui), ui.global::<Icons>());
+    let v = view(sec);
+    let mut rows = vec![head("Order")];
+    rows.extend(orders(sec).iter().enumerate().map(|(i, t)| choice(&format!("o{i}"), match *t { "A to Z" => ic.get_sort_by_alpha(), "By writer" => ic.get_person(), "Most unread" => ic.get_auto_stories(), "Newest chapters" => ic.get_new_releases(), "Last added" => ic.get_add(), _ => ic.get_history() }, t, v.order == i)));
+    rows.push(head("Show"));
+    rows.extend(onlys(sec).iter().enumerate().map(|(i, t)| choice(&format!("s{i}"), match *t { "Everything" => ic.get_apps(), "Started" => ic.get_menu_book(), "Downloaded" | "On this phone" => ic.get_download_done(), _ => ic.get_visibility_off() }, t, v.only == i)));
+    crate::menu::open(ui, "Your library", "", rows, move |ui, k| { let n = k[1..].parse().unwrap_or(0); set_view(ui, if k.starts_with('o') { View { order: n, ..v } } else { View { only: n, ..v } }); });
+}
+
 /// Loads pictures into a card model (posters).
 fn load_cards(ui: &AppWindow, which: &'static str, paths: Vec<String>, gen_check: impl Fn(&AppWindow) -> bool + Send + Clone + 'static) {
     let Some(engine) = engine() else { return };
@@ -69,10 +184,8 @@ fn load_cards(ui: &AppWindow, which: &'static str, paths: Vec<String>, gen_check
                 let Some(ui) = w.upgrade() else { return };
                 if !check(&ui) { return; }
                 let m = match which {
-                    "library" => ui.global::<ReadState>().get_library(),
                     "continue" => ui.global::<ReadState>().get_continue_items(),
-                    "recent" => ui.global::<ReadState>().get_recent(),
-                    _ => ui.global::<BrowseState>().get_results(),
+                    _ => ui.global::<ReadState>().get_recent(),
                 };
                 if let Some(mut c) = m.row_data(i) { c.image = img.to_image(); c.has_image = true; m.set_row_data(i, c); }
             });
@@ -124,9 +237,7 @@ pub fn refresh(ui: &AppWindow) {
                         let rs = ui.global::<ReadState>();
                         rs.set_loading(false);
                         rs.set_updating(lib["updating"] == true);
-                        let mut manga = lib["manga"].as_array().cloned().unwrap_or_default();
-                        // most recently read first, then newest chapters
-                        manga.sort_by_key(|m| std::cmp::Reverse((m["last_read"].as_i64().unwrap_or(0)).max(m["fav_at"].as_i64().unwrap_or(0))));
+                        let manga = lib["manga"].as_array().cloned().unwrap_or_default();
                         let cats: Vec<(i64, String)> = lib["cats"].as_array().into_iter().flatten().map(|c| (c["id"].as_i64().unwrap_or(0), c["name"].as_str().unwrap_or("").to_string())).collect();
                         let mut names: Vec<SharedString> = vec!["All".into()];
                         names.extend(cats.iter().map(|c| SharedString::from(c.1.as_str())));
@@ -146,7 +257,7 @@ pub fn refresh(ui: &AppWindow) {
                         let rows: Vec<Row> = list.iter().map(|x| {
                             let mut r = row(x["id"].as_i64().unwrap_or(0), x["manga_title"].as_str().unwrap_or(""), format!("{} · {}", x["title"].as_str().unwrap_or(""), ago(x["at"].as_i64().unwrap_or(0))));
                             r.read = x["read"] == true;
-                            r.status = if x["status"] == "done" { "done".into() } else { "".into() };
+                            r.status = match x["status"].as_str().unwrap_or("") { s @ ("done" | "queued" | "downloading" | "error") => s, _ => "remote" }.into();
                             r.bookmark = x["bookmark"] == true;
                             r
                         }).collect();
@@ -229,32 +340,37 @@ pub fn refresh(ui: &AppWindow) {
                 let mut cont: Vec<Value> = home["continue"].as_array().cloned().unwrap_or_default().into_iter().filter(|i| !off || i["status"] == "done").collect();
                 // An audiobook is one book, in one file or in thirty: a file that stands alone is a book of its own, and of
                 // one in parts only the part you're in is under "Continue".
+                let alone = |s: &Value| s["url"].as_str().is_some_and(|u| u.starts_with("lumen:"));
+                let one = shelves.iter().find(|s| alone(s)).and_then(|s| s["id"].as_i64());
                 if section == 3 {
-                    let alone = |s: &Value| s["url"] == "lumen:audiobooks";
-                    let one = shelves.iter().find(|s| alone(s)).and_then(|s| s["id"].as_i64());
-                    let mut seen = std::collections::HashSet::new();
+                    let mut seen = HashSet::new();
                     cont.retain(|i| i["source_id"].as_i64() == one || seen.insert(i["source_id"].as_i64()));
-                    if let (Some(at), Some(sid)) = (shelves.iter().position(alone), one) {
-                        let l = crate::ENGINE.get().and_then(|e| e.app.db.items(&lumen::db::ItemQuery { source: Some(sid), sort: Some("title".into()), limit: Some(2000), ..Default::default() }).ok()).unwrap_or_default();
-                        let books: Vec<Value> = l.iter().filter(|i| !off || i.status == "done").map(|i| json!({ "item": i.id, "title": i.title, "author": i.uploader, "position": i.position, "duration": i.duration, "watched": i.watched, "status": i.status, "thumb": i.thumb })).collect();
-                        shelves.splice(at..=at, books);
-                    }
                 }
+                // Books that belong to no series each have their own cover here, not one shelf called "Books".
+                if let (Some(at), Some(sid)) = (shelves.iter().position(alone), one) {
+                    let l = crate::ENGINE.get().and_then(|e| e.app.db.items(&lumen::db::ItemQuery { source: Some(sid), sort: Some("title".into()), limit: Some(3000), ..Default::default() }).ok()).unwrap_or_default();
+                    let books: Vec<Value> = l.iter().filter(|i| !off || i.status == "done").map(|i| json!({ "item": i.id, "title": i.title, "author": i.uploader, "position": i.position, "duration": i.duration, "watched": i.watched, "status": i.status, "thumb": i.thumb, "last_read": i.last_played, "added_at": i.added_at })).collect();
+                    shelves.splice(at..=at, books);
+                }
+                let v = self::view(section);
+                rs.set_arranged(v.only > 0);
+                let shelves = arranged(shelves, section, v);
                 let cont_ids: Vec<i64> = cont.iter().filter_map(|i| i["id"].as_i64()).collect();
+                // (a few books are all on the screen already; a novel's chapters and the parts of an audiobook aren't titles)
                 let recent: Vec<Value> = home["recent"].as_array().cloned().unwrap_or_default().into_iter().filter(|i| !cont_ids.contains(&i["id"].as_i64().unwrap_or(0)) && (!off || i["status"] == "done"))
-                    .take(if section >= 2 { 0 } else { 20 }).collect(); // (a novel's chapters and the parts of an audiobook aren't titles: those are under "Your novels")
+                    .take(if section >= 2 || shelves.len() < 13 { 0 } else { 20 }).collect();
                 let item_card = |i: &Value| {
                     let d = i["duration"].as_f64().unwrap_or(0.0);
                     let p = i["position"].as_f64().unwrap_or(0.0);
-                    let mut c = card(i["id"].as_i64().unwrap_or(0), i["title"].as_str().unwrap_or(""), i["source_title"].as_str().unwrap_or("").to_string(), "".into(), if d > 0.0 { (p / d) as f32 } else { 0.0 }, i["status"] == "done");
+                    let mut c = card(i["id"].as_i64().unwrap_or(0), i["title"].as_str().unwrap_or(""), if ["Books", "Novels", "Comics", "Audiobooks"].contains(&i["source_title"].as_str().unwrap_or("")) { if d > 0.0 && p > 0.0 { format!("{}%", ((p / d * 100.0) as i32).max(1)) } else { i["uploader"].as_str().unwrap_or("").to_string() } } else { i["source_title"].as_str().unwrap_or("").to_string() }, "".into(), if d > 0.0 { (p / d) as f32 } else { 0.0 }, i["status"] == "done");
                     c.is_source = false;
                     c
                 };
-                rs.set_recent(model(recent.iter().map(item_card).collect()));
-                rs.set_library(model(shelves.iter().map(|s| {
+                rs.set_recent(model(carry(rs.get_recent(), recent.iter().map(item_card).collect())));
+                rs.set_library(model(carry(rs.get_library(), shelves.iter().map(|s| {
                     if let Some(id) = s["item"].as_i64() {
                         let d = s["duration"].as_f64().unwrap_or(0.0);
-                        let sub = match s["author"].as_str().unwrap_or("") { "" if d > 0.0 => crate::detail::how_long(d), a => a.to_string() };
+                        let sub = match s["author"].as_str().unwrap_or("") { "" if d > 0.0 && sec2 == 3 => crate::detail::how_long(d), a => a.to_string() };
                         let at = if d > 0.0 && s["watched"] != true { (s["position"].as_f64().unwrap_or(0.0) / d) as f32 } else { 0.0 };
                         let mut c = card(id, s["title"].as_str().unwrap_or(""), sub, "".into(), at, s["status"] == "done");
                         c.is_source = false;
@@ -264,10 +380,10 @@ pub fn refresh(ui: &AppWindow) {
                     let read = s["read"].as_i64().unwrap_or(0);
                     let sub = if total > 1 && read == 0 && sec2 == 3 { format!("{total} parts") } else if total > 1 { format!("{read} of {total}") } else { s["author"].as_str().unwrap_or("").to_string() };
                     card(s["id"].as_i64().unwrap_or(0), s["title"].as_str().unwrap_or(""), sub, "".into(), 0.0, s["downloaded"].as_i64().unwrap_or(0) > 0 && s["downloaded"] == s["total"])
-                }).collect()));
-                rs.set_continue_items(model(cont.iter().map(item_card).collect()));
+                }).collect())));
+                rs.set_continue_items(model(carry(rs.get_continue_items(), cont.iter().map(item_card).collect())));
                 let check = move |ui: &AppWindow| ui.global::<ReadState>().get_section() as usize == sec2;
-                load_cards(&ui, "library", shelves.iter().map(|s| match s["item"].as_i64() { Some(i) if s["status"] == "done" => format!("/api/read/item/{i}/cover"), Some(_) => s["thumb"].as_str().unwrap_or("").to_string(), None => format!("/api/cover/s/{}", s["id"].as_i64().unwrap_or(0)) }).collect(), check);
+                covers(&ui, "library", shelves.iter().map(|s| match s["item"].as_i64() { Some(i) if s["status"] == "done" => format!("/api/read/item/{i}/cover"), Some(_) => s["thumb"].as_str().unwrap_or("").to_string(), None => format!("/api/cover/s/{}", s["id"].as_i64().unwrap_or(0)) }).collect(), false);
                 let cover = |i: &Value| if i["status"] == "done" { format!("/api/read/item/{}/cover", i["id"].as_i64().unwrap_or(0)) } else { i["thumb"].as_str().unwrap_or("").to_string() };
                 load_cards(&ui, "continue", cont.iter().map(cover).collect(), check);
                 load_cards(&ui, "recent", recent.iter().map(cover).collect(), check);
@@ -287,15 +403,18 @@ fn show_library(ui: &AppWindow) {
     let cat = rs.get_cat();
     let (list, cats) = with(|s| (s.manga.clone(), s.cats.clone()));
     let want = if cat > 0 { cats.get(cat as usize - 1).map(|c| c.0) } else { None };
+    let v = view(0);
+    rs.set_arranged(v.only > 0);
     let shown: Vec<Value> = list.into_iter().filter(|m| !crate::net::off() || m["downloaded"].as_i64().unwrap_or(0) > 0).filter(|m| want.is_none_or(|c| m["cats"].as_array().is_some_and(|a| a.iter().any(|x| x.as_i64() == Some(c))))).collect();
-    rs.set_library(model(shown.iter().map(|m| {
+    let shown = arranged(shown, 0, v);
+    let cards = shown.iter().map(|m| {
         let unread = m["unread"].as_i64().unwrap_or(0);
         let new = m["new"].as_i64().unwrap_or(0);
         let badge = if new > 0 { format!("{new} new") } else if unread > 0 { unread.to_string() } else { String::new() };
         card(m["id"].as_i64().unwrap_or(0), m["title"].as_str().unwrap_or(""), m["src_name"].as_str().unwrap_or("").to_string(), badge, 0.0, m["downloaded"].as_i64().unwrap_or(0) > 0)
-    }).collect()));
-    let check = |ui: &AppWindow| ui.global::<ReadState>().get_section() == 0;
-    load_cards(ui, "library", shown.iter().map(|m| format!("/api/manga/cover/{}", m["id"].as_i64().unwrap_or(0))).collect(), check);
+    }).collect();
+    rs.set_library(model(carry(rs.get_library(), cards)));
+    covers(ui, "library", shown.iter().map(|m| format!("/api/manga/cover/{}", m["id"].as_i64().unwrap_or(0))).collect(), false);
 }
 
 // ---------------------------------------------------------------- series page
@@ -313,6 +432,9 @@ pub fn open_page(ui: &AppWindow, manga: bool, id: i64) {
     ps.set_summary("".into());
     ps.set_warning("".into());
     ps.set_check("".into());
+    ps.set_resume_label("".into());
+    let newest = engine().is_some_and(|e| e.app.db.kv("read.newest").as_deref() == Some("1"));
+    with(|s| { s.page_only = 0; s.page_newest = newest; s.page_from = Value::Null; });
     load_page(ui, true);
     // keep download states fresh while open
     let t = slint::Timer::default();
@@ -371,7 +493,7 @@ fn load_page(ui: &AppWindow, full: bool) {
                 ps.set_in_library(v["source"]["follow"] == true);
                 rows = v["items"].as_array().cloned().unwrap_or_default().into_iter().map(|mut i| { i["read"] = i["watched"].clone(); i }).collect();
             }
-            let newest = with(|s| { s.page_rows = rows.clone(); s.page_newest });
+            let newest = with(|s| { s.page_rows = rows.clone(); s.page_from = if manga { v.clone() } else { v["source"].clone() }; s.page_newest });
             ps.set_newest_first(newest);
             show_rows(&ui, &jobs);
             // resume: first unread (or the one in progress)
@@ -398,8 +520,12 @@ fn load_page(ui: &AppWindow, full: bool) {
 
 fn show_rows(ui: &AppWindow, jobs: &[lumen::jobs::Job]) {
     let ps = ui.global::<PageState>();
-    let (mut rows, newest) = with(|s| (s.page_rows.clone(), s.page_newest));
+    let (mut rows, newest, only) = with(|s| (s.page_rows.clone(), s.page_newest, s.page_only));
     if newest { rows.reverse(); }
+    rows.retain(|r| match only { 1 => r["read"] != true, 2 => r["status"] == "done", 3 => r["bookmark"] == true, _ => true });
+    ps.set_filtered(only > 0);
+    ps.set_total(with(|s| s.page_rows.len()) as i32);
+    ps.set_order_words(format!("{}{}", ["", "Unread, ", "Downloaded, ", "Bookmarked, "][only.min(3)], if only > 0 { if newest { "newest first" } else { "oldest first" } } else if newest { "Newest first" } else { "Oldest first" }).into());
     let manga = ps.get_manga();
     let list: Vec<Row> = rows.iter().map(|r| {
         let id = r["id"].as_i64().unwrap_or(0);
@@ -503,9 +629,9 @@ fn browse(ui: &AppWindow, fresh: bool) {
                     }
                     if with(|s| s.browse_items.is_empty()) { bs.set_note("Nothing found".into()); }
                     // covers for the new ones (row index = start + k)
-                    let paths: Vec<String> = (0..start).map(|_| String::new()).chain(items.iter().map(|it| it["cover"].as_str().unwrap_or("").to_string())).collect();
-                    let g = gen;
-                    load_cards(&ui, "browse", paths, move |_| with(|s| s.browse_gen) == g);
+                    let paths = with(|s| s.browse_items.iter().map(|it| it["cover"].as_str().unwrap_or("").to_string()).collect());
+                    if start == 0 { with(|s| s.covers.entry("browse").or_default().at = 0); }
+                    covers(&ui, "browse", paths, start > 0);
                 }
                 Err(e) => { let (words, check) = crate::check::split(&e.to_string()); bs.set_note(words.into()); bs.set_check(check.unwrap_or_default().into()); with(|s| s.browse_page = s.browse_page.saturating_sub(1)); }
             }
@@ -818,13 +944,30 @@ pub fn wire(ui: &AppWindow) {
         });
     });
     let w = ui.as_weak();
-    ps.on_flip_order(move || {
+    ps.on_flip_order(move || { if let Some(ui) = w.upgrade() { set_order(&ui, !with(|s| s.page_newest), with(|s| s.page_only)); } });
+    let w = ui.as_weak();
+    ps.on_menu(move |what, i| { if let Some(ui) = w.upgrade() { page_menu(&ui, &what, i); } });
+    let w = ui.as_weak();
+    rs.on_arrange(move || { if let Some(ui) = w.upgrade() { arrange(&ui); } });
+    let w = ui.as_weak();
+    rs.on_everything(move || { if let Some(ui) = w.upgrade() { let v = view(section(&ui)); set_view(&ui, View { only: 0, ..v }); } });
+    let w = ui.as_weak();
+    rs.on_near(move |n| { if let Some(ui) = w.upgrade() { near(&ui, "library", n.max(0) as usize); } });
+    let w = ui.as_weak();
+    rs.on_held(move |id, series| { if let Some(ui) = w.upgrade() { held(&ui, id as i64, series); } });
+    let w = ui.as_weak();
+    rs.on_get_row(move |i| {
         let Some(ui) = w.upgrade() else { return };
-        with(|s| s.page_newest = !s.page_newest);
-        ui.global::<PageState>().set_newest_first(with(|s| s.page_newest));
-        let jobs = engine().map(|e| e.app.jobs.snapshot()).unwrap_or_default();
-        show_rows(&ui, &jobs);
+        let m = ui.global::<ReadState>().get_updates();
+        let Some(mut r) = m.row_data(i.max(0) as usize) else { return };
+        if !crate::get::go_ahead(&ui, &r.status) { return; }
+        let id = r.id;
+        r.status = "queued".into();
+        m.set_row_data(i as usize, r);
+        ask(&ui, "/api/manga/chapters", json!({ "ids": [id], "action": "download" }), |_| String::new());
     });
+    let w = ui.as_weak();
+    rs.on_held_row(move |id| { if let Some(ui) = w.upgrade() { held(&ui, id as i64, false); } });
 
     let bs = ui.global::<BrowseState>();
     let w = ui.as_weak();
@@ -841,6 +984,10 @@ pub fn wire(ui: &AppWindow) {
     bs.on_more(move || { if let Some(ui) = w.upgrade() { browse(&ui, false); } });
     let w = ui.as_weak();
     bs.on_open_result(move |i| { if let Some(ui) = w.upgrade() { open_result(&ui, i as usize); } });
+    let w = ui.as_weak();
+    bs.on_near(move |n| { if let Some(ui) = w.upgrade() { near(&ui, "browse", n.max(0) as usize); } });
+    let w = ui.as_weak();
+    bs.on_held(move |i| { if let Some(ui) = w.upgrade() { held_result(&ui, i as usize); } });
 
     let ks = ui.global::<BookSearchState>();
     let w = ui.as_weak();
@@ -851,6 +998,220 @@ pub fn wire(ui: &AppWindow) {
     ks.on_add(move |i, dl| { if let Some(ui) = w.upgrade() { book_add(&ui, i as usize, dl); } });
 }
 
+// ---------------------------------------------------------------- what you can do with it
+
+fn set_order(ui: &AppWindow, newest: bool, only: usize) {
+    with(|s| { s.page_newest = newest; s.page_only = only; });
+    if let Some(e) = engine() { e.app.db.set_kv("read.newest", if newest { "1" } else { "0" }); }
+    ui.global::<PageState>().set_newest_first(newest);
+    let jobs = engine().map(|e| e.app.jobs.snapshot()).unwrap_or_default();
+    show_rows(ui, &jobs);
+}
+
+/// Asks the engine something and shows the lists again.
+fn ask(ui: &AppWindow, path: &'static str, body: Value, said: impl FnOnce(&Value) -> String + Send + 'static) {
+    let Some(engine) = engine() else { return };
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        match engine.call("POST", path, Some(body)).await {
+            Ok(v) => { let t = said(&v); if !t.is_empty() { crate::toast(w.clone(), t); } }
+            Err(e) => crate::toast(w.clone(), crate::manga::plain(&e.to_string()).to_string()),
+        }
+        let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { fresh(&ui); } });
+    });
+}
+fn fresh(ui: &AppWindow) { if ui.global::<PageState>().get_open() { load_page(ui, false); } if ui.get_tab() == crate::TAB_READ { refresh(ui); } }
+/// The same, with "Undo".
+fn away(ui: &AppWindow, method: &'static str, path: String, body: Option<Value>, said: String, close: bool) {
+    let w = ui.as_weak();
+    if close { close_page(ui); }
+    crate::rt().spawn(async move { crate::undo::call(w, method, &path, body, |_| said, fresh).await; });
+}
+fn mark_all(ui: &AppWindow, manga: bool, ids: Vec<i64>, read: bool) {
+    let n = ids.len();
+    let said = move |_: &Value| if read { format!("{n} marked as read") } else { format!("{n} marked as unread") };
+    if manga { ask(ui, "/api/manga/chapters", json!({ "ids": ids, "action": if read { "read" } else { "unread" } }), said) } else { ask(ui, "/api/items/bulk", json!({ "ids": ids, "action": if read { "watched" } else { "unwatched" } }), said) }
+}
+/// Your own file, or something Lumen downloaded?
+fn own(i: &lumen::db::Item) -> bool { i.url.starts_with("file:") || i.preset == "file" }
+
+/// The menus of a manga, novel or shelf: a chapter's, the page's own, downloading, and the order.
+fn page_menu(ui: &AppWindow, what: &str, i: i32) {
+    use crate::menu::{choice, danger, head, row};
+    let (ps, ic) = (ui.global::<PageState>(), ui.global::<Icons>());
+    let (manga, id, title, unit) = (ps.get_manga(), ps.get_id() as i64, ps.get_title().to_string(), ps.get_unit().to_string());
+    let (list, from) = with(|s| (s.page_rows.clone(), s.page_from.clone()));
+    let ids: Vec<i64> = list.iter().filter_map(|r| r["id"].as_i64()).collect();
+    let mut rows = vec![];
+    match what {
+        "order" => {
+            let (newest, only) = with(|s| (s.page_newest, s.page_only));
+            rows.extend([head("Order"), choice("old", ic.get_history(), "Oldest first", !newest), choice("new", ic.get_new_releases(), "Newest first", newest), head("Show")]);
+            rows.extend(["Everything", "Unread", "Downloaded", "Bookmarked"].iter().enumerate().filter(|(i, _)| manga || *i < 3).map(|(i, t)| choice(&i.to_string(), match i { 0 => ic.get_apps(), 1 => ic.get_visibility_off(), 2 => ic.get_download_done(), _ => ic.get_bookmark() }, t, only == i)));
+            crate::menu::open(ui, &title, "", rows, move |ui, k| match k { "old" => set_order(ui, false, only), "new" => set_order(ui, true, only), n => set_order(ui, newest, n.parse().unwrap_or(0)) });
+        }
+        "get" => {
+            let left = |f: &dyn Fn(&&Value) -> bool| list.iter().filter(|r| r["status"] != "done").filter(f).count();
+            let (all, unread) = (left(&|_| true), left(&|r| r["read"] != true));
+            if all == 0 { return crate::toast(ui.as_weak(), format!("{} on this phone already", if list.len() == 1 { "It's".to_string() } else { format!("All {} are", list.len()) })); }
+            if manga && unread > 5 { rows.push(row("5", ic.get_download(), "The next 5")); }
+            if manga && unread > 10 { rows.push(row("10", ic.get_download(), "The next 10")); }
+            if manga && unread > 0 && unread < all { rows.push(row("unread", ic.get_download(), &format!("Everything you haven't read ({unread})"))); }
+            rows.push(row("all", ic.get_download(), &format!("Everything ({all})")));
+            crate::menu::open(ui, "Download", &title, rows, |ui, k| ui.global::<PageState>().invoke_download_what(k.into()));
+        }
+        "row" => {
+            let Some(r) = ps.get_rows().row_data(i.max(0) as usize) else { return };
+            let it = engine().and_then(|e| e.app.db.item(r.id as i64));
+            let mine = it.as_ref().is_some_and(own);
+            rows.push(row("open", if unit == "part" { ic.get_play_arrow_fill() } else { ic.get_menu_book() }, if unit == "part" { "Listen" } else { "Read" }));
+            if r.status != "done" { rows.push(row("get", ic.get_download(), if r.status == "queued" || r.status == "downloading" { "Stop the download" } else { "Download" })); }
+            rows.push(if r.read { row("unread", ic.get_visibility_off(), "Mark as unread") } else { row("read", ic.get_check(), "Mark as read") });
+            if list.first().and_then(|f| f["id"].as_i64()) != Some(r.id as i64) && unit != "book" { rows.push(row("read_before", ic.get_done_all(), &format!("Mark every {unit} before it as read"))); }
+            if manga { rows.push(row("bookmark", ic.get_bookmark(), if r.bookmark { "Take the bookmark off" } else { "Bookmark" })); }
+            if r.status == "done" { rows.push(row("export", ic.get_folder_open(), "Save a copy in Downloads")); }
+            if r.status == "done" && !mine { rows.push(danger("remove-file", ic.get_delete(), "Delete the download", "")); }
+            if unit == "book" { rows.push(danger("gone", ic.get_delete(), "Remove from Lumen", if mine { "The file itself stays on your phone" } else { "" })); }
+            let (t, sub) = (r.title.to_string(), r.sub.to_string());
+            crate::menu::open(ui, &t, &sub, rows, move |ui, k| {
+                let ps = ui.global::<PageState>();
+                match k {
+                    "open" => open_item(ui, r.id as i64),
+                    "get" => ps.invoke_download(i),
+                    "export" => ps.invoke_export(i),
+                    "gone" => away(ui, "POST", "/api/items/bulk".into(), Some(json!({ "ids": [r.id], "action": "delete" })), format!("Removed “{}”", r.title), false),
+                    "read" | "unread" if !manga => mark_all(ui, false, vec![r.id as i64], k == "read"),
+                    k => ps.invoke_mark(i, k.into()),
+                }
+            });
+        }
+        _ => {
+            let s = |k: &str| from[k].as_str().unwrap_or("").to_string();
+            let local = s("kind") == "local" || s("kind") == "shelf" || s("src") == "local" || s("url").starts_with("local:") || s("url").starts_with("lumen:");
+            let read = list.iter().filter(|r| r["read"] == true).count();
+            if !local { rows.push(row("refresh", ic.get_refresh(), &format!("Look for new {unit}s"))); }
+            if manga { rows.push(row("cats", ic.get_label(), "Categories")); }
+            if read < list.len() { rows.push(row("read", ic.get_done_all(), "Mark everything as read")); }
+            if read > 0 { rows.push(row("unread", ic.get_visibility_off(), "Mark everything as unread")); }
+            if list.iter().any(|r| r["status"] == "done") { rows.push(row("export", ic.get_folder_open(), "Save copies in Downloads")); }
+            if manga && !local { rows.push(row("site", ic.get_public(), "Open its page on the web")); }
+            if manga { rows.push(row("move", ic.get_swap_horiz(), "Move to another source")); }
+            let sp = ui.global::<crate::SpaceState>();
+            if sp.get_exists() { rows.push(if sp.get_inside() { row("private", ic.get_lock_open(), "Move to the normal Lumen") } else { row("private", ic.get_lock(), "Move to my private space") }); }
+            let e = engine();
+            let saved: Vec<i64> = list.iter().filter(|r| r["status"] == "done").filter_map(|r| r["id"].as_i64()).filter(|i| e.as_ref().and_then(|e| e.app.db.item(*i)).is_some_and(|i| !own(&i))).collect();
+            if !saved.is_empty() { rows.push(danger("files", ic.get_delete(), "Delete the downloads", &format!("{} {unit}{} on this phone", saved.len(), if saved.len() == 1 { "" } else { "s" }))); }
+            if !manga { rows.push(danger("gone", ic.get_delete(), "Remove from Lumen", if local { "The files themselves stay on your phone" } else { "" })); }
+            if rows.is_empty() { return; }
+            crate::menu::open(ui, &title.clone(), &ps.get_sub(), rows, move |ui, k| {
+                let ps = ui.global::<PageState>();
+                match k {
+                    "refresh" => ps.invoke_refresh(),
+                    "cats" => ps.invoke_choose_cats(),
+                    "move" => ps.invoke_move_source(),
+                    "private" => ps.invoke_to_private(),
+                    "export" => ps.invoke_export(-1),
+                    "site" => ps.invoke_open_site(),
+                    "read" | "unread" => mark_all(ui, manga, ids, k == "read"),
+                    "files" => away(ui, "POST", "/api/items/bulk".into(), Some(json!({ "ids": saved, "action": "remove-file" })), "Deleted from this phone".into(), false),
+                    _ => away(ui, "DELETE", format!("/api/sources/{id}?files=true"), None, format!("Removed “{title}”"), true),
+                }
+            });
+        }
+    }
+}
+
+/// A finger held on a poster, or on a chapter in Updates or History.
+fn held(ui: &AppWindow, id: i64, series: bool) {
+    use crate::menu::{danger, row, row2};
+    let Some(engine) = engine() else { return };
+    let ic = ui.global::<Icons>();
+    let manga = section(ui) == 0;
+    let mut rows = vec![];
+    if series {
+        let Some(src) = engine.app.db.source(id) else { return };
+        let q = lumen::db::ItemQuery { source: Some(id), section: Some("*".into()), sort: Some("idx".into()), limit: Some(100_000), ..Default::default() };
+        let items = engine.app.db.items(&q).unwrap_or_default();
+        let next = items.iter().find(|i| !i.watched && i.position > 0.0).or_else(|| items.iter().find(|i| !i.watched));
+        let (read, started) = (items.iter().filter(|i| i.watched).count(), items.iter().any(|i| i.watched || i.position > 0.0));
+        if let Some(n) = next { rows.push(row2("go", if section(ui) == 3 { ic.get_play_arrow_fill() } else { ic.get_menu_book() }, if started { "Continue" } else { "Start" }, &n.title)); }
+        let (next, ids): (Option<i64>, Vec<i64>) = (next.map(|n| n.id), items.iter().map(|i| i.id).collect());
+        if manga && items.iter().any(|i| !i.watched && i.status != "done") { rows.push(row("get", ic.get_download(), "Download the next 5")); }
+        if manga { rows.push(row("cats", ic.get_label(), "Categories")); }
+        if read < items.len() { rows.push(row("read", ic.get_done_all(), "Mark everything as read")); }
+        if read > 0 { rows.push(row("unread", ic.get_visibility_off(), "Mark everything as unread")); }
+        let local = items.iter().any(own);
+        rows.push(if manga { danger("out", ic.get_delete(), "Take it out of your library", "") } else { danger("gone", ic.get_delete(), "Remove from Lumen", if local { "The files themselves stay on your phone" } else { "" }) });
+        let title = src.title.clone();
+        crate::menu::open(ui, &src.title, &format!("{read} of {} read", items.len()), rows, move |ui, k| match k {
+            "go" => if let Some(n) = next { open_item(ui, n) },
+            "get" => { let w = ui.as_weak(); crate::rt().spawn(async move { let Some(e) = self::engine() else { return }; let r = e.call("POST", &format!("/api/manga/m/{id}/download"), Some(json!({ "what": "5" }))).await; crate::toast(w, match r { Ok(v) => match v["queued"].as_i64().unwrap_or(0) { 0 => "Nothing new to download".into(), n => format!("Downloading {n}. See Downloads") }, Err(e) => crate::manga::plain(&e.to_string()).to_string() }); }); }
+            "cats" => { open_page(ui, true, id); ui.global::<PageState>().invoke_choose_cats(); }
+            "read" | "unread" => mark_all(ui, manga, ids, k == "read"),
+            "out" => away(ui, "POST", format!("/api/manga/m/{id}/library"), Some(json!({ "in": false })), format!("“{title}” is out of your library"), false),
+            _ => away(ui, "DELETE", format!("/api/sources/{id}?files=true"), None, format!("Removed “{title}”"), false),
+        });
+        return;
+    }
+    let Some(it) = engine.app.db.item(id) else { return };
+    let listen = it.section == "audiobook";
+    rows.push(row(if manga { "open" } else { "go" }, if listen { ic.get_play_arrow_fill() } else { ic.get_menu_book() }, if it.position > 0.0 && !it.watched { "Continue" } else if listen { "Listen" } else { "Read" }));
+    if it.source_id.and_then(|s| engine.app.db.source(s)).is_some_and(|s| !s.url.starts_with("lumen:")) { rows.push(row2("page", ic.get_auto_stories(), "Go to its page", &it.source_title)); }
+    if it.status != "done" { rows.push(row("get", ic.get_download(), "Download")); }
+    rows.push(if it.watched { row("unread", ic.get_visibility_off(), if listen { "Mark as not listened" } else { "Mark as unread" }) } else { row("read", ic.get_check(), if listen { "Mark as listened" } else { "Mark as read" }) });
+    if it.status == "done" { rows.push(row("export", ic.get_folder_open(), "Save a copy in Downloads")); }
+    if it.position > 0.0 && !it.watched && !manga { rows.push(row("start", ic.get_history(), "Take it out of Continue")); }
+    if manga && ui.global::<ReadState>().get_manga_view() == 2 { rows.push(row("forget", ic.get_history(), "Take it out of History")); }
+    if it.status == "done" && !own(&it) { rows.push(danger("file", ic.get_delete(), "Delete the download", "")); }
+    let alone = it.source_id.and_then(|s| engine.app.db.source(s)).is_some_and(|s| s.url.starts_with("lumen:"));
+    if alone { rows.push(danger("gone", ic.get_delete(), "Remove from Lumen", if own(&it) { "The file itself stays on your phone" } else { "" })); }
+    let (t, from) = (it.title.clone(), it.source_title.clone());
+    crate::menu::open(ui, &t, &from, rows, move |ui, k| match k {
+        "open" | "go" => open_item(ui, id),
+        "page" => if let Some(s) = it.source_id { open_page(ui, manga, s) },
+        "get" => { let said = |_: &Value| "Downloading. See Downloads".to_string(); if manga { ask(ui, "/api/manga/chapters", json!({ "ids": [id], "action": "download" }), said) } else { ask(ui, "/api/read/download", json!({ "ids": [id] }), said) } }
+        "read" | "unread" => mark_all(ui, manga, vec![id], k == "read"),
+        "export" => crate::export::open_ids(ui, &[id], &format!("Export “{}”", it.title)),
+        "forget" => if let Some(s) = it.source_id { ask(ui, "/api/manga/history/remove", json!({ "manga": s }), |_| "Taken out of History".into()) },
+        "start" => { let w = ui.as_weak(); crate::rt().spawn(async move { if let Some(e) = self::engine() { e.app.db.from_start(&[id]); } let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { fresh(&ui); } }); }); }
+        "file" => away(ui, "POST", "/api/items/bulk".into(), Some(json!({ "ids": [id], "action": "remove-file" })), "Deleted from this phone".into(), false),
+        _ => away(ui, "POST", "/api/items/bulk".into(), Some(json!({ "ids": [id], "action": "delete" })), format!("Removed “{}”", it.title), false),
+    });
+}
+
+/// A finger held on something a source has.
+fn held_result(ui: &AppWindow, i: usize) {
+    use crate::menu::row;
+    let (src, it) = with(|s| (s.browse_src.clone(), s.browse_items.get(i).cloned()));
+    let Some(it) = it else { return };
+    let ic = ui.global::<Icons>();
+    let has = it["in_library"] == true;
+    let mut rows = vec![row("open", ic.get_menu_book(), "Open")];
+    if !has { rows.push(row("add", ic.get_favorite(), "Put it in your library")); }
+    let t = it["title"].as_str().unwrap_or("").to_string();
+    crate::menu::open(ui, &t, if has { "In your library" } else { "" }, rows, move |ui, k| {
+        if k == "open" { return open_result(ui, i); }
+        let (Some(engine), w) = (self::engine(), ui.as_weak()) else { return };
+        crate::rt().spawn(async move {
+            let r = engine.call("POST", "/api/manga/open", Some(json!({ "src": src, "url": it["url"], "title": it["title"], "cover": it["cover"], "library": true }))).await;
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = w.upgrade() else { return };
+                match r {
+                    Ok(v) => {
+                        with(|s| if let Some(x) = s.browse_items.get_mut(i) { x["in_library"] = json!(true); x["id"] = v["id"].clone(); });
+                        let m = ui.global::<BrowseState>().get_results();
+                        if let Some(mut c) = m.row_data(i) { c.badge = "In library".into(); m.set_row_data(i, c); }
+                        // (its chapters come along, so Updates and the numbers are right from the start)
+                        if let (Some(id), Some(e)) = (v["id"].as_i64(), self::engine()) { crate::rt().spawn(async move { let _ = e.call("POST", &format!("/api/manga/m/{id}/refresh"), None).await; }); }
+                        crate::toast(ui.as_weak(), "In your library".into());
+                    }
+                    Err(e) => crate::toast(ui.as_weak(), format!("Couldn't add it: {}", crate::manga::plain(&e.to_string()))),
+                }
+            });
+        });
+    });
+}
+
 fn close_page(ui: &AppWindow) {
     ui.global::<PageState>().set_open(false);
     with(|s| s.timer = None);
@@ -859,3 +1220,29 @@ fn close_page(ui: &AppWindow) {
 
 /// Back inside Read; true if handled.
 pub fn page_back(ui: &AppWindow) -> bool { ui.global::<PageState>().get_open() && { close_page(ui); true } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn names(l: &[Value]) -> Vec<&str> { l.iter().map(|x| x["title"].as_str().unwrap()).collect() }
+    #[test]
+    fn library_order() {
+        let l = vec![
+            json!({ "title": "The Zoo", "unread": 3, "total": 9, "downloaded": 0, "last_read": 50, "fav_at": 1 }),
+            json!({ "title": "Apple 10", "unread": 0, "total": 4, "downloaded": 2, "last_read": 0, "fav_at": 80 }),
+            json!({ "title": "apple 9", "unread": 7, "total": 7, "downloaded": 0, "last_read": 0, "fav_at": 5 }),
+        ];
+        let o = |order, only| arranged(l.clone(), 0, View { order, only });
+        assert_eq!(names(&o(0, 0)), ["Apple 10", "The Zoo", "apple 9"]);
+        assert_eq!(names(&o(1, 0)), ["apple 9", "Apple 10", "The Zoo"]);
+        assert_eq!(names(&o(2, 0)), ["apple 9", "The Zoo", "Apple 10"]);
+        assert_eq!(names(&o(0, 1)), ["The Zoo", "apple 9"]);
+        assert_eq!(names(&o(0, 2)), ["The Zoo"]);
+        assert_eq!(names(&o(0, 3)), ["Apple 10"]);
+        // books: one alone and a series; no writer comes last
+        let b = vec![json!({ "item": 1, "title": "B", "author": "", "watched": true, "status": "done" }), json!({ "title": "A", "author": "Zed", "read": 1, "total": 3, "downloaded": 0 })];
+        assert_eq!(names(&arranged(b.clone(), 1, View { order: 2, only: 0 })), ["A", "B"]);
+        assert_eq!(names(&arranged(b.clone(), 1, View { order: 0, only: 1 })), ["A"]);
+        assert_eq!(names(&arranged(b, 1, View { order: 0, only: 2 })), ["B"]);
+    }
+}

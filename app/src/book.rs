@@ -503,6 +503,7 @@ pub fn wire(ui: &AppWindow) {
     on!(on_seek, |ui, f| {
         let rs = state(ui);
         if rs.get_kind() == "text" { let view = ui.window().size().height as f32 / ui.window().scale_factor(); let h = with(|o| o.height); scroll_to(ui, f * (h - view).max(0.0)); }
+        else if rs.get_mode() == "webtoon" { crate::reader::strip_to(ui, f); }
         else { let n = rs.get_pages().row_count(); crate::reader::jump_to(ui, (f * n.saturating_sub(1) as f32).round() as usize); }
     });
 }

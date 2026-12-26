@@ -101,7 +101,7 @@ pub fn go_on(ui: &AppWindow) {
             reader::with(|o| { o.translating = false; if let Some(x) = o.english.get_mut(i) { *x = true; } });
             let rs = ui.global::<ReaderState>();
             match r {
-                Ok(Some((pix, ratio))) => if rs.get_english() { let m = rs.get_pages(); if let Some(mut p) = m.row_data(i) { p.image = pix.to_image(); p.has_image = true; p.ratio = ratio; m.set_row_data(i, p); } },
+                Ok(Some((pix, ratio))) => if rs.get_english() { let m = rs.get_pages(); if let Some(mut p) = m.row_data(i) { p.image = pix.to_image(); p.parts = Default::default(); p.has_image = true; p.ratio = ratio; m.set_row_data(i, p); } },
                 Ok(None) => {}
                 // (the pages stay as they are; asking again for every page would only say the same)
                 Err(e) => { rs.set_english(false); crate::toast(ui.as_weak(), format!("Couldn't translate: {e}")); }

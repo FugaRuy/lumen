@@ -8,8 +8,12 @@ use std::rc::Rc;
 type Pick = Box<dyn FnOnce(&AppWindow, &str)>;
 thread_local! { static PICK: RefCell<Option<Pick>> = const { RefCell::new(None) }; }
 
-pub fn row(key: &str, icon: Image, title: &str) -> MenuRow { MenuRow { key: key.into(), title: title.into(), sub: "".into(), icon, danger: false } }
+pub fn row(key: &str, icon: Image, title: &str) -> MenuRow { MenuRow { key: key.into(), title: title.into(), sub: "".into(), icon, danger: false, on: false } }
 pub fn row2(key: &str, icon: Image, title: &str, sub: &str) -> MenuRow { MenuRow { sub: sub.into(), ..row(key, icon, title) } }
+/// One of a few to choose from; the chosen one has a check.
+pub fn choice(key: &str, icon: Image, title: &str, on: bool) -> MenuRow { MenuRow { on, ..row(key, icon, title) } }
+/// The name of the rows below it.
+pub fn head(title: &str) -> MenuRow { row("", Image::default(), title) }
 pub fn danger(key: &str, icon: Image, title: &str, sub: &str) -> MenuRow { MenuRow { danger: true, ..row2(key, icon, title, sub) } }
 
 /// Shows the sheet; `pick` gets the key of the row that was tapped.

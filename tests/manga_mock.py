@@ -1,6 +1,6 @@
 """Two pretend manga sites for testing Lumen's sources (no real sites involved).
 Madara-style on 127.0.0.1:9941, MangaThemesia-style on 127.0.0.2:9942."""
-import io, json, sys, threading, urllib.parse
+import io, json, os, sys, threading, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from PIL import Image, ImageDraw
 
@@ -12,6 +12,11 @@ SERIES = {  # slug: (title, chapters, how chapters load)
 }
 for i in range(4, 13):
     SERIES[f"filler-{i}"] = (f"Filler Tale {i}", 1, "page")
+if os.environ.get("BIG"):  # a very long one, and a lot of them
+    SERIES["strip"] = ("A Very Long Strip", 3, "page")
+    SERIES["epic"] = ("The Endless Epic of a Hero Who Never Gets Home", 1187, "page")
+    for i in range(1, 221):
+        SERIES[f"many-{i}"] = (f"{['Silent', 'Crimson', 'Paper', 'Winter', 'Golden', 'Hollow', 'Little'][i % 7]} {['Harbour', 'Garden', 'Machine', 'Letters', 'Kingdom', 'Road', 'Lamp', 'Orchard'][i % 8]} {i}", i % 40 + 1, "page")
 IMG = {}
 
 def png(text, w=700, h=1000, tall=False):
@@ -58,6 +63,11 @@ class Madara(BaseHTTPRequestHandler):
             ref = self.headers.get("Referer", "")
             if not ref.startswith(self.base + "/series/"): return self.send("no hotlinking", "text/plain", 403)
             _, _, slug, ch, pg = p.split("/")
+            if slug == "strip":
+                if pg == "3.png" and STATE.get("lost", 0) < 2: STATE["lost"] = STATE.get("lost", 0) + 1; return self.send("busy", "text/plain", 503)
+                im = Image.new("RGB", (800, 13000), (250, 250, 250)); d = ImageDraw.Draw(im)
+                for y in range(0, 13000, 100): d.line([(0, y), (800, y)], fill=(200, 200, 210)); d.text((40, y + 20), f"chapter {ch} page {pg} at {y}: small letters stay sharp", fill=(20, 20, 20), font_size=26)
+                b = io.BytesIO(); im.save(b, "PNG"); return self.send(b.getvalue(), "image/png")
             return self.send(png(f"{SERIES[slug][0]} - chapter {ch} - page {pg.split('.')[0]}"), "image/png")
         if p in ("/series/", ) or p.startswith("/series/page/"):
             page = int(p.split("/")[3]) if p.startswith("/series/page/") else 1
