@@ -9,7 +9,7 @@ import { WelcomeState, WelcomeScreen, BackRow } from "welcome.slint";
 import { TestState, TestRow, TestStep, TesterScreen } from "tester.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, Shelf, NavDest, NavBar, TopBar, IconButton, ShelfRow, EmptyState, Label, StateLayer } from "components.slint";
+import { Card, Shelf, NavDest, NavBar, NavRail, TopBar, IconButton, ShelfRow, EmptyState, Label, StateLayer } from "components.slint";
 import { ClipState } from "clip.slint";
 import { SpaceScreen } from "space.slint";
 import { PlayerScreen, PlayerState, Piece } from "player.slint";
@@ -199,6 +199,17 @@ export component AppWindow inherits Window {
     property <length> top: root.fake-top >= 0 ? root.fake-top : self.safe-area-insets.top;
     property <length> bottom: root.fake-bottom >= 0 ? root.fake-bottom : self.safe-area-insets.bottom;
 
+    // The phone on its side: the tabs are at the left then.
+    property <bool> sideways: root.width > root.height && root.height < 520px;
+    // (the order Ruy asked for; app/src/lib.rs has the numbers)
+    property <[NavDest]> tabs: [
+        { label: "Music", icon: Icons.music-note, icon-active: Icons.music-note-fill },
+        { label: "YouTube", icon: Icons.smart-display, icon-active: Icons.smart-display-fill },
+        { label: "Watch", icon: Icons.movie, icon-active: Icons.movie-fill },
+        { label: "Read", icon: Icons.menu-book, icon-active: Icons.menu-book-fill },
+        { label: "Settings", icon: Icons.settings, icon-active: Icons.settings-fill },
+    ];
+
     // (behind the bottom bar: see there)
     Warm { x: 0; y: root.height - root.bottom - 64px; width: 100%; height: 64px; soft: Art.glow; solid: Art.solid; ready: !PlayerState.open && !WelcomeState.open; }
 
@@ -210,7 +221,17 @@ export component AppWindow inherits Window {
         || MusicPage.open || ListState.open || DetailState.open || ConnectState.open;
     // While the player is open nothing else is drawn: the video is underneath it.
     if !PlayerState.open: Glow { visible: !root.covered; }
-    if !PlayerState.open: Rectangle { visible: !root.covered; VerticalLayout {
+    if !PlayerState.open: Rectangle { visible: !root.covered; HorizontalLayout {
+        if root.sideways: NavRail {
+            current <=> root.tab;
+            left-inset: root.safe-area-insets.left; top-inset: root.top; bottom-inset: root.bottom;
+            inks: root.tab-inks;
+            items: root.tabs;
+            reselected(i) => { root.tab-reselected(i); }
+        }
+        VerticalLayout {
+        padding-right: root.sideways ? root.safe-area-insets.right : 0px;
+        padding-bottom: root.sideways ? root.bottom : 0px;
         Pull {
             vertical-stretch: 1;
             enabled: root.tab != 4;
@@ -242,19 +263,13 @@ export component AppWindow inherits Window {
         if root.bar && !root.tv-bar: MiniPlayer { }
         if root.tv-bar: CastBar { }
         NetLine { }
-        NavBar {
+        if !root.sideways: NavBar {
             current <=> root.tab;
             bottom-inset: root.bottom;
             inks: root.tab-inks;
             reselected(i) => { root.tab-reselected(i); }
-            items: [
-                // (the order Ruy asked for; app/src/lib.rs has the numbers)
-                { label: "Music", icon: Icons.music-note, icon-active: Icons.music-note-fill },
-                { label: "YouTube", icon: Icons.smart-display, icon-active: Icons.smart-display-fill },
-                { label: "Watch", icon: Icons.movie, icon-active: Icons.movie-fill },
-                { label: "Read", icon: Icons.menu-book, icon-active: Icons.menu-book-fill },
-                { label: "Settings", icon: Icons.settings, icon-active: Icons.settings-fill },
-            ];
+            items: root.tabs;
+        }
         }
     } }
 

@@ -297,7 +297,7 @@ fn wire(ui: &AppWindow) {
     let t = slint::Timer::default();
     t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1500), move || {
         // (not on the screen: nothing can be shared, tapped or shaken)
-        let Some(ui) = weak.upgrade().filter(|_| smooth::on_screen()) else { return };
+        let Some(ui) = weak.upgrade().filter(|_| smooth::on_screen() || !cfg!(target_os = "android")) else { return };
         own::poll(&ui);
         again::note(&ui);
         settings::refresh_vpn(&ui);

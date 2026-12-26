@@ -244,6 +244,7 @@ export component VideoRow inherits Rectangle {
 }
 
 export component YouTubeTab inherits Rectangle {
+    property <bool> low: self.width > self.height && self.height < 520px;
     in property <length> top-inset;
     VerticalLayout {
         TopBar {
@@ -294,11 +295,16 @@ export component YouTubeTab inherits Rectangle {
             changed content-y => {
                 Tops.at = self.content-y > -4px;
                 Places.keep("yt" + YtState.view, self.content-y);
-                let card = (self.width - 24px) * 9 / 16 + 92px;
+                let card = root.low ? 106px : (self.width - 24px) * 9 / 16 + 92px;
                 YtState.scrolled(Math.floor(-self.content-y / card));
                 if -self.content-y + self.visible-height > YtState.feed.length * card - 3 * card { YtState.more(); }
             }
-            for v[i] in YtState.feed: VideoCard { v: v; clicked => { YtState.open(i); } get => { YtState.get(i); } held => { YtState.held(i); } }
+            // (the phone on its side: a card is higher than the screen then)
+            for v[i] in YtState.feed: Rectangle {
+                height: root.low ? 106px : (self.width - 24px) * 9 / 16 + 92px;
+                if !root.low: VideoCard { v: v; clicked => { YtState.open(i); } get => { YtState.get(i); } held => { YtState.held(i); } }
+                if root.low: VideoRow { v: v; clicked => { YtState.open(i); } get => { YtState.get(i); } held => { YtState.held(i); } }
+            }
         }
     }
 }

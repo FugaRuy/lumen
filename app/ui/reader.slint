@@ -331,9 +331,9 @@ export component ReaderScreen inherits Rectangle {
             HorizontalLayout {
                 padding-top: 32px;
                 alignment: space-between;
-                if ReaderState.has-prev: TextButton { text: "‹ Previous chapter"; ink: root.fg; clicked => { ReaderState.chapter-step(-1); } }
+                if ReaderState.has-prev && ReaderState.error == "": TextButton { text: "‹ Previous chapter"; ink: root.fg; clicked => { ReaderState.chapter-step(-1); } }
                 Rectangle { }
-                if ReaderState.has-next: TextButton { text: "Next chapter ›"; ink: root.fg; clicked => { ReaderState.chapter-step(1); } }
+                if ReaderState.has-next && ReaderState.error == "": TextButton { text: "Next chapter ›"; ink: root.fg; clicked => { ReaderState.chapter-step(1); } }
             }
         }
     }

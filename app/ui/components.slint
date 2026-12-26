@@ -427,7 +427,56 @@ export struct NavDest {
     icon-active: image,
 }
 
-/// Material 3 navigation bar: 64 dp + gesture inset, pill 56×32, 24 dp icons, Label Medium.
+/// One tab in the bar or the rail: pill 56×32, 24 dp icon, Label Medium.
+component NavItem inherits Rectangle {
+    in property <NavDest> item;
+    in property <TabInk> ink;
+    in property <bool> active;
+    in property <bool> last;     // (Settings: holding it opens the private space)
+    callback picked();
+    VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+        Rectangle {
+            height: 32px;
+            pill := Rectangle {
+                width: root.active ? 56px : 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: root.active ? root.ink.pill : root.ink.pill.with-alpha(0);
+                animate width, background { duration: Theme.medium; easing: cubic-bezier(0.2, 0, 0, 1); }
+                StateLayer {
+                    width: 56px;
+                    border-radius: 16px;
+                    pressed: nta.pressed;
+                    hover: nta.has-hover;
+                }
+            }
+            Image {
+                source: root.active ? root.item.icon-active : root.item.icon;
+                width: 24px;
+                height: 24px;
+                colorize: root.active ? root.ink.ink : root.ink.bright.with-alpha(0.8);
+            }
+        }
+        Label {
+            text: root.item.label;
+            font-size: Type.label-medium;
+            font-weight: root.active ? 700 : Type.medium;
+            color: root.active ? root.ink.bright : Theme.on-surface-variant;
+            horizontal-alignment: center;
+        }
+    }
+    property <bool> held;
+    // Held: the private space, when it isn't in Settings (or is).
+    Timer { interval: 550ms; running: nta.pressed && root.last && SpaceState.exists; triggered => { root.held = true; SpaceState.enter(); } }
+    nta := TouchArea {
+        pointer-event(e) => { if e.kind == PointerEventKind.down { root.held = false; } }
+        clicked => { if !root.held { root.picked(); } }
+    }
+}
+
+/// Material 3 navigation bar: 64 dp + gesture inset.
 export component NavBar inherits Rectangle {
     in property <[NavDest]> items;
     in property <[TabInk]> inks;
@@ -438,52 +487,32 @@ export component NavBar inherits Rectangle {
     background: Theme.surface-container;
     HorizontalLayout {
         padding-bottom: root.bottom-inset;
-        for item[i] in root.items: Rectangle {
+        for item[i] in root.items: NavItem {
             horizontal-stretch: 1;
-            property <bool> active: root.current == i;
-            VerticalLayout {
-                alignment: center;
-                spacing: 4px;
-                Rectangle {
-                    height: 32px;
-                    pill := Rectangle {
-                        width: active ? 56px : 32px;
-                        height: 32px;
-                        border-radius: 16px;
-                        background: active ? root.inks[i].pill : root.inks[i].pill.with-alpha(0);
-                        animate width, background { duration: Theme.medium; easing: cubic-bezier(0.2, 0, 0, 1); }
-                        StateLayer {
-                            width: 56px;
-                            border-radius: 16px;
-                            pressed: nta.pressed;
-                            hover: nta.has-hover;
-                        }
-                    }
-                    Image {
-                        source: active ? item.icon-active : item.icon;
-                        width: 24px;
-                        height: 24px;
-                        colorize: active ? root.inks[i].ink : root.inks[i].bright.with-alpha(0.8);
-                    }
-                }
-                Label {
-                    text: item.label;
-                    font-size: Type.label-medium;
-                    font-weight: active ? 700 : Type.medium;
-                    color: active ? root.inks[i].bright : Theme.on-surface-variant;
-                    horizontal-alignment: center;
-                }
-            }
-            property <bool> held;
-            // Held: the private space, when it isn't in Settings (or is).
-            Timer { interval: 550ms; running: nta.pressed && i == 4 && SpaceState.exists; triggered => { held = true; SpaceState.enter(); } }
-            nta := TouchArea {
-                pointer-event(e) => { if e.kind == PointerEventKind.down { held = false; } }
-                clicked => {
-                    if held { return; }
-                    if root.current == i { root.reselected(i); } else { root.current = i; }
-                }
-            }
+            item: item; ink: root.inks[i]; active: root.current == i; last: i == 4;
+            picked => { if root.current == i { root.reselected(i); } else { root.current = i; } }
+        }
+    }
+}
+/// The same with the phone on its side: at the left, because there's little height.
+export component NavRail inherits Rectangle {
+    in property <[NavDest]> items;
+    in property <[TabInk]> inks;
+    in-out property <int> current;
+    in property <length> left-inset;
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    callback reselected(int);
+    width: 80px + left-inset;
+    background: Theme.surface-container;
+    VerticalLayout {
+        padding-left: root.left-inset;
+        padding-top: root.top-inset;
+        padding-bottom: root.bottom-inset;
+        for item[i] in root.items: NavItem {
+            vertical-stretch: 1;
+            item: item; ink: root.inks[i]; active: root.current == i; last: i == 4;
+            picked => { if root.current == i { root.reselected(i); } else { root.current = i; } }
         }
     }
 }
