@@ -183,5 +183,5 @@ try:
     ok(False, "challenged site should fail")
 except urllib.error.HTTPError as e:
     msg = e.read().decode()
-    ok("[check:http://127.0.0.1:9943]" in msg and "Cloudflare" in msg, "challenge recognised, offers Pass the check")
+    ok("[check:http://127.0.0.1:9943]" in msg and "a person" in msg, "challenge recognised, offers Pass the check")
 print("ALL GOOD")

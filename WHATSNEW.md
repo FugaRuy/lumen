@@ -1,49 +1,25 @@
 What's new in Lumen, for the screen after an update and for the download page. One line each, newest version only.
 
-- The sources are back on the page of a movie or show from your library, with the filters. The library had a page of its own without them; now there is one page, however you open it
-- Pick for me no longer stays on top of a video you open from it, nor in the small window. No page can any more
-- Chapters called "00:00:00.000" are now Chapter 1, 2, 3
-- A new video player: one big play button in the colour of the tab, a thicker bar cut in chapters, the title, the time and your battery at the top, when it ends, and rounded groups of buttons within reach of your thumbs
-- New in the player: previous and next episode, a list of the episodes, a sleep timer that fades the sound out, repeat, screenshots (Downloads/Lumen/Screenshots), brightness, contrast and colour, sound up to 300 %, and the size, colour and place of subtitles
-- Leave Lumen while a video plays and it goes on in a small window, with its own buttons. Headphone buttons work for videos too. Settings → Playback turns the small window off
-- Casting to a TV or speaker: videos, YouTube, songs and podcasts, on Chromecasts, TVs with Google's casting and most other TVs (Samsung, LG, Sony, …). Lumen turns what a TV can't play into what it can, subtitles go along, and your phone is the remote control. It's off until you switch it on in Settings → Playback, and while it's off there's no button for it anywhere
-- The speaker and TV button that your phone puts on the music card can go: Settings → Playback. The card gets smaller then, without the time bar
-- The percentage in a download circle is no longer cut off
-- Downloads from YouTube, of songs and of links that are a file start within a second or two instead of 15 to 20: Lumen gets them itself now, in four pieces at once. Pausing keeps everything that came in, also when Lumen closes. The percentage counts picture and sound together
-- Watching: the phone's status bar stays away while a video plays. It came back with your first tap and stayed
-- Fit, Fill and Stretch go by the movie itself. Many movies have black bars inside the video: those counted too, so the movie stayed small in Fit and kept black edges in Fill and Stretch. Settings → Playback → Black bars in a movie
-- Subtitles stay on the screen and keep their size in Fit, Fill and Stretch, and leave the buttons free
-- The small picture above the slider goes away when you let go, and Up next no longer lies over the buttons of the small YouTube player
-- Scrolling: a list follows your finger from its first movement. Quick swipes did nothing before, longer ones stood still for a tenth of a second and then jumped
-- A tap on a list that still glides only stops it (it opened what was passing by). Rows of covers follow the curve of your thumb. A finger that rested on a list can scroll it
-- One picture for every beat of your 120 Hz screen, with even steps, and what makes the first scroll after installing stutter is done while Lumen opens
-- The new logo on phones that kept showing the old one: Lumen has a new internal name, so your phone sees a new app. It installs next to an older Lumen. Make a backup in the old one, get it back in the new one, then uninstall the old one
-- Every Lumen has its own number now, also in the name of its file
-- The new logo everywhere: also when your phone gives icons its own colours, in notifications, and inside the app
-- A big clean-up: dozens of bugs fixed, and fewer buttons, typed numbers and technical words
-- Your own add-ons: any link of theirs works, also the page where you set them up, and links that need more than an address play straight away
-- Sound and subtitles stay in the language you chose, also in the next episode. Speed stays when the quality changes
-- The lock screen shows the cover of the song that's playing. Podcasts have 10 seconds back and 30 on there
-- A mix doesn't end any more, and a song that won't play is passed over
-- Audiobooks → Browse: LibriVox, with the most listened to ones ready
-- Private space: a second Lumen behind a code or your fingerprint, with its own library, history, searches and downloads. Settings → Private space. It locks after a minute away and goes along in your backup, locked. The lock on a title's page moves it there
-- English subtitles for a video that has none: in the player, subtitles → Write English subtitles. Your phone listens and writes them, whatever language it is. The first time it gets 375 MB for that; after that it works without internet
-- Manga in English: Japanese pages turn English while you read (English, at the bottom of the reader). Your phone reads the bubbles and writes the English in them. The first time it gets 612 MB; after that it works without internet
-- Make a clip: the three dots in the player → a piece of any video as a video, a GIF or only the sound, no bigger than 10, 25 or 50 MB if you want, with a button to share it
-- Fit in so many MB: tap the ✓ of a downloaded video → Fit in so many MB
-- YouTube: subtitles, translated to English when there are none
-- YouTube: comments with their answers, Watch later (its own tab), Play next (hold a video), and search by order, date and length
-- YouTube: calmer titles and pictures without the shouting, and about how many dislikes. Both can be turned off in Settings → YouTube
-- Skip intro and Skip ending buttons for shows and anime, when someone has noted where they are. Settings → Playback can make it skip by itself
-- Chapters show as gaps in the bar, with a list, and a small picture shows where you are while you drag
-- Night sound under the three dots in the player: speech louder, explosions softer (your phone's own sound does it)
-- Subtitles too early or too late? The three dots in the player put them right with two taps
-- Books: hold a word to see what it means, mark the sentence in a colour, or write a note
-- Books: contents, bookmarks, all your notes together (you can share them), and finding a word in the whole book
-- Books: a real book letter, more or less room between lines, and Kindle files (MOBI, AZW3) that aren't locked by Amazon
-- Auto-scroll for books and webtoons, auto-turn for manga pages, with a speed you choose
-- Manga: empty borders are cut off, and two pages next to each other when you turn your phone. Both can be turned off under Look
-- Pick for me (the dice at the top of Watch, Read and Music): spins through things that are yours, that fit you, or pure chance. Say how much time you have
-- Same story: a title's page shows its manga, light novel, book, opening songs or soundtrack
-- Songs: slowed + reverb, sped up, or your own mix (the sound button in the player)
-- Songs: change a song's title, artist, album and cover (three dots → Edit)
+- Android sometimes closes Lumen in the background. Open it again and you're where you were: the same page, the same chapter, and your last song paused in the bar at the bottom with its queue
+- With the phone on its side, the players for music, podcasts and audiobooks show their cover on the left and their buttons on the right. The buttons used to fall off the screen
+- Every video starts clean: no picture, subtitles or buttons left over from the one before
+- The picture of a video makes room beside a panel, so you see what a setting does while you change it
+- A missing or damaged file says what's wrong and what you can do, instead of a black screen
+- A video from the internet that breaks off goes on where it stopped by itself
+- Continue watching gives the next episode when you finished one, with one card per show. A link that no longer works is replaced by itself
+- Movies and shows: choose how much of a show to download (this episode, the season, everything). Hold any poster for its menu
+- Back closes one thing at a time, on every page, also questions and menus
+- Search shows what you already have first, on every tab. The keyboard stays while you type
+- Music: a shorter song menu that's the same everywhere, swipe the cover for the next song, playlists as they are on YouTube Music now
+- Podcasts have dates, notes and square pictures. Audiobooks have their chapters
+- Books: long chapters no longer stutter, tables and lists look like tables and lists, and a search result opens at the right line. A folder of pages is one novel
+- Manga: a library with hundreds of titles stays fast, with an order and filters. Webtoons are recognised, keep their place and are sharp
+- Your own videos: a picture out of each one, readable names, and new or deleted files are noticed when you come back to Lumen
+- Downloads wait for the internet and try again by themselves, after a restart too. One row per show or manga
+- Without internet, or with a slow one: posters and thumbnails stay on your phone, every page says what's wrong and has a Try again button, and it also tries again by itself
+- Settings: a change is always kept, also when Lumen is closed right after. YouTube has its own switch for playing the next video by itself: Settings → YouTube
+- Storage: honest numbers in tiles. Your own files are counted apart from Lumen's downloads
+- Backup: your own books, covers and written subtitles go along too
+- Private space: a title you move there leaves nothing behind in the normal Lumen, not in Continue, not in its pictures
+- Casting: when the TV disappears, the place where you were is kept. The bar at the bottom says where it plays. The switch for the TV and speaker button on the music card is in Settings → Music
+- Lumen uses less memory when you're in another app, so Android closes it less often

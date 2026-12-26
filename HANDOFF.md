@@ -1,6 +1,6 @@
 # Lumen — handoff
 
-Last updated: 24 Dec 2026. For the next person (or Claude session) picking this up. Read this
+Last updated: 26 Dec 2026. For the next person (or Claude session) picking this up. Read this
 before touching anything.
 
 ## What Lumen is
@@ -72,6 +72,11 @@ manga, books and novels, with everything playable offline.
 | `src/cast/`, `app/src/cast.rs`, `app/ui/cast.slint` | Playing on a TV or speaker |
 | `app/src/playmenu.rs`, `app/ui/playpanel.slint` | The panels in the video player (sleep timer, speed, picture, subtitles, episodes, …) |
 | `app/src/menu.rs`, `undo.rs`, `past.rs`, `net.rs`, `report.rs` | The sheet after holding something, Undo in the message at the bottom, past searches, no internet, the report with a picture of the screen |
+| `src/links.rs` | What a pasted link is (YouTube, a podcast's feed, a plain file), looked up without yt-dlp |
+| `src/watching.rs` | Continue watching: one line per show, with the next episode when you finished one |
+| `src/covers.rs`, `app/src/covers.rs`, `src/pics.rs` | The picture of anything in the library (inside the file, beside it, looked up, or a frame out of the video), and pictures from the web kept in `data/pics` (250 MB, what's needed for downloads always stays) |
+| `app/src/again.rs` | Going on where you were after Android closed Lumen (`where.json`, `queue.json`, `queue-at`) |
+| `tests/ui/` | Drives the preview by what's written on the screen: `ui.py` (the driver), `monkey.py SEED SECONDS` (random fingers, `DEEP=1` for inner pages), `leak.py` (memory), `e2e.sh` (manga, export and tracking tests against pretend sites), small pretend servers |
 | `app/src/night.rs`, `Night.java`, `KeepAlive.java` | Big downloads only at night: an alarm starts the engine without a window |
 | `app/src/check.rs`, `SiteCheck.kt` | A site that wants to see a person: errors end with `[check:URL]`, the screen offers "Open the site" |
 | `android/testsource`, `tests/sources_mock.py`, `tests/sources_phone.py` | A made-up source, its made-up site and store, and a pretend `:sources` process for the preview |
@@ -609,3 +614,22 @@ The player is see-through (the picture is drawn underneath it), so every page ha
 pages are in **one box** in `app.slint` with `visible: !PlayerState.open`; a new page goes in there. Guards: the test `no_page_lies_over_a_video` (app/src/lib.rs) and the
 phone test (a video over Pick for me, big and in the small window). For tests: `{"to":"pick"}`, `{"to":"play","id":…,"over":true}` (leaves what's open open), `{"to":"panel","page":"cast"}`.
 Chapter names that are only a time: `player::chapter_name`.
+
+## 26 Dec, day: 20 rounds of testing the whole app ("test about every nook and cranny")
+
+He asked for 20 rounds, and then 5 sets of 20 more (120 in all). After every round he gets: which round, how long it took, at
+what time it finished, what was wrong and is fixed. After every set a new version is built. What to keep to from now on:
+
+- **Back**: `BACK` in `app/src/lib.rs` is the one list of what Back closes, top page first. A test checks it against the order in
+  which `app.slint` draws. Every question (a `Dialog`) is opened with `Boxes.open = "name"`, never with a property of its own: then
+  Back closes it (test `back_closes_every_question`).
+- **Settings of the app** (`app-settings.json`) are only written with `settings::keep` / `keep_with`: one lock, a new file and then
+  a rename. Nothing else writes that file.
+- **No internet**: say it with `Net.failed(note)`, which gives the page a "Try again" and tries by itself (`app/src/net.rs`).
+  Downloads wait and try again after 5, 20 and 60 seconds; songs and chapters go on after a restart.
+- **Text over more lines** in a book or a list: `Lines`. Long chapters are cut in parts, long strips in pieces of a texture's size.
+- **One search bar** (`SearchBar` in `components.slint`), own things first, `can-hold` on rows so that a slow tap counts.
+- **Own files**: `kept_here` (`src/export.rs`) says whether a file is Lumen's. Own files are never deleted and counted apart.
+- **Private space**: moving a title goes through `src/space.rs` `carry`, which also takes away its traces (next up, story, pictures).
+- **On its side** the players (`FullPlayer`, `ListenScreen`) have a wide layout; look at both when you change them.
+- **Memory**: on Stop and LowMemory the decoded pictures are let go (`images::let_go`, `android.rs` `lighter`).

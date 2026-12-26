@@ -75,7 +75,9 @@ pub fn enqueue(app: &App, ids: &[i64], profile_id: &str) -> Result<usize> {
         if it.status != "done" || it.file.is_empty() || !Path::new(&it.file).is_file() { continue; }
         // Video formats for videos, audio formats for anything (a video can become an MP3).
         if !p.audio && p.id != "original" && is_audio_item(&it) { continue; }
-        let title = format!("{} → {}", it.title, p.name);
+        // ("Episode 1" alone doesn't say of what)
+        let what = match (it.season, it.episode) { (Some(s), Some(e)) if !it.source_title.is_empty() => format!("{} S{s} E{e}", it.source_title), _ => it.title.clone() };
+        let title = format!("{what} → {}", p.name);
         app.jobs.add(Job { kind: "export".into(), url: format!("item:{}", it.id), preset: p.id.into(), title, ..Default::default() });
         n += 1;
     }

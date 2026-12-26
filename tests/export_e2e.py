@@ -132,7 +132,7 @@ def main():
     def find(fmt, title):
         return next((v for k, v in out.items() if k.startswith(fmt + "|") and title in k), None)
 
-    ph = find("Phone (MP4)", "S01E01")
+    ph = find("Phone (MP4)", "My Show S1 E1")
     if ph:
         info = probe(ph)
         v = [s for s in info["streams"] if s["codec_type"] == "video"][0]
@@ -145,20 +145,20 @@ def main():
         check("phone: no .part file left", not any(".part." in f for f in os.listdir(os.path.dirname(ph))))
     else:
         check("phone export exists", False, out)
-    ph2 = find("Phone (MP4)", "S01E02")
+    ph2 = find("Phone (MP4)", "My Show S1 E2")
     if ph2:
         v = [s for s in probe(ph2)["streams"] if s["codec_type"] == "video"][0]
         check("phone: 720p H.264 kept as-is", v["codec_name"] == "h264" and v["height"] == 720)
-    sm = find("Phone, small file (720p)", "S01E01")
+    sm = find("Phone, small file (720p)", "My Show S1 E1")
     if sm:
         v = [s for s in probe(sm)["streams"] if s["codec_type"] == "video"][0]
         check("phone small: 720p", v["height"] == 720, v["height"])
-    w = find("Windows & TV (MKV, all tracks)", "S01E01")
+    w = find("Windows & TV (MKV, all tracks)", "My Show S1 E1")
     if w:
         info = probe(w)
         kinds = [(s["codec_type"], s["codec_name"]) for s in info["streams"]]
         check("windows: HEVC + 2 AC3 + subtitle, untouched", kinds.count(("audio", "ac3")) == 2 and ("video", "hevc") in kinds and any(k[0] == "subtitle" for k in kinds), kinds)
-    o = find("Original file (copy)", "S01E01")
+    o = find("Original file (copy)", "My Show S1 E1")
     check("original: copied byte for byte", o and os.path.getsize(o) == os.path.getsize(ep1["file"]))
     for fmt, codec in (("MP3 (320 kbps)", "mp3"), ("AAC / M4A (256 kbps)", "aac"), ("Opus (small)", "opus"), ("FLAC (lossless)", "flac")):
         f = find(fmt, "Test Song")
@@ -175,7 +175,7 @@ def main():
             check(f"music export {codec} keeps cover", any(s["codec_type"] == "video" for s in info.get("streams", [])))
         if f:
             check(f"music export {codec} named Artist - Title", os.path.basename(f).startswith("Tester - "), os.path.basename(f))
-    j = next(j for j in jobs if "S01E01" in j["title"] and j["status"] == "done")
+    j = next(j for j in jobs if "S1 E1" in j["title"] and j["status"] == "done")
     r = call(f"/api/export/job/{j['id']}/file")
     check("export can be fetched (for the phone)", isinstance(r, bytes) and len(r) > 1000)
 
@@ -188,7 +188,7 @@ def main():
     t = time.time()
     jid = None
     while time.time() - t < 60:
-        js = [x for x in call("/api/jobs") if x["kind"] == "export" and "S01E03" in x["title"]]
+        js = [x for x in call("/api/jobs") if x["kind"] == "export" and "S1 E3" in x["title"]]
         if js and js[0]["status"] == "running" and js[0]["progress"] > 0:
             jid = js[0]["id"]
             break
@@ -203,7 +203,7 @@ def main():
         r = call(f"/api/jobs/{jid}/retry", {})
         check("retry export", r.get("ok") is True, r)
         time.sleep(3)
-        js = [x for x in call("/api/jobs") if x["kind"] == "export" and "S01E03" in x["title"] and x["status"] in ("running", "queued")]
+        js = [x for x in call("/api/jobs") if x["kind"] == "export" and "S1 E3" in x["title"] and x["status"] in ("running", "queued")]
         for x in js:
             call(f"/api/jobs/{x['id']}/cancel", {})
 
@@ -216,8 +216,8 @@ def main():
     st = call("/api/storage")
     check("storage: drive space", st.get("total", 0) > 0 and st.get("free", 0) > 0, st.get("total"))
     check("storage: exports counted", st["exports"]["size"] > 0)
-    names = {s["name"] for s in st["sections"]}
-    check("storage: sections", "Videos & podcasts" in names and "Music" in names, names)
+    # Your own files, wherever they are, aren't Lumen's: counted apart.
+    check("storage: your own files counted apart", st["yours"]["count"] >= 3 and st["yours"]["size"] > 0 and not any(s["name"] == "Music" for s in st["sections"]), (st["yours"], st["sections"]))
     check("storage: imported files not offered for deletion", all(not b["own"] for b in st["biggest"] if b["title"].startswith("My Show")))
     r = call("/api/storage/clean", {"what": "exports"})
     left = [os.path.join(d, f) for d, _, fs in os.walk(prof["folder"]) for f in fs] if os.path.exists(prof["folder"]) else []
