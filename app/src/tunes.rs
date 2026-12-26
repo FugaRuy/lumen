@@ -5,7 +5,6 @@ use crate::images::{self, Pixels, Slot};
 use crate::look;
 use crate::music::*;
 use crate::{AppWindow, ListState, MShelf, MusicPage, MusicSearchState, MusicState, NowState, Song, Tile};
-use lumen::db::Item;
 use serde_json::{json, Value};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString};
 use std::cell::{Cell, RefCell};
@@ -19,8 +18,6 @@ thread_local! {
     /// All songs of the library, and the rows shown (after filter and order).
     static SONGS: RefCell<Vec<(Q, i64)>> = const { RefCell::new(Vec::new()) };
     static SONG_IDS: RefCell<Vec<i64>> = const { RefCell::new(Vec::new()) };
-    /// Small pictures of songs by item, so ordering or filtering doesn't make them blink.
-    static ART: RefCell<HashMap<i64, Image>> = RefCell::default();
     static ASKED: Cell<bool> = const { Cell::new(false) };
     /// When the account's playlists, albums and shelves were read.
     static THEIRS: Cell<Option<Instant>> = const { Cell::new(None) };
@@ -425,19 +422,17 @@ pub fn refresh(ui: &AppWindow) {
     }
     ms.set_loading(ms.get_albums().row_count() == 0 && SONGS.with(|s| s.borrow().is_empty()));
     let w = ui.as_weak();
-    crate::rt().spawn(async move {
-        let home = engine.call("GET", "/api/music", None).await.unwrap_or(Value::Null);
-        let songs: Vec<Item> = serde_json::from_value(home["songs"].clone()).unwrap_or_default();
-        let songs: Vec<(Q, i64)> = songs.iter().map(|i| (q_of(i), i.last_played)).collect();
+    crate::rt().spawn_blocking(move || {
+        let songs: Vec<(Q, i64)> = engine.app.db.music_items("", lumen::db::ALL).iter().map(|i| (q_of(i), i.last_played)).collect();
         let liked = engine.app.db.liked_playlist();
         let covers = |id: i64| engine.app.db.playlist_covers(id);
-        let albums: Vec<Value> = home["albums"].as_array().into_iter().flatten().map(|a| {
+        let albums: Vec<Value> = engine.app.db.music_sources().iter().map(|a| {
             let own_cover = a["first_id"].as_i64().filter(|_| a["downloaded"].as_i64().unwrap_or(0) > 0).map(|f| format!("/api/music/cover/{f}"));
             let artist = a["artist"].as_str().unwrap_or("");
             json!({ "kind": "album", "own": a["id"], "id": a["id"], "title": a["title"], "artist": if artist.is_empty() { songs_n(a["tracks"].as_i64().unwrap_or(0)) } else { artist.to_string() }, "cover": own_cover, "thumb": a["thumb"] })
         }).collect();
         let mut n_liked = 0;
-        let playlists: Vec<Value> = home["playlists"].as_array().into_iter().flatten().filter_map(|p| {
+        let playlists: Vec<Value> = engine.app.db.playlists().iter().filter_map(|p| {
             let id = p["id"].as_i64()?;
             if Some(id) == liked { n_liked = p["tracks"].as_i64().unwrap_or(0); return None; }
             Some(json!({ "kind": "playlist", "own": id, "id": id, "title": p["name"], "artist": songs_n(p["tracks"].as_i64().unwrap_or(0)), "covers": covers(id) }))
@@ -507,46 +502,10 @@ pub fn arrange(ui: &AppWindow) {
     }
     SONG_IDS.with(|s| *s.borrow_mut() = ids);
     let cur = now_loaded();
-    ms.set_songs(model(ART.with(|a| { let a = a.borrow(); l.iter().map(|q| { let mut s = song_of(q, cur); if let Some(p) = a.get(&q.id) { s.image = p.clone(); s.has_image = true; } s }).collect() })));
+    crate::rows::set(ui, "songs", l.iter().map(|q| song_of(q, cur)).collect(), l.iter().map(crate::rows::Art::of).collect());
 }
 
 pub fn long(secs: f64) -> String { if secs >= 3600.0 { format!("{} h {} min", (secs / 3600.0) as u64, ((secs % 3600.0) / 60.0) as u64) } else { format!("{} min", (secs / 60.0).round() as u64) } }
-
-/// A song got another cover.
-pub fn forget_art(id: i64) { ART.with(|a| a.borrow_mut().remove(&id)); }
-/// A row of Songs came into view: its picture (the ones asked for last come first; you may be scrolling past the others).
-fn seen(ui: &AppWindow, row: usize) {
-    static WANTED: parking_lot::Mutex<(Vec<Q>, usize)> = parking_lot::Mutex::new((Vec::new(), 0));
-    let Some(engine) = engine() else { return };
-    let Some(id) = SONG_IDS.with(|s| s.borrow().get(row).copied()) else { return };
-    if ART.with(|a| a.borrow().contains_key(&id)) { return; }
-    let Some(q) = SONGS.with(|s| s.borrow().iter().find(|s| s.0.id == id).map(|s| s.0.clone())) else { return };
-    {
-        let mut l = WANTED.lock();
-        if l.0.iter().any(|x| x.id == id) { return; }
-        l.0.push(q);
-        if l.0.len() > 40 { l.0.remove(0); }
-        if l.1 >= 3 { return; }
-        l.1 += 1;
-    }
-    let w = ui.as_weak();
-    let px = (50.0 * ui.window().scale_factor()) as u32;
-    crate::rt().spawn(async move {
-        loop {
-            let q = { let mut l = WANTED.lock(); match l.0.pop() { Some(q) => q, None => { l.1 -= 1; return; } } };
-            let mut img = images::load(&engine, &art_path(&q), px, px, Slot::Square).await;
-            if img.is_none() && q.offline && !q.thumb.is_empty() { img = images::load(&engine, &q.thumb, px, px, Slot::Square).await; }
-            let (Some(img), w) = (img, w.clone()) else { continue };
-            let _ = slint::invoke_from_event_loop(move || {
-                let Some(ui) = w.upgrade() else { return };
-                let img = img.to_image();
-                ART.with(|a| { let mut a = a.borrow_mut(); if a.len() > 600 { a.clear(); } a.insert(q.id, img.clone()); });
-                let m = ui.global::<MusicState>().get_songs();
-                if let Some(row) = SONG_IDS.with(|s| s.borrow().iter().position(|i| *i == q.id)) { if let Some(mut s) = m.row_data(row) { s.image = img; s.has_image = true; m.set_row_data(row, s); } }
-            });
-        }
-    });
-}
 
 /// Liked songs, what's on the phone or what you played lately, as a page.
 pub fn open_own(ui: &AppWindow, kind: &str) {
@@ -576,7 +535,7 @@ pub fn wire(ui: &AppWindow) {
     on!(ms, on_arrange, |ui| arrange(&ui));
     // (after the lists are drawn: this can change them)
     on!(ms, on_tile_seen, |ui, place, i| { let w = ui.as_weak(); slint::Timer::single_shot(Duration::ZERO, move || { if let Some(ui) = w.upgrade() { tile_seen(&ui, &place, i as usize); } }); });
-    on!(ms, on_seen, |ui, i| seen(&ui, i as usize));
+    on!(ms, on_seen, |ui, which, i| crate::rows::seen(&ui, &which, i.max(0) as usize));
     on!(ms, on_play_song, |ui, i| { play_ids(&ui, SONG_IDS.with(|s| s.borrow().clone()), i as usize, false); });
     on!(ms, on_play_songs, |ui, shuffled| {
         let ids = SONG_IDS.with(|s| s.borrow().clone());

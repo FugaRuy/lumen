@@ -5,6 +5,7 @@ slint::include_modules!();
 
 pub mod account;
 pub mod addlink;
+mod rows;
 mod again;
 mod catalogs;
 pub mod cast;

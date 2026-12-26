@@ -291,7 +291,7 @@ pub fn refresh(ui: &AppWindow) {
                 }
                 // Books that belong to no series each have their own cover here, not one shelf called "Books".
                 if let (Some(at), Some(sid)) = (shelves.iter().position(alone), one) {
-                    let l = crate::ENGINE.get().and_then(|e| e.app.db.items(&lumen::db::ItemQuery { source: Some(sid), sort: Some("title".into()), limit: Some(3000), ..Default::default() }).ok()).unwrap_or_default();
+                    let l = crate::ENGINE.get().and_then(|e| e.app.db.items(&lumen::db::ItemQuery { source: Some(sid), sort: Some("title".into()), ..Default::default() }).ok()).unwrap_or_default();
                     let books: Vec<Value> = l.iter().filter(|i| !off || i.status == "done").map(|i| json!({ "item": i.id, "title": i.title, "author": i.uploader, "position": i.position, "duration": i.duration, "watched": i.watched, "status": i.status, "thumb": i.thumb, "last_read": i.last_played, "added_at": i.added_at })).collect();
                     shelves.splice(at..=at, books);
                 }

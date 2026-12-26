@@ -17,6 +17,8 @@ struct List {
     loaded: Vec<bool>,
     busy: bool,
     gen: u64,
+    /// The first row on the screen.
+    first: usize,
 }
 
 /// A page you went on from: Back shows it again as it was.
@@ -34,6 +36,8 @@ struct St {
     current: Value,
     /// Playing a playlist: what comes next.
     queue: Vec<Value>,
+    /// The playlist it's from, and how to get its next hundred.
+    rest: Option<(String, String)>,
     /// What was played, newest last: autoplay doesn't go back to it.
     played: Vec<String>,
     /// The comments on screen, how to get more, and in which order.
@@ -101,13 +105,15 @@ fn fill(ui: &AppWindow, w: Which, items: Vec<Value>, next: Option<String>, appen
         Some(old) if append => old.extend(rows),
         _ => set_model(ui, w, ModelRc::from(Rc::new(VecModel::from(rows)))),
     }
-    pictures(ui, w, list(w, |l| if append { l.items.len().saturating_sub(10) } else { 0 }));
+    // (where you are, not where the new ones begin: that took away the pictures you were looking at)
+    pictures(ui, w, list(w, |l| if append { l.first } else { 0 }));
 }
 
 /// Loads pictures for rows near `first` and drops pictures far away.
 fn pictures(ui: &AppWindow, w: Which, first: usize) {
     let Some(engine) = engine() else { return };
     let (items, gen, todo, drop): (Vec<Value>, u64, Vec<usize>, Vec<usize>) = list(w, |l| {
+        l.first = first;
         let n = l.items.len();
         let want: Vec<usize> = (first.saturating_sub(3)..(first + 10).min(n)).filter(|i| !l.loaded[*i]).collect();
         for i in &want { l.loaded[*i] = true; }
@@ -354,6 +360,7 @@ fn load_page(ui: &AppWindow, more: bool) {
                     let items: Vec<Value> = v["items"].as_array().cloned().unwrap_or_default();
                     if !more && items.is_empty() { yp.set_note(if yp.get_kind() == "search" { format!("Nothing found for “{}”", yp.get_query()) } else { "Nothing here".into() }.into()); }
                     fill(&ui, Which::Page, items, v["next"].as_str().map(String::from), more);
+                    if more && kind == "playlist" { let n = yp.get_items().row_count(); yp.set_subtitle(if v["next"].is_string() { format!("{n}+ videos") } else { format!("{n} videos") }.into()); }
                 }
                 Err(e) => { list(Which::Page, |l| l.busy = false); if !more { yp.set_note(if crate::net::off() { "No internet".into() } else { lumen::words::once(&format!("Couldn't reach YouTube: {e}")).into() }); } }
             }
@@ -409,8 +416,39 @@ fn open_value(ui: &AppWindow, v: Value) {
     match v["kind"].as_str().unwrap_or("video") {
         "channel" => open_page(ui, "channel", v["id"].as_str().unwrap_or(""), v["title"].as_str().unwrap_or("")),
         "playlist" => open_page(ui, "playlist", v["id"].as_str().unwrap_or(""), v["title"].as_str().unwrap_or("")),
-        _ => { with(|s| s.queue.clear()); play(ui, v); }
+        _ => { with(|s| { s.queue.clear(); s.rest = None; }); play(ui, v); }
     }
+}
+
+/// Plays the playlist on the screen from this video on.
+fn play_list_from(ui: &AppWindow, id: &str) {
+    let (all, next) = list(Which::Page, |l| (l.items.iter().filter(|x| x["kind"] == "video").cloned().collect::<Vec<_>>(), l.next.clone()));
+    let Some(at) = all.iter().position(|v| v["id"] == id) else { return };
+    with(|s| { s.queue = all[at + 1..].to_vec(); s.rest = next.map(|n| (s.page_id.clone(), n)); });
+    play(ui, all[at].clone());
+    show_queue(ui);
+    rest_of_list(ui);
+}
+/// A playlist gives a hundred videos at a time: the next ones come when there are few left.
+fn rest_of_list(ui: &AppWindow) {
+    let Some(engine) = engine() else { return };
+    let Some((id, next)) = with(|s| if s.queue.len() < 10 { s.rest.take() } else { None }) else { return };
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        let r = engine.call("GET", &format!("/api/yt/playlist/{}?x=1&next={}", enc(&id), enc(&next)), None).await;
+        let _ = w.upgrade_in_event_loop(move |ui| {
+            // (without internet for a moment: again after the next video)
+            let Ok(v) = r else { with(|s| if s.current["id"].is_string() && s.rest.is_none() { s.rest = Some((id, next)); }); return };
+            if !active() { return; }
+            with(|s| {
+                let new: Vec<Value> = v["items"].as_array().into_iter().flatten().filter(|x| x["kind"] == "video" && !s.queue.iter().any(|q| q["id"] == x["id"]) && s.current["id"] != x["id"]).cloned().collect();
+                s.queue.extend(new);
+                s.rest = v["next"].as_str().map(|n| (id, n.to_string()));
+            });
+            show_queue(&ui);
+            update_next(&ui);
+        });
+    });
 }
 
 /// Plays a video on its watch page: small player on top, details and related videos below.
@@ -546,6 +584,7 @@ pub fn play_next(ui: &AppWindow, by_user: bool) -> bool {
     if !by_user && !crate::settings::yt_autoplay() { return false; }
     let Some(v) = next_video() else { return false };
     with(|s| { if !s.queue.is_empty() { s.queue.remove(0); } });
+    rest_of_list(ui);
     show_queue(ui);
     let page = ui.global::<PlayerState>().get_page();
     play(ui, v);
@@ -556,7 +595,7 @@ pub fn play_next(ui: &AppWindow, by_user: bool) -> bool {
 /// Is a YouTube video open on a watch page (or full screen from one)?
 pub fn active() -> bool { with(|s| s.current["id"].is_string()) }
 
-pub fn closed() { with(|s| { s.current = Value::Null; s.queue.clear(); }); }
+pub fn closed() { with(|s| { s.current = Value::Null; s.queue.clear(); s.rest = None; }); }
 
 // ---------------------------------------------------------------- wiring
 
@@ -590,7 +629,12 @@ pub fn wire(ui: &AppWindow) {
         ui.invoke_focus_keys();
     });
     let w = ui.as_weak();
-    yp.on_open_item(move |i| { if let Some(ui) = w.upgrade() { if let Some(v) = list(Which::Page, |l| l.items.get(i as usize).cloned()) { open_value(&ui, v); } } });
+    yp.on_open_item(move |i| {
+        let Some(ui) = w.upgrade() else { return };
+        let Some(v) = list(Which::Page, |l| l.items.get(i as usize).cloned()) else { return };
+        // A video in a playlist: the playlist goes on after it.
+        if ui.global::<YtPage>().get_kind() == "playlist" && v["kind"] == "video" { play_list_from(&ui, v["id"].as_str().unwrap_or("")) } else { open_value(&ui, v); }
+    });
     let w = ui.as_weak();
     yp.on_get(move |i| { if let Some(ui) = w.upgrade() { if let Some(v) = list(Which::Page, |l| l.items.get(i as usize).cloned()) { crate::get::video(&ui, &v, false); } } });
     let w = ui.as_weak();
@@ -630,17 +674,15 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     yp.on_play_all(move || {
         let Some(ui) = w.upgrade() else { return };
-        let all: Vec<Value> = list(Which::Page, |l| l.items.iter().filter(|x| x["kind"] == "video").cloned().collect());
-        if all.is_empty() { return; }
-        with(|s| s.queue = all[1..].to_vec());
-        play(&ui, all[0].clone());
+        let Some(first) = list(Which::Page, |l| l.items.iter().find(|x| x["kind"] == "video").and_then(|x| x["id"].as_str()).map(String::from)) else { return };
+        play_list_from(&ui, &first);
     });
 
         let yw = ui.global::<YtWatch>();
     let w = ui.as_weak();
     yw.on_open(move |i| {
         let Some(ui) = w.upgrade() else { return };
-        if let Some(v) = list(Which::Related, |l| l.items.get(i as usize).cloned()) { with(|s| s.queue.retain(|x| x["mine"] == true)); play(&ui, v); }
+        if let Some(v) = list(Which::Related, |l| l.items.get(i as usize).cloned()) { with(|s| { s.queue.retain(|x| x["mine"] == true); s.rest = None; }); play(&ui, v); }
     });
     wire_more(ui);
     let w = ui.as_weak();
@@ -687,12 +729,17 @@ pub fn wire(ui: &AppWindow) {
 // ---------------------------------------------------------------- hold a video: next, later, download…
 
 fn show_queue(ui: &AppWindow) {
-    let l: Vec<Vid> = with(|s| s.queue.iter().filter(|x| x["mine"] == true).map(vid).collect());
+    let l: Vec<Vid> = with(|s| in_line(s).into_iter().map(|i| vid(&s.queue[i])).collect());
     ui.global::<YtWatch>().set_queue(ModelRc::from(Rc::new(VecModel::from(l))));
     if active() { update_next(ui); }
 }
 /// The place in the line of the n-th one you added yourself.
-fn mine_at(s: &St, i: usize) -> Option<usize> { s.queue.iter().enumerate().filter(|x| x.1["mine"] == true).nth(i).map(|x| x.0) }
+/// What's under "Next in line": what you put there, and the next three of a playlist.
+fn in_line(s: &St) -> Vec<usize> {
+    let of = |mine: bool| s.queue.iter().enumerate().filter(move |x| (x.1["mine"] == true) == mine).map(|x| x.0);
+    of(true).chain(of(false).take(3)).collect()
+}
+fn mine_at(s: &St, i: usize) -> Option<usize> { in_line(s).get(i).copied() }
 
 fn line_up(ui: &AppWindow, mut v: Value, first: bool) {
     if !active() { play(ui, v); return; }
@@ -871,8 +918,13 @@ fn wire_more(ui: &AppWindow) {
     let w = ui.as_weak();
     yw.on_open_queued(move |i| {
         let Some(ui) = w.upgrade() else { return };
-        let v = with(|s| mine_at(s, i as usize).map(|p| s.queue.remove(p)));
-        if let Some(v) = v { play(&ui, v); }
+        let v = with(|s| mine_at(s, i as usize).map(|p| {
+            let v = s.queue.remove(p);
+            // (the third of a playlist: it goes on after that one)
+            if v["mine"] != true { let mut n = 0; s.queue.retain(|x| { n += 1; n > p || x["mine"] == true }); }
+            v
+        }));
+        if let Some(v) = v { play(&ui, v); show_queue(&ui); rest_of_list(&ui); }
     });
     let w = ui.as_weak();
     yw.on_drop_queued(move |i| {

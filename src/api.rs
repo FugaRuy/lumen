@@ -446,7 +446,13 @@ async fn yt_proxy(State(app): State<App>, Path(token): Path<String>, headers: ax
 }
 
 async fn ytm_home(State(app): State<App>, q: Q) -> R { Ok(Json(crate::yt::music_home(&app, qs(&q, "next")).await?)) }
-async fn ytm_browse(State(app): State<App>, Path(id): Path<String>) -> R { Ok(Json(crate::yt::music_browse(&app, &id).await?)) }
+async fn ytm_browse(State(app): State<App>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>) -> R {
+    Ok(Json(match (q.get("next"), q.contains_key("part")) {
+        (Some(t), _) => crate::yt::music_more(&app, t).await?,
+        (_, true) => crate::yt::music_part(&app, &id).await?,
+        _ => crate::yt::music_browse(&app, &id).await?,
+    }))
+}
 async fn ytm_radio(State(app): State<App>, Path(id): Path<String>) -> R { Ok(Json(json!(crate::yt::music_radio(&app, &id).await?))) }
 async fn ytm_foryou(State(app): State<App>, q: Q) -> R { Ok(Json(crate::taste::for_you(&app, qs(&q, "fresh").is_some()).await?)) }
 async fn ytm_taste(State(app): State<App>, Json(b): Json<Value>) -> R { Ok(Json(crate::taste::change(&app, b["what"].as_str().unwrap_or(""), b["value"].as_str().unwrap_or("")))) }
@@ -1319,7 +1325,7 @@ async fn music_home(State(app): State<App>, Query(q): Query<HashMap<String, Stri
     Ok(Json(json!({
         "albums": app.db.music_sources(),
         "playlists": app.db.playlists(),
-        "songs": app.db.music_items(&query, 3000),
+        "songs": app.db.music_items(&query, crate::db::ALL),
         "format": app.settings().music_format,
     })))
 }
@@ -1357,7 +1363,7 @@ async fn music_download(State(app): State<App>, Json(b): Json<MusicDlB>) -> R {
     let preset = crate::music::preset_for(&b.format.unwrap_or_else(|| app.settings().music_format));
     let mut ids = b.ids;
     if let Some(sid) = b.source {
-        ids.extend(app.db.items(&ItemQuery { source: Some(sid), limit: Some(5000), ..Default::default() })?.into_iter().map(|i| i.id));
+        ids.extend(app.db.items(&ItemQuery { source: Some(sid), ..Default::default() })?.into_iter().map(|i| i.id));
     }
     if let Some(pid) = b.playlist {
         ids.extend(app.db.playlist_items(pid).into_iter().map(|i| i.id));

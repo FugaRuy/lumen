@@ -1081,7 +1081,7 @@ pub fn history(app: &App, n: usize) -> Vec<Value> { history_of(app, n, "https://
 
 /// Videos that are on the phone, newest download first (what YouTube shows without internet).
 pub fn on_phone(app: &App) -> Vec<Value> {
-    let l = app.db.items(&crate::db::ItemQuery { section: Some("*".into()), status: Some("done".into()), sort: Some("added".into()), limit: Some(1000), ..Default::default() }).unwrap_or_default();
+    let l = app.db.items(&crate::db::ItemQuery { section: Some("*".into()), status: Some("done".into()), sort: Some("added".into()), ..Default::default() }).unwrap_or_default();
     l.iter().filter(|i| !i.is_audio).filter_map(|i| {
         let id = video_id(&i.url)?;
         let d = i.duration.unwrap_or(0.0);
@@ -1253,22 +1253,33 @@ pub async fn music_home(app: &App, cont: Option<&str>) -> Result<Value> {
     Ok(json!({ "shelves": shelves, "next": null }))
 }
 
-/// An album, playlist or artist on YouTube Music: header + songs (or shelves for an artist).
+/// An album, playlist or artist on YouTube Music, whole.
 pub async fn music_browse(app: &App, id: &str) -> Result<Value> {
+    let mut v = music_part(app, id).await?;
+    while let Some(next) = v["next"].as_str().map(String::from) {
+        let Ok(m) = music_more(app, &next).await else { break };
+        let l = v["songs"].as_array_mut().ok_or_else(|| anyhow!("no songs"))?;
+        let before = l.len();
+        for s in m["songs"].as_array().into_iter().flatten() { if !l.iter().any(|x| x["id"] == s["id"]) { l.push(s.clone()); } }
+        if l.len() == before || before > 5000 { break; }
+        v["next"] = m["next"].clone();
+    }
+    Ok(v)
+}
+/// The next hundred songs of a long playlist.
+pub async fn music_more(app: &App, token: &str) -> Result<Value> {
+    let v = call(app, true, "browse", json!({ "continuation": token })).await?;
+    let songs: Vec<Value> = music_items(&v).into_iter().filter(|x| x["kind"] == "song").collect();
+    let next = if songs.is_empty() { None } else { token_in(&v) };
+    Ok(json!({ "songs": songs, "next": next }))
+}
+/// Its header and the first hundred songs (or shelves, for an artist).
+pub async fn music_part(app: &App, id: &str) -> Result<Value> {
     let bid = if id.starts_with("PL") || id.starts_with("RD") || id.starts_with("OLAK") { format!("VL{id}") } else { id.to_string() };
     let v = call(app, true, "browse", json!({ "browseId": bid })).await?;
     let header = find(&v, "musicResponsiveHeaderRenderer").or_else(|| find(&v, "musicDetailHeaderRenderer")).or_else(|| find(&v, "musicImmersiveHeaderRenderer")).or_else(|| find(&v, "musicVisualHeaderRenderer")).cloned().unwrap_or(Value::Null);
     let thumb = best_thumb(find(&header["thumbnail"], "thumbnail").or_else(|| find(&header, "thumbnail")).unwrap_or(&Value::Null));
-    let mut songs: Vec<Value> = music_items(&v).into_iter().filter(|x| x["kind"] == "song").collect();
-    // A long playlist comes in parts of 100.
-    let mut next = more_songs(&v);
-    while let (Some(token), true) = (&next, songs.len() < 1000) {
-        let Ok(v) = call(app, true, "browse", json!({ "continuation": token })).await else { break };
-        let l: Vec<Value> = music_items(&v).into_iter().filter(|x| x["kind"] == "song" && !songs.iter().any(|s| s["id"] == x["id"])).collect();
-        if l.is_empty() { break; }
-        songs.extend(l);
-        next = token_in(&v);
-    }
+    let songs: Vec<Value> = music_items(&v).into_iter().filter(|x| x["kind"] == "song").collect();
     let mut shelves = vec![];
     let mut cs = vec![];
     find_all(&v, "musicCarouselShelfRenderer", &mut cs);
@@ -1276,7 +1287,7 @@ pub async fn music_browse(app: &App, id: &str) -> Result<Value> {
     // album songs often carry no picture of their own
     let songs: Vec<Value> = songs.into_iter().map(|mut s| { if s["thumb"].as_str().unwrap_or("").is_empty() { s["thumb"] = json!(thumb); } s }).collect();
     let subtitle = [txt(&header["straplineTextOne"]), txt(&header["subtitle"])].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
-    Ok(json!({ "id": id, "title": txt(&header["title"]), "subtitle": subtitle, "thumb": thumb, "songs": songs, "shelves": shelves }))
+    Ok(json!({ "id": id, "title": txt(&header["title"]), "subtitle": subtitle, "thumb": thumb, "songs": songs, "shelves": shelves, "next": more_songs(&v) }))
 }
 
 fn token_in(v: &Value) -> Option<String> { find(v, "continuationCommand").and_then(|c| c["token"].as_str()).map(String::from) }

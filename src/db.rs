@@ -342,6 +342,9 @@ fn row_item(r: &Row) -> rusqlite::Result<Item> {
     })
 }
 
+/// Lists have no end of their own: a library can have thousands of songs, a channel thousands of videos.
+pub const ALL: i64 = 1_000_000;
+
 #[derive(Deserialize, Default)]
 pub struct ItemQuery {
     /// "music" = only songs; anything else = videos & everything that isn't music.
@@ -639,7 +642,7 @@ impl Db {
             "order" => " ORDER BY CASE WHEN s.kind='feed' THEN -i.added_at ELSE 0 END, COALESCE(i.season,0), i.idx, i.id",
             _ => " ORDER BY i.added_at DESC, i.idx ASC",
         };
-        args.push(q.limit.unwrap_or(500).clamp(1, 1_000_000).into());
+        args.push(q.limit.unwrap_or(ALL).clamp(1, ALL).into());
         sql += &format!(" LIMIT ?{}", args.len());
         let c = self.c();
         let mut st = c.prepare(&sql)?;
@@ -925,6 +928,23 @@ impl Db {
         let lib: std::collections::HashMap<String, bool> = all.iter().filter(|i| i.section == "music").filter_map(|i| Some((crate::yt::video_id(&i.url)?, done(i)))).collect();
         all.retain(|i| i.section == "music" || match crate::yt::video_id(&i.url).and_then(|k| lib.get(&k)) { None => true, Some(lib_done) => done(i) && !lib_done });
         all
+    }
+
+    /// What changes while you look at a page: (status, position, length, watched, last played), for everything in a source.
+    pub fn moving(&self, source: i64) -> std::collections::HashMap<i64, (String, f64, Option<f64>, bool, i64)> {
+        let c = self.c();
+        let r = c.prepare_cached("SELECT id, status, position, duration, watched, last_played FROM items WHERE source_id=?1")
+            .and_then(|mut s| s.query_map(params![source], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_, i64>(4)? == 1, r.get(5)?)))).map(|m| m.filter_map(|x| x.ok()).collect()));
+        r.unwrap_or_default()
+    }
+    /// How many things are in a source.
+    pub fn size_of(&self, source: i64) -> i64 { self.c().query_row("SELECT COUNT(*) FROM items WHERE source_id=?1", params![source], |r| r.get(0)).unwrap_or(0) }
+    /// The titles of add-ons that things in a source belong to: (kind, id), each once.
+    pub fn titles_in(&self, source: i64) -> Vec<(String, String)> {
+        let c = self.c();
+        let r = c.prepare("SELECT DISTINCT meta_type, meta_id FROM items WHERE source_id=?1 AND meta_type!='' AND meta_id!=''")
+            .and_then(|mut s| s.query_map(params![source], |r| Ok((r.get(0)?, r.get(1)?))).map(|m| m.filter_map(|x| x.ok()).collect()));
+        r.unwrap_or_default()
     }
 
     /// Albums & playlists in the music section, with counts.

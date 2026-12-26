@@ -90,7 +90,8 @@ export global MusicState {
     in-out property <bool> songs-finding;
     in-out property <string> songs-query;
     callback arrange();                          // one of the four above changed
-    callback seen(int);                          // a row came into view: its picture is needed
+    callback seen(string, int);                  // a row of "songs", "list" or "queue" came into view: its picture is needed
+    in-out property <int> anew;                  // counts new lists: the rows on the screen ask for their pictures again
     callback get-song(int);                      // item id
     callback play-song(int);                     // row in `songs`
     callback play-songs(bool);                   // all of them (shuffled)
@@ -718,17 +719,24 @@ component SongsPart inherits VerticalLayout {
         place: "music1";
         vertical-stretch: 1;
         content-height: MusicState.songs.length * 66px + 24px;
-        // Only the rows you can see are made: a library can have hundreds.
-        for s[i] in MusicState.songs: Rectangle {
-            y: i * 66px;
+        // Only the rows near the screen are made, twelve at a time: a library can have thousands.
+        for block in ceil(MusicState.songs.length / 12): Rectangle {
+            y: block * 792px;
             width: fl.width;
-            height: 66px;
-            if i * 66px > -fl.content-y - 200px && i * 66px < fl.height - fl.content-y + 134px: SongRow {
-                song: s;
-                init => { MusicState.seen(i); }
-                clicked => { MusicState.play-song(i); }
-                get => { MusicState.get-song(s.id); }
-                more => { MusicState.more(s.id, ""); }
+            height: 792px;
+            if self.y < fl.height - fl.content-y + 134px && self.y > -fl.content-y - 926px: Rectangle {
+                for k in min(12, MusicState.songs.length - block * 12): SongRow {
+                    property <int> i: block * 12 + k;
+                    property <int> id: self.song.id;
+                    y: k * 66px;
+                    song: MusicState.songs[self.i];
+                    property <int> anew: MusicState.anew;
+                    init => { MusicState.seen("songs", self.i); }
+                    changed anew => { MusicState.seen("songs", self.i); }
+                    clicked => { MusicState.play-song(self.i); }
+                    get => { MusicState.get-song(self.id); }
+                    more => { MusicState.more(self.id, ""); }
+                }
             }
         }
     }
@@ -940,17 +948,25 @@ export component ListScreen inherits Page {
             if root.artist && ListState.songs.length > 0: Head { text: "Most played"; }
             rows := Rectangle {
                 height: ListState.songs.length * 66px;
-                for s[i] in ListState.songs: Rectangle {
-                y: i * 66px;
-                height: 66px;
-                if rows.y + i * 66px + fl.content-y > -100px && rows.y + i * 66px + fl.content-y < root.height + 34px: SongRow {
-                    song: s;
-                    numbered: root.album;
-                    number: i + 1;
-                    clicked => { ListState.play(i); }
-                    get => { ListState.get(i); }
-                    more => { if ListState.remote { ListState.more(i); } else { MusicState.more(s.id, ListState.is-playlist ? "playlist:" + ListState.id : ""); } }
-                }
+                property <length> top: rows.y + fl.content-y;
+                for block in ceil(ListState.songs.length / 12): Rectangle {
+                    y: block * 792px;
+                    height: 792px;
+                    if rows.top + self.y < root.height + 34px && rows.top + self.y > -892px: Rectangle {
+                        for k in min(12, ListState.songs.length - block * 12): SongRow {
+                            property <int> i: block * 12 + k;
+                            y: k * 66px;
+                            song: ListState.songs[self.i];
+                            property <int> anew: MusicState.anew;
+                            init => { MusicState.seen("list", self.i); }
+                            changed anew => { MusicState.seen("list", self.i); }
+                            numbered: root.album;
+                            number: self.i + 1;
+                            clicked => { ListState.play(self.i); }
+                            get => { ListState.get(self.i); }
+                            more => { if ListState.remote { ListState.more(self.i); } else { MusicState.more(self.song.id, ListState.is-playlist ? "playlist:" + ListState.id : ""); } }
+                        }
+                    }
                 }
             }
             if ListState.loading: VerticalLayout { padding: 24px; LinearProgress { track: transparent; } }
@@ -1324,18 +1340,25 @@ export component FullPlayer inherits Rectangle {
             if NowState.view == "queue": ql := Flickable {
                 content-height: NowState.queue.length * 66px;
                 content-y: -max(0, NowState.index - 1) * 66px;
-                for q[i] in NowState.queue: Rectangle {
-                    y: i * 66px;
+                for block in ceil(NowState.queue.length / 12): Rectangle {
+                    y: block * 792px;
                     width: ql.width;
-                    height: 66px;
-                    if i * 66px > -ql.content-y - 200px && i * 66px < ql.height - ql.content-y + 134px: SongRow {
-                        song: q;
-                        show-get: false;
-                        show-more: true;
-                        more-icon: Icons.close;
-                        holds: false;
-                        clicked => { NowState.play-at(i); }
-                        more => { NowState.remove-at(i); }
+                    height: 792px;
+                    if self.y < ql.height - ql.content-y + 134px && self.y > -ql.content-y - 926px: Rectangle {
+                        for k in min(12, NowState.queue.length - block * 12): SongRow {
+                            property <int> i: block * 12 + k;
+                            y: k * 66px;
+                            song: NowState.queue[self.i];
+                            property <int> anew: MusicState.anew;
+                            init => { MusicState.seen("queue", self.i); }
+                            changed anew => { MusicState.seen("queue", self.i); }
+                            show-get: false;
+                            show-more: true;
+                            more-icon: Icons.close;
+                            holds: false;
+                            clicked => { NowState.play-at(self.i); }
+                            more => { NowState.remove-at(self.i); }
+                        }
                     }
                 }
             }

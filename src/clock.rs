@@ -34,8 +34,12 @@ pub fn here(t: i64) -> When {
     #[cfg(unix)]
     {
         extern "C" { fn tzset(); }
-        // SAFETY: tzset reads the time zone (you can travel while Lumen is open); localtime_r only writes into the value given to it.
-        let l = unsafe { tzset(); let at = t as libc::time_t; let mut l: libc::tm = std::mem::zeroed(); if libc::localtime_r(&at, &mut l).is_null() { return utc(t); } l };
+        // (you can travel while Lumen is open; but looking up the zone is a file each time, and a podcast has thousands of dates)
+        static ASKED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+        let minute = now() / 60;
+        // SAFETY: tzset only reads the time zone; localtime_r only writes into the value given to it.
+        if ASKED.swap(minute, std::sync::atomic::Ordering::Relaxed) != minute { unsafe { tzset() } }
+        let l = unsafe { let at = t as libc::time_t; let mut l: libc::tm = std::mem::zeroed(); if libc::localtime_r(&at, &mut l).is_null() { return utc(t); } l };
         When { year: l.tm_year as i64 + 1900, month: l.tm_mon as i64 + 1, day: l.tm_mday as i64, hour: l.tm_hour as i64, minute: l.tm_min as i64, second: l.tm_sec as i64 }
     }
     #[cfg(not(unix))]

@@ -80,8 +80,8 @@ pub fn open(ui: &AppWindow, source: i64) {
 fn title_of(source: i64) -> Option<(String, String, String)> {
     let engine = crate::ENGINE.get()?;
     let src = engine.app.db.source(source)?;
-    let items = engine.app.db.items(&ItemQuery { source: Some(source), limit: Some(2000), ..Default::default() }).ok()?;
-    let (typ, id) = one_title(items.iter().map(|i| (i.meta_type.as_deref(), i.meta_id.as_deref())))?;
+    let all = engine.app.db.titles_in(source);
+    let (typ, id) = one_title(all.iter().map(|i| (Some(i.0.as_str()), Some(i.1.as_str()))))?;
     Some((typ, id, src.title))
 }
 
@@ -102,10 +102,29 @@ pub fn back_online(ui: &AppWindow) {
 /// The page of what's in the library, without asking anyone: your own files, podcasts, playlists, and everything without internet.
 pub fn open_library(ui: &AppWindow, source: i64) {
     let Some(engine) = crate::ENGINE.get().cloned() else { return };
-    let ds = ui.global::<DetailState>();
     let Some(src) = engine.app.db.source(source) else { return };
-    let items = engine.app.db.items(&ItemQuery { section: None, q: None, source: Some(source), status: None, sort: Some("idx".into()), limit: Some(2000) }).unwrap_or_default();
-    let mut items = items;
+    OPENING.set((OPENING.get().0 + 1, false));
+    if engine.app.db.size_of(source) <= 300 { let r = read(&engine, &src); return show_library(ui, src, r); }
+    // A big one is read away from the screen: nothing on it moved until thousands of videos were read and sorted.
+    let (turn, w) = (OPENING.get().0, ui.as_weak());
+    crate::rt().spawn_blocking(move || {
+        let r = read(&engine, &src);
+        let _ = w.upgrade_in_event_loop(move |ui| {
+            if OPENING.get().0 != turn { return; }
+            show_library(&ui, src, r);
+            if OPENING.get().1 { only_looking(); }
+        });
+    });
+}
+thread_local! {
+    /// The page being opened: its number, and whether it's only to look at.
+    static OPENING: std::cell::Cell<(u64, bool)> = const { std::cell::Cell::new((0, false)) };
+}
+/// What's in a source, in the order and the groups in which its page shows it.
+struct Inside { items: Vec<Item>, dates: std::collections::HashMap<i64, i64>, talk: bool, seasons: Vec<Option<i64>>, groups: Vec<(String, Vec<i64>)> }
+fn read(engine: &lumen::Embedded, src: &lumen::db::Source) -> Inside {
+    let source = src.id;
+    let mut items = engine.app.db.items(&ItemQuery { source: Some(source), sort: Some("idx".into()), ..Default::default() }).unwrap_or_default();
     let talk = matches!(src.kind.as_str(), "podcast" | "feed") && items.iter().any(|i| i.is_audio);
     let dates = if talk { engine.app.db.dates(source) } else { Default::default() };
     // A podcast goes by the day (its makers number seasons and episodes as they like), the newest first.
@@ -115,8 +134,14 @@ pub fn open_library(ui: &AppWindow, source: i64) {
     seasons.dedup();
     seasons.sort_by_key(|s| match s { Some(0) => i64::MAX, Some(n) => *n, None => -1 }); // specials last
     seasons.dedup();
-    let offline = items.iter().filter(|i| i.status == "done").count();
     let groups = if seasons.len() <= 1 { in_groups(&items, &dates) } else { vec![] };
+    Inside { items, dates, talk, seasons, groups }
+}
+fn show_library(ui: &AppWindow, src: lumen::db::Source, inside: Inside) {
+    let Some(engine) = crate::ENGINE.get().cloned() else { return };
+    let (ds, source) = (ui.global::<DetailState>(), src.id);
+    let Inside { items, dates, talk, seasons, groups } = inside;
+    let offline = items.iter().filter(|i| i.status == "done").count();
     let kind = match src.kind.as_str() { "show" | "series" => "Show", "movie" => "Movie", "feed" if !talk => "Channel", "podcast" | "feed" => "Podcast", "playlist" => "Playlist", "channel" => "Channel", _ => "" };
     let mut sub = vec![kind.to_string()];
     if seasons.len() > 1 { sub.push(format!("{} seasons", seasons.iter().filter(|s| s.is_some_and(|n| n > 0)).count())); }
@@ -227,7 +252,7 @@ fn show_season(ui: &AppWindow, i: usize) {
         if let Some(g) = p.groups.get(i) { let of: std::collections::HashSet<i64> = g.1.iter().copied().collect(); return (p.items.iter().filter(|it| of.contains(&it.id)).cloned().collect(), p.source); }
         let want = p.seasons.get(i).copied().flatten();
         let all = p.seasons.len() <= 1;
-        (p.items.iter().filter(|it| all || it.season == want).take(400).cloned().collect::<Vec<_>>(), p.source)
+        (p.items.iter().filter(|it| all || it.season == want).cloned().collect::<Vec<_>>(), p.source)
     });
     let eps: Vec<Episode> = list.iter().map(|it| episode(it, &mut now, None, dates.get(&it.id))).collect();
     let model = Rc::new(VecModel::from(eps));
@@ -261,33 +286,41 @@ fn update(ui: &AppWindow) {
     let ds = ui.global::<DetailState>();
     if !ds.get_open() { return; }
     if PAGE.with(|p| p.borrow().as_ref().is_some_and(|p| p.title.is_some())) { crate::discover::update(ui); return; }
+    let Some(source) = PAGE.with(|p| p.borrow().as_ref().map(|p| p.source)) else { return };
+    let w = ui.as_weak();
+    // (read away from the screen: a channel can have thousands of videos, and this happens while you scroll through them)
+    crate::rt().spawn_blocking(move || {
+        let fresh = engine.app.db.moving(source);
+        let _ = w.upgrade_in_event_loop(move |ui| {
+            if PAGE.with(|p| p.borrow().as_ref().is_some_and(|p| p.source == source && p.title.is_none())) { moved(&ui, fresh); }
+        });
+    });
+}
+fn moved(ui: &AppWindow, mut fresh: std::collections::HashMap<i64, (String, f64, Option<f64>, bool, i64)>) {
+    let ds = ui.global::<DetailState>();
     let Some(mut now) = crate::get::States::now() else { return };
     let eps = ds.get_episodes();
-    let mut all_done = true;
     PAGE.with(|p| {
         let mut p = p.borrow_mut();
         let Some(p) = p.as_mut() else { return };
-        // (one question to the library, not one for each of up to 2000 videos)
-        let mut fresh: std::collections::HashMap<i64, Item> = engine.app.db.items(&ItemQuery { source: Some(p.source), limit: Some(2000), ..Default::default() }).unwrap_or_default().into_iter().map(|i| (i.id, i)).collect();
+        let mut at = std::collections::HashMap::with_capacity(eps.row_count());
+        for n in 0..eps.row_count() { if let Some(e) = eps.row_data(n) { at.insert(e.id as i64, n); } }
+        let mut changed = false;
         for it in p.items.iter_mut() {
-            if let Some(f) = fresh.remove(&it.id) { *it = f; }
-            all_done &= it.status == "done";
-        }
-        for n in 0..eps.row_count() {
-            let Some(old) = eps.row_data(n) else { continue };
-            if let Some(it) = p.items.iter().find(|i| i.id == old.id as i64) {
-                let new = episode(it, &mut now, Some(&old), p.dates.get(&it.id));
-                if new.status != old.status || (new.pct - old.pct).abs() > 0.005 || new.watched != old.watched || (new.progress - old.progress).abs() > 0.01 {
-                    eps.set_row_data(n, new);
-                }
+            if let Some(f) = fresh.remove(&it.id) {
+                if (&it.status, it.position, it.duration, it.watched, it.last_played) != (&f.0, f.1, f.2, f.3, f.4) { changed = true; (it.status, it.position, it.duration, it.watched, it.last_played) = f; }
             }
+            let Some(n) = at.get(&it.id).copied() else { continue };
+            let Some(old) = eps.row_data(n) else { continue };
+            let new = episode(it, &mut now, Some(&old), p.dates.get(&it.id));
+            if new.status != old.status || (new.pct - old.pct).abs() > 0.005 || new.watched != old.watched || (new.progress - old.progress).abs() > 0.01 { eps.set_row_data(n, new); }
         }
+        if !changed { return; }
         ds.set_resume_label(resume_label(&p.items).into());
         if ds.get_can_mark() { ds.set_marked(!p.items.is_empty() && p.items.iter().all(|i| i.watched)); }
+        ds.set_all_offline(!p.items.is_empty() && p.items.iter().all(|i| i.status == "done"));
+        ds.set_any_offline(p.items.iter().any(|i| i.status == "done"));
     });
-    ds.set_all_offline(all_done);
-    ds.set_can_move(true);
-    ds.set_any_offline(PAGE.with(|p| p.borrow().as_ref().is_some_and(|p| p.items.iter().any(|i| i.status == "done"))));
 }
 
 /// What's in the library of the title on screen (played, followed or downloaded): the sources that are only about it.
@@ -308,6 +341,7 @@ pub fn open_title(ui: &AppWindow, title: crate::discover::Title) {
     let w = ui.as_weak();
     timer.start(slint::TimerMode::Repeated, Duration::from_secs(2), move || { if let Some(ui) = w.upgrade() { update(&ui); } });
     crate::story::load(ui, format!("/api/story/{}/{}", crate::discover::enc(&title.typ), crate::discover::enc(&title.id)));
+    OPENING.set((OPENING.get().0 + 1, false));
     PAGE.with(|p| *p.borrow_mut() = Some(Page { source: 0, items: vec![], seasons: vec![], groups: vec![], dates: Default::default(), title: Some(title), _timer: timer, looking: false }));
     ui.global::<DetailState>().set_square(false);
     ui.global::<DetailState>().set_can_remove(false);
@@ -325,7 +359,7 @@ pub fn left_library(ui: &AppWindow) {
 }
 
 /// The page on screen was only opened to look at (a podcast from a search).
-pub fn only_looking() { PAGE.with(|p| if let Some(p) = p.borrow_mut().as_mut() { p.looking = true; }); }
+pub fn only_looking() { OPENING.set((OPENING.get().0, true)); PAGE.with(|p| if let Some(p) = p.borrow_mut().as_mut() { p.looking = true; }); }
 
 /// Takes it out of the library again if nothing was followed, played or downloaded.
 fn forget_if_unused(p: &Page) {

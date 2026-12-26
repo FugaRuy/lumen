@@ -374,12 +374,25 @@ export component DetailScreen inherits Page {
                 }
             }
             Rectangle { height: 8px; }
-            for e in DetailState.episodes: EpisodeRow {
-                ep: e;
-                play => { if DetailState.titles { DetailState.episode-sources(e.id); } else { DetailState.play(e.id); } }
-                download => { DetailState.download(e.id); }
-                export => { DetailState.export(e.id); }
-                hold => { DetailState.hold(e.id); }
+            // Only the rows near the screen are made, 16 at a time: some seasons have more than a thousand episodes.
+            eps := Rectangle {
+                height: DetailState.episodes.length * 88px;
+                property <length> top: eps.y + fl.content-y;
+                for block in ceil(DetailState.episodes.length / 16): Rectangle {
+                    y: block * 1408px;
+                    height: 1408px;
+                    if eps.top + self.y < fl.height + 200px && eps.top + self.y > -1608px: Rectangle {
+                        for k in min(16, DetailState.episodes.length - block * 16): EpisodeRow {
+                            property <Episode> e: DetailState.episodes[block * 16 + k];
+                            y: k * 88px;
+                            ep: self.e;
+                            play => { if DetailState.titles { DetailState.episode-sources(self.e.id); } else { DetailState.play(self.e.id); } }
+                            download => { DetailState.download(self.e.id); }
+                            export => { DetailState.export(self.e.id); }
+                            hold => { DetailState.hold(self.e.id); }
+                        }
+                    }
+                }
             }
             if DetailState.loading: Label { text: "Loading…"; color: Theme.on-surface-variant; horizontal-alignment: center; height: 64px; vertical-alignment: center; }
         }

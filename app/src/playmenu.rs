@@ -445,7 +445,7 @@ pub fn around(ui: slint::Weak<AppWindow>, id: i64, turn: u64) {
         if it.section == "yt" { return; }
         // A list or a folder: what's in the same source.
         if let (Some(sid), true) = (it.source_id, typ != "movie") {
-            let l = engine.app.db.items(&lumen::db::ItemQuery { source: Some(sid), sort: Some("order".into()), limit: Some(2000), ..Default::default() }).unwrap_or_default();
+            let l = engine.app.db.items(&lumen::db::ItemQuery { source: Some(sid), sort: Some("order".into()), ..Default::default() }).unwrap_or_default();
             w.name = it.source_title.clone();
             w.show = l.iter().filter(|i| i.episode.is_some()).count() * 2 > l.len();
             w.list = l.iter().map(|i| Episode { what: What::Item(i.id), number: i.episode.unwrap_or(0), season: i.season.unwrap_or(0), title: i.title.clone(), detail: i.duration.map(crate::fmt_duration).unwrap_or_default(), pct: pct(i), picture: format!("/api/cover/i/{}", i.id) }).collect();

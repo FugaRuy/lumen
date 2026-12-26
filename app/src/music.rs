@@ -135,8 +135,8 @@ pub fn renamed(ui: &AppWindow, id: i64) {
         ns.set_title(new.title.as_str().into()); ns.set_artist(new.artist.as_str().into()); ns.set_album(new.album.as_str().into());
         if let Some(e) = engine() { let (w, scale, turn) = (ui.as_weak(), ui.window().scale_factor(), with(|p| p.turn)); crate::rt().spawn(show_cover(e, w, new.clone(), scale, turn)); }
     }
+    crate::rows::forget(id);
     show_queue(ui);
-    tunes::forget_art(id);
     tunes::refresh(ui);
     let ls = ui.global::<ListState>();
     if ls.get_open() { let k = ls.get_key().to_string(); if let Some(n) = k.strip_prefix("playlist").and_then(|n| n.parse().ok()) { open_list(ui, true, n); } else if let Some(n) = k.strip_prefix("album").and_then(|n| n.parse().ok()) { open_list(ui, false, n); } }
@@ -151,7 +151,7 @@ pub fn is_talk(it: &Item) -> bool {
 pub fn play_talk(ui: &AppWindow, id: i64) {
     let Some(engine) = engine() else { return };
     let Some(it) = engine.app.db.item(id) else { return };
-    let mut all = it.source_id.map(|s| engine.app.db.items(&lumen::db::ItemQuery { source: Some(s), section: Some("*".into()), sort: Some("idx".into()), limit: Some(5000), ..Default::default() }).unwrap_or_default()).unwrap_or_default();
+    let mut all = it.source_id.map(|s| engine.app.db.items(&lumen::db::ItemQuery { source: Some(s), section: Some("*".into()), sort: Some("idx".into()), ..Default::default() }).unwrap_or_default()).unwrap_or_default();
     all.retain(|i| i.is_audio);
     // Feeds list the newest first; what comes next is the episode that came out after this one.
     if it.section != "audiobook" { all.reverse(); }
@@ -250,12 +250,18 @@ fn keep_queue(pos: f64, dur: f64) {
     static LAST: Mutex<u64> = Mutex::new(0);
     let (Some(f), Some(at)) = (kept_file("queue.json"), kept_file("queue-at")) else { return };
     let all = with(|p| {
-        if p.queue.is_empty() || p.queue.len() > 2000 { return None; }
+        if p.queue.is_empty() { return None; }
         let mut h = std::collections::hash_map::DefaultHasher::new();
         use std::hash::{Hash, Hasher};
         (&p.order, p.at, p.shuffle, p.repeat, p.radio, p.queue.iter().map(|q| (q.id, q.title.as_str())).collect::<Vec<_>>()).hash(&mut h);
         let h = h.finish();
         if std::mem::replace(&mut *LAST.lock(), h) == h { return Some(None); }
+        // (of thousands: the ones around this one)
+        if p.order.len() > 2000 {
+            let from = p.at.saturating_sub(200);
+            let songs: Vec<Value> = p.order.iter().skip(from).take(2000).filter_map(|i| p.queue.get(*i)).map(q_json).collect();
+            return Some(Some(json!({ "order": (0..songs.len()).collect::<Vec<_>>(), "songs": songs, "at": p.at - from, "shuffle": p.shuffle, "repeat": p.repeat, "radio": p.radio })));
+        }
         Some(Some(json!({ "songs": p.queue.iter().map(q_json).collect::<Vec<_>>(), "order": p.order, "at": p.at, "shuffle": p.shuffle, "repeat": p.repeat, "radio": p.radio })))
     });
     let Some(all) = all else { return };
@@ -415,36 +421,12 @@ pub fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> { ModelRc::from(Rc::ne
 /// Where a song's picture comes from: the file's own cover if downloaded, else its thumbnail.
 pub fn art_path(q: &Q) -> String { if q.video || q.thumb.starts_with("/api/own-cover/") { q.thumb.clone() } else if q.talk { format!("/api/cover/i/{}", q.id) } else if q.offline { format!("/api/music/cover/{}", q.id) } else { q.thumb.clone() } }
 
-/// Loads pictures for the songs in a model (48 dp squares).
-fn load_song_art(ui: &AppWindow, which: &'static str, qs: Vec<Q>) {
-    let Some(engine) = engine() else { return };
-    let w = ui.as_weak();
-    let px = (50.0 * ui.window().scale_factor()) as u32;
-    crate::rt().spawn(async move {
-        for (row, q) in qs.into_iter().enumerate() {
-            let mut img = images::load(&engine, &art_path(&q), px, px, Slot::Square).await;
-            if img.is_none() && q.offline && !q.thumb.is_empty() { img = images::load(&engine, &q.thumb, px, px, Slot::Square).await; }
-            let Some(img) = img else { continue };
-            let w = w.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                let Some(ui) = w.upgrade() else { return };
-                let m = match which {
-                    "list" => ui.global::<ListState>().get_songs(),
-                    "queue" => ui.global::<NowState>().get_queue(),
-                    _ => ui.global::<MusicSearchState>().get_results(),
-                };
-                if let Some(mut s) = m.row_data(row) { if s.id == q.id as i32 || which == "search" { s.image = img.to_image(); s.has_image = true; m.set_row_data(row, s); } }
-            });
-        }
-    });
-}
-
 // ---------------------------------------------------------------- library
 
 pub fn songs_n(n: i64) -> String { if n == 1 { "1 song".into() } else { format!("{n} songs") } }
 
 fn album_items(engine: &lumen::Embedded, source: i64) -> Vec<Item> {
-    let mut v = engine.app.db.items(&ItemQuery { source: Some(source), limit: Some(5000), ..Default::default() }).unwrap_or_default();
+    let mut v = engine.app.db.items(&ItemQuery { source: Some(source), ..Default::default() }).unwrap_or_default();
     v.sort_by_key(|i| (i.track.unwrap_or(i64::MAX), i.idx));
     v
 }
@@ -504,8 +486,8 @@ pub fn open_list(ui: &AppWindow, playlist: bool, id: i64) {
             ls.set_sub(sub.join(" · ").into());
             ls.set_all_offline(all_offline);
             LIST_IDS.with(|l| *l.borrow_mut() = q2.iter().map(|q| q.id).collect());
-            ls.set_songs(model(q2.iter().map(|q| song_of(q, current)).collect()));
-            if playlist { load_song_art(&ui, "list", q2); }
+            // (an album's songs have numbers instead of pictures)
+            crate::rows::set(&ui, "list", q2.iter().map(|q| song_of(q, current)).collect(), if playlist { q2.iter().map(crate::rows::Art::of).collect() } else { vec![] });
         });
         // the big cover: first song's
         if let Some(q) = qs.first() {
@@ -549,12 +531,11 @@ pub fn open_songs(ui: &AppWindow, kind: &str, title: &str, qs: Vec<Q>) {
     ls.set_all_offline(!qs.is_empty() && qs.iter().all(|q| q.offline));
     LIST_IDS.with(|l| *l.borrow_mut() = qs.iter().map(|q| q.id).collect());
     let cur = now_loaded();
-    ls.set_songs(model(qs.iter().map(|q| song_of(q, cur)).collect()));
+    crate::rows::set(ui, "list", qs.iter().map(|q| song_of(q, cur)).collect(), qs.iter().map(crate::rows::Art::of).collect());
     no_cover(ui);
     let hue = match kind { "phone" => Some((168.0, 0.95)), "lately" => Some((262.0, 1.0)), "liked" => Some((352.0, 1.0)), _ => None };
     crate::look::page_hue(ui, "list", hue);
     ls.set_open(true);
-    load_song_art(ui, "list", qs);
 }
 
 // ---------------------------------------------------------------- playing
@@ -778,11 +759,10 @@ fn show_queue(ui: &AppWindow) {
         (qs, p.at, p.shuffle, p.repeat, p.loaded)
     });
     let ns = ui.global::<NowState>();
-    ns.set_queue(model(qs.iter().map(|q| song_of(q, cur)).collect()));
+    crate::rows::set(ui, "queue", qs.iter().map(|q| song_of(q, cur)).collect(), qs.iter().map(crate::rows::Art::of).collect());
     ns.set_index(at as i32);
     ns.set_shuffle(shuffle);
     ns.set_repeat(repeat);
-    if ns.get_view() == "queue" { load_song_art(ui, "queue", qs); }
 }
 
 /// The playing song's cover: big, as a record's label, blurred for the player's ground, in the page's colours, and as a file
@@ -1179,7 +1159,7 @@ pub fn open_yt(ui: &AppWindow, v: Value) {
         // (a song of your own)
         "song" if v["id"] == "" && v["item"].is_i64() => {
             let id = v["item"].as_i64().unwrap_or(0);
-            let all: Vec<i64> = engine().map(|e| e.app.db.music_items("", 3000)).unwrap_or_default().iter().map(|i| i.id).collect();
+            let all: Vec<i64> = engine().map(|e| e.app.db.music_items("", lumen::db::ALL)).unwrap_or_default().iter().map(|i| i.id).collect();
             match all.iter().position(|i| *i == id) { Some(at) => play_ids(ui, all, at, false), None => play_ids(ui, vec![id], 0, false) }
         }
         "own-album" => open_list(ui, false, v["id"].as_i64().unwrap_or(0)),
@@ -1330,10 +1310,11 @@ fn open_remote(ui: &AppWindow, id: String, title: String, thumb: String) {
     let w = ui.as_weak();
     let px = ((250.0 * ui.window().scale_factor()) as u32).min(960);
     crate::rt().spawn(async move {
-        let r = engine.call("GET", &format!("/api/ytm/browse/{}", enc(&id)), None).await;
+        let r = engine.call("GET", &format!("/api/ytm/browse/{}?part=1", enc(&id)), None).await;
+        let mut next = r.as_ref().ok().and_then(|v| v["next"].as_str().map(String::from));
         let cover = r.as_ref().ok().and_then(|v| v["thumb"].as_str().filter(|t| !t.is_empty()).map(String::from)).unwrap_or(thumb);
         let w2 = w.clone();
-        let id2 = id.clone();
+        let (id2, id3, w3) = (id.clone(), id.clone(), w.clone());
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = w2.upgrade() else { return };
             if REMOTE_ID.with(|r| *r.borrow() != id2) { return; }
@@ -1346,12 +1327,12 @@ fn open_remote(ui: &AppWindow, id: String, title: String, thumb: String) {
                     let mut sub = vec![];
                     if let Some(s) = v["subtitle"].as_str().filter(|s| !s.is_empty()) { sub.push(s.replace(" • ", " · ")); }
                     // An artist's page has only the best-known ones.
-                    if kind != "artist" { sub.push(songs_n(songs.len() as i64)); }
+                    if kind != "artist" { sub.push(if v["next"].is_string() { format!("{}+ songs", songs.len()) } else { songs_n(songs.len() as i64) }); }
                     tunes::show_shelves(&ui, "list", if kind != "artist" { vec![] } else { v["shelves"].as_array().into_iter().flatten().map(|s| (s["title"].as_str().unwrap_or("").to_string(), s["items"].as_array().into_iter().flatten().map(tunes::tidied).collect())).collect() });
                     ls.set_sub(sub.join(" · ").into());
-                    ls.set_songs(model(songs.iter().enumerate().map(|(i, v)| remote_song(i, v, "")).collect()));
                     // An album's songs have numbers instead of pictures.
-                    if kind != "album" { if let Some(e) = self::engine() { let px = (50.0 * ui.window().scale_factor()) as u32; thumbs(ui.as_weak(), e, songs.clone(), px, |ui| ui.global::<ListState>().get_songs(), |s: &mut Song, img| { s.image = img.to_image(); s.has_image = true; }); } }
+                    let of = if kind == "album" { vec![] } else { songs.iter().enumerate().map(|(i, v)| crate::rows::Art::remote(i, v)).collect() };
+                    crate::rows::set(&ui, "list", songs.iter().enumerate().map(|(i, v)| remote_song(i, v, "")).collect(), of);
                     REMOTE.with(|r| *r.borrow_mut() = songs);
                 }
                 Err(e) => ls.set_sub(lumen::words::once(&format!("Couldn't load it: {e}")).into()),
@@ -1361,12 +1342,49 @@ fn open_remote(ui: &AppWindow, id: String, title: String, thumb: String) {
             if let Some(img) = tokio::task::spawn_blocking(move || images::prepare(&b, px, px, Slot::Square)).await.ok().flatten() {
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = w.upgrade() else { return };
-                    if REMOTE_ID.with(|r| *r.borrow() != id) { return; }
+                    if REMOTE_ID.with(|r| *r.borrow() != id3) { return; }
                     set_cover(&ui, &img);
                 });
             }
         }
+        // A long playlist comes a hundred songs at a time; you can play the first ones meanwhile.
+        for _ in 0..50 {
+            let Some(token) = next.take() else { break };
+            let Ok(v) = engine.call("GET", &format!("/api/ytm/browse/{}?next={}", enc(&id), enc(&token)), None).await else { break };
+            next = v["next"].as_str().map(String::from);
+            let (id, w3, last) = (id.clone(), w3.clone(), next.is_none());
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let _ = w3.upgrade_in_event_loop(move |ui| { let _ = tx.send(REMOTE_ID.with(|r| *r.borrow() == id) && more_remote(&ui, &v, last)); });
+            if !rx.await.unwrap_or(false) { break; }
+        }
     });
+}
+
+/// The next hundred songs of the list on the screen: under it, and in what's playing when that's this list.
+fn more_remote(ui: &AppWindow, v: &Value, last: bool) -> bool {
+    let ls = ui.global::<ListState>();
+    let have: std::collections::HashSet<String> = REMOTE.with(|r| r.borrow().iter().filter_map(|s| s["id"].as_str().map(String::from)).collect());
+    let new: Vec<Value> = v["songs"].as_array().into_iter().flatten().filter(|s| s["id"].as_str().is_some_and(|i| !have.contains(i))).cloned().collect();
+    if new.is_empty() { return false; }
+    let at = ls.get_songs().row_count();
+    let row = |(i, v): (usize, &Value)| (remote_song(at + i, v, ""), crate::rows::Art::remote(at + i, v));
+    let (rows, of): (Vec<Song>, Vec<crate::rows::Art>) = new.iter().enumerate().map(row).unzip();
+    crate::rows::add(ui, "list", rows, if ls.get_kind() == "album" { vec![] } else { of });
+    let n = at + new.len();
+    let was = ls.get_sub().to_string();
+    let head = was.rsplit_once(" · ").map(|x| format!("{} · ", x.0)).unwrap_or_default();
+    ls.set_sub(format!("{head}{}", if last { songs_n(n as i64) } else { format!("{n}+ songs") }).into());
+    if ui.global::<NowState>().get_from() == ls.get_key() {
+        with(|p| for v in &new {
+            p.queue.push(q_of_yt(v));
+            let i = p.queue.len() - 1;
+            // (shuffled: anywhere after the song that plays)
+            if p.shuffle { let from = (p.at + 1).min(p.order.len()); let to = from + random(p.order.len() - from + 1); p.order.insert(to, i); } else { p.order.push(i); }
+        });
+        show_queue(ui);
+    }
+    REMOTE.with(|r| r.borrow_mut().extend(new));
+    true
 }
 
 // ---------------------------------------------------------------- wiring
