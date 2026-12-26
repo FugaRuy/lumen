@@ -1406,7 +1406,7 @@ fn peek(ui: &AppWindow, t: f32) {
             let Some(engine) = crate::ENGINE.get().cloned() else { return };
             let w = ui.as_weak();
             crate::rt().spawn(async move {
-                let got = match engine.bytes(&key).await { Ok(b) => tokio::task::spawn_blocking(move || image::load_from_memory(&b).ok().map(|i| i.to_rgba8())).await.ok().flatten(), Err(_) => None };
+                let got = match engine.bytes(&key).await { Ok(b) => tokio::task::spawn_blocking(move || crate::images::decode(&b).map(|(i, _one)| i.to_rgba8())).await.ok().flatten(), Err(_) => None };
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = w.upgrade() else { return };
                     if NOW.lock().as_ref().is_none_or(|n| n.id != id) { return; }

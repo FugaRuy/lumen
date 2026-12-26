@@ -1723,7 +1723,7 @@ pub fn proxied(app: &App, url: &str, ua: &str, of: Option<(String, bool, bool)>)
     let mut m = PROXY.lock();
     m.retain(|_, p| p.made.elapsed() < Duration::from_secs(6 * 3600));
     m.insert(token.clone(), Proxied { url: url.to_string(), ua: ua.to_string(), made: std::time::Instant::now(), of });
-    format!("http://127.0.0.1:{}/stream/yt/{token}", app.port)
+    app.here(&format!("/stream/yt/{token}"))
 }
 
 fn getrandom_fill(buf: &mut [u8]) {

@@ -780,7 +780,7 @@ async fn show_cover(engine: Arc<lumen::Embedded>, w: slint::Weak<AppWindow>, q: 
         let file = dir.join(format!("now-playing-{turn}.jpg"));
         let _ = std::fs::create_dir_all(&dir);
         for old in std::fs::read_dir(&dir).into_iter().flatten().flatten().filter(|f| f.file_name().to_string_lossy().starts_with("now-playing")) { let _ = std::fs::remove_file(old.path()); }
-        if let Ok(img) = image::load_from_memory(&b) {
+        if let Some((img, _one)) = images::decode(&b) {
             let _ = img.thumbnail(512, 512).to_rgb8().save(&file);
             if is_turn() { with(|p| { p.art_file = file.to_string_lossy().into(); p.last_media = (false, -1); }); }
         }

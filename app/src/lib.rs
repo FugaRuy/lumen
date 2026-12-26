@@ -83,7 +83,9 @@ pub fn rt() -> &'static tokio::runtime::Runtime {
 /// Starts the engine (if not yet) and waits for it.
 pub async fn engine(data: PathBuf) -> anyhow::Result<Arc<lumen::Embedded>> {
     if let Some(e) = ENGINE.get() { return Ok(e.clone()); }
-    let e = Arc::new(lumen::Embedded::start(data).await?);
+    // Tests reach the engine without its key. (On a phone only a computer on a cable can turn that on.)
+    let open = match jvm::test_switch("debug.lumen.open").as_deref() { Some("yes") => true, Some("no") => false, _ => cfg!(not(target_os = "android")) };
+    let e = Arc::new(lumen::Embedded::start(data, open).await?);
     let _ = ENGINE.set(e.clone());
     Ok(ENGINE.get().unwrap().clone())
 }

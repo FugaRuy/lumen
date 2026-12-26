@@ -41,6 +41,9 @@ fn random_bytes<const N: usize>() -> [u8; N] {
     b
 }
 
+/// 128 random bits as a word.
+pub fn secret() -> String { hex(&random_bytes::<16>()) }
+
 impl Auth {
     pub fn load(&self, hashes: Vec<String>) {
         *self.tokens.lock() = hashes.into_iter().collect();

@@ -436,6 +436,7 @@ public final class Sys {
         ClipData cd = data.getClipData();
         if (cd != null) { for (int i = 0; i < cd.getItemCount(); i++) if (cd.getItemAt(i).getUri() != null) uris.add(cd.getItemAt(i).getUri()); }
         else if (data.getData() != null) uris.add(data.getData());
+        uris.removeIf(u -> !theirs(u));
         if (uris.isEmpty()) return;
         picked = "~";
         new Thread(() -> {
@@ -454,6 +455,12 @@ public final class Sys {
             }
             picked = out.length() == 0 ? "!Couldn't read that (is the phone full?)" : out.toString();
         }, "picked").start();
+    }
+
+    /** Not an address of a file of Lumen's own: another app could have Lumen copy its library or sign-in to where everyone can read it. */
+    private static boolean theirs(Uri u) {
+        if ("content".equals(u.getScheme())) return true;
+        try { return "file".equals(u.getScheme()) && u.getPath() != null && new File(u.getPath()).getCanonicalPath().startsWith("/storage/"); } catch (Exception e) { return false; }
     }
 
     /** A chosen file's own name, made safe to use as a file name. */

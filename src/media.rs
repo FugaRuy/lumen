@@ -29,7 +29,7 @@ pub fn input_for(app: &App, it: &Item) -> Option<String> {
     if it.status == "done" && Path::new(&it.file).exists() {
         return Some(it.file.clone());
     }
-    it.url.strip_prefix("torrent:").map(|rest| format!("http://127.0.0.1:{}/torrent/{rest}", app.port))
+    it.url.strip_prefix("torrent:").map(|rest| app.here(&format!("/torrent/{rest}")))
 }
 
 /// Like `probe`, but always reads the file again (for checking a file that was just made).

@@ -174,7 +174,7 @@ pub async fn inside(app: &App, it: &Item) -> Vec<Value> {
     let mut out = vec![];
     for (i, lang, title) in l.into_iter().take(3) {
         // (a page in the player's own reader, so it comes in before the film does)
-        let get = async { anyhow::Ok(app.http.get(format!("http://127.0.0.1:{}/torrent/{hash}/{i}", app.port)).send().await?.error_for_status()?.bytes().await?) };
+        let get = async { anyhow::Ok(app.http.get(app.here(&format!("/torrent/{hash}/{i}"))).send().await?.error_for_status()?.bytes().await?) };
         let Ok(Ok(b)) = tokio::time::timeout(Duration::from_secs(40), get).await else { continue };
         match store(app, it.id, &files[i], &b, lang, title, false) { Ok(v) => out.push(v), Err(e) => eprintln!("subtitles: {}: {e}", files[i]) }
     }

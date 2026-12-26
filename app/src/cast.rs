@@ -298,7 +298,7 @@ fn picture(ui: &AppWindow, item: i64) {
         let Ok(b) = crate::images::bytes(&e, &path, 1080).await else { return };
         let file = e.app.data.join("tmp").join(format!("on-tv-{item}.jpg"));
         let (f, bb) = (file.clone(), b.clone());
-        let ok = tokio::task::spawn_blocking(move || image::load_from_memory(&bb).ok().and_then(|i| { let _ = std::fs::create_dir_all(f.parent()?); i.thumbnail(512, 512).to_rgb8().save(&f).ok() }).is_some()).await.unwrap_or(false);
+        let ok = tokio::task::spawn_blocking(move || crate::images::decode(&bb).and_then(|(i, _one)| { let _ = std::fs::create_dir_all(f.parent()?); i.thumbnail(512, 512).to_rgb8().save(&f).ok() }).is_some()).await.unwrap_or(false);
         let old = std::mem::replace(&mut *ART.lock(), (item, if ok { file.to_string_lossy().into() } else { String::new() }));
         if old.0 != item && !old.1.is_empty() { let _ = std::fs::remove_file(old.1); }
         let img = crate::images::load(&e, &path, 1080, 1080, crate::images::Slot::Shaped).await;

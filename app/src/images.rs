@@ -122,8 +122,19 @@ pub async fn load(engine: &lumen::Embedded, path: &str, w: u32, h: u32, slot: Sl
     Some(p)
 }
 
+/// Decodes a picture. A picture of 24 megapixels takes 100 MB while it's open: big ones go one at a time (keep the second value
+/// until you're done with the first), and what no phone can hold isn't opened.
+pub fn decode(bytes: &[u8]) -> Option<(DynamicImage, Option<parking_lot::MutexGuard<'static, ()>>)> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let (w, h) = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()?;
+    let size = w as u64 * h as u64;
+    if size > 120_000_000 { eprintln!("a picture of {w} × {h} isn't opened"); return None; }
+    let one = (size > 6_000_000).then(|| ONE.lock());
+    Some((image::load_from_memory(bytes).ok()?, one))
+}
+
 pub fn prepare(bytes: &[u8], w: u32, h: u32, slot: Slot) -> Option<Pixels> {
-    let img = image::load_from_memory(bytes).ok()?;
+    let (img, _one) = decode(bytes)?;
     let out = fit(&img, w.max(1), h.max(1), slot);
     Some(Pixels::new(out.width(), out.height(), &out))
 }

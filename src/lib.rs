@@ -68,6 +68,8 @@ pub struct Inner {
     pub tools: tools::Tools,
     pub data: PathBuf,
     pub port: u16,
+    /// What goes in front of the addresses of Lumen's own server inside the Android app: "/" and a long random word.
+    pub key: String,
     pub settings: RwLock<db::Settings>,
     pub streams: Mutex<HashMap<i64, (String, Instant)>>,
     pub versions: Mutex<serde_json::Value>,
@@ -80,6 +82,8 @@ pub struct Inner {
 pub type App = Arc<Inner>;
 
 impl Inner {
+    /// The address of something of Lumen's own, for the video player.
+    pub fn here(&self, path: &str) -> String { format!("http://127.0.0.1:{}{}{path}", self.port, self.key) }
     pub fn settings(&self) -> db::Settings {
         self.settings.read().clone()
     }
@@ -203,13 +207,14 @@ async fn server_inner(notify: &Notify) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn make(db: db::Db, tools: tools::Tools, data: PathBuf, port: u16, settings: db::Settings) -> anyhow::Result<App> {
+fn make(db: db::Db, tools: tools::Tools, data: PathBuf, port: u16, key: String, settings: db::Settings) -> anyhow::Result<App> {
     Ok(Arc::new(Inner {
         db,
         jobs: jobs::Jobs::default(),
         tools,
         data,
         port,
+        key,
         settings: RwLock::new(settings),
         streams: Mutex::new(HashMap::new()),
         versions: Mutex::new(serde_json::json!({})),
@@ -237,7 +242,7 @@ fn bare_test_app() -> App {
     let _ = std::fs::remove_dir_all(&data);
     std::fs::create_dir_all(&data).unwrap();
     let db = db::Db::open(&data.join("library.db")).unwrap();
-    make(db, tools::prepare(&data), data, 0, db::Settings::default()).unwrap()
+    make(db, tools::prepare(&data), data, 0, String::new(), db::Settings::default()).unwrap()
 }
 
 /// Opens an existing library without starting anything: no downloads, torrents, server or tools. For the short
@@ -250,7 +255,7 @@ pub async fn open_light(data: PathBuf) -> Option<App> {
     let db = db::Db::open(&file).ok()?;
     db.init_reading();
     let settings = db.settings();
-    let app = make(db, tools, data, 0, settings).ok()?;
+    let app = make(db, tools, data, 0, String::new(), settings).ok()?;
     msrc::load_passed(app.data.join("site-checks.json"));
     manga::init(&app);
     ext::init(&app);
@@ -261,7 +266,8 @@ pub async fn open_light(data: PathBuf) -> Option<App> {
 
 /// Opens the library, starts every background task (downloads, torrents, updates, tracking) and
 /// returns the engine plus its API. Used by the desktop server and, in-process, by the Android app.
-pub async fn boot(data: PathBuf, port: u16) -> anyhow::Result<(App, axum::Router)> {
+pub async fn boot(data: PathBuf, port: u16) -> anyhow::Result<(App, axum::Router)> { boot_at(data, port, String::new()).await }
+async fn boot_at(data: PathBuf, port: u16, key: String) -> anyhow::Result<(App, axum::Router)> {
     std::fs::create_dir_all(&data)?;
     println!("Lumen {} starting…", env!("CARGO_PKG_VERSION"));
     let d = data.clone();
@@ -278,7 +284,7 @@ pub async fn boot(data: PathBuf, port: u16) -> anyhow::Result<(App, axum::Router
     }
     std::fs::create_dir_all(&settings.media_dir).ok();
 
-    let app = make(db, tools, data, port, settings)?;
+    let app = make(db, tools, data, port, key, settings)?;
 
     {
         let app = app.clone();
@@ -334,7 +340,8 @@ pub struct Embedded {
 }
 
 impl Embedded {
-    pub async fn start(data: PathBuf) -> anyhow::Result<Self> {
+    /// `open`: also without the key, for tests.
+    pub async fn start(data: PathBuf, open: bool) -> anyhow::Result<Self> {
         // Loopback only (nothing outside this device can reach it). 8686 when free, so tests can
         // reach the engine the same way as on the PC; any free port otherwise.
         let listener = match tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 8686))).await {
@@ -342,16 +349,10 @@ impl Embedded {
             Err(_) => tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await?,
         };
         let port = listener.local_addr()?.port();
-        let (app, router) = boot(data, port).await?;
-        // No web pages here: only the API and the media streams the video player reads.
-        let served = router.clone().layer(axum::middleware::from_fn(|req: axum::extract::Request, next: axum::middleware::Next| async move {
-            let p = req.uri().path();
-            if ["/api/", "/stream/", "/torrent/", "/media/", "/subs/"].iter().any(|pre| p.starts_with(pre)) {
-                next.run(req).await
-            } else {
-                axum::response::IntoResponse::into_response(axum::http::StatusCode::NOT_FOUND)
-            }
-        }));
+        // Every app on a phone can reach every other app's server. Only who knows this word gets an answer: Lumen's own player.
+        let key = format!("/{}", auth::secret());
+        let (app, router) = boot_at(data, port, key.clone()).await?;
+        let served = behind(router.clone(), key, open);
         tokio::spawn(async move { let _ = axum::serve(listener, served.into_make_service_with_connect_info::<SocketAddr>()).await; });
         Ok(Self { app, router })
     }
@@ -397,8 +398,24 @@ impl Embedded {
 
     /// An address mpv can open for an engine stream path, e.g. "/api/items/5/stream".
     pub fn url(&self, path: &str) -> String {
-        format!("http://127.0.0.1:{}{}", self.app.port, path)
+        self.app.here(path)
     }
+}
+
+/// The engine's API and streams, for who has the key. (No web pages here.)
+fn behind(router: axum::Router, key: String, open: bool) -> axum::Router {
+    use axum::{extract::Request, http::StatusCode, response::IntoResponse};
+    axum::Router::new().fallback(move |mut req: Request| {
+        let (router, key) = (router.clone(), key.clone());
+        async move {
+            let whole = req.uri().path_and_query().map(|p| p.as_str().to_string()).unwrap_or_default();
+            let path = match whole.strip_prefix(&key) { Some(p) => p, None if open => whole.as_str(), None => return StatusCode::NOT_FOUND.into_response() };
+            if !["/api/", "/stream/", "/torrent/", "/media/", "/subs/"].iter().any(|p| path.starts_with(p)) { return StatusCode::NOT_FOUND.into_response(); }
+            let Ok(to) = path.parse() else { return StatusCode::NOT_FOUND.into_response() };
+            *req.uri_mut() = to;
+            tower::ServiceExt::oneshot(router, req).await.into_response()
+        }
+    })
 }
 
 /// Opens/closes the home-network listener as "Allow phones" is switched, and follows IP changes.
@@ -429,5 +446,24 @@ async fn lan_loop(app: App, router: axum::Router) {
             }
         }
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    /// Another app on the phone gets nothing; Lumen's own player gets everything.
+    #[tokio::test]
+    async fn only_with_the_key() {
+        use axum::{body::Body, http::Request};
+        use tower::ServiceExt;
+        let app = crate::test_app();
+        let inner = axum::Router::new().route("/api/info", axum::routing::get(|| async { "mine" })).route("/stream/a", axum::routing::get(|u: axum::http::Uri| async move { u.to_string() })).route("/", axum::routing::get(|| async { "page" }));
+        let ask = |r: &axum::Router, p: &str| { let r = r.clone(); let q = Request::builder().uri(p).body(Body::empty()).unwrap(); async move { let a = r.oneshot(q).await.unwrap(); (a.status().as_u16(), String::from_utf8(axum::body::to_bytes(a.into_body(), 1000).await.unwrap().to_vec()).unwrap()) } };
+        let shut = super::behind(inner.clone(), "/abc123".into(), false);
+        for p in ["/api/info", "/", "/abc12/api/info", "/abc123", "/abc123/", "//api/info", "/api/abc123/info"] { assert_eq!(ask(&shut, p).await.0, 404, "{p}"); }
+        assert_eq!(ask(&shut, "/abc123/api/info").await, (200, "mine".into()));
+        assert_eq!(ask(&shut, "/abc123/stream/a?x=1&y=%20").await, (200, "/stream/a?x=1&y=%20".into()));
+        assert_eq!(ask(&super::behind(inner, "/abc123".into(), true), "/api/info").await.0, 200);
+        assert!(app.here("/x").ends_with(":0/x"));
     }
 }

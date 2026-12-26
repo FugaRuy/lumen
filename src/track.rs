@@ -57,6 +57,10 @@ pub async fn returned(app: &App, link: &str) -> Result<(String, String)> {
     let svc = svc.trim_matches('/');
     let get = |k: &str| said.split(['&', '#', '?']).find_map(|p| p.split_once('=').filter(|x| x.0 == k)).map(|x| crate::reader::percent_decode(x.1)).unwrap_or_default();
     if !get("error").is_empty() { bail!("{} didn't let Lumen in: {}", name(svc), match get("error").as_str() { "access_denied" => "you said no there".into(), e => e.to_string() }); }
+    // Any web page can open such an address: only when you went to sign in there yourself, a moment ago.
+    let asked = app.db.kv("track:asked").unwrap_or_default();
+    if !asked.split_once(':').is_some_and(|(s, t)| s == svc && (0..1800).contains(&(now() - t.parse::<i64>().unwrap_or(0)))) { bail!("Lumen didn't ask for that. Sign in from Settings → Accounts"); }
+    app.db.set_kv("track:asked", "");
     let user = match svc { "anilist" => anilist_token(app, &get("access_token")).await?, "mal" => mal_callback(app, &get("code"), &get("state")).await?, _ => bail!("not a sign-in") };
     Ok((name(svc).into(), user))
 }
@@ -107,6 +111,7 @@ pub async fn connect(app: &App, svc: &str) -> Result<Value> {
     let a = acct(app, svc);
     let id = s(&a, "client_id");
     if id.is_empty() { bail!("Paste your app's Client ID first"); }
+    app.db.set_kv("track:asked", &format!("{svc}:{}", now()));
     match svc {
         "anilist" => Ok(json!({ "url": format!("{}/api/v2/oauth/authorize?client_id={}&response_type=token", base("anilist-web"), enc(&id)) })),
         "mal" => {
@@ -684,6 +689,19 @@ pub fn waiting(app: &App) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A web page can open "lumen://track/…" as well: nothing happens unless you were signing in.
+    #[tokio::test]
+    async fn only_when_you_were_signing_in() {
+        let app = crate::test_app();
+        let no = |r: Result<(String, String)>| r.unwrap_err().to_string();
+        assert!(no(returned(&app, "lumen://track/anilist#access_token=theirs").await).starts_with("Lumen didn't ask"));
+        set_keys(&app, "mal", "id", "").unwrap();
+        connect(&app, "mal").await.unwrap();
+        assert!(no(returned(&app, "lumen://track/anilist#access_token=theirs").await).starts_with("Lumen didn't ask"));
+        assert!(!no(returned(&app, "lumen://track/mal?code=a&state=unknown").await).starts_with("Lumen didn't ask"));
+        assert!(no(returned(&app, "lumen://track/mal?code=a&state=unknown").await).starts_with("Lumen didn't ask"), "once");
+    }
+
     #[test]
     fn statuses_round_trip() {
         for st in ["current", "completed", "paused", "dropped", "planning", "repeating"] {

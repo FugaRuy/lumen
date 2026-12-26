@@ -23,6 +23,7 @@ ok() { echo "PASS: $*"; }
 timeout 300 adb install -r -g "$APK" || fail "install"
 timeout 30 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null
 timeout 30 adb logcat -c
+timeout 30 adb shell setprop debug.lumen.open yes  # (so this test can ask the app things; other apps can't, see the end)
 timeout 30 adb shell setprop debug.lumen.ask no   # (the question to sign in would be in the way; it's looked at further on)
 timeout 120 adb shell am start -n $MAIN >/dev/null || fail "start"
 echo "screen: $(timeout 30 adb shell wm size | tail -1)"
@@ -668,6 +669,15 @@ DONE=""
 for i in $(seq 1 30); do curl -s -m 10 "$B/api/items/$(cat /tmp/night-id)" | grep -q '"status":"done"' && { DONE=1; break; } ; sleep 3; done
 timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E | tail -12
 if [ -n "$DONE" ]; then ok "it downloaded at night while Lumen was closed"; else warn "nothing was downloaded at night (see above)"; fi
+# Without that switch, as on your phone: nobody but Lumen itself gets an answer.
+timeout 30 adb shell "setprop debug.lumen.open ''" ; timeout 30 adb shell am force-stop $PKG ; sleep 2 ; timeout 60 adb shell am start -n $MAIN >/dev/null
+SHUT=""
+for i in $(seq 1 40); do
+  timeout 20 adb forward tcp:8686 tcp:8686 >/dev/null
+  C=$(curl -s -m 5 -o /dev/null -w '%{http_code}' $B/api/info) ; [ "$C" = 404 ] && { SHUT=1; break; } ; [ "$C" = 200 ] && break ; sleep 2
+done
+[ -n "$SHUT" ] || fail "another app can read Lumen's library ($C)"
+ok "Lumen's own server only answers Lumen"
 echo "ALL GOOD"
 # The emulator can hang while shutting down (seen on GitHub's servers) — stop it hard ourselves.
 kill $WWW ${TOR1:-} ${TOR2:-} ${MOCK:-} 2>/dev/null || true

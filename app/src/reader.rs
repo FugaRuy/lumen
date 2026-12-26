@@ -357,7 +357,8 @@ fn pieces(b: &[u8], width: u32, cut: bool) -> Option<(Vec<crate::images::Pixels>
     let (w0, h0) = image::ImageReader::new(std::io::Cursor::new(b)).with_guessed_format().ok()?.into_dimensions().ok()?;
     let tw = w0.min(width).max(1);
     if (tw as f32 * h0 as f32 / w0.max(1) as f32) < 8000.0 { let (p, r) = decode_page(b, width, cut)?; return Some((vec![p], r)); }
-    let img = image::load_from_memory(b).ok()?.to_rgba8();
+    let (img, _one) = crate::images::decode(b)?;
+    let img = img.to_rgba8();
     // Each piece gets its own part of the strip, made as wide as the screen.
     let each = (MOST as u64 * w0 as u64 / tw as u64).max(1) as u32;
     let mut out = vec![];
@@ -375,7 +376,7 @@ fn pieces(b: &[u8], width: u32, cut: bool) -> Option<(Vec<crate::images::Pixels>
 
 /// Decodes a page at the screen's width (keeping its shape); very tall strips are capped.
 pub fn decode_page(b: &[u8], width: u32, cut: bool) -> Option<(crate::images::Pixels, f32)> {
-    let img = image::load_from_memory(b).ok()?;
+    let (img, _one) = crate::images::decode(b)?;
     let img = if cut { without_borders(img) } else { img };
     let (w0, h0) = (img.width().max(1), img.height().max(1));
     let ratio = h0 as f32 / w0 as f32;
