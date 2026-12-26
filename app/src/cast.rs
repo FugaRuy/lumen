@@ -252,7 +252,7 @@ fn tick(ui: &AppWindow) {
         if !n.title.is_empty() && std::mem::replace(&mut *SAID.lock(), new) != new {
             let hide = crate::space::inside();
             let art = if hide { String::new() } else { ART.lock().1.clone() };
-            jvm::media_update(if hide { "Lumen" } else { &n.title }, &on_it, "", &art, n.playing, (n.pos * 1000.0) as i64, (n.dur * 1000.0) as i64, true);
+            jvm::media_update(if hide { "Lumen" } else { &n.title }, &on_it, "", &art, n.playing, (n.pos * 1000.0) as i64, (n.dur * 1000.0) as i64, true, 1.0, -1);
         }
     }
     // (the phone's volume keys)

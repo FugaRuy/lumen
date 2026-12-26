@@ -112,6 +112,7 @@ pub fn act(ui: &AppWindow, key: &str) {
 pub fn tapped() -> Option<Value> { engine()?; serde_json::from_str(&crate::jvm::news_tap()?).ok() }
 pub fn follow(ui: &AppWindow, v: Value) {
     if v["to"] == "back1" { let r = ui.invoke_back(); println!("back: {r}"); return; } // (for tests: the Back gesture, once)
+    if v["to"] == "now" { let ns = ui.global::<crate::NowState>(); if ns.get_has() && !ui.global::<crate::PlayerState>().get_open() { ns.set_full(true); } return; } // (the card of what plays)
     if v["to"] == "panel" { crate::player::menu::open_panel(ui, v["page"].as_str().unwrap_or("more")); return; } // (for tests: over what's open)
     // Out of whatever is open (the same steps as Back, until there's nothing left to close).
     // ("over": tests, that look whether what's open stays underneath)
@@ -141,6 +142,8 @@ fn go(ui: &AppWindow, o: &Value, tapped: bool) {
         "private" => crate::space::open(ui), // (as if you tapped it in Settings: it asks for the code)
         // (the preview has no other apps to go to)
         "away" if !cfg!(target_os = "android") => crate::space::left(),
+        "open" if !cfg!(target_os = "android") => crate::shared(ui, format!("lumen-media:{}", o["file"].as_str().unwrap_or(""))),
+        "copied" if !cfg!(target_os = "android") => crate::opened(ui, vec![o["file"].as_str().unwrap_or("").into()]),
         "back" if !cfg!(target_os = "android") => crate::space::returned(),
         "video" => { tab(crate::TAB_YOUTUBE); crate::youtube::play(ui, o["video"].clone()) }
         _ => {}

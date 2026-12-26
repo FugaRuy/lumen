@@ -88,18 +88,24 @@ public class Playback extends Service {
     }
     /** A podcast or audiobook: 10 seconds back and 30 on, instead of the song before and after. */
     private static boolean talk;
+    /** How fast it plays (the bar on the lock screen runs along), and whether you like the song (1, 0, or -1: no heart). */
+    private static float speed = 1f;
+    private static int like = -1;
     private static long pos, dur;
 
     /** The next button press ("play", "pause", "next", "previous", "stop", "seek:<ms>", "skip:<s>"), or "". */
     public static String poll() { String s = presses.poll(); return s == null ? "" : s; }
 
-    public static void update(Context c, String t, String ar, String al, String ap, boolean p, long positionMs, long durationMs, boolean tk) {
+    public static void update(Context c, String t, String ar, String al, String ap, boolean p, long positionMs, long durationMs, boolean tk, float sp, int lk) {
         Context app = c.getApplicationContext();
         MAIN.post(() -> {
             try {
                 boolean starts = p && !playing;
                 wanted = true;
-                title = t; artist = ar; album = al; artPath = ap; talk = tk; playing = p; pos = positionMs; dur = durationMs;
+                title = t; artist = ar; album = al; artPath = ap; talk = tk; playing = p; pos = positionMs; dur = durationMs; speed = sp; like = lk;
+                // Paused for ten minutes: the card stays, but Android may close Lumen when it needs the memory, and you can swipe it away.
+                MAIN.removeCallbacks(letGo);
+                if (!p) MAIN.postDelayed(letGo, 10 * 60_000);
                 if (session == null) setUp(app);
                 // (only when it starts: asking again and again would take the sound back from a call)
                 if (starts && tv < 0) takeFocus(app);
@@ -117,14 +123,18 @@ public class Playback extends Service {
         });
     }
 
+    private static final Runnable letGo = () -> { if (running != null && !playing) running.stopForeground(STOP_FOREGROUND_DETACH); };
+
     public static void stop(Context c) {
         MAIN.post(() -> {
+            MAIN.removeCallbacks(letGo);
             playing = false;
             wanted = false;
             noisy = Watching.headphones(c.getApplicationContext(), false, noisy, null);
             if (session != null) { session.setActive(false); }
             if (audio != null && focus != null) audio.abandonAudioFocusRequest(focus);
             if (running != null) { running.stopForeground(STOP_FOREGROUND_REMOVE); running.stopSelf(); }
+            c.getApplicationContext().getSystemService(NotificationManager.class).cancel(2); // (one that was let go)
         });
     }
 
@@ -147,8 +157,7 @@ public class Playback extends Service {
                 return true;
             }
         }, MAIN);
-        Intent open = app.getPackageManager().getLaunchIntentForPackage(app.getPackageName());
-        session.setSessionActivity(PendingIntent.getActivity(app, 10, open, PendingIntent.FLAG_IMMUTABLE));
+        session.setSessionActivity(toPlayer(app));
         audio = (AudioManager) app.getSystemService(Context.AUDIO_SERVICE);
         AudioAttributes attrs = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build();
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -163,6 +172,12 @@ public class Playback extends Service {
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Music", NotificationManager.IMPORTANCE_LOW);
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
+    }
+
+    /** A tap on the card: what plays, big. */
+    private static PendingIntent toPlayer(Context c) {
+        Intent open = new Intent(c, LumenActivity.class).setAction("news").putExtra("news", "{\"to\":\"now\"}").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return PendingIntent.getActivity(c, 10, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
     private static void takeFocus(Context app) { if (audio != null && focus != null) audio.requestAudioFocus(focus); }
@@ -182,20 +197,20 @@ public class Playback extends Service {
         PlaybackState.Builder st = new PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_STOP
                         | (talk ? 0 : PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS))
-                .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, pos, playing ? 1f : 0f);
+                .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, pos, playing ? speed : 0f);
         if (talk) st.addCustomAction("skip:-10", "10 seconds back", R.drawable.ic_back10).addCustomAction("skip:30", "30 seconds on", R.drawable.ic_forward30);
+        else if (like >= 0) st.addCustomAction("like", like == 1 ? "You like this" : "Like", like == 1 ? R.drawable.ic_heart_fill : R.drawable.ic_heart);
         session.setPlaybackState(st.build());
         session.setActive(true);
     }
 
     private Notification build() {
-        Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
-        PendingIntent pi = PendingIntent.getActivity(this, 11, open, PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notif)
                 .setContentTitle(title)
                 .setContentText(artist)
-                .setContentIntent(pi)
+                .setContentIntent(toPlayer(this))
+                .setDeleteIntent(PendingIntent.getService(this, 6, new Intent(this, Playback.class).setAction("away"), PendingIntent.FLAG_IMMUTABLE))
                 .setOngoing(playing)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .addAction(talk ? action(R.drawable.ic_back10, "10 seconds back", "skip:-10", 4) : action(android.R.drawable.ic_media_previous, "Previous", "previous", 1))
@@ -229,10 +244,14 @@ public class Playback extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && intent.getAction() != null) presses.add(intent.getAction());
-        post();
+        String what = intent == null ? null : intent.getAction();
+        if (what != null) presses.add(what);
+        if (!"away".equals(what)) post();
         return START_NOT_STICKY;
     }
+
+    /** Lumen was swiped away from the recent apps: music that plays goes on, paused music needs no card. */
+    @Override public void onTaskRemoved(Intent i) { if (!playing) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); } }
 
     @Override public void onDestroy() { running = null; super.onDestroy(); }
 }

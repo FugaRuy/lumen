@@ -493,6 +493,18 @@ if [ -s /tmp/hash ] && command -v aria2c >/dev/null; then
   timeout 30 adb logcat -d -s Lumen:* | grep -iE "player:|video sound" | tail -6
 fi
 
+# "Open with Lumen" from a file app: a video in Download that Lumen has never seen plays from where it is.
+ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=24 -f lavfi -i sine -t 60 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac /tmp/handed.mp4
+timeout 60 adb push /tmp/handed.mp4 "/sdcard/Download/handed-over.mp4" >/dev/null
+timeout 30 adb shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null 2>&1 ; sleep 2
+HAND=$(timeout 30 adb shell "content query --uri content://media/external/video/media --projection _id:_data" | grep "handed-over" | sed 's/.*_id=\([0-9]*\).*/\1/' | head -1)
+if [ -n "$HAND" ]; then
+  timeout 60 adb shell am start -W -n $MAIN -a android.intent.action.VIEW -d "content://media/external/video/media/$HAND" -t video/mp4 --grant-read-uri-permission >/dev/null ; sleep 8
+  shot 23b-open-with
+  if curl -s -m 20 "$B/api/items?limit=80" | grep -q "Download/handed-over.mp4"; then ok "a video opened from another app plays in Lumen"; else warn "a video opened from another app didn't open"; timeout 30 adb logcat -d -s Lumen:* | tail -12; fi
+  timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1 ; timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
+else warn "the phone didn't see the new video"; fi
+
 # Signing in to YouTube: the question, and Google's page in its own window (nobody signs in here).
 timeout 60 adb shell "am start -W -n $MAIN -a news --es news '{\"to\":\"sign-in\"}'" >/dev/null ; sleep 4
 shot 26-sign-in-question

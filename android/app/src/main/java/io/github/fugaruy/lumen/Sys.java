@@ -189,19 +189,50 @@ public final class Sys {
         });
     }
 
+    /** A video or song on this phone that another app hands over: where it is, so it plays from there ("" = something else, or
+     *  only that app can reach it: then it's copied). */
+    private static String media(Activity a, Uri u, String type) {
+        try {
+            String t = a.getContentResolver().getType(u);
+            if (t == null) t = type;
+            if (t == null || !(t.startsWith("video/") || t.startsWith("audio/"))) return "";
+            String p = null;
+            if ("file".equals(u.getScheme())) p = u.getPath();
+            else {
+                try (Cursor c = a.getContentResolver().query(u, new String[]{"_data"}, null, null, null)) { if (c != null && c.moveToFirst()) p = c.getString(0); } catch (Exception ignored) { }
+                if (p == null) try (android.os.ParcelFileDescriptor f = a.getContentResolver().openFileDescriptor(u, "r")) { p = android.system.Os.readlink("/proc/self/fd/" + f.getFd()); }
+            }
+            if (p == null) return "";
+            p = p.replaceFirst("^/(?:data/media|mnt/(?:user|pass_through|installer|androidwritable)/\\d+/emulated)/(\\d+)/", "/storage/emulated/$1/").replaceFirst("^/mnt/media_rw/", "/storage/");
+            return p.startsWith("/storage/") && !p.contains("/Android/data/") ? "lumen-media:" + (t.startsWith("audio/") ? "music" : "video") + ":" + p : "";
+        } catch (Exception e) { return ""; }
+    }
+
     /** A link shared to Lumen from another app (Share → Lumen, or a magnet link), once. */
     public static String sharedLink(Activity a) {
         try {
             Intent i = a.getIntent();
             if (i == null) return "";
             String out = "";
-            if (Intent.ACTION_SEND.equals(i.getAction())) {
+            java.util.ArrayList<Uri> sent = Intent.ACTION_SEND_MULTIPLE.equals(i.getAction()) ? i.getParcelableArrayListExtra(Intent.EXTRA_STREAM) : new java.util.ArrayList<>();
+            if (Intent.ACTION_SEND.equals(i.getAction()) && i.getParcelableExtra(Intent.EXTRA_STREAM) != null) sent.add(i.getParcelableExtra(Intent.EXTRA_STREAM));
+            if (sent != null && !sent.isEmpty()) {
+                // Files shared to Lumen.
+                out = sent.size() == 1 ? media(a, sent.get(0), i.getType()) : "";
+                if (out.isEmpty()) {
+                    ClipData cd = ClipData.newRawUri("", sent.get(0));
+                    for (int n = 1; n < sent.size(); n++) cd.addItem(new ClipData.Item(sent.get(n)));
+                    Intent all = new Intent(); all.setClipData(cd);
+                    onPicked(a, all);
+                    out = "lumen-file:";
+                }
+            } else if (Intent.ACTION_SEND.equals(i.getAction())) {
                 String t = i.getStringExtra(Intent.EXTRA_TEXT);
                 if (t != null) out = t;
             } else if (Intent.ACTION_VIEW.equals(i.getAction())) {
                 Uri u = i.getData();
                 // A file opened with Lumen: copied like a chosen one (pickedFile hands it over).
-                if (u != null && ("content".equals(u.getScheme()) || "file".equals(u.getScheme()))) { onPicked(a, i); out = "lumen-file:"; }
+                if (u != null && ("content".equals(u.getScheme()) || "file".equals(u.getScheme()))) { out = media(a, u, i.getType()); if (out.isEmpty()) { onPicked(a, i); out = "lumen-file:"; } }
                 else if (u != null) out = u.toString();
             }
             // Only a link is used up here: a tapped notification is for newsTap.

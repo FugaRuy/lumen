@@ -347,6 +347,7 @@ fn reload_tab(ui: &AppWindow, t: i32) {
 /// A link another app shared with Lumen.
 fn shared(ui: &AppWindow, link: String) {
     let l = link.trim();
+    if let Some(m) = l.strip_prefix("lumen-media:") { return own::open_media(ui, m); }
     if l.starts_with("tachiyomi:") || l.starts_with("mihon:") || lumen::ext::looks_like_store(l) || l.starts_with("stremio:") { connect::open(ui, l); }
     else { addlink::open(ui, "", link); }
 }
@@ -369,6 +370,7 @@ fn opened(ui: &AppWindow, files: Vec<PathBuf>) {
     let ext = |f: &PathBuf| f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let (apk, files): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().partition(|f| ext(f) == "apk");
     if let Some(f) = apk.into_iter().next() { connect::file(ui, f); return; }
+    if let Some((f, kind)) = files.first().map(|f| (f.clone(), lumen::own::kind_of(f))).filter(|x| !x.1.is_empty()) { return own::play_file(ui, kind.into(), f, true); }
     let Some(section) = files.first().map(|f| if ["cbz", "cbr", "cb7", "cbt"].contains(&ext(f).as_str()) { "manga" } else { "book" }) else { return };
     read::show(ui, section);
     own::chosen(ui, section.into(), files);

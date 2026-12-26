@@ -16,6 +16,31 @@ pub async fn add_folder(app: &App, kind: &str, dir: &Path, files: &[PathBuf]) ->
     Ok(r["added"].as_u64().unwrap_or(0) as usize)
 }
 
+/// One video or song that another app opened with Lumen: it stays where it is and is in the library from now on.
+pub async fn add_one(app: &App, kind: &str, file: &Path) -> Result<i64> {
+    let url = format!("file:{}", file.display());
+    if let Some(id) = app.db.item_by_url(&url) { return Ok(id); }
+    let dir = file.parent().unwrap_or(file);
+    add_folder(app, kind, dir, &[file.to_path_buf()]).await?;
+    app.db.item_by_url(&url).ok_or_else(|| anyhow::anyhow!("Lumen can't play this file"))
+}
+
+/// The same for one that only the other app could reach (a copy of it, in Lumen's cache): it gets a place of its own.
+pub fn keep_copy(app: &App, kind: &str, file: &Path) -> Result<PathBuf> {
+    let dir = PathBuf::from(app.settings().media_dir).join("My files").join(if kind == "music" { "Music" } else { "Videos" });
+    std::fs::create_dir_all(&dir)?;
+    let (stem, ext) = (file.file_stem().unwrap_or_default().to_string_lossy().to_string(), file.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default());
+    let to = (1..).map(|n| dir.join(if n == 1 { format!("{stem}{ext}") } else { format!("{stem} ({n}){ext}") })).find(|p| !p.exists()).unwrap();
+    if std::fs::rename(file, &to).is_err() { std::fs::copy(file, &to)?; let _ = std::fs::remove_file(file); }
+    Ok(to)
+}
+
+/// "video", "music" or "" by a file's name.
+pub fn kind_of(f: &Path) -> &'static str {
+    let e = f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if crate::media::VIDEO_EXT.contains(&e.as_str()) { "video" } else if ["mp3", "m4a", "m4b", "aac", "flac", "ogg", "opus", "wav", "wma", "aiff", "alac"].contains(&e.as_str()) { "music" } else { "" }
+}
+
 /// A folder where nothing is found any more: what you deleted leaves the library. (Not when its memory card is out.)
 pub fn emptied(app: &App, dir: &Path) -> Result<usize> {
     let card = dir.ancestors().filter(|a| a.parent().is_some_and(|p| p == Path::new("/storage"))).last();

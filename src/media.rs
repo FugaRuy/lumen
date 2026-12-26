@@ -255,7 +255,7 @@ fn clean_live(dir: &Path) {
 
 // ---------------- your own videos ----------------
 
-const VIDEO_EXT: &[&str] = &["mkv", "mp4", "m4v", "avi", "webm", "mov", "wmv", "ts", "m2ts", "mpg", "mpeg", "flv", "3gp", "ogv"];
+pub const VIDEO_EXT: &[&str] = &["mkv", "mp4", "m4v", "avi", "webm", "mov", "wmv", "ts", "m2ts", "mpg", "mpeg", "flv", "3gp", "ogv"];
 
 /// Season/episode from a file name: "S01E02", "1x02", "Episode 5", "- 05 -".
 pub fn episode_of(name: &str) -> (Option<i64>, Option<i64>) {

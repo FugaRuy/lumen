@@ -104,6 +104,36 @@ pub fn act(ui: &AppWindow, key: &str) {
     });
 }
 
+/// A video or song another app wants to play with Lumen, waiting for the phone's "Allow Lumen to…?".
+static OPENING: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// "video:/storage/emulated/0/Movies/x.mkv": plays it, from where it is.
+pub fn open_media(ui: &AppWindow, what: &str) {
+    let Some((kind, path)) = what.split_once(':') else { return };
+    let (kind, path) = (kind.to_string(), PathBuf::from(path));
+    if std::fs::File::open(&path).is_err() {
+        *OPENING.lock() = Some(path);
+        crate::jvm::ask_media(&kind);
+        *ASKING.lock() = Some(kind);
+        return;
+    }
+    play_file(ui, kind, path, false);
+}
+/// `copy`: it's in Lumen's cache, and has to go somewhere it can stay.
+pub fn play_file(ui: &AppWindow, kind: String, path: PathBuf, copy: bool) {
+    let Some(e) = crate::ENGINE.get().cloned() else { return };
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        let r = async {
+            let path = if copy { let (e, k) = (e.clone(), kind.clone()); tokio::task::spawn_blocking(move || lumen::own::keep_copy(&e.app, &k, &path)).await?? } else { path };
+            lumen::own::add_one(&e.app, &kind, &path).await
+        }.await;
+        let _ = w.upgrade_in_event_loop(move |ui| match r {
+            Ok(id) => { crate::watch::refresh(ui.as_weak()); crate::music::refresh(&ui); crate::open_item(&ui, id); }
+            Err(e) => crate::toast(ui.as_weak(), format!("Couldn't open that: {e}")),
+        });
+    });
+}
+
 fn shown(ui: &AppWindow) { crate::settings::reload(ui.as_weak()); crate::watch::refresh(ui.as_weak()); crate::music::refresh(ui); }
 
 fn add(ui: &AppWindow, kind: &str, dirs: Vec<PathBuf>) {
@@ -134,6 +164,8 @@ pub fn poll(ui: &AppWindow) {
     let Some(yes) = crate::jvm::media_answer() else { return };
     *asking = None;
     drop(asking);
+    let file = OPENING.lock().take();
+    if let (true, Some(f)) = (yes, &file) { if std::fs::File::open(f).is_ok() { return play_file(ui, kind, f.clone(), false); } return crate::toast(ui.as_weak(), "Lumen can't reach that file. Move it to Movies, Music or Download and try again".into()); }
     if !yes {
         let what = if kind == "music" { "music" } else { "videos" };
         crate::backup::ask(ui, "own-allow", &format!("Lumen can't see your {what}"), &format!("To add {what} from this phone, allow it in the phone's settings: Permissions → {}.", if kind == "music" { "Music and audio" } else { "Photos and videos" }), "Open settings");

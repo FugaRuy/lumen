@@ -1012,7 +1012,8 @@ fn tick(ui: &AppWindow) {
     while let Some(press) = crate::jvm::media_poll() {
         if there { crate::cast::press(ui, &press); continue; }
         match press.as_str() {
-            "play" => { let _ = m.set("pause", "no"); with(|p| p.focus_paused = false); }
+            // (nothing loaded: it's waiting in the bar, since a video closed or the queue ended)
+            "play" => { with(|p| p.focus_paused = false); if m.get_f64("time-pos").is_none() && !ns.get_loading() { if !ns.get_playing() { ns.invoke_toggle(); } } else { let _ = m.set("pause", "no"); } }
             "pause" => { let _ = m.set("pause", "yes"); with(|p| p.focus_paused = false); }
             // a call or another app's sound: pause, and carry on when it's over (if we were playing)
             "focus-pause" => { if m.get_flag("pause") == Some(false) { let _ = m.set("pause", "yes"); with(|p| p.focus_paused = true); } }
@@ -1020,6 +1021,9 @@ fn tick(ui: &AppWindow) {
             "next" => step(ui, true, true),
             "previous" => ns.invoke_previous(),
             "stop" => { stop(ui); return; }
+            "like" => { ns.invoke_like(); with(|p| p.last_media = (false, -1)); }
+            // The card was swiped away: it waits in Lumen, where it was.
+            "away" => { let _ = m.set("pause", "yes"); crate::jvm::media_stop(); with(|p| p.last_media = (false, (m.get_f64("time-pos").unwrap_or(0.0) as i64) / 5)); }
             s if s.starts_with("skip:") => { let _ = m.command(&["seek", &s[5..], "relative"]); with(|p| p.last_media = (false, -1)); }
             s if s.starts_with("seek:") => { if let Ok(ms) = s[5..].parse::<f64>() { let _ = m.command(&["seek", &format!("{}", ms / 1000.0), "absolute"]); } }
             _ => {}
@@ -1057,7 +1061,7 @@ fn tick(ui: &AppWindow) {
     });
     if let Some(art) = send {
         if !idle { keep_queue(pos, dur); }
-        crate::jvm::media_update(&ns.get_title(), &ns.get_artist(), &ns.get_album(), &art, !paused, (pos * 1000.0) as i64, (dur * 1000.0) as i64, ns.get_talk());
+        crate::jvm::media_update(&ns.get_title(), &ns.get_artist(), &ns.get_album(), &art, !paused, (pos * 1000.0) as i64, (dur * 1000.0) as i64, ns.get_talk(), ns.get_speed(), if ns.get_talk() || current_item().is_none() { -1 } else { ns.get_liked() as i32 });
     }
 }
 
@@ -1683,7 +1687,7 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ms.on_find_artist(move |q| { if let Some(ui) = w.upgrade() { find_artist(&ui, q.to_string()); } });
     let w = ui.as_weak();
-    ns.on_like(move || { if let (Some(ui), Some(id)) = (w.upgrade(), current_item()) { tunes::like(&ui, id); } });
+    ns.on_like(move || { if let (Some(ui), Some(id)) = (w.upgrade(), current_item()) { tunes::like(&ui, id); with(|p| p.last_media = (false, -1)); } });
     let w = ui.as_weak();
     ns.on_open_artist(move || {
         let Some(ui) = w.upgrade() else { return };
