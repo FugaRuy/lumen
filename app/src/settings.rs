@@ -4,7 +4,7 @@
 use crate::{AppWindow, SetRow, SetTile, SettingsState};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 thread_local! {
@@ -826,8 +826,15 @@ fn load(ui: &AppWindow) {
             thread_local!(static ON_IT: RefCell<String> = const { RefCell::new(String::new()) });
             let same = ON_IT.with(|o| o.replace(here.clone())) == here && ss.get_rows().row_count() > 0;
             ss.set_deep(!here.is_empty());
+            thread_local!(static DEEP: Cell<usize> = const { Cell::new(0) });
+            let deep = STACK.with(|s| s.borrow().len());
+            if !same {
+                if deep > DEEP.get() { crate::places::forget(&format!("set:{here}")); }
+                ss.set_page(here.as_str().into());
+            }
+            DEEP.set(deep);
             ss.set_title(title.into());
-            if same { put_rows(&ss, rows); } else { ss.set_rows(ModelRc::from(Rc::new(VecModel::from(rows)))); }
+            if same { put_rows(&ss, rows); } else { ss.set_rows(ModelRc::from(Rc::new(VecModel::from(rows)))); ss.set_put(ss.get_put() + 1); }
             // Seen now; the marks stay until the list is opened again.
             if here == "news" { lumen::news::mark_seen(&engine2.app); crate::news::bell(&ui); }
         });

@@ -247,7 +247,9 @@ fn like_who(songs: &[Value]) -> String {
 }
 
 /// Music → Home: songs that fit you (src/taste.rs), what you played last, your artists and moods. `fresh`: other songs.
-pub fn load_home(ui: &AppWindow, fresh: bool) {
+pub fn load_home(ui: &AppWindow, fresh: bool) { home(ui, fresh, false) }
+/// `by_itself`: nobody asked for other songs, yesterday's are just old.
+fn home(ui: &AppWindow, fresh: bool, by_itself: bool) {
     let Some(engine) = engine() else { return };
     let ms = ui.global::<MusicState>();
     ms.set_mix_name(moment().into());
@@ -269,10 +271,13 @@ pub fn load_home(ui: &AppWindow, fresh: bool) {
             // Nothing to go by: ask, once.
             if v["empty"] == true && !ASKED.replace(true) { ms.set_asking(true); }
             show(&ui, "recent", recent, 64.0);
+            // From yesterday: others are on their way, and take their place when you aren't busy with these.
+            if v["old"] == true && !crate::net::off() { home(&ui, true, true); }
             let likes: Vec<SharedString> = likes.iter().filter_map(|l| l.as_str().map(SharedString::from)).collect();
             if !ms.get_likes().iter().eq(likes.iter().cloned()) { ms.set_likes(model(likes)); }
             let same = PICKS.with(|p| p.borrow().iter().map(|s| &s["id"]).eq(songs.iter().map(|s| &s["id"])));
-            if same && !songs.is_empty() {
+            let busy = by_itself && !PICKS.with(|p| p.borrow().is_empty()) && ui.get_tab() == crate::TAB_MUSIC && (!ui.global::<crate::Tops>().get_at() || crate::smooth::touched(700));
+            if busy || same && !songs.is_empty() {
                 // The same songs; one may have been downloaded or deleted since.
                 for v in &songs { let (st, pct) = remote_state(v); show_remote(&ui, v["id"].as_str().unwrap_or(""), st, pct); }
                 mark_current(&ui);

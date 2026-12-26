@@ -375,7 +375,22 @@ pub async fn suggestions(app: &App, q: &str) -> Result<Vec<String>> {
 }
 
 /// Home: your own feed when signed in; otherwise built from your subscriptions and what you watched.
+/// The first videos of the last home page, to show at once while the new one loads (YouTube takes a second or more).
+/// Only for who it was made for, and not when it's days old.
+pub fn kept_home(app: &App) -> Vec<Value> {
+    let k: Value = app.db.kv("yt_home").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+    if k["who"] != json!(crate::ytaccount::current(app, false).map(|a| a.id).unwrap_or_default()) || crate::db::now() - k["at"].as_i64().unwrap_or(0) > 3 * 86_400 { return vec![]; }
+    k["items"].as_array().cloned().unwrap_or_default()
+}
 pub async fn home(app: &App, cont: Option<&str>) -> Result<Value> {
+    let r = home_page(app, cont).await?;
+    if let Some(l) = r["items"].as_array().filter(|l| cont.is_none() && !l.is_empty()) {
+        let who = crate::ytaccount::current(app, false).map(|a| a.id).unwrap_or_default();
+        app.db.set_kv("yt_home", &json!({ "at": crate::db::now(), "who": who, "items": l.iter().take(12).collect::<Vec<_>>() }).to_string());
+    }
+    Ok(r)
+}
+async fn home_page(app: &App, cont: Option<&str>) -> Result<Value> {
     if let Some(c) = cont {
         if let Some(rest) = c.strip_prefix("lumen-related:") {
             return related_mix(app, rest.parse().unwrap_or(0)).await;

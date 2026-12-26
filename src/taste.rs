@@ -48,7 +48,12 @@ pub async fn for_you(app: &App, fresh: bool) -> Result<Value> {
     let reply = |songs: Value| json!({ "songs": songs, "recent": yt::listen_again(app, 12), "likes": t["likes"], "empty": recent.is_empty() && t["likes"].as_array().is_none_or(|l| l.is_empty()) });
     let kept: Value = app.db.kv("music_foryou").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
     let have = kept["songs"].as_array().is_some_and(|s| !s.is_empty());
-    if !fresh && have && crate::db::now() - kept["at"].as_i64().unwrap_or(0) < 12 * 3600 { return Ok(reply(kept["songs"].clone())); }
+    // (older ones too, with a sign that it's time for others: something to play at once is better than an empty page)
+    if !fresh && have {
+        let mut r = reply(kept["songs"].clone());
+        r["old"] = json!(crate::db::now() - kept["at"].as_i64().unwrap_or(0) > 12 * 3600);
+        return Ok(r);
+    }
     let seeds = seeds(app, &t, &recent).await;
     if seeds.is_empty() { return Ok(reply(json!([]))); }
     let mixes: Vec<Vec<Value>> = futures::future::join_all(seeds.iter().map(|s| yt::music_radio(app, s))).await.into_iter().filter_map(|r| r.ok()).collect();

@@ -4,7 +4,7 @@
 import { DownloadsButton } from "downloads.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, MediaCard, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, WordTabs, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader, Page, Tops, Scroller, Past, PastList, Net, SpaceState, HoldArea, Lines, SearchBar } from "components.slint";
+import { Card, MediaCard, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, WordTabs, Places, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader, Page, Tops, Scroller, Past, PastList, Net, SpaceState, HoldArea, Lines, SearchBar } from "components.slint";
 
 export struct Row {
     id: int,            // item / manga / source id, or result index
@@ -386,6 +386,7 @@ export component ReadTab inherits Rectangle {
         }
         Rectangle { height: 4px; if ReadState.loading || ReadState.updating: LinearProgress { track: transparent; } }
         if (ReadState.section == 1 || ReadState.section == 3) && ReadState.book-view == 1: Scroller {
+            place: "read" + ReadState.section + "browse";
             vertical-stretch: 1;
             content-height: cl.preferred-height;
             cl := VerticalLayout {
@@ -431,8 +432,8 @@ export component ReadTab inherits Rectangle {
         if ReadState.section == 0 && ReadState.manga-view == 0 && ReadState.library.length > 0: PosterGrid {
             property <int> up: Tops.up;
             vertical-stretch: 1;
-            init => { Tops.at = true; }
-            changed content-y => { Tops.at = self.content-y > -4px; }
+            init => { self.content-y = Places.at("manga"); Tops.at = self.content-y > -4px; }
+            changed content-y => { Tops.at = self.content-y > -4px; Places.keep("manga", self.content-y); }
             changed up => { self.content-y = 0; }
             cards: ReadState.library;
             open(c) => { ReadState.open-manga(c.id); }
@@ -448,6 +449,7 @@ export component ReadTab inherits Rectangle {
             action: Net.off || ReadState.updating ? "" : "Check now"; clicked => { ReadState.check-updates(); }
         }
         if ReadState.section == 0 && ReadState.manga-view == 1 && ReadState.updates.length > 0: uf := Scroller {
+            place: "updates";
             vertical-stretch: 1;
             content-height: ul.height + 24px;
             ul := RowList { y: 0; width: parent.width; rows: ReadState.updates; top-at: uf.content-y; seen: uf.height; clicked(i) => { ReadState.open-item(self.rows[i].id); } act(i) => { ReadState.get-row(i); } more(i) => { ReadState.held-row(self.rows[i].id); } }
@@ -460,12 +462,14 @@ export component ReadTab inherits Rectangle {
             body: "Chapters you open show up here, so you can go on where you were.";
         }
         if ReadState.section == 0 && ReadState.manga-view == 2 && ReadState.history.length > 0: hf := Scroller {
+            place: "history";
             vertical-stretch: 1;
             content-height: hl.height + 24px;
             hl := RowList { y: 0; width: parent.width; rows: ReadState.history; top-at: hf.content-y; seen: hf.height; clicked(i) => { ReadState.open-item(self.rows[i].id); } more(i) => { ReadState.held-row(self.rows[i].id); } }
         }
         // ---- Browse: sources
         if ReadState.section == 0 && ReadState.manga-view == 3: Scroller {
+            place: "sources";
             vertical-stretch: 1;
             content-height: sl.preferred-height;
             sl := VerticalLayout {
@@ -491,6 +495,7 @@ export component ReadTab inherits Rectangle {
             action: Net.off ? "" : ReadState.section == 2 ? "Paste a link" : ReadState.section == 3 ? "Find audiobooks" : "Find books"; clicked => { if ReadState.section == 2 { ReadState.add-link(); } else { ReadState.search(); } }
         }
         if ReadState.section > 0 && (ReadState.section == 2 || ReadState.book-view == 0) && (ReadState.library.length > 0 || ReadState.continue-items.length > 0 || ReadState.recent.length > 0): bf := Scroller {
+            place: "read" + ReadState.section;
             vertical-stretch: 1;
             content-height: bl.preferred-height;
             bl := VerticalLayout {

@@ -1,6 +1,6 @@
 // Settings: one scrolling list of groups. Rows are built in Rust (settings.rs) so the list can
 // change (add-ons, trackers) without new screens.
-import { Boxes } from "components.slint";
+import { Places, Boxes } from "components.slint";
 import { DownloadsButton } from "downloads.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
@@ -32,6 +32,8 @@ export struct SetRow {
 }
 
 export global SettingsState {
+    in-out property <string> page;      // its name in settings.rs
+    in-out property <int> put;          // one more: go to where this page was
     in-out property <bool> open;             // over another screen; otherwise it's the Settings tab
     in-out property <bool> deep;             // on a page inside the settings
     in-out property <bool> busy;
@@ -211,7 +213,13 @@ export component SettingsScreen inherits Page {
     property <string> draft;
     property <length> chosen-at;
     property <string> page-title: SettingsState.title;
-    changed page-title => { fl.content-y = 0; Boxes.open = ""; Boxes.open = ""; }
+    changed page-title => { Boxes.open = ""; }
+    // Back on a page you went on from: where you left it. A page you open starts at its top.
+    property <int> put: SettingsState.put;
+    property <length> back-to;
+    changed put => { root.back-to = Places.at("set:" + SettingsState.page); fl.content-y = root.back-to; late.running = root.back-to < 0; }
+    // (its rows are made a moment later; until then the page is as short as the one before it)
+    late := Timer { interval: 12ms; running: false; triggered => { self.running = false; fl.content-y = root.back-to; } }
     TouchArea { }
 
     VerticalLayout {
@@ -220,6 +228,8 @@ export component SettingsScreen inherits Page {
         }
         Rectangle { height: 4px; if SettingsState.busy: LinearProgress { track: transparent; } }
         fl := Flickable {
+            init => { self.content-y = Places.at("set:" + SettingsState.page); }
+            changed content-y => { Places.keep("set:" + SettingsState.page, self.content-y); }
             vertical-stretch: 1;
             content-height: col.preferred-height;
             col := VerticalLayout {

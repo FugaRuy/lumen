@@ -533,6 +533,7 @@ component MixCard inherits Rectangle {
 }
 
 component HomePart inherits Scroller {
+    place: "music0";
     content-height: col.preferred-height;
     col := VerticalLayout {
         width: root.width;
@@ -714,6 +715,7 @@ component SongsPart inherits VerticalLayout {
     }
     if root.any: HorizontalLayout { padding-left: 16px; height: 36px; Label { text: MusicState.songs-sub; font-size: 13px; color: Theme.on-surface-variant; vertical-alignment: center; } }
     if root.any: fl := Scroller {
+        place: "music1";
         vertical-stretch: 1;
         content-height: MusicState.songs.length * 66px + 24px;
         // Only the rows you can see are made: a library can have hundreds.
@@ -733,6 +735,7 @@ component SongsPart inherits VerticalLayout {
 }
 
 component PlaylistsPart inherits Scroller {
+    place: "music2";
     callback new();
     content-height: col.preferred-height;
     col := VerticalLayout {
@@ -788,6 +791,7 @@ component PlaylistsPart inherits Scroller {
 }
 
 component AlbumsPart inherits Scroller {
+    place: "music3";
     content-height: col.preferred-height;
     col := VerticalLayout {
         width: root.width;

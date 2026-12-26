@@ -45,6 +45,7 @@ pub mod report;
 pub mod welcome;
 pub mod own;
 mod past;
+mod places;
 pub mod player;
 pub mod read;
 pub mod book;
@@ -169,6 +170,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     { let w = ui.as_weak(); ui.global::<Tops>().on_pick(move |k| { if let Some(ui) = w.upgrade() { pick::open(&ui, k); } }); }
     youtube::wire(&ui);
     past::wire(&ui);
+    places::wire(&ui);
     menu::wire(&ui);
     tester::wire(&ui);
     report::wire(&ui);

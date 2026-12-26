@@ -240,11 +240,20 @@ export global Tops {
     callback pick(int);             // "Pick for me": 0 watch, 1 read, 2 listen
 }
 
+/// How far down you were in every part of every tab. A tab is made anew when you come back to it, from another tab or from a
+/// video, and has to be where you left it.
+export global Places {
+    pure callback at(string) -> length;
+    callback keep(string, length);
+}
+
 /// The scrolling part of a tab.
 export component Scroller inherits Flickable {
+    in property <string> place;
     property <int> up: Tops.up;
-    init => { Tops.at = true; }
-    changed content-y => { Tops.at = self.content-y > -4px; }
+    init => { self.content-y = Places.at(root.place); Tops.at = self.content-y > -4px; }
+    changed place => { self.content-y = Places.at(root.place); }
+    changed content-y => { Tops.at = self.content-y > -4px; Places.keep(root.place, self.content-y); }
     changed up => { self.content-y = 0; }
 }
 

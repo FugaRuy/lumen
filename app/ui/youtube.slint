@@ -4,7 +4,7 @@ import { DownloadsButton } from "downloads.slint";
 import { AccountButton } from "account.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { WordTabs, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Page, Tops, Past, PastList, Net, HoldArea, ListHeader, SearchBar } from "components.slint";
+import { WordTabs, Places, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Page, Tops, Past, PastList, Net, HoldArea, ListHeader, SearchBar } from "components.slint";
 import { ListView } from "std-widgets.slint";
 
 export struct Vid {
@@ -289,10 +289,11 @@ export component YouTubeTab inherits Rectangle {
         mouse-drag-pan-enabled: true;
             property <int> up: Tops.up;
             vertical-stretch: 1;
-            init => { Tops.at = true; }
+            init => { self.content-y = Places.at("yt" + YtState.view); Tops.at = self.content-y > -4px; }
             changed up => { self.content-y = 0; }
             changed content-y => {
                 Tops.at = self.content-y > -4px;
+                Places.keep("yt" + YtState.view, self.content-y);
                 let card = (self.width - 24px) * 9 / 16 + 92px;
                 YtState.scrolled(Math.floor(-self.content-y / card));
                 if -self.content-y + self.visible-height > YtState.feed.length * card - 3 * card { YtState.more(); }

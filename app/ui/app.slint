@@ -1,6 +1,6 @@
 // Lumen — the Android app's window: four tabs over a Material 3 navigation bar, edge to edge.
 import { Boxes } from "components.slint";
-import { SpaceState, Dialog, AppKeys, Art, Glow, TabInk, Hero, HeroCard, Tops, Scroller, Pull, Past, Net, NetLine, TextButton, Touch } from "components.slint";
+import { SpaceState, Dialog, AppKeys, Art, Glow, TabInk, Hero, HeroCard, Tops, Places, Scroller, Pull, Past, Net, NetLine, TextButton, Touch } from "components.slint";
 import { MenuState, MenuRow, MenuSheet } from "menu.slint";
 import { Warm } from "warm.slint";
 import { ReportState, ReportScreen } from "report.slint";
@@ -32,7 +32,7 @@ import { MusicTab, MusicState, MusicPage, MusicPageScreen, Tile, MShelf, ListSta
 
 import { CastState, CastBar } from "cast.slint";
 import { PlayPanel } from "playpanel.slint";
-export { Boxes, CastState, SpaceState, ClipState, StoryCard, PickState, PickCard, SongEdit, ReportState, WelcomeState, BackRow, MenuState, MenuRow, Touch, TestState, TestRow, TestStep, Tops, Past, Net, ConnectState, StoreState, StoreItem, FilterState, FilterRow, CatalogState, CatRow, Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, PanelState, Piece, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block, Spot, TocRow, HitRow, Meaning, YtState, YtPage, YtWatch, Vid, Comment, AppKeys, Icons }
+export { Boxes, CastState, SpaceState, ClipState, StoryCard, PickState, PickCard, SongEdit, ReportState, WelcomeState, BackRow, MenuState, MenuRow, Touch, TestState, TestRow, TestStep, Tops, Places, Past, Net, ConnectState, StoreState, StoreItem, FilterState, FilterRow, CatalogState, CatRow, Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, PanelState, Piece, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block, Spot, TocRow, HitRow, Meaning, YtState, YtPage, YtWatch, Vid, Comment, AppKeys, Icons }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;
@@ -72,6 +72,7 @@ component WatchTab inherits Rectangle {
             action: "Search"; clicked => { root.search(); }
         }
         if root.shelves.length > 0 || root.popular.length > 0 || root.has-hero: Scroller {
+            place: "watch";
             vertical-stretch: 1;
             content-height: col.preferred-height;
             col := VerticalLayout {

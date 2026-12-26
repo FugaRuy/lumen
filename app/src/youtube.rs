@@ -84,14 +84,11 @@ fn vid(v: &Value) -> Vid {
 /// Puts results into a list (replacing or adding a page).
 fn fill(ui: &AppWindow, w: Which, items: Vec<Value>, next: Option<String>, append: bool) {
     let m = model(ui, w);
-    let vm: Rc<VecModel<Vid>> = if append && m.row_count() > 0 {
-        let all: Vec<Vid> = m.iter().collect();
-        Rc::new(VecModel::from(all))
-    } else { Rc::new(VecModel::default()) };
+    if w == Which::Feed && !append { crate::places::forget(&format!("yt{}", ui.global::<YtState>().get_view())); }
     // no repeats across pages
     let known: std::collections::HashSet<String> = if append { list(w, |l| l.items.iter().filter_map(|x| x["id"].as_str().map(String::from)).collect()) } else { Default::default() };
     let fresh: Vec<Value> = items.into_iter().filter(|x| x["id"].as_str().is_some_and(|id| !known.contains(id))).collect();
-    for x in &fresh { vm.push(vid(x)); }
+    let rows: Vec<Vid> = fresh.iter().map(vid).collect();
     list(w, |l| {
         if !append { l.items.clear(); l.loaded.clear(); l.gen += 1; }
         l.loaded.extend(std::iter::repeat_n(false, fresh.len()));
@@ -99,7 +96,11 @@ fn fill(ui: &AppWindow, w: Which, items: Vec<Value>, next: Option<String>, appen
         l.next = next;
         l.busy = false;
     });
-    set_model(ui, w, ModelRc::from(vm));
+    // More of it goes under what's there. (A whole new list makes everything on the screen again, in the middle of scrolling.)
+    match m.as_any().downcast_ref::<VecModel<Vid>>() {
+        Some(old) if append => old.extend(rows),
+        _ => set_model(ui, w, ModelRc::from(Rc::new(VecModel::from(rows)))),
+    }
     pictures(ui, w, list(w, |l| if append { l.items.len().saturating_sub(10) } else { 0 }));
 }
 
@@ -218,6 +219,13 @@ fn load_feed(ui: &AppWindow, more: bool) {
     let Some(next) = next else { return };
     if more && next.is_none() { return; }
     if !more { ys.set_loading(true); ys.set_note("".into()); }
+    // The last home page is there at once, the new one takes its place.
+    let mut kept = false;
+    if view == 0 && !more && ys.get_feed().row_count() == 0 && !crate::net::off() {
+        let l = lumen::yt::kept_home(&engine.app);
+        kept = !l.is_empty();
+        if kept { fill(ui, Which::Feed, l, None, false); list(Which::Feed, |l| l.busy = true); }
+    }
     let gen = list(Which::Feed, |l| l.gen);
     let w = ui.as_weak();
     crate::rt().spawn(async move {
@@ -238,7 +246,9 @@ fn load_feed(ui: &AppWindow, more: bool) {
                 Ok(v) => {
                     let items = v["items"].as_array().cloned().unwrap_or_default();
                     let next = if view == 0 { v["next"].as_str().map(String::from) } else { None };
-                    fill(&ui, Which::Feed, items, next, more);
+                    // (you're looking through the kept ones already: the new ones come after them)
+                    let looking = kept && ui.get_tab() == crate::TAB_YOUTUBE && (!ui.global::<crate::Tops>().get_at() || crate::smooth::touched(700));
+                    fill(&ui, Which::Feed, items, next, more || looking);
                 }
                 Err(e) => { list(Which::Feed, |l| l.busy = false); if !more { ys.set_note(lumen::words::once(&format!("Couldn't reach YouTube: {e}")).into()); } }
             }
