@@ -1,0 +1,51 @@
+// Playing on a TV or speaker (app/src/cast.rs): the bar at the bottom while you do something else, and the button in the music player.
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, Label } from "components.slint";
+
+export global CastState {
+    /// Switched on in the settings: there are buttons for it.
+    in-out property <bool> can;
+    /// Something plays there now; `sound`: a song, so the music player shows it.
+    in-out property <bool> on;
+    in-out property <bool> sound;
+    in-out property <string> device;
+    in-out property <string> title;
+    in-out property <string> stage;
+    in-out property <bool> playing;
+    in-out property <float> pct;
+    callback toggle();
+    callback stop();
+    callback open();
+    callback pick();
+}
+
+/// For in the music players: where it plays, and a tap to choose.
+export component CastButton inherits Rectangle {
+    in property <brush> ink: Theme.on-surface;
+    width: 48px; height: 48px;
+    if CastState.on && CastState.sound: Rectangle { width: 40px; height: 40px; border-radius: 20px; background: Theme.primary-container; }
+    IconButton { icon: CastState.on && CastState.sound ? Icons.cast-connected : Icons.cast; ink: CastState.on && CastState.sound ? Theme.on-primary-container : root.ink; clicked => { CastState.pick(); } }
+}
+
+export component CastBar inherits Rectangle {
+    height: 68px;
+    Rectangle {
+        x: 8px; y: 2px; width: parent.width - 16px; height: 60px; border-radius: 20px; clip: true;
+        background: Theme.primary-container;
+        ta := TouchArea { clicked => { CastState.open(); } }
+        HorizontalLayout {
+            padding-left: 14px; padding-right: 2px; spacing: 12px;
+            VerticalLayout { alignment: center; Image { source: Icons.cast-connected; width: 24px; colorize: Theme.on-primary-container; } }
+            VerticalLayout {
+                alignment: center; horizontal-stretch: 1; spacing: 1px;
+                Label { text: CastState.title != "" ? CastState.title : CastState.device; font-size: 15px; font-weight: Type.medium; color: Theme.on-primary-container; overflow: elide; }
+                Label { text: CastState.stage != "" ? CastState.stage : "On " + CastState.device; font-size: 13px; color: Theme.on-primary-container.with-alpha(0.84); overflow: elide; }
+            }
+            IconButton { icon: CastState.playing ? Icons.pause-fill : Icons.play-arrow-fill; icon-size: 30px; ink: Theme.on-primary-container; y: 6px; clicked => { CastState.toggle(); } }
+            IconButton { icon: Icons.close; icon-size: 24px; ink: Theme.on-primary-container; y: 6px; clicked => { CastState.stop(); } }
+        }
+        Rectangle { x: 0; y: parent.height - 3px; height: 3px; background: Theme.on-primary-container.with-alpha(0.18); }
+        Rectangle { x: 0; y: parent.height - 3px; height: 3px; width: parent.width * clamp(CastState.pct, 0, 1); background: Theme.primary; }
+    }
+}

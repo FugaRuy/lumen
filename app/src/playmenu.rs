@@ -20,6 +20,8 @@ pub fn open_panel(ui: &AppWindow, kind: &str) {
     let ps = ui.global::<PlayerState>();
     PATH.with_borrow_mut(|p| { if ps.get_sheet().is_empty() { p.clear(); } if p.last().is_none_or(|k| k != kind) { p.push(kind.into()); } });
     if kind == "cast" { crate::cast::look(ui); }
+    // (on a TV there's only the sleep timer left of it)
+    if kind == "more" && crate::cast::video_on() { PATH.with_borrow_mut(|p| { p.pop(); p.push("sleep".into()); }); }
     show(ui);
 }
 pub fn shut(ui: &AppWindow) {
@@ -38,9 +40,13 @@ pub fn back(ui: &AppWindow) -> bool {
 /// Fills the open panel (again).
 pub fn show(ui: &AppWindow) {
     let Some(kind) = PATH.with_borrow(|p| p.last().cloned()) else { return };
-    let Some(m) = mpv() else { return };
     let (ps, s) = (ui.global::<PlayerState>(), ui.global::<PanelState>());
-    let (title, rows) = rows(ui, &m, &kind);
+    let there = crate::cast::video_on();
+    let (title, rows) = match kind.as_str() {
+        "cast" => ("Play on", crate::cast::rows(ui)),
+        "sub" | "audio" if there => (if kind == "sub" { "Subtitles" } else { "Sound" }, crate::cast::tracks(kind == "audio")),
+        _ => { let Some(m) = mpv() else { return }; rows(ui, &m, &kind) }
+    };
     let tabs: &[&str] = if matches!(kind.as_str(), "sub" | "audio") { &["Subtitles", "Sound"] } else { &[] };
     s.set_title(title.into());
     s.set_nested(PATH.with_borrow(|p| p.len() > 1));
@@ -166,7 +172,6 @@ fn rows(ui: &AppWindow, m: &Mpv, kind: &str) -> (&'static str, Vec<Track>) {
         }
         "quality" => ("Quality", qualities()),
         "info" => ("Video info", info(m)),
-        "cast" => ("Play on", crate::cast::rows(ui)),
         "sub" => {
             let mut v = tracks(m, "sub");
             for t in v.iter_mut().filter(|t| t.kind == "ears") { t.icon = ic.get_closed_caption(); }
@@ -239,7 +244,11 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     s.on_to_tab(move |i| if let Some(ui) = w.upgrade() { PATH.with_borrow_mut(|p| { p.pop(); p.push(if i == 1 { "audio" } else { "sub" }.into()); }); show(&ui); activity(&ui); });
     let w = ui.as_weak();
-    s.on_pick(move |t| if let (Some(ui), Some(m)) = (w.upgrade(), mpv()) { pick(&ui, &m, t); activity(&ui); });
+    s.on_pick(move |t| {
+        let Some(ui) = w.upgrade() else { return };
+        if t.kind == "device" { crate::cast::pick(&ui, t.id); return; } // (from the music there's no video player yet)
+        if let Some(m) = mpv() { pick(&ui, &m, t); activity(&ui); }
+    });
     let w = ui.as_weak();
     s.on_step(move |t, more| if let (Some(ui), Some(m)) = (w.upgrade(), mpv()) { step(&ui, &m, t.id, more); show(&ui); activity(&ui); });
     let w = ui.as_weak();
@@ -284,7 +293,7 @@ fn pick(ui: &AppWindow, m: &Mpv, t: Track) {
             if let Some((id, size)) = now { if t.id as u64 != size { open_as(ui.as_weak(), id, Some(m.get_f64("time-pos").unwrap_or(0.0)), &if t.id == 0 { "Automatic…".to_string() } else { format!("{}p…", t.id) }); } }
         }
         "episode" => { shut(ui); play_nth(ui, t.id as usize); }
-        "device" => { crate::cast::pick(ui, t.id); }
+        "tv-sub" | "tv-sound" => { shut(ui); crate::cast::choose(&t.kind, t.id); }
         "tile" | "open" | "switch" => match t.id {
             1 => open_panel(ui, "sleep"),
             2 => { shut(ui); ps.set_controls(false); crate::video::SHOOT.store(true, Relaxed); ui.window().request_redraw(); }
@@ -378,6 +387,13 @@ pub fn nap(ui: &AppWindow, m: &Mpv) {
     let _ = m.set("pause", "yes");
     let _ = m.set("volume", &full.to_string());
     ui.global::<PlayerState>().set_controls(true);
+    flash(ui, "Good night", "sleep");
+}
+/// The same for a TV: it only pauses.
+pub fn nap_there(ui: &AppWindow) {
+    if !NAP.lock().is_some_and(|n| Instant::now() >= n.0) { return; }
+    *NAP.lock() = None;
+    lumen::cast::tell(lumen::cast::Do::Pause);
     flash(ui, "Good night", "sleep");
 }
 pub fn last_one() -> bool { LAST_ONE.load(Relaxed) }

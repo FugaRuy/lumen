@@ -199,6 +199,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             let names: Vec<&str> = crate::player::DECODING.iter().map(|d| d.1).collect();
             v.push(choice("decoding", "Video decoding", "If videos stutter or the phone gets hot, try Direct: less work for the phone. No picture? Go back to Standard.", l["decoding"].as_str().unwrap_or(names[0]), &names));
             v.push(header("Playing on other devices"));
+            v.push(switch("casting", "Cast to a TV or speaker", "A button in the player and in music that finds Chromecasts and TVs on your Wi-Fi. Off: no button anywhere.", l["casting"] == true));
             v.push(switch("output_button", "Speaker and TV button on the music card", "Your phone puts it on the card in your notifications, to play on something else. Off: a smaller card, without that button and without the time bar.", l["output_button"] != false));
             "Playback"
         }
@@ -447,9 +448,10 @@ pub fn wire(ui: &AppWindow) {
     ss.on_set_switch(move |k, on| {
         let Some(ui) = w.upgrade() else { return };
         if crate::space::set(&k, on) { load(&ui); return; }
-        if k == "small_window" || k == "output_button" {
+        if k == "small_window" || k == "output_button" || k == "casting" {
             let mut l = local(); l[k.as_str()] = json!(on); save_local(&l);
             if k == "output_button" { crate::jvm::media_plain(!on); }
+            if k == "casting" { crate::cast::apply(&ui); }
             load(&ui);
             return;
         }

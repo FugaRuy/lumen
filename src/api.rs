@@ -211,6 +211,7 @@ pub fn router(app: App) -> Router {
         .merge(crate::connect::routes())
         .merge(crate::probe::routes())
         .merge(crate::skip::routes())
+        .merge(crate::cast::routes())
         .merge(crate::ytmore::routes())
         .merge(crate::update::routes())
         .layer(axum::middleware::from_fn_with_state(app.clone(), auth::guard))
@@ -456,6 +457,10 @@ async fn ytm_search(State(app): State<App>, q: Q) -> R { Ok(Json(json!(crate::yt
 
 /// For YouTube, `quality` is the size you picked in the player; without it it's the best this connection and phone can
 /// handle, and not more than `limit` (a bigger one just stalled).
+/// The same as the player asks for, for a TV (src/cast).
+pub async fn source_for(app: &App, id: i64, how: Value) -> anyhow::Result<Value> { Ok(native_source(State(app.clone()), Path(id), Some(Json(how))).await.map_err(|e| e.0)?.0) }
+pub async fn progress_for(app: &App, id: i64, position: f64, duration: f64) { let _ = progress(State(app.clone()), Path(id), Json(ProgressB { position, duration: Some(duration), watched: None })).await; }
+
 async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option<Json<Value>>) -> R {
     let want = body.as_ref().and_then(|b| b["quality"].as_u64());
     let limit = body.as_ref().and_then(|b| b["limit"].as_u64()).filter(|l| *l > 0);

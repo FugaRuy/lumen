@@ -1,6 +1,9 @@
 # pretend add-on with catalogs; all titles are made up
 import http.server,json,os,sys
-sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import covers
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+try: import covers
+except ImportError: # (no Pillow on this machine: titles without pictures)
+    class covers: SONGS=[f"Chapter {i}" for i in range(20)]; poster=staticmethod(lambda *a: b"")
 from urllib.parse import unquote
 B=os.environ.get("CAT_AT","http://127.0.0.1:9974")
 M=["The Lantern Keeper","Salt & Static","Harbor of Glass","Nine Quiet Miles","Paper Kingdom","Winter Signal","The Last Orchard","Copper Moon","Small Gods of June","Driftwood"]

@@ -2,6 +2,7 @@
 // It has the colours of the tab it came from (src/look.rs) and one big button that takes you back there.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
+import { CastState, CastButton } from "cast.slint";
 import { ListView } from "std-widgets.slint";
 import { IconButton, Label, StateLayer, FilledButton, Dialog, Chip, LinearProgress } from "components.slint";
 import { NowState } from "music.slint";
@@ -101,6 +102,7 @@ export component ListenScreen inherits Rectangle {
             padding-right: 4px;
             IconButton { icon: Icons.keyboard-arrow-down; icon-size: 30px; ink: root.video ? #ffffff : Theme.on-surface; y: 4px; clicked => { NowState.full = false; } }
             Label { horizontal-stretch: 1; text: root.video ? "" : root.book ? "Audiobook" : "Podcast"; font-weight: Type.medium; vertical-alignment: center; horizontal-alignment: center; }
+            if CastState.can: CastButton { y: 4px; ink: root.video ? #ffffff : Theme.on-surface; }
             IconButton { icon: Icons.close; ink: root.video ? #ffffff : Theme.on-surface; y: 4px; clicked => { NowState.stop(); } }
         }
         if root.video: Rectangle { vertical-stretch: 0; height: root.width * 9 / 16 - 56px; }

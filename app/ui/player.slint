@@ -251,8 +251,14 @@ component Player inherits Rectangle {
     if PlayerState.cast-name != "" && !root.tiny: Rectangle {
         background: #0b090d;
         if PlayerState.has-art: Image { width: 100%; height: 100%; source: PlayerState.art; image-fit: cover; opacity: 0.28; }
-        VerticalLayout {
-            y: root.compact ? 40px : root.wide ? 78px : root.height * 0.2; height: 60px; alignment: center; spacing: 4px;
+        if root.compact: Label { x: 58px; y: 7px; width: parent.width - 220px; height: 46px; text: "On " + PlayerState.cast-name; color: #ffffff; font-size: 15px; font-weight: Type.medium; vertical-alignment: center; overflow: elide; }
+        if root.wide && !root.compact: HorizontalLayout {
+            y: 92px; height: 28px; alignment: center; spacing: 9px;
+            Image { source: Icons.cast-connected; width: 22px; colorize: Theme.primary; }
+            Label { text: PlayerState.cast-name; color: #ffffff; font-size: 15px; font-weight: Type.medium; vertical-alignment: center; }
+        }
+        if !root.wide && !root.compact: VerticalLayout {
+            y: root.height * 0.2; height: 60px; alignment: center; spacing: 4px;
             Image { source: Icons.cast-connected; height: 26px; colorize: Theme.primary; }
             Label { text: PlayerState.cast-name; color: #ffffff; font-size: 15px; font-weight: Type.medium; horizontal-alignment: center; overflow: elide; }
         }
@@ -278,10 +284,10 @@ component Player inherits Rectangle {
     if root.seen > 0: Rectangle {
         opacity: root.seen;
         // A dimmed picture, darker where something is written.
-        Rectangle { background: #00000052; }
-        Rectangle { y: 0; height: min(parent.height * 0.5, root.top-inset + 120px); background: @linear-gradient(180deg, #0000008c 0%, #00000000 100%); }
+        if PlayerState.cast-name == "": Rectangle { background: #00000052; }
+        if PlayerState.cast-name == "": Rectangle { y: 0; height: min(parent.height * 0.5, root.top-inset + 120px); background: @linear-gradient(180deg, #0000008c 0%, #00000000 100%); }
         Rectangle { y: parent.height - self.height; height: min(parent.height * 0.6, root.foot + 60px); background: @linear-gradient(0deg, #000000a8 0%, #00000000 100%); }
-        if !root.sliding: Rectangle { width: 460px; height: 460px; background: @radial-gradient(circle, #00000066 0%, #00000000 68%); }
+        if !root.sliding && PlayerState.cast-name == "": Rectangle { width: 460px; height: 460px; background: @radial-gradient(circle, #00000066 0%, #00000000 68%); }
 
         // The time and the battery, now that the phone's own bar is away.
         if !root.compact && !root.wide && root.top-inset >= 18px: HorizontalLayout {
@@ -313,7 +319,7 @@ component Player inherits Rectangle {
                 if PlayerState.can-cast: PillButton { icon: PlayerState.cast-name != "" ? Icons.cast-connected : Icons.cast; on: PlayerState.cast-name != ""; clicked => { root.open("cast"); } }
                 if root.quality-label != "": PillButton { text: root.quality-label; clicked => { root.open("quality"); } }
                 PillButton { icon: Icons.subtitles; clicked => { root.open("sub"); } }
-                PillButton { icon: Icons.tune; clicked => { root.open("more"); } }
+                PillButton { icon: PlayerState.cast-name != "" ? Icons.bedtime : Icons.tune; clicked => { root.open("more"); } }
             } }
         }
 
@@ -386,13 +392,13 @@ component Player inherits Rectangle {
             padding-left: root.edge - 6px; padding-right: root.edge - 6px;
             Pill {
                 PillButton { icon: Icons.lock-open; clicked => { root.toggle-lock(); } }
-                PillButton { icon: Icons.fit-screen; clicked => { root.cycle-aspect(); } }
-                PillButton { text: root.speed-label; clicked => { root.open("speed"); } }
+                if PlayerState.cast-name == "": PillButton { icon: Icons.fit-screen; clicked => { root.cycle-aspect(); } }
+                if PlayerState.cast-name == "": PillButton { text: root.speed-label; clicked => { root.open("speed"); } }
             }
             Rectangle { horizontal-stretch: 1; }
             Pill {
                 if PlayerState.has-episodes: PillButton { icon: Icons.video-library; clicked => { root.open("episodes"); } }
-                PillButton { icon: Icons.pip; clicked => { root.pip(); } }
+                if PlayerState.cast-name == "": PillButton { icon: Icons.pip; clicked => { root.pip(); } }
                 if !PlayerState.can-shrink: PillButton { icon: Icons.screen-rotation; clicked => { root.rotate(); } }
                 if PlayerState.can-shrink: PillButton { icon: Icons.fullscreen-exit; clicked => { root.fullscreen(); } }
             }

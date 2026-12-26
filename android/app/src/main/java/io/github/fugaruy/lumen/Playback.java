@@ -49,6 +49,43 @@ public class Playback extends Service {
     /** Without the phone's own media card, and so without its button for other devices (Settings → Playback). */
     private static boolean plain;
     public static void plain(Context c, boolean on) { MAIN.post(() -> { if (plain != on) { plain = on; if (running != null) running.post(); } }); }
+    /** It plays on a TV or speaker, this loud (0 to 100); -1 = on this phone. */
+    private static int tv = -1;
+    private static android.media.VolumeProvider loud;
+    private static android.net.wifi.WifiManager.WifiLock wifi;
+    private static android.os.PowerManager.WakeLock awake;
+
+    /** The phone's volume keys go to the TV, a call doesn't pause it, and the phone keeps sending with its screen off. */
+    public static void tv(Context c, int level) {
+        Context app = c.getApplicationContext();
+        MAIN.post(() -> {
+            try {
+                boolean was = tv >= 0;
+                tv = level;
+                if (session == null) { if (level < 0) return; setUp(app); }
+                if (level >= 0 && !was) {
+                    audio.abandonAudioFocusRequest(focus);
+                    noisy = Watching.headphones(app, false, noisy, null);
+                    loud = new android.media.VolumeProvider(android.media.VolumeProvider.VOLUME_CONTROL_ABSOLUTE, 50, level / 2) {
+                        @Override public void onSetVolumeTo(int v) { set(v); }
+                        @Override public void onAdjustVolume(int by) { if (by != 0) set(getCurrentVolume() + Integer.signum(by) * 2); }
+                        private void set(int v) { v = Math.max(0, Math.min(50, v)); setCurrentVolume(v); presses.add("volume:" + v * 2); }
+                    };
+                    session.setPlaybackToRemote(loud);
+                    if (wifi == null) wifi = ((android.net.wifi.WifiManager) app.getSystemService(Context.WIFI_SERVICE)).createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "lumen:tv");
+                    if (awake == null) awake = ((android.os.PowerManager) app.getSystemService(Context.POWER_SERVICE)).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "lumen:tv");
+                    wifi.setReferenceCounted(false); wifi.acquire();
+                    awake.setReferenceCounted(false); awake.acquire(6 * 3600 * 1000L);
+                } else if (level >= 0) {
+                    if (loud != null && Math.abs(loud.getCurrentVolume() - level / 2) > 1) loud.setCurrentVolume(level / 2);
+                } else if (was) {
+                    session.setPlaybackToLocal(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+                    if (wifi != null && wifi.isHeld()) wifi.release();
+                    if (awake != null && awake.isHeld()) awake.release();
+                }
+            } catch (Exception e) { android.util.Log.w("Lumen", "playing on a TV: " + e); }
+        });
+    }
     /** A podcast or audiobook: 10 seconds back and 30 on, instead of the song before and after. */
     private static boolean talk;
     private static long pos, dur;
@@ -65,8 +102,8 @@ public class Playback extends Service {
                 title = t; artist = ar; album = al; artPath = ap; talk = tk; playing = p; pos = positionMs; dur = durationMs;
                 if (session == null) setUp(app);
                 // (only when it starts: asking again and again would take the sound back from a call)
-                if (starts) takeFocus(app);
-                noisy = Watching.headphones(app, p, noisy, () -> presses.add("pause"));
+                if (starts && tv < 0) takeFocus(app);
+                noisy = Watching.headphones(app, p && tv < 0, noisy, () -> presses.add("pause"));
                 show(app);
                 if (running == null) {
                     Intent i = new Intent(app, Playback.class);

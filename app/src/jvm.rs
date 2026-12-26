@@ -524,6 +524,16 @@ pub fn media_plain(on: bool) {
     });
 }
 
+/// Playing on a TV or speaker, this loud (0 to 1), or on this phone again.
+pub fn media_tv(level: Option<f64>) {
+    if !cfg!(target_os = "android") { return; }
+    let _ = with_activity(|env, act| {
+        let cls = app_class(env, act, "Playback")?;
+        env.call_static_method(&cls, "tv", "(Landroid/content/Context;I)V", &[JValue::Object(act), JValue::Int(level.map(|l| (l.clamp(0.0, 1.0) * 100.0).round() as i32).unwrap_or(-1))])?;
+        Ok(())
+    });
+}
+
 /// The next button press from the notification / lock screen / headphones ("" if none).
 pub fn media_poll() -> Option<String> {
     if !cfg!(target_os = "android") { return None; }

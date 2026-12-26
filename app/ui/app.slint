@@ -29,7 +29,9 @@ import { ListenScreen } from "listen.slint";
 import { ConnectState, ConnectScreen, StoreState, StoreScreen, StoreItem, FilterState, FilterSheet, FilterRow, CatalogState, CatalogScreen, CatRow } from "sources.slint";
 import { MusicTab, MusicState, MusicPage, MusicPageScreen, Tile, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ListScreen, MusicSearchScreen, MiniPlayer, FullPlayer, SongSheet, SongEdit, SongEditScreen } from "music.slint";
 
-export { SpaceState, ClipState, StoryCard, PickState, PickCard, SongEdit, ReportState, WelcomeState, BackRow, MenuState, MenuRow, Touch, TestState, TestRow, TestStep, Tops, Past, Net, ConnectState, StoreState, StoreItem, FilterState, FilterRow, CatalogState, CatRow, Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, PanelState, Piece, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block, Spot, TocRow, HitRow, Meaning, YtState, YtPage, YtWatch, Vid, Comment, AppKeys, Icons }
+import { CastState, CastBar } from "cast.slint";
+import { PlayPanel } from "playpanel.slint";
+export { CastState, SpaceState, ClipState, StoryCard, PickState, PickCard, SongEdit, ReportState, WelcomeState, BackRow, MenuState, MenuRow, Touch, TestState, TestRow, TestStep, Tops, Past, Net, ConnectState, StoreState, StoreItem, FilterState, FilterRow, CatalogState, CatRow, Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, PanelState, Piece, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block, Spot, TocRow, HitRow, Meaning, YtState, YtPage, YtWatch, Vid, Comment, AppKeys, Icons }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;
@@ -108,6 +110,9 @@ export component AppWindow inherits Window {
     default-font-family: Theme.font;
     preferred-width: 384px;
     preferred-height: 832px;
+    /// A bar at the bottom: what plays on a TV, else the song.
+    property <bool> tv-bar: CastState.on && !CastState.sound;
+    property <bool> bar: root.tv-bar || (NowState.has && !NowState.full);
 
     in-out property <int> tab: 0;
     in property <[Shelf]> watch-shelves;
@@ -200,7 +205,8 @@ export component AppWindow inherits Window {
             if root.tab == 3: ReadTab { top-inset: root.top; }
             if root.tab == 4 && !SettingsState.open: SettingsScreen { top-inset: root.top; }
         }
-        if NowState.has && !NowState.full: MiniPlayer { }
+        if root.bar && !root.tv-bar: MiniPlayer { }
+        if root.tv-bar: CastBar { }
         NetLine { }
         NavBar {
             current <=> root.tab;
@@ -303,42 +309,44 @@ export component AppWindow inherits Window {
     }
     if MusicSearchState.open: MusicSearchScreen {
         x: 0; y: 0;
-        width: parent.width; height: parent.height - (NowState.has && !NowState.full ? 68px + root.bottom : 0);
-        top-inset: root.top; bottom-inset: NowState.has ? 0 : root.bottom;
+        width: parent.width; height: parent.height - (root.bar ? 68px + root.bottom : 0);
+        top-inset: root.top; bottom-inset: root.bar ? 0 : root.bottom;
         visible: !PlayerState.open && !ListState.open && !MusicPage.open && !NowState.full;
     }
     if MusicPage.open: MusicPageScreen {
         x: 0; y: 0;
-        width: parent.width; height: parent.height - (NowState.has && !NowState.full ? 68px + root.bottom : 0);
-        top-inset: root.top; bottom-inset: NowState.has ? 0 : root.bottom;
+        width: parent.width; height: parent.height - (root.bar ? 68px + root.bottom : 0);
+        top-inset: root.top; bottom-inset: root.bar ? 0 : root.bottom;
         visible: !PlayerState.open && !ListState.open && !NowState.full;
     }
     if ListState.open: ListScreen {
         x: 0; y: 0;
-        width: parent.width; height: parent.height - (NowState.has && !NowState.full ? 68px + root.bottom : 0);
+        width: parent.width; height: parent.height - (root.bar ? 68px + root.bottom : 0);
         top-inset: root.top; bottom-inset: 0;
         visible: !PlayerState.open && !NowState.full;
     }
-    if (ListState.open || MusicPage.open || MusicSearchState.open) && NowState.has && !NowState.full && !PlayerState.open: Rectangle {
+    if (ListState.open || MusicPage.open || MusicSearchState.open) && root.bar && !PlayerState.open: Rectangle {
         y: parent.height - self.height;
         height: 68px + root.bottom;
         background: Theme.surface-container;
-        MiniPlayer { y: 2px; }
+        if !root.tv-bar: MiniPlayer { y: 2px; }
+        if root.tv-bar: CastBar { y: 2px; }
     }
     if DetailState.open && !PlayerState.open: DetailScreen {
         x: 0; y: 0;
         width: parent.width;
-        height: parent.height - (NowState.has && !NowState.full ? 68px + root.bottom : 0);
+        height: parent.height - (root.bar ? 68px + root.bottom : 0);
         // (from here to its manga, book or music, and back)
         visible: !NowState.full && !FindState.open && !BookSearchState.open && !PageState.open && !ListState.open && !MusicPage.open;
         top-inset: root.top;
-        bottom-inset: NowState.has ? 0 : root.bottom;
+        bottom-inset: root.bar ? 0 : root.bottom;
     }
-    if DetailState.open && NowState.has && !NowState.full && !PlayerState.open && !FindState.open && !BookSearchState.open && !PageState.open && !ListState.open && !MusicPage.open: Rectangle {
+    if DetailState.open && root.bar && !PlayerState.open && !FindState.open && !BookSearchState.open && !PageState.open && !ListState.open && !MusicPage.open: Rectangle {
         y: parent.height - self.height;
         height: 68px + root.bottom;
         background: Theme.surface-container;
-        MiniPlayer { y: 2px; }
+        if !root.tv-bar: MiniPlayer { y: 2px; }
+        if root.tv-bar: CastBar { y: 2px; }
     }
     if NowState.full && NowState.kind != "" && !PlayerState.open: ListenScreen {
         width: parent.width; height: parent.height;
@@ -400,6 +408,8 @@ export component AppWindow inherits Window {
 
     if WelcomeState.open: WelcomeScreen { width: parent.width; height: parent.height; top-inset: root.top; bottom-inset: root.bottom; }
     if ReportState.open: ReportScreen { width: parent.width; height: parent.height; top-inset: root.top; bottom-inset: root.bottom; }
+    // Which TV or speaker, for a song (in the video player it's one of its own panels).
+    if PlayerState.sheet == "cast" && !PlayerState.open: PlayPanel { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
     if MenuState.open: MenuSheet { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
 
     // Snackbar

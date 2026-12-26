@@ -74,6 +74,8 @@ struct Player {
     after_sign_in: bool,
     /// The place last saved for a podcast or audiobook (item, 5-second step).
     saved: (i64, i64),
+    /// It was on a TV or speaker until here, and waits.
+    back_at: Option<f64>,
 }
 
 static AUDIO: OnceLock<Arc<Mpv>> = OnceLock::new();
@@ -542,7 +544,7 @@ fn load_current(ui: &AppWindow) {
     let Some(engine) = engine() else { return };
     let Some(m) = audio() else { crate::toast(ui.as_weak(), "Music can't play on this phone (no audio player)".into()); return };
     let Some(q) = with(|p| current(p)) else { return };
-    let turn = with(|p| { p.turn += 1; p.loaded = Some(q.id); p.lyrics.clear(); p.synced = false; p.art_file.clear(); p.turn });
+    let turn = with(|p| { p.turn += 1; p.back_at = None; p.loaded = Some(q.id); p.lyrics.clear(); p.synced = false; p.art_file.clear(); p.turn });
     let is_turn = move || with(|p| p.turn) == turn;
     let by_itself = with(|p| { p.came = std::mem::take(&mut p.by_itself); if !p.came { p.fails = 0; } p.came });
     // Nearly at the end of the mix: more of it.
@@ -605,12 +607,15 @@ fn load_current(ui: &AppWindow) {
                 None => { if is_turn() { crate::toast(w.clone(), format!("Couldn't play “{}”", q.title)); } return; }
             }
         }
-        let mut src = engine.call("POST", &format!("/api/items/{}/source", q.id), q.video.then(|| json!({ "sound": true }))).await;
+        let there = crate::cast::on();
+        if there { let (id, w) = (q.id, w.clone()); let _ = w.upgrade_in_event_loop(move |_| if is_turn() { crate::cast::song(id, start_at) }); }
+        let mut src = if there { Ok(Value::Null) } else { engine.call("POST", &format!("/api/items/{}/source", q.id), q.video.then(|| json!({ "sound": true }))).await };
         if src.is_err() && is_turn() { // once more: the internet or YouTube may just have hiccuped
             tokio::time::sleep(Duration::from_millis(1200)).await;
             if is_turn() { src = engine.call("POST", &format!("/api/items/{}/source", q.id), q.video.then(|| json!({ "sound": true }))).await; }
         }
         match src {
+            Ok(_) if there => if !is_turn() { return; },
             Ok(src) => {
                 if !is_turn() { return; }
                 let url = src["url"].as_str().unwrap_or("").to_string();
@@ -797,6 +802,7 @@ pub fn stop_if(ui: &AppWindow, ids: &[i64]) { if with(|p| p.loaded).is_some_and(
 
 fn stop(ui: &AppWindow) {
     let video = with(|p| current(p).is_some_and(|q| q.video));
+    if crate::cast::sound_on() { crate::cast::stop(); }
     if let Some(m) = AUDIO.get() { let _ = m.command(&["stop"]); }
     with(|p| { *p = Player { turn: p.turn + 1, ..Default::default() }; });
     let ns = ui.global::<NowState>();
@@ -806,6 +812,24 @@ fn stop(ui: &AppWindow) {
     crate::jvm::media_stop();
     mark_current(ui);
     if video { music_back(ui); }
+}
+
+/// It goes on on a TV or speaker: quiet here.
+pub fn to_tv() { if let Some(m) = AUDIO.get() { let _ = m.command(&["stop"]); } with(|p| p.last_media = (false, -1)); }
+/// Back from there: goes on here, or waits at the same place.
+pub fn from_tv(ui: &AppWindow, at: f64, plays: bool) {
+    let ns = ui.global::<NowState>();
+    if !ns.get_has() { return; }
+    if plays { with(|p| p.start_at = at); load_current(ui); return; }
+    with(|p| { p.back_at = Some(at); p.last_media = (true, -1); });
+    ns.set_loading(false);
+    ns.set_playing(false);
+}
+/// A song there is over: the next one of the queue.
+pub fn song_ended(ui: &AppWindow) {
+    let ns = ui.global::<NowState>();
+    if with(|p| std::mem::take(&mut p.sleep_end_of_song)) { ns.set_playing(false); ns.set_sleep_min(0); return; }
+    step(ui, true, false);
 }
 
 /// Events from the audio mpv (end of song → next) — runs on its own thread.
@@ -865,7 +889,9 @@ fn tick(ui: &AppWindow) {
     let Some(m) = AUDIO.get().cloned() else { return };
     let ns = ui.global::<NowState>();
     // presses from the notification, lock screen or headphones
+    let there = crate::cast::on();
     while let Some(press) = crate::jvm::media_poll() {
+        if there { crate::cast::press(ui, &press); continue; }
         match press.as_str() {
             "play" => { let _ = m.set("pause", "no"); with(|p| p.focus_paused = false); }
             "pause" => { let _ = m.set("pause", "yes"); with(|p| p.focus_paused = false); }
@@ -880,10 +906,10 @@ fn tick(ui: &AppWindow) {
             _ => {}
         }
     }
-    if !ns.get_has() { return; }
-    let pos = m.get_f64("time-pos").unwrap_or(0.0);
-    let dur = m.get_f64("duration").unwrap_or(ns.get_duration() as f64);
-    let paused = m.get_flag("pause").unwrap_or(true);
+    if !ns.get_has() || there && !crate::cast::sound_on() { return; }
+    // (on a TV or speaker, crate::cast fills these in)
+    let (pos, dur, paused) = if there { (ns.get_position() as f64, ns.get_duration() as f64, !ns.get_playing()) }
+        else { (m.get_f64("time-pos").or(with(|p| p.back_at)).unwrap_or(0.0), m.get_f64("duration").unwrap_or(ns.get_duration() as f64), with(|p| p.back_at).is_some() || m.get_flag("pause").unwrap_or(true)) };
     ns.set_position(pos as f32);
     if dur > 0.0 { ns.set_duration(dur as f32); }
     ns.set_playing(!paused || ns.get_loading());
@@ -896,7 +922,7 @@ fn tick(ui: &AppWindow) {
     if line != ns.get_lyric_line() { ns.set_lyric_line(line); }
     // sleep timer
     let fire = with(|p| p.sleep_until.is_some_and(|t| Instant::now() >= t));
-    if fire { let _ = m.set("pause", "yes"); with(|p| p.sleep_until = None); ns.set_sleep_min(0); }
+    if fire { if there { lumen::cast::tell(lumen::cast::Do::Pause); } let _ = m.set("pause", "yes"); with(|p| p.sleep_until = None); ns.set_sleep_min(0); }
     if let Some(t) = with(|p| p.sleep_until) { ns.set_sleep_min(t.saturating_duration_since(Instant::now()).as_secs().div_ceil(60) as i32); }
     // notification: on play/pause changes, and every 5 s so the lock screen's bar stays right
     let send = with(|p| {
@@ -1169,7 +1195,7 @@ fn open_remote(ui: &AppWindow, id: String, title: String, thumb: String) {
 
 pub fn wire(ui: &AppWindow) {
     if let Some(m) = audio() { events(ui.as_weak(), m); }
-    if crate::settings::local()["output_button"] == false { crate::jvm::media_plain(true); }
+    crate::cast::wire(ui);
     let t = slint::Timer::default();
     let w = ui.as_weak();
     t.start(slint::TimerMode::Repeated, Duration::from_millis(250), move || { if let Some(ui) = w.upgrade() { tick(&ui); } });
@@ -1308,8 +1334,10 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ns.on_toggle(move || {
         let Some(ui) = w.upgrade() else { return };
+        if crate::cast::sound_on() { crate::cast::toggle(); return; }
         let Some(m) = AUDIO.get() else { return };
         let paused = m.get_flag("pause").unwrap_or(true);
+        if let Some(at) = with(|p| p.back_at.take()) { with(|p| p.start_at = at); load_current(&ui); return; }
         // a finished queue: start again
         if paused && m.get_f64("time-pos").is_none() { load_current(&ui); return; }
         let _ = m.set("pause", if paused { "no" } else { "yes" });
@@ -1322,11 +1350,12 @@ pub fn wire(ui: &AppWindow) {
     ns.on_previous(move || {
         let Some(ui) = w.upgrade() else { return };
         // more than 3 s in: back to the start of this song
-        if AUDIO.get().and_then(|m| m.get_f64("time-pos")).unwrap_or(0.0) > 3.0 {
+        if crate::cast::sound_on() { if ui.global::<NowState>().get_position() > 3.0 { crate::cast::jump_to(0.0); } else { step(&ui, false, true); } }
+        else if AUDIO.get().and_then(|m| m.get_f64("time-pos")).unwrap_or(0.0) > 3.0 {
             if let Some(m) = AUDIO.get() { let _ = m.command(&["seek", "0", "absolute"]); }
         } else { step(&ui, false, true); }
     });
-    ns.on_skip(move |s| { if let Some(m) = AUDIO.get() { let _ = m.command(&["seek", &format!("{s}"), "relative"]); } });
+    ns.on_skip(move |s| { if crate::cast::sound_on() { crate::cast::jump_by(s as f64); } else if let Some(m) = AUDIO.get() { let _ = m.command(&["seek", &format!("{s}"), "relative"]); } });
     let w = ui.as_weak();
     ns.on_set_speed(move |s| {
         let Some(ui) = w.upgrade() else { return };
@@ -1337,7 +1366,7 @@ pub fn wire(ui: &AppWindow) {
     });
     let w = ui.as_weak();
     ns.on_set_sound(move || { let (Some(ui), Some(m)) = (w.upgrade(), AUDIO.get()) else { return }; song_sound(&ui, m); });
-    ns.on_seek(move |s| { if let Some(m) = AUDIO.get() { let _ = m.command(&["seek", &format!("{s}"), "absolute"]); } });
+    ns.on_seek(move |s| { if crate::cast::sound_on() { crate::cast::jump_to(s as f64); } else if let Some(m) = AUDIO.get() { let _ = m.command(&["seek", &format!("{s}"), "absolute"]); } });
     let w = ui.as_weak();
     ns.on_toggle_shuffle(move || {
         let Some(ui) = w.upgrade() else { return };

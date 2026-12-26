@@ -34,6 +34,9 @@ jobs:
         run: |
           command -v ffmpeg >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq ffmpeg; } >/dev/null
           cargo build --release --no-default-features && python3 tests/fetch_e2e.py target/release/lumen
+      - name: Casting, from finding a device to the end of an episode (a pretend Chromecast and a pretend TV)
+        timeout-minutes: 10
+        run: python3 tests/cast_e2e.py target/release/lumen
       - name: Live check against the real YouTube (report only — GitHub's servers are sometimes blocked by YouTube)
         continue-on-error: true
         env:

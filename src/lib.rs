@@ -32,6 +32,7 @@ pub mod reader;
 pub mod reading;
 pub mod books;
 pub mod clips;
+pub mod cast;
 pub mod ears;
 pub mod eyes;
 pub mod space;

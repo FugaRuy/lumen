@@ -69,6 +69,7 @@ manga, books and novels, with everything playable offline.
 | `android/sources`: `Gate.kt`, `BoxService.kt`, `Outside.kt`, `Kept.kt` | The closed boxes: a source's file runs in an isolated process and only gets lines to servers and its own small notes, both through the gate |
 | `app/src/tester.rs` | My sources: tests every source (movies, manga, books, stores), says how fast or what's wrong |
 | `app/src/welcome.rs`, `src/update.rs`, `WHATSNEW.md` | First start (backup back or fresh), "Welcome back", the card about a newer Lumen. WHATSNEW: one line per new thing, newest version only; it's in the app and on the download page |
+| `src/cast/`, `app/src/cast.rs`, `app/ui/cast.slint` | Playing on a TV or speaker |
 | `app/src/playmenu.rs`, `app/ui/playpanel.slint` | The panels in the video player (sleep timer, speed, picture, subtitles, episodes, …) |
 | `app/src/menu.rs`, `undo.rs`, `past.rs`, `net.rs`, `report.rs` | The sheet after holding something, Undo in the message at the bottom, past searches, no internet, the report with a picture of the screen |
 | `app/src/night.rs`, `Night.java`, `KeepAlive.java` | Big downloads only at night: an alarm starts the engine without a window |
@@ -586,6 +587,19 @@ middle; sideways: groups H−37 dp, lock x 48, fit 94. The phone test taps there
 - **The button for speakers and TVs on the music card is Android's**, drawn on every media card with a MediaSession; an app can't take only that button away.
   Settings → Playback → "Speaker and TV button on the music card" (`output_button`, off = `Playback.plain`: an ordinary notification with the same buttons).
 
-**Next: casting** (`app/src/cast.rs` is a stub, `PlayerState.can-cast` stays false, so there is no button). Plan: Chromecast (mDNS `_googlecast._tcp`, CASTV2 over TLS on 8009,
-default receiver) and TVs over DLNA (SSDP, AVTransport), a small server on the Wi-Fi with random addresses for only that file, a switch in Settings → Playback that is
-**off by default** (no button anywhere), tested with pretend devices.
+## 26 Dec, later that night: casting (`src/cast/`, `app/src/cast.rs`, `app/ui/cast.slint`)
+
+Ruy: "i want to be able to enable or disable casting so i dont have to see that button on the media i watch or listen to". Settings → Playback → "Cast to a TV
+or speaker" (`casting` in the local settings), **off by default**: no button anywhere. Never tried on a real TV: only his can confirm that.
+- `find.rs`: Chromecasts by mDNS (asked from a port of its own, so the answers come straight back and no multicast lock is needed), other TVs by SSDP.
+- `chrome.rs`: CASTV2 by hand (TLS on 8009, seven protobuf fields), Google's own "Default Media Receiver". `dlna.rs`: AVTransport, RenderingControl, ConnectionManager.
+- `serve.rs`: a door on the Wi-Fi with a random address for each thing, open **only to that TV's address** and only while it plays. Links and headers of sources never leave the phone: it fetches and passes on.
+- `make.rs`: `ways` = AsIs → Wrap (new container, stereo AAC or AC-3) → Remake (H.264). When a TV refuses one, the next is tried and remembered for that TV.
+  What's made on the way can't be jumped in: a jump starts it again from there (at a keyframe, with the subtitles moved along).
+- `mod.rs`: the session; saves how far you are, goes on with the next episode (`alone(true)`: the app decides, for a queue of songs or a sleep timer).
+- The app: `player::remote` makes the player the remote control (mpv stops), `open_as` sends whatever is opened to the TV while one is on, `music.rs` does the same for songs.
+  `Playback.tv`: the phone's volume keys go to the TV, a call doesn't pause it, and Wi-Fi and processor stay awake.
+- Subtitles inside a movie only go along once it's downloaded (else all of it would have to be read first).
+- **Tests**: `python3 tests/cast_e2e.py target/debug/lumen` (pretend Chromecast, speaker and TV in `tests/cast_mock.py`; also in every build). By hand: `LUMEN_CAST_HERE=1
+  LUMEN_CAST_MDNS=9853 LUMEN_CAST_SSDP=9819` for the preview, with `python3 tests/cast_mock.py` running.
+- Settings on this phone (`settings::local()`) can only be read once the engine runs: apply them next to `apply_look` in lib.rs, not in a `wire`.

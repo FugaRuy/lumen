@@ -177,7 +177,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
             Ok(_) => {
                 if reopened { toast(weak.clone(), "Something went wrong, so Lumen opened again. Sorry about that.".into()); }
                 let w = weak.clone();
-                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { music::refresh(&ui); settings::apply_look(&ui); space::start(&ui); past::load(&ui); net::show(&ui); welcome::start(&ui); player::set_decoding(settings::local()["decoding"].as_str().unwrap_or("")); backup::auto(); own::refresh(ui.as_weak()); news::start(&ui); if ui.get_tab() == TAB_MUSIC { account::maybe_ask(&ui, "music"); } } });
+                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { music::refresh(&ui); settings::apply_look(&ui); cast::apply(&ui); if settings::local()["output_button"] == false { jvm::media_plain(true); } space::start(&ui); past::load(&ui); net::show(&ui); welcome::start(&ui); player::set_decoding(settings::local()["decoding"].as_str().unwrap_or("")); backup::auto(); own::refresh(ui.as_weak()); news::start(&ui); if ui.get_tab() == TAB_MUSIC { account::maybe_ask(&ui, "music"); } } });
                 watch::refresh(weak.clone())
             }
             Err(e) => toast(weak, format!("Lumen couldn't start: {e:#}")),
@@ -201,6 +201,7 @@ fn wire(ui: &AppWindow) {
         if let Some(done) = space::back(&ui) { return done; }
         if ui.global::<ReaderState>().get_open() && ui.global::<SettingsState>().get_confirm_key() != "" { ui.global::<SettingsState>().set_confirm_key("".into()); return true; }
         if ui.global::<MenuState>().get_open() { menu::close(&ui); return true; }
+        if !ui.global::<PlayerState>().get_open() && player::menu::back(&ui) { return true; } // (which TV, for a song)
         if ui.global::<ReportState>().get_open() { ui.global::<ReportState>().invoke_close(); return true; }
         if ui.global::<WelcomeState>().get_open() { return ui.global::<WelcomeState>().get_back() && { ui.global::<WelcomeState>().invoke_done(); true }; }
         let acc = ui.global::<AccountState>();

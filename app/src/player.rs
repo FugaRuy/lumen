@@ -238,12 +238,13 @@ fn shape(m: &Mpv) -> (i32, i32) { (m.get_f64("dwidth").unwrap_or(16.0) as i32, m
 
 /// Play, pause, or from the start again when it's over.
 pub fn toggle(ui: &AppWindow, m: &Mpv) {
+    if crate::cast::video_on() { crate::cast::toggle(); return; }
     if ui.global::<PlayerState>().get_ended() { jumped(); jump_to(0.0); let _ = m.set("pause", "no"); return; }
     let _ = m.command(&["cycle", "pause"]);
 }
 
 /// The time, the battery, and when it's over.
-fn around_the_edges(ui: &AppWindow, m: &Mpv, pos: f64, dur: f64) {
+pub fn around_the_edges(ui: &AppWindow, speed: f64, pos: f64, dur: f64) {
     thread_local! { static POWER: RefCell<Option<(Instant, String)>> = const { RefCell::new(None) }; }
     let ps = ui.global::<PlayerState>();
     let now = chrono::Local::now();
@@ -251,7 +252,7 @@ fn around_the_edges(ui: &AppWindow, m: &Mpv, pos: f64, dur: f64) {
     if ps.get_clock() != clock.as_str() { ps.set_clock(clock.into()); }
     let power = POWER.with_borrow_mut(|p| { if p.as_ref().is_none_or(|p| p.0.elapsed() > Duration::from_secs(20)) { *p = Some((Instant::now(), crate::jvm::battery().map(|b| format!("{b} %")).unwrap_or_default())); } p.as_ref().map(|p| p.1.clone()).unwrap_or_default() });
     if ps.get_battery() != power.as_str() { ps.set_battery(power.into()); }
-    let left = if dur > 0.0 { (dur - pos).max(0.0) / m.get_f64("speed").unwrap_or(1.0).max(0.1) } else { 0.0 };
+    let left = if dur > 0.0 { (dur - pos).max(0.0) / speed.max(0.1) } else { 0.0 };
     let ends = if left > 0.0 && left < 86_400.0 { format!("Ends at {}", (now + chrono::Duration::seconds(left as i64)).format("%H:%M")) } else { String::new() };
     if ps.get_ends() != ends.as_str() { ps.set_ends(ends.into()); }
 }
@@ -274,11 +275,13 @@ fn in_small_window(ui: &AppWindow) {
 static TARGET: Mutex<Option<(f64, Instant)>> = Mutex::new(None);
 
 pub fn jump_by(m: &Mpv, d: f64) {
+    if crate::cast::video_on() { crate::cast::jump_by(d); return; }
     let last = TARGET.lock().filter(|t| t.1.elapsed() < Duration::from_millis(600) || m.get_flag("seeking").unwrap_or(false) && t.1.elapsed() < Duration::from_secs(20)).map(|t| t.0);
     jump_to(last.or_else(|| m.get_f64("time-pos")).unwrap_or(0.0) + d);
 }
 
 pub fn jump_to(t: f64) {
+    if crate::cast::video_on() { crate::cast::jump_to(t); return; }
     jumped();
     let t = t.max(0.0);
     *TARGET.lock() = Some((t, Instant::now()));
@@ -535,8 +538,60 @@ pub fn try_again(ui: &AppWindow) {
     if ps.get_open() && ps.get_can_sign_in() && !ps.get_error().is_empty() { ps.invoke_retry(); }
 }
 
+/// The languages chosen for what plays now (subtitles, sound), to go along to a TV.
+pub fn languages() -> (Vec<String>, String) {
+    let Some(m) = mpv() else { return (vec![], String::new()) };
+    let list: serde_json::Value = m.get_string("track-list").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let on = |kind: &str| list.as_array().into_iter().flatten().find(|t| t["type"] == kind && t["selected"] == true).cloned();
+    let cap = NOW.lock().as_ref().and_then(|n| n.caps.iter().find(|c| c.0 == n.cap).map(|c| c.1.clone()));
+    let subs = match (cap, on("sub")) {
+        (Some(l), _) => vec![l],
+        (None, Some(t)) => t["lang"].as_str().map(String::from).filter(|l| !l.is_empty()).into_iter().chain(crate::ENGINE.get().map(|e| e.app.settings().sub_langs).unwrap_or_default().split(',').map(|l| l.trim().trim_end_matches(".*").to_string())).collect(),
+        _ => vec![],
+    };
+    (subs, on("audio").and_then(|t| t["lang"].as_str().map(String::from)).unwrap_or_default())
+}
+
+/// The video plays on a TV: what played here stops, and the player is its remote control.
+pub fn remote(ui: &AppWindow, id: i64) {
+    let turn = next_turn();
+    if NOW.lock().take().is_some() { if let Some(m) = mpv() { let _ = m.command(&["stop"]); } }
+    POLL.with(|p| *p.borrow_mut() = None);
+    LAST.store(id, Relaxed);
+    let ps = ui.global::<PlayerState>();
+    menu::shut(ui);
+    menu::forget();
+    let same = ps.get_open();
+    ps.set_open(true);
+    ps.set_error("".into());
+    ps.set_loading_slow(false);
+    ps.set_locked(false);
+    ps.set_controls(true);
+    ps.set_show_next_card(false);
+    ps.set_skip_label("".into());
+    ps.set_has_chapters(false);
+    ps.set_chapter("".into());
+    ps.set_marks(Default::default());
+    ps.set_quality_label("".into());
+    if !same { ps.set_position(0.0); ps.set_duration(0.0); }
+    whole_bar(&ps);
+    forget_peeks(ui);
+    menu::around(ui.as_weak(), id, turn);
+    hide_bars(!ps.get_page());
+    AWAKE.store(false, Relaxed);
+    crate::jvm::keep_screen_on(false);
+    crate::jvm::watching_done();
+    crate::jvm::small_window(false, (0, 0));
+    TOLD.store(0, Relaxed);
+}
+/// Back from the TV: goes on here at `at`, or waits there.
+pub fn back_from_tv(ui: &AppWindow, id: i64, at: f64, plays: bool) { WAITS.store(!plays, Relaxed); open_as(ui.as_weak(), id, Some(at), ""); }
+static WAITS: AtomicBool = AtomicBool::new(false);
+
 /// `from`: go on at this second, for the same video in another size; `why` is shown while it loads.
 fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
+    if crate::cast::on() { let _ = ui.upgrade_in_event_loop(move |ui| crate::cast::send(&ui, id, from)); return; }
+    let waits = WAITS.swap(false, Relaxed);
     crate::music::pause();
     LAST.store(id, Relaxed);
     let Some(engine) = crate::ENGINE.get().cloned() else { return };
@@ -559,8 +614,7 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
                 ps.set_can_retry(true);
                 if from.is_none() { ps.set_position(0.0); ps.set_duration(0.0); }
                 ps.set_controls(true);
-                ps.set_locked(false);
-                ps.set_sheet("".into());
+                if from.is_none() { ps.set_locked(false); ps.set_sheet("".into()); } // (another size of the same video leaves a panel open)
                 ps.set_show_next_card(false);
                 activity(&ui);
                 crate::fit::fresh();
@@ -632,7 +686,7 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
             // You left while it was being looked up: it waits for you.
             let away = AWAY.load(Relaxed);
             if away { WAS_PLAYING.store(true, Relaxed); }
-            let _ = m.set("pause", if away { "yes" } else { "no" });
+            let _ = m.set("pause", if away || waits { "yes" } else { "no" });
             // What you put right or chose for one show stays for its next episode, not for something else.
             // (`from`: the same video again, in another size: everything stays)
             if from.is_none() {
@@ -850,7 +904,7 @@ fn start_polling(ui: &AppWindow) {
         menu::nap(&ui, &m);
         in_small_window(&ui);
         { static BEAT: AtomicU8 = AtomicU8::new(0); if BEAT.fetch_add(1, Relaxed) % 4 == 0 { menu::tick(&ui); } }
-        if ps.get_controls() || !ps.get_sheet().is_empty() { around_the_edges(&ui, &m, pos, dur); }
+        if ps.get_controls() || !ps.get_sheet().is_empty() { around_the_edges(&ui, m.get_f64("speed").unwrap_or(1.0), pos, dur); }
         if loaded { keep_manners(&ui, &m, paused, caching); }
         if loaded { revive_picture(&ui, &m); }
         if loaded && !paused && !caching && pos > 1.0 { check_picture(&m); }
@@ -1137,7 +1191,7 @@ pub fn close(ui: &AppWindow) {
     let ps = ui.global::<PlayerState>();
     if !ps.get_open() { return; }
     next_turn();
-    if let Some(m) = mpv() {
+    if let Some(m) = mpv().filter(|_| NOW.lock().is_some()) {
         let (pos, dur) = (m.get_f64("time-pos").unwrap_or(0.0), m.get_f64("duration").unwrap_or(0.0));
         if NOW.lock().as_ref().is_some_and(|n| n.loaded) { save_progress(pos, dur); }
         let _ = m.command(&["stop"]);
@@ -1365,6 +1419,7 @@ fn wire(ui: &AppWindow) {
     ps.on_next(move || {
         let Some(ui) = w.upgrade() else { return };
         let next = NOW.lock().as_ref().and_then(|n| n.next.clone());
+        if crate::cast::video_on() { if !crate::youtube::active() || !crate::youtube::play_next(&ui, true) { menu::go(&ui, 1); } return; }
         if next.is_none() && crate::youtube::active() { crate::youtube::play_next(&ui, true); return; }
         if let Some(m) = mpv() { let (p, d) = (m.get_f64("time-pos").unwrap_or(0.0), m.get_f64("duration").unwrap_or(0.0)); if d > 0.0 && d - p < d * 0.2 { save_progress(p.max(d * 0.95), d); } }
         if let Some((n, _)) = next { open(ui.as_weak(), n); } else { menu::go(&ui, 1); }
@@ -1489,7 +1544,7 @@ fn touch(ui: &AppWindow, kind: &str, x: f32, y: f32) {
                     let Some(ui) = wk.upgrade() else { return };
                     let started = TOUCH.with(|tc| {
                         let mut t = tc.borrow_mut();
-                        if t.down.is_some() && t.mode == Mode::None && !ui.global::<PlayerState>().get_locked() { t.mode = Mode::Fast; true } else { false }
+                        if t.down.is_some() && t.mode == Mode::None && !ui.global::<PlayerState>().get_locked() && !crate::cast::video_on() { t.mode = Mode::Fast; true } else { false }
                     });
                     if started {
                         if let Some(m) = mpv() {
@@ -1521,10 +1576,10 @@ fn touch(ui: &AppWindow, kind: &str, x: f32, y: f32) {
                     t.long_press = None;
                     if dx.abs() > dy.abs() {
                         t.mode = Mode::Seek;
-                        t.start_value = m.get_f64("time-pos").unwrap_or(0.0);
+                        t.start_value = if crate::cast::video_on() { ps.get_position() as f64 } else { m.get_f64("time-pos").unwrap_or(0.0) };
                     } else if x0 > w / 2.0 {
                         t.mode = Mode::Volume;
-                        t.start_value = crate::jvm::volume().unwrap_or_else(|| m.get_f64("volume").unwrap_or(100.0) / 100.0);
+                        t.start_value = if let Some(v) = crate::cast::volume() { v } else { crate::jvm::volume().unwrap_or_else(|| m.get_f64("volume").unwrap_or(100.0) / 100.0) };
                     } else {
                         t.mode = Mode::Brightness;
                         let b = BRIGHTNESS.with(|b| *b.borrow());
@@ -1533,7 +1588,7 @@ fn touch(ui: &AppWindow, kind: &str, x: f32, y: f32) {
                 }
                 match t.mode {
                     Mode::Seek => {
-                        let dur = m.get_f64("duration").unwrap_or(0.0);
+                        let dur = if crate::cast::video_on() { ps.get_duration() as f64 } else { m.get_f64("duration").unwrap_or(0.0) };
                         let span = dur.clamp(60.0, 180.0); // a full-width swipe moves up to 3 minutes
                         let target = (t.start_value + (dx / w) as f64 * span).clamp(0.0, dur.max(0.0));
                         let delta = target - t.start_value;
@@ -1547,7 +1602,7 @@ fn touch(ui: &AppWindow, kind: &str, x: f32, y: f32) {
                     Mode::Volume | Mode::Brightness => {
                         let v = (t.start_value - (dy / (h * 0.6)) as f64).clamp(0.0, 1.0);
                         if t.mode == Mode::Volume {
-                            if !crate::jvm::set_volume(v) { let _ = m.set("volume", &(v * 100.0).round().to_string()); }
+                            if crate::cast::video_on() { crate::cast::set_volume(v); } else if !crate::jvm::set_volume(v) { let _ = m.set("volume", &(v * 100.0).round().to_string()); }
                             ps.set_hud(format!("Volume {:.0} %", v * 100.0).into());
                             ps.set_hud_icon("volume".into());
                         } else {
@@ -1613,7 +1668,7 @@ fn touch(ui: &AppWindow, kind: &str, x: f32, y: f32) {
                                     let ps = ui.global::<PlayerState>();
                                     if ps.get_sheet() != "" { ps.set_sheet("".into()); return; }
                                     if ps.get_seek_preview() >= 0.0 { return; } // (a finger is on the slider by now)
-                                    ps.set_controls(ps.get_locked() || !ps.get_controls()); // (locked: a tap always shows how to unlock)
+                                    ps.set_controls(ps.get_locked() || crate::cast::video_on() || !ps.get_controls()); // (locked: a tap always shows how to unlock)
                                 }
                             });
                             t.single_tap = Some(st);

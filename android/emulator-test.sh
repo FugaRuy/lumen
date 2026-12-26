@@ -407,6 +407,7 @@ fi
 # there twice (the library had a page of its own without it), so this stops the build. With a pretend add-on: tests/catmock.py.
 CAT_AT=http://10.0.2.2:9974 python3 tests/catmock.py </dev/null >/tmp/cat.log 2>&1 & CATM=$!
 sleep 2 ; timeout 30 adb logcat -c
+kill -0 $CATM 2>/dev/null || { cat /tmp/cat.log ; fail "the pretend add-on doesn't run" ; }
 curl -s -m 60 -X POST $B/api/addons -H 'content-type: application/json' -d '{"url":"http://10.0.2.2:9974/manifest.json"}' | head -c 200 ; echo
 curl -s -m 90 -X POST $B/api/discover/take -H 'content-type: application/json' -d '{"title":"The Lantern Keeper","download":false,"meta_type":"movie","meta_id":"zzm0","stream":{"kind":"direct","url":"http://10.0.2.2:9960/clip.mp4"}}' -o /tmp/lib.json
 S=$(python3 -c "
@@ -420,6 +421,11 @@ timeout 30 adb logcat -d -s Lumen:* | grep -q "page: [1-9][0-9]* sources to choo
 ok "a movie opened from the library has its sources to choose from"
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 kill $CATM 2>/dev/null || true
+
+# Casting (there's no TV here: that it looks around without trouble, and that its button is only there when it's switched on).
+L=$(curl -s -m 30 -X POST $B/api/cast/look -H 'content-type: application/json' -d '{}') ; echo "looking for TVs: $L"
+case "$L" in *'"devices"'*) ok "looks for TVs and speakers" ;; *) fail "looking for TVs doesn't work" ;; esac
+settings playback ; sleep 3 ; timeout 30 adb shell input swipe $((W / 2)) $((H * 8 / 10)) $((W / 2)) $((H * 1 / 10)) 200 ; sleep 3 ; shot 25g-casting-off
 
 # The window is closed (Back on Watch) while the app keeps running for downloads, then opened again: same process.
 warn() { echo "::warning::$*"; timeout 60 adb logcat -d -s Lumen:* AndroidRuntime:E DEBUG:* libc:* | tail -40; }

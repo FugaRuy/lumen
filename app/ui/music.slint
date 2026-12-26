@@ -5,6 +5,7 @@ import { DownloadsButton } from "downloads.slint";
 import { AccountButton } from "account.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
+import { CastState, CastButton } from "cast.slint";
 import { Art, WordTabs, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Dialog, TextField, Page, Tops, Scroller, Past, PastList, Net, Switch } from "components.slint";
 
 export struct Song {
@@ -1272,8 +1273,9 @@ export component FullPlayer inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
-                Label { text: NowState.view == "queue" ? "Up next" : NowState.view == "lyrics" ? "Lyrics" : NowState.album != "" ? NowState.album : "Now playing"; horizontal-alignment: center; font-weight: Type.medium; overflow: elide; }
+                Label { text: CastState.on && CastState.sound && NowState.view == "" ? "On " + CastState.device : NowState.view == "queue" ? "Up next" : NowState.view == "lyrics" ? "Lyrics" : NowState.album != "" ? NowState.album : "Now playing"; horizontal-alignment: center; font-weight: Type.medium; overflow: elide; }
             }
+            if CastState.can: CastButton { y: 4px; }
             if !NowState.talk: IconButton { icon: Icons.more-vert; ink: Theme.on-surface; y: 4px; clicked => { NowState.more(); } }
             if NowState.talk: Rectangle { width: 48px; }
         }

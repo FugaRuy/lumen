@@ -111,6 +111,7 @@ pub fn act(ui: &AppWindow, key: &str) {
 /// A notification was tapped: goes there once the engine is ready.
 pub fn tapped() -> Option<Value> { engine()?; serde_json::from_str(&crate::jvm::news_tap()?).ok() }
 pub fn follow(ui: &AppWindow, v: Value) {
+    if v["to"] == "panel" { crate::player::menu::open_panel(ui, v["page"].as_str().unwrap_or("more")); return; } // (for tests: over what's open)
     // Out of whatever is open (the same steps as Back, until there's nothing left to close).
     for _ in 0..20 { if !ui.invoke_back() { break; } }
     go(ui, &v, true);
@@ -132,7 +133,7 @@ fn go(ui: &AppWindow, o: &Value, tapped: bool) {
         "show" => { tab(crate::TAB_WATCH); let s = |k: &str| o[k].as_str().unwrap_or("").to_string(); crate::discover::open_show(ui, s("type"), s("id"), s("name"), s("poster")) }
         "read" => if e.app.db.item(id).is_some() { tab(crate::TAB_READ); crate::reader::open(ui, id) },
         "add-source" => { tab(crate::TAB_READ); crate::connect::open(ui, ""); }
-        "play" => if e.app.db.item(id).is_some() { tab(crate::TAB_WATCH); crate::player::open(ui.as_weak(), id) },
+        "play" => if e.app.db.item(id).is_some() { tab(crate::TAB_WATCH); if e.app.db.item(id).is_some_and(|i| i.section == "music") { crate::open_item(ui, id) } else { crate::player::open(ui.as_weak(), id) } },
         "sign-in" => if o["open"] == true { ui.global::<crate::AccountState>().invoke_sign_in("youtube".into()) } else { crate::account::ask_now(ui, "youtube") },
         "private" => crate::space::open(ui), // (as if you tapped it in Settings: it asks for the code)
         // (the preview has no other apps to go to)

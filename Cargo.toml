@@ -42,6 +42,9 @@ ab_glyph = "0.2"
 half = "2"
 sha1 = "0.11"
 getrandom = "0.3"
+# Chromecasts are spoken to over a secure line with a certificate of their own (src/cast/chrome.rs).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 wry = { version = "0.58.2", optional = true }
 tao = { version = "0.38.0", optional = true }
 tray-icon = { version = "0.28.0", optional = true }
