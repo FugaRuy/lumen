@@ -45,7 +45,7 @@ def unpack(b):
 class Chromecast:
     def __init__(s, port, hevc): s.deck, s.app, s.media, s.id, s.volume, s.lines, s.hevc, s.given = Deck(), False, None, 0, 0.4, [], hevc, None; s.port = port
     def serve(s):
-        crt = '/tmp/lumen-cast-mock'; os.makedirs(crt, exist_ok=True)
+        crt = f'/tmp/lumen-cast-mock-{s.port}'; os.makedirs(crt, exist_ok=True)   # (its own: two devices start at the same time)
         if not os.path.exists(crt + '/k.pem'): subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', crt + '/k.pem', '-out', crt + '/c.pem', '-days', '3', '-subj', '/CN=mock'], check=True, capture_output=True)
         c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain(crt + '/c.pem', crt + '/k.pem')
         c.minimum_version = c.maximum_version = ssl.TLSVersion.TLSv1_2

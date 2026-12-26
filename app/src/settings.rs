@@ -199,7 +199,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
                 page("backup", ic.get_cloud_upload_fill(), "Backup", &if crate::space::inside() { "In the normal Lumen".to_string() } else { l["last_backup"].as_i64().map(|t| format!("Last: {}", lumen::clock::day(t))).unwrap_or("No backup yet".into()) }),
             ]));
             v.push(tiles("App", vec![
-                page("look", ic.get_palette_fill(), "Colours", match (l["colours"] == "one", l["oled"] == true) { (false, false) => "One per tab", (false, true) => "One per tab, pure black", (true, false) => "Orange everywhere", (true, true) => "Orange, pure black" }),
+                page("look", ic.get_palette_fill(), "Colours, size", match (l["colours"] == "one", l["oled"] == true) { (false, false) => "One per tab", (false, true) => "One per tab, pure black", (true, false) => "Orange everywhere", (true, true) => "Orange, pure black" }),
                 page("notify", ic.get_notifications_fill(), "Notifications", &if !crate::jvm::notify_allowed() { "Off in Android's settings".to_string() } else if alerts.is_empty() { "All off".to_string() } else { format!("{}{}", alerts[..1].to_uppercase(), &alerts[1..]) }),
                 page("advanced", ic.get_tune_fill(), "Advanced", "Torrents, speed limits, yt-dlp"),
             ]));
@@ -381,7 +381,11 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(switch("tab_colours", "A colour for each tab", "Violet for music, red for YouTube, gold for films, green for reading, blue for settings. Off: Lumen's orange everywhere.", l["colours"] != "one"));
             v.push(switch("cover_colours", "Colours from covers", "A song, album, film or book gives its page the colours of its picture", l["cover_colours"] != false));
             v.push(switch("oled", "Pure black", "A black background. Saves battery on your kind of screen (OLED)", l["oled"] == true));
-            "Colours"
+            v.push(header("Size"));
+            let names: Vec<String> = crate::size::SIZES.iter().map(|s| s.1.to_string()).collect();
+            let now = crate::size::SIZES.iter().find(|s| s.0 == l["size"].as_str().unwrap_or("")).unwrap_or(&crate::size::SIZES[0]).1;
+            v.push(choice_row("size", "Text and buttons", "“Like your phone” follows the text size in your phone's settings", now, &names));
+            "Colours and size"
         }
         "advanced" => {
             v.push(tiles("", vec![
@@ -532,6 +536,12 @@ pub fn wire(ui: &AppWindow) {
         if k == "black_bars" {
             keep("black_bars", json!(crate::fit::BARS.iter().find(|x| x.1 == val).unwrap_or(&crate::fit::BARS[0]).0));
             crate::fit::fresh();
+            reload(w.clone());
+            return;
+        }
+        if k == "size" {
+            keep("size", json!(crate::size::SIZES.iter().find(|x| x.1 == val).unwrap_or(&crate::size::SIZES[0]).0));
+            crate::size::apply(&ui);
             reload(w.clone());
             return;
         }

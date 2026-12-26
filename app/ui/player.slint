@@ -340,7 +340,7 @@ component Player inherits Rectangle {
             y: (parent.height - self.height) / 2 - (root.wide ? 26px : root.compact ? 4px : 0px);
             height: 84px;
             alignment: center;
-            spacing: root.wide ? 34px : root.compact ? 24px : 10px;
+            spacing: root.wide ? 34px : root.compact ? 24px : max(0px, min(10px, (root.width - 306px) / 4));
             if !root.compact && (root.has-prev || root.has-next): VerticalLayout { alignment: center; Sign { opacity: root.has-prev ? 1 : 0.3; size: 34px; icon: Icons.skip-previous-fill; clicked => { if root.has-prev { root.prev(); } } } }
             VerticalLayout { alignment: center; Sign { size: root.compact ? 32px : 38px; icon: Icons.replay-10; clicked => { root.skip(-10); } } }
             VerticalLayout { alignment: center; Rectangle {

@@ -674,6 +674,14 @@ timeout 30 adb shell svc wifi enable ; sleep 10 ; job ; timeout 20 adb forward t
 if python3 /tmp/slow.py wait 240; then ok "it went on by itself when the Wi-Fi was back"; else timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E | tail -20; warn "it didn't go on when the Wi-Fi was back"; fi
 timeout 60 adb shell am start -n $MAIN >/dev/null ; sleep 3
 
+# The text on the phone set bigger, and back: Lumen follows when you come back to it.
+timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 2 ; timeout 30 adb shell settings put system font_scale 1.5 ; sleep 3
+timeout 60 adb shell am start -n $MAIN >/dev/null ; sleep 6 ; shot 43c-bigger
+timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 2 ; timeout 30 adb shell settings put system font_scale 1.0 ; sleep 3
+timeout 60 adb shell am start -n $MAIN >/dev/null ; sleep 5 ; shot 43d-normal
+timeout 30 adb shell pidof $PKG >/dev/null || fail "gone after the text size changed"
+ok "Lumen follows the text size of the phone"
+
 # "Only at night": a movie waits by day, and downloads at the hour you chose while Lumen is closed.
 timeout 20 adb forward tcp:8686 tcp:8686 >/dev/null
 NOW=$(timeout 30 adb shell date +%H | tr -d '\r'); NOW=$((10#$NOW)); FROM=$(( (NOW + 3) % 24 ))

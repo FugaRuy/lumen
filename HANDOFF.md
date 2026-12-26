@@ -665,3 +665,9 @@ What to keep to from now on:
 - **Pictures** are decoded with `images::decode`: big ones one at a time, none above 120 megapixels.
 - **On its side** (`root.sideways` in `app.slint`): the tabs are a rail at the left, YouTube shows rows.
 - **Test tools**: `tests/slow_server.py` (one file, slowly), `/tmp`-only helpers for another time of day (LD_PRELOAD) aren't kept.
+
+## 26 Dec, night: rounds 41 to 60
+
+- **Size** (`app/src/size.rs`): one factor for everything, on top of the phone's density. It follows Android's text size, or the choice
+  in Settings → Colours, size (local key `size`). `patches/android/zoom.rs` + `patches/slint.py` put it in Slint's Android part. Pages
+  have to work from 300 dp wide: `BASE=3.75 python3 r41.py 4.6875` (the test script) shows them all at the biggest size.

@@ -50,7 +50,7 @@ try:
     print('Chromecast, a file it knows')
     go('Living room', 1, **{'from': 20}); n = wait(lambda n: n['playing'])
     check('plays as it is, from where you were', n.get('playing') and 19 <= n['pos'] < 26 and 'video/mp4 mov' in last('cast: load') and 'from 20' in last('cast: load'), (n, last('cast: load')))
-    do('pause'); n = wait(lambda n: not n['playing'], 5); check('pause', cast.deck.state == 'paused' and pos(1)[0] > 19, (n, pos(1)))
+    do('pause'); n = wait(lambda n: not n['playing'] and pos(1)[0] > 19, 5); check('pause', cast.deck.state == 'paused' and pos(1)[0] > 19, (n, pos(1)))
     do('seek', 40); time.sleep(0.6); n = call('/api/cast'); check('jump', abs(cast.deck.pos() - 40) < 1 and abs(n['pos'] - 40) < 2, n)
     do('play'); do('volume', 0.7); time.sleep(1); check('play and volume', cast.deck.state == 'on' and abs(cast.volume - 0.7) < 0.01)
     # nobody else gets it

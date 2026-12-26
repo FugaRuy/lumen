@@ -424,6 +424,8 @@ pub fn share_files(files: &[&Path]) -> bool {
 pub fn wake_at(hour: i32) { sys_text("wakeAt", &hour.to_string()); }
 /// The most pictures a second this screen can show.
 pub fn refresh_rate() -> u32 { sys_string("refresh").and_then(|s| s.parse().ok()).unwrap_or(if cfg!(target_os = "android") { 0 } else { 60 }) }
+/// "1.15|384": how big the text on the phone is, and how wide its short side in dp (size.rs).
+pub fn text_size() -> String { sys_string("textSize").or_else(|| std::env::var("LUMEN_TEXT").ok()).unwrap_or_default() }
 /// What kind of phone, for a report.
 pub fn phone() -> String { sys_string("phone").unwrap_or_else(|| "Preview on a computer".into()) }
 /// Shows notifications for new things (JSON from the engine's news::take). Desktop preview: added to the file LUMEN_NEWS.

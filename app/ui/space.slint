@@ -24,7 +24,9 @@ export component SpaceScreen inherits Page {
     in property <length> bottom-inset;
     TouchArea { }
     property <bool> wide: root.width > root.height;
-    property <length> key: root.wide ? min(72px, (root.height - root.top-inset - root.bottom-inset - 60px) / 4) : 72px;
+    // (big letters or a small phone: the keys take the room that's left)
+    property <bool> low: !root.wide && root.height - root.top-inset - root.bottom-inset < 720px;
+    property <length> key: root.wide ? min(72px, (root.height - root.top-inset - root.bottom-inset - 60px) / 4) : max(44px, min(72px, (root.height - root.bottom-inset - 110px - head.y - head.height) / 4));
 
     if SpaceState.can-close: IconButton { x: 4px; y: root.top-inset + 8px; icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { SpaceState.close(); } }
 
@@ -34,7 +36,7 @@ export component SpaceScreen inherits Page {
         y: root.wide ? max(root.top-inset + 8px, (root.height - self.preferred-height) / 2) : root.top-inset + 56px;
         height: self.preferred-height;
         spacing: 10px;
-        HorizontalLayout {
+        if !root.low: HorizontalLayout {
             alignment: center;
             Rectangle { width: 64px; height: 64px; border-radius: 32px; background: Theme.primary-container; Image { source: Icons.lock-fill; width: 32px; height: 32px; colorize: Theme.on-primary-container; } }
         }

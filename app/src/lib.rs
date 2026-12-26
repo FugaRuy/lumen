@@ -6,6 +6,7 @@ slint::include_modules!();
 pub mod account;
 pub mod addlink;
 mod rows;
+mod size;
 mod again;
 mod catalogs;
 pub mod cast;
@@ -148,6 +149,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     let data = space::pick(data);
     note_problems(&data);
     jvm::draw_pdfs();
+    size::early(&data);
     let ui = AppWindow::new()?;
     mark("window made");
     *WINDOW.lock() = Some(ui.as_weak());
@@ -193,6 +195,8 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     tester::wire(&ui);
     report::wire(&ui);
     welcome::wire(&ui);
+    #[cfg(not(target_os = "android"))]
+    { let w = ui.as_weak(); slint::Timer::single_shot(std::time::Duration::from_millis(50), move || { if let Some(ui) = w.upgrade() { size::first(&ui); } }); }
     mark("window wired");
     let weak = ui.as_weak();
     rt().spawn(async move {

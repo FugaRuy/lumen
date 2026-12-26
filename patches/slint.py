@@ -347,7 +347,7 @@ mod learning {
 # ---------- beat: one picture for every beat of the screen ----------
 # (android/beat.rs and android/fingers.rs say why)
 android = copy("i-slint-backend-android-activity")
-for f in ("beat.rs", "fingers.rs"):
+for f in ("beat.rs", "fingers.rs", "zoom.rs"):
     shutil.copy(os.path.join(here, "patches", "android", f), android)
 os.remove(f"{android}/vsync.rs")
 s = open(f"{android}/lib.rs").read()
@@ -431,7 +431,7 @@ s = s[:a] + """        let beat = beat::Beat::new(self.app.create_waker());
 
 """ + s[b:]
 open(f"{android}/lib.rs", "w").write(s)
-change(f"{android}/lib.rs", ("mod vsync;\n", "mod beat;\nmod fingers;\n"))
+change(f"{android}/lib.rs", ("mod vsync;\n", "mod beat;\nmod fingers;\npub mod zoom;\n"))
 change(f"{android}/androidwindowadapter.rs",
 ("""    pending_dead_key: Cell<Option<char>>,
 }
@@ -524,6 +524,19 @@ s = s[:a] + """                            // (Lumen) Kept until the beat.
 a = s.index("                    // android-activity 0.5's native-activity backend has no API for coalesced")
 b = s.index("                    // (Lumen) Anything else than moving", a)
 s = s[:a] + s[b:]
+# How big everything is (app/src/size.rs): on top of the phone's own density, and it can change while Lumen is open.
+density = ".map(|dpi| dpi as f32 / 160.0).unwrap_or(1.0)"
+if s.count(density) != 2: sys.exit("patches/slint.py: the density is read in another way")
+s = s.replace(density, density + " * crate::zoom::get()")
+a = s.index("            PollEvent::Main(MainEvent::ConfigChanged { .. }) => {")
+b = s.index("            PollEvent::Main(MainEvent::Destroy) => {")
+again = s[a:b].split("=> {", 1)[1].rstrip()
+assert again.endswith("}")
+s = s[:a] + "            PollEvent::Main(MainEvent::ConfigChanged { .. }) => self.scale_again()?,\n" + s[b:]
+s = s.replace("    fn resize(&self) -> Result<(), PlatformError> {", "    fn scale_again(&self) -> Result<(), PlatformError> {\n                if self.app.native_window().is_none() { return Ok(()); } // (it takes the size when it comes)" + again[:-1] + "        Ok(())\n    }\n\n    fn resize(&self) -> Result<(), PlatformError> {", 1)
+loop_start = "        #[cfg_attr(slint_nightly_test, allow(non_exhaustive_omitted_patterns))]\n        match event {\n            PollEvent::Main(MainEvent::InputAvailable)"
+if s.count(loop_start) != 1: sys.exit("patches/slint.py: process_event looks different")
+s = s.replace(loop_start, "        if crate::zoom::changed() { self.scale_again()?; }\n" + loop_start)
 open(f"{android}/androidwindowadapter.rs", "w").write(s)
 
 print("[patch.crates-io]")

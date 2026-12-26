@@ -731,11 +731,12 @@ export component FilledButton inherits Rectangle {
     in property <bool> big: false;      // the main thing on a page: easy to hit with a thumb
     callback clicked;
     height: root.big ? 56px : 40px;
-    min-width: row.preferred-width + 48px;
+    min-width: row.preferred-width + 24px;
     border-radius: self.height / 2;
     background: tonal ? Theme.secondary-container : Theme.primary;
     StateLayer { border-radius: parent.border-radius; pressed: ta.pressed; hover: ta.has-hover; tint: root.tonal ? Theme.on-secondary-container : Theme.on-primary; }
     row := HorizontalLayout {
+        padding-left: 12px; padding-right: 12px;
         alignment: center;
         spacing: 8px;
         if root.icon.width > 0: Image { source: root.icon; width: root.big ? 24px : 18px; height: self.width; y: (parent.height - self.height) / 2; colorize: root.tonal ? Theme.on-secondary-container : Theme.on-primary; }

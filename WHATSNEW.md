@@ -20,3 +20,4 @@ What's new in Lumen, for the screen after an update and for the download page. O
 - Episodes say when they come out, and only count as new from that minute. Days change at midnight again
 - With the phone on its side, the tabs stand at the left, so more fits
 - Battery: Lumen rests when nothing plays and when it's not on the screen
+- Text and buttons follow the text size of your phone, or the size you choose (Settings, Colours and size)

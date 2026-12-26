@@ -283,10 +283,10 @@ export component DetailScreen inherits Page {
                 padding-right: Theme.margin;
                 padding-top: 12px;
                 spacing: 8px;
-                FilledButton { big: true; text: DetailState.resume-label; icon: Icons.play-arrow-fill; horizontal-stretch: 1; min-width: 100px; clicked => { DetailState.play-resume(); } }
+                FilledButton { big: true; text: DetailState.resume-label; icon: Icons.play-arrow-fill; horizontal-stretch: 1; min-width: root.width < 350px ? 0px : 100px; clicked => { DetailState.play-resume(); } }
                 FilledButton {
                     big: true;
-                    text: DetailState.getting != "" ? DetailState.getting : DetailState.all-offline ? "Offline" : "Download";
+                    text: DetailState.getting != "" ? DetailState.getting : root.width < 350px ? "" : DetailState.all-offline ? "Offline" : "Download";   // (narrow: the icon says it)
                     icon: DetailState.all-offline ? Icons.download-done : Icons.download;
                     tonal: true;
                     clicked => { DetailState.download-all(); }

@@ -488,7 +488,8 @@ component MoodTile inherits Rectangle {
 component MixCard inherits Rectangle {
     property <bool> mine: NowState.has && NowState.from == "mix";
     property <bool> ready: MusicState.picks.length > 0;
-    height: 208px;
+    property <float> shown: root.width < 310px ? 0.5 : 0.66;   // how much of the record you see
+    height: max(208px, words.preferred-height);   // (big letters: the card grows, the buttons stay on it)
     border-radius: 30px;
     clip: true;
     background: @linear-gradient(118deg, Theme.vivid 0%, Theme.vivid2 100%);
@@ -497,16 +498,16 @@ component MixCard inherits Rectangle {
     go => { if root.mine { NowState.toggle(); } else if root.ready { MusicState.play-mix(); } else if !MusicState.home-loading { MusicState.asking = true; } }
     Disc {
         width: 248px;
-        x: parent.width - self.width * 0.66;
+        x: parent.width - self.width * root.shown;
         y: (parent.height - self.height) / 2;
         has-label: (root.mine && NowState.has-cover) || MusicState.has-mix-label;
         label: root.mine && NowState.has-cover ? NowState.label : MusicState.mix-label;
         paper: Theme.primary;
         hole: Theme.vivid2;
     }
-    VerticalLayout {
+    words := VerticalLayout {
         x: 0;
-        width: parent.width - 248px * 0.66 + 12px;
+        width: parent.width - 248px * root.shown + 12px;
         padding: 20px;
         padding-right: 14px;
         spacing: 6px;
@@ -1188,6 +1189,7 @@ component Seek inherits Rectangle {
 }
 
 component Small inherits Rectangle {
+    in property <bool> tight;   // a narrow screen: the words without the picture
     in property <image> icon;
     in property <string> text;
     in property <bool> on;
@@ -1199,7 +1201,7 @@ component Small inherits Rectangle {
     HorizontalLayout {
         alignment: center;
         spacing: 8px;
-        if root.text == "" || root.icon.width > 0: Image { source: root.icon; width: 22px; height: 22px; y: 11px; colorize: root.on ? Theme.on-primary : Theme.on-surface; }
+        if root.text == "" || (root.icon.width > 0 && !root.tight): Image { source: root.icon; width: 22px; height: 22px; y: 11px; colorize: root.on ? Theme.on-primary : Theme.on-surface; }
         if root.text != "": Label { text: root.text; font-weight: Type.medium; vertical-alignment: center; color: root.on ? Theme.on-primary : Theme.on-surface; }
     }
     ta := TouchArea { clicked => { root.clicked(); } }
@@ -1428,7 +1430,7 @@ export component FullPlayer inherits Rectangle {
             alignment: space-between;
             if NowState.talk: IconButton { icon: Icons.replay-10; icon-size: 28px; ink: Theme.on-surface; y: 18px; clicked => { NowState.skip(-10); } }
             if !NowState.talk: IconButton { icon: Icons.shuffle; icon-size: 26px; ink: NowState.shuffle ? Theme.primary : Theme.on-surface-variant; y: 18px; clicked => { NowState.toggle-shuffle(); } }
-            IconButton { icon: Icons.skip-previous-fill; ink: Theme.on-surface; size: 64px; icon-size: 42px; y: 10px; clicked => { NowState.previous(); } }
+            IconButton { icon: Icons.skip-previous-fill; ink: Theme.on-surface; size: root.width < 340px ? 52px : 64px; icon-size: root.width < 340px ? 38px : 42px; y: (84px - self.height) / 2; clicked => { NowState.previous(); } }
             // Round while it's paused, square with soft corners while it plays.
             Rectangle {
                 width: 84px; height: 84px;
@@ -1440,7 +1442,7 @@ export component FullPlayer inherits Rectangle {
                 if !NowState.loading: Image { source: NowState.playing ? Icons.pause-fill : Icons.play-arrow-fill; width: 46px; height: 46px; colorize: Theme.on-primary; }
                 if NowState.loading: Rectangle { width: 40px; height: 4px; LinearProgress { width: parent.width; track: Theme.on-primary.with-alpha(0.25); ink: Theme.on-primary; } }
             }
-            IconButton { icon: Icons.skip-next-fill; ink: Theme.on-surface; size: 64px; icon-size: 42px; y: 10px; clicked => { NowState.next(); } }
+            IconButton { icon: Icons.skip-next-fill; ink: Theme.on-surface; size: root.width < 340px ? 52px : 64px; icon-size: root.width < 340px ? 38px : 42px; y: (84px - self.height) / 2; clicked => { NowState.next(); } }
             if NowState.talk: IconButton { icon: Icons.forward-30; icon-size: 28px; ink: Theme.on-surface; y: 18px; clicked => { NowState.skip(30); } }
             if !NowState.talk: IconButton { icon: NowState.repeat == 2 ? Icons.repeat-one : Icons.repeat; icon-size: 26px; ink: NowState.repeat > 0 ? Theme.primary : Theme.on-surface-variant; y: 18px; clicked => { NowState.cycle-repeat(); } }
         }
@@ -1451,9 +1453,9 @@ export component FullPlayer inherits Rectangle {
             padding-left: 20px;
             padding-right: 20px;
             spacing: 10px;
-            Small { horizontal-stretch: 1; icon: Icons.queue-music; text: "Up next"; on: NowState.view == "queue"; clicked => { NowState.show(NowState.view == "queue" ? "" : "queue"); } }
+            Small { tight: root.width < 350px; horizontal-stretch: 1; icon: Icons.queue-music; text: "Up next"; on: NowState.view == "queue"; clicked => { NowState.show(NowState.view == "queue" ? "" : "queue"); } }
             if NowState.talk: Small { horizontal-stretch: 1; icon: Icons.speed; text: round(NowState.speed * 100) / 100 + "×"; on: NowState.speed != 1; clicked => { NowState.asking = "speed"; } }
-            if !NowState.talk: Small { horizontal-stretch: 1; icon: Icons.lyrics; text: "Lyrics"; on: NowState.view == "lyrics"; clicked => { NowState.show(NowState.view == "lyrics" ? "" : "lyrics"); } }
+            if !NowState.talk: Small { tight: root.width < 350px; horizontal-stretch: 1; icon: Icons.lyrics; text: "Lyrics"; on: NowState.view == "lyrics"; clicked => { NowState.show(NowState.view == "lyrics" ? "" : "lyrics"); } }
             if !NowState.talk: Small { width: 52px; icon: Icons.graphic-eq; on: NowState.pace != 1 || NowState.room > 0; clicked => { NowState.asking = "sound"; } }
             Small { width: NowState.sleep-min > 0 ? 96px : 52px; icon: Icons.bedtime; text: NowState.sleep-min > 0 ? NowState.sleep-min + " min" : ""; on: NowState.sleep-min > 0; clicked => { NowState.asking = "sleep"; } }
         }

@@ -4628,6 +4628,7 @@ dependencies = [
  "anyhow",
  "futures",
  "glow 0.16.0",
+ "i-slint-backend-android-activity",
  "image",
  "jni 0.21.1",
  "libc",
