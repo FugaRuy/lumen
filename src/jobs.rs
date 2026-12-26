@@ -761,6 +761,9 @@ async fn run_gallery(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Res
     Ok(())
 }
 
+/// In the place of a percentage: nothing is moving, so the phone can sleep.
+pub const WAITS: i32 = -2;
+
 /// What's going on that should continue while other apps are used: how far (0..100, -1 = can't say) and in words.
 /// None = nothing.
 pub fn working(app: &App) -> Option<(i32, String)> {
@@ -774,8 +777,8 @@ pub fn working(app: &App) -> Option<(i32, String)> {
     if parts.is_empty() {
         if crate::manga::updating() { return Some((-1, "Looking for new chapters".into())); }
         // Stopped by themselves: they must be able to go on by themselves too, also in the background.
-        if !waiting.is_empty() || held(app) && crate::torrent::waiting(app) { return Some((-1, "Downloads wait for Wi-Fi".into())); }
-        if night_wait(app).is_none() && crate::torrent::waiting(app) { return Some((-1, "Torrents wait for the VPN".into())); }
+        if !waiting.is_empty() || held(app) && crate::torrent::waiting(app) { return Some((WAITS, "Downloads wait for Wi-Fi".into())); }
+        if night_wait(app).is_none() && crate::torrent::waiting(app) { return Some((WAITS, "Torrents wait for the VPN".into())); }
         return crate::torrent::seeding(app).then(|| (-1, "Sharing torrents".into()));
     }
     let one = if parts.len() > 1 { None } else { torrents.first().map(|t| t.0.clone()).or_else(|| jobs.first().map(|j| j.title.clone())) };

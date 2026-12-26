@@ -296,7 +296,8 @@ fn wire(ui: &AppWindow) {
     let weak = ui.as_weak();
     let t = slint::Timer::default();
     t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1500), move || {
-        let Some(ui) = weak.upgrade() else { return };
+        // (not on the screen: nothing can be shared, tapped or shaken)
+        let Some(ui) = weak.upgrade().filter(|_| smooth::on_screen()) else { return };
         own::poll(&ui);
         again::note(&ui);
         settings::refresh_vpn(&ui);
@@ -325,7 +326,7 @@ fn wire(ui: &AppWindow) {
     });
     let weak = ui.as_weak();
     let g = slint::Timer::default();
-    g.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1000), move || { smooth::rest(); if let Some(ui) = weak.upgrade() { get::poll(&ui); } });
+    g.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1000), move || { if !smooth::on_screen() { return; } smooth::rest(); if let Some(ui) = weak.upgrade() { get::poll(&ui); } });
     std::mem::forget(g);
     std::mem::forget(t);
     // Which network is in use: asked on its own thread, so it goes on while the app is in the background.

@@ -135,11 +135,11 @@ fn go(ui: &AppWindow, o: &Value, tapped: bool) {
         "sign-in" => if o["open"] == true { ui.global::<crate::AccountState>().invoke_sign_in("youtube".into()) } else { crate::account::ask_now(ui, "youtube") },
         "private" => crate::space::open(ui), // (as if you tapped it in Settings: it asks for the code)
         // (the preview has no other apps to go to)
-        "away" if !cfg!(target_os = "android") => crate::space::left(),
+        "away" if !cfg!(target_os = "android") => { crate::smooth::went(true); crate::space::left() }
         "open" if !cfg!(target_os = "android") => crate::shared(ui, format!("lumen-media:{}", o["file"].as_str().unwrap_or(""))),
         "link" if !cfg!(target_os = "android") => crate::shared(ui, o["file"].as_str().unwrap_or("").into()),
         "copied" if !cfg!(target_os = "android") => crate::opened(ui, vec![o["file"].as_str().unwrap_or("").into()]),
-        "back" if !cfg!(target_os = "android") => crate::space::returned(),
+        "back" if !cfg!(target_os = "android") => { crate::smooth::went(false); crate::space::returned() }
         "video" => { tab(crate::TAB_YOUTUBE); crate::youtube::play(ui, o["video"].clone()) }
         _ => {}
     }

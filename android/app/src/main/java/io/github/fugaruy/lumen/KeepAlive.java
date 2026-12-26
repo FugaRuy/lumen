@@ -34,6 +34,8 @@ public class KeepAlive extends Service {
         percent = pct;
         wanted = true;
         try {
+            KeepAlive k = it;
+            if (running && k != null) k.stayAwake(pct != -2);
             if (running) c.getSystemService(NotificationManager.class).notify(ID, note(c));
             else c.startForegroundService(new Intent(c, KeepAlive.class));
             return true;
@@ -81,22 +83,37 @@ public class KeepAlive extends Service {
             if (Build.VERSION.SDK_INT >= 29) startForeground(ID, note(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
             else startForeground(ID, note(this));
             running = true;
-            // Without this the phone's processor falls asleep with the screen off, and downloads stand still.
-            awake = getSystemService(android.os.PowerManager.class).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "lumen:downloads");
-            awake.acquire(6 * 3600_000L);
-            android.net.wifi.WifiManager w = getApplicationContext().getSystemService(android.net.wifi.WifiManager.class);
-            if (w != null) { wifi = w.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "lumen:downloads"); wifi.acquire(); }
+            it = this;
+            stayAwake(percent != -2);
             if (!wanted) stopSelf();
         } catch (Exception e) { // Android 15: the 6 hours for today are used up
             stopSelf();
         }
     }
 
+    private static volatile KeepAlive it;
     private android.os.PowerManager.WakeLock awake;
     private android.net.wifi.WifiManager.WifiLock wifi;
+    /** Without this the phone's processor falls asleep with the screen off, and downloads stand still. While they only wait
+        (for Wi-Fi, for the VPN) it may sleep: another network wakes it up. */
+    private synchronized void stayAwake(boolean yes) {
+        try {
+            if (!yes) {
+                if (awake != null && awake.isHeld()) awake.release();
+                if (wifi != null && wifi.isHeld()) wifi.release();
+                return;
+            }
+            if (awake == null) { awake = getSystemService(android.os.PowerManager.class).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "lumen:downloads"); awake.setReferenceCounted(false); }
+            if (!awake.isHeld()) awake.acquire(6 * 3600_000L);
+            android.net.wifi.WifiManager w = getApplicationContext().getSystemService(android.net.wifi.WifiManager.class);
+            if (wifi == null && w != null) { wifi = w.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "lumen:downloads"); wifi.setReferenceCounted(false); }
+            if (wifi != null && !wifi.isHeld()) wifi.acquire();
+        } catch (Exception e) { android.util.Log.w("Lumen", "staying awake: " + e); }
+    }
     @Override public void onDestroy() {
         running = false;
-        try { if (awake != null && awake.isHeld()) awake.release(); if (wifi != null && wifi.isHeld()) wifi.release(); } catch (Exception e) { }
+        it = null;
+        stayAwake(false);
         super.onDestroy();
     }
 

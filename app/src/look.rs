@@ -355,25 +355,29 @@ pub fn page_hue(ui: &AppWindow, which: &'static str, hue: Option<(f32, f32)>) {
 /// Frames drawn so far (video.rs counts them): when it stands still, nobody is looking.
 pub static FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// While music plays and the app is on the screen: turns the record and moves the bars. Nothing runs otherwise.
+/// While music plays and the app is on the screen: turns the record and moves the bars. Otherwise it only looks now and then
+/// whether that began: thirty times a second kept the phone awake for nothing.
 fn move_with_music(ui: &AppWindow) {
+    thread_local! { static T: slint::Timer = slint::Timer::default(); }
+    const GOING: Duration = Duration::from_millis(33);
+    const RESTING: Duration = Duration::from_millis(400);
     let w = ui.as_weak();
-    let t = slint::Timer::default();
     let (mut n, mut seen, mut quiet) = (0u32, 0, 0u32);
-    t.start(slint::TimerMode::Repeated, Duration::from_millis(33), move || {
-        n = n.wrapping_add(1);
-        // Not on the screen: look once a second if that changed.
-        if quiet > 20 && n % 30 != 0 { return; }
+    let pace = |d: Duration| T.with(|t| if t.interval() != d { t.set_interval(d); });
+    T.with(|t| t.start(slint::TimerMode::Repeated, RESTING, move || {
         let Some(ui) = w.upgrade() else { return };
         let ns = ui.global::<crate::NowState>();
-        if !ns.get_playing() || ns.get_loading() { return; }
+        if !ns.get_playing() || ns.get_loading() || !crate::smooth::on_screen() { quiet = 0; return pace(RESTING); }
+        n = n.wrapping_add(1);
+        // Drawn while nothing else moves? When no picture was drawn for a while, nobody is looking.
         let f = FRAMES.load(std::sync::atomic::Ordering::Relaxed);
         quiet = if f == seen { quiet + 1 } else { 0 };
         seen = f;
+        let still = quiet > 20;
+        pace(if still { RESTING } else { GOING });
         ns.set_turn((ns.get_turn() + 1.35).rem_euclid(720.0));
-        if n % 3 == 0 || quiet > 20 { ns.set_beat((ns.get_beat() + 1) % 360); }
-    });
-    std::mem::forget(t);
+        if n % 3 == 0 || still { ns.set_beat((ns.get_beat() + 1) % 360); }
+    }));
 }
 
 /// Always the same hue for the same name.

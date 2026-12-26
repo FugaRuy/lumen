@@ -46,6 +46,10 @@ pub fn moving() {
         want(FASTEST.load(Relaxed) as f32);
     }
 }
+/// Is Lumen on the screen? (Android says when it goes and comes; music goes on without it.)
+static SEEN: AtomicBool = AtomicBool::new(true);
+pub fn on_screen() -> bool { SEEN.load(Relaxed) }
+pub fn went(away: bool) { SEEN.store(!away, Relaxed); }
 /// Was there a finger on the screen in the last so many milliseconds? (Then nothing may change place under it.)
 pub fn touched(ms: u64) -> bool { MOVED.lock().is_some_and(|m| m.elapsed() < Duration::from_millis(ms)) }
 /// Every second: nothing moved for a while, so the screen may slow down (it saves battery).

@@ -272,7 +272,7 @@ pub fn wire(ui: &AppWindow) {
     let t = slint::Timer::default();
     let w = ui.as_weak();
     t.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
-        let Some(ui) = w.upgrade() else { return };
+        let Some(ui) = w.upgrade().filter(|_| crate::smooth::on_screen()) else { return };
         let n = TICK.with(|t| { let mut t = t.borrow_mut(); *t += 1; *t });
         if ui.global::<DownloadsState>().get_open_page() || n % 5 == 0 { refresh(&ui, n % 10 == 1); }
     });

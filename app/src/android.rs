@@ -18,8 +18,8 @@ fn android_main(app: AndroidApp) {
         use slint::android::android_activity::{MainEvent, PollEvent};
         match e {
             PollEvent::Main(MainEvent::InputAvailable) => crate::smooth::moving(),
-            PollEvent::Main(MainEvent::Stop) => { crate::space::left(); lighter(); }
-            PollEvent::Main(MainEvent::Start) => crate::space::returned(),
+            PollEvent::Main(MainEvent::Stop) => { crate::smooth::went(true); crate::space::left(); lighter(); }
+            PollEvent::Main(MainEvent::Start) => { crate::smooth::went(false); crate::space::returned(); }
             PollEvent::Main(MainEvent::LowMemory) => lighter(),
             _ => {}
         }
