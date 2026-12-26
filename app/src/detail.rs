@@ -74,6 +74,8 @@ fn episode(it: &Item, now: &mut crate::get::States, old: Option<&Episode>, date:
 }
 
 /// Opens the page for a source (a show, a channel…).
+/// What's in the library of the page on screen, if it's one of those.
+pub fn on_page(ui: &AppWindow) -> Option<i64> { ui.global::<DetailState>().get_open().then(|| PAGE.with(|p| p.borrow().as_ref().map(|p| p.source))).flatten().filter(|s| *s > 0) }
 pub fn open(ui: &AppWindow, source: i64) {
     // A movie or show that an add-on knows has one page, however you get there: with every source to choose from. (There were
     // two, and the one from the library had only what you had started. Ruy, 26 Dec: "the torrent selection is gone again".)

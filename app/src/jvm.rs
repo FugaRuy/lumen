@@ -443,6 +443,8 @@ pub fn news_tap() -> Option<String> {
 pub fn schedule_check(hours: u32) { sys_text("scheduleCheck", &hours.to_string()); }
 /// Does the phone let Lumen show notifications?
 pub fn notify_allowed() -> bool { sys("notifyAllowed", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).is_none_or(|f| f > 0.5) }
+/// Android closed Lumen in the background, and now it's opened again. (Preview: LUMEN_AGAIN.)
+pub fn came_back() -> bool { if !cfg!(target_os = "android") { return std::env::var("LUMEN_AGAIN").is_ok(); } sys("cameBack", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).is_some_and(|f| f > 0.5) }
 /// Android's page with Lumen's notification settings.
 pub fn notify_settings() { sys("notifySettings", "(Landroid/app/Activity;)V", &[]); }
 

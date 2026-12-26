@@ -567,6 +567,10 @@ public final class Sys {
     // ---------------- videos and music already on the phone ----------------
 
     static final int MEDIA = 42;
+    /** Closed by Android in the background, and opened again. */
+    static volatile boolean cameBack = false;
+    public static float cameBack(Activity a) { return cameBack ? 1 : 0; }
+
     /** The answer to askMedia: 0 none yet, 1 allowed, 2 not allowed. */
     static volatile int mediaAnswer = 0;
 

@@ -11,6 +11,13 @@ import android.view.WindowManager;
  * a call), so the phone's own brightness slider always works.
  */
 public class LumenActivity extends NativeActivity {
+    /** Android gives back what it kept when it closed Lumen by itself; after swiping it away there's nothing. */
+    @Override
+    protected void onCreate(android.os.Bundle kept) {
+        Sys.cameBack = kept != null;
+        super.onCreate(kept);
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);

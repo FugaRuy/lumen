@@ -230,6 +230,65 @@ fn music_back(ui: &AppWindow) {
     if let Some(e) = engine() { crate::rt().spawn(show_cover(e, ui.as_weak(), q, ui.window().scale_factor(), turn)); }
 }
 
+// ---- the queue, for the next time Lumen is opened
+
+fn kept_file(name: &str) -> Option<std::path::PathBuf> { engine().map(|e| e.app.data.join(name)) }
+fn q_json(q: &Q) -> Value { json!({ "id": q.id, "title": q.title, "artist": q.artist, "album": q.album, "duration": q.duration, "thumb": q.thumb, "offline": q.offline, "talk": q.talk, "yt": q.yt, "video": q.video }) }
+fn q_from(e: &lumen::Embedded, v: &Value) -> Option<Q> {
+    let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+    let (id, yt) = (v["id"].as_i64().unwrap_or(0), Some(v["yt"].clone()).filter(|y| y.is_object()));
+    // (as it is in the library now: downloaded since, or another name; gone from it: gone here)
+    let now = if id > 0 { e.app.db.item(id) } else { None };
+    if id > 0 && now.is_none() || id == 0 && yt.is_none() { return None; }
+    let old = Q { id, title: s("title"), artist: s("artist"), album: s("album"), duration: v["duration"].as_f64().unwrap_or(0.0), thumb: s("thumb"), offline: v["offline"] == true, talk: v["talk"] == true, yt, video: v["video"] == true };
+    Some(match now { Some(i) if !old.video => Q { yt: old.yt.clone(), ..q_of(&i) }, _ => old })
+}
+/// Writes down what's playing and where (every five seconds, and when you pause).
+fn keep_queue(pos: f64, dur: f64) {
+    static LAST: Mutex<u64> = Mutex::new(0);
+    let (Some(f), Some(at)) = (kept_file("queue.json"), kept_file("queue-at")) else { return };
+    let all = with(|p| {
+        if p.queue.is_empty() || p.queue.len() > 2000 { return None; }
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        use std::hash::{Hash, Hasher};
+        (&p.order, p.at, p.shuffle, p.repeat, p.radio, p.queue.iter().map(|q| (q.id, q.title.as_str())).collect::<Vec<_>>()).hash(&mut h);
+        let h = h.finish();
+        if std::mem::replace(&mut *LAST.lock(), h) == h { return Some(None); }
+        Some(Some(json!({ "songs": p.queue.iter().map(q_json).collect::<Vec<_>>(), "order": p.order, "at": p.at, "shuffle": p.shuffle, "repeat": p.repeat, "radio": p.radio })))
+    });
+    let Some(all) = all else { return };
+    crate::rt().spawn_blocking(move || {
+        if let Some(v) = all { let new = f.with_extension("new"); if std::fs::write(&new, v.to_string()).is_ok() { let _ = std::fs::rename(new, f); } }
+        let _ = std::fs::write(at, format!("{pos:.1} {dur:.1}"));
+    });
+}
+/// When Lumen opens: the music you had on waits at the bottom, paused.
+pub fn restore(ui: &AppWindow) {
+    let (Some(e), Some(f)) = (engine(), kept_file("queue.json")) else { return };
+    if ui.global::<NowState>().get_has() || !f.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|x| x < Duration::from_secs(30 * 86_400))) { return; }
+    let Some(v) = std::fs::read(&f).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { return };
+    let songs: Vec<Option<Q>> = v["songs"].as_array().into_iter().flatten().map(|q| q_from(&e, q)).collect();
+    // The place of each one now that some may be gone.
+    let mut new = vec![usize::MAX; songs.len()];
+    let mut n = 0;
+    for (i, s) in songs.iter().enumerate() { if s.is_some() { new[i] = n; n += 1; } }
+    let was: Vec<usize> = v["order"].as_array().into_iter().flatten().filter_map(|x| x.as_u64().map(|x| x as usize)).filter(|i| *i < songs.len()).collect();
+    let at = v["at"].as_u64().unwrap_or(0) as usize;
+    let Some(cur) = was.get(at).filter(|i| new[**i] != usize::MAX) else { return };
+    let order: Vec<usize> = was.iter().map(|i| new[*i]).filter(|i| *i != usize::MAX).collect();
+    let Some(place) = order.iter().position(|i| *i == new[*cur]) else { return };
+    let said: Vec<f64> = kept_file("queue-at").and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default().split(' ').filter_map(|t| t.trim().parse().ok()).collect();
+    let pos = said.first().copied().unwrap_or(0.0);
+    WAITING.with(|w| *w.borrow_mut() = Some((songs.into_iter().flatten().collect(), order, place, v["shuffle"] == true, v["repeat"].as_i64().unwrap_or(0) as i32, pos)));
+    music_back(ui);
+    with(|p| p.radio = v["radio"] == true);
+    let ns = ui.global::<NowState>();
+    if let Some(d) = said.get(1).filter(|d| **d > 0.0) { ns.set_duration(*d as f32); }
+    ns.set_shuffle(v["shuffle"] == true);
+    ns.set_repeat(v["repeat"].as_i64().unwrap_or(0) as i32);
+}
+fn forget_queue() { for n in ["queue.json", "queue-at"] { if let Some(f) = kept_file(n) { let _ = std::fs::remove_file(f); } } }
+
 /// Goes on with a video's sound only, from second `at`.
 pub fn play_video_sound(ui: &AppWindow, v: Value, at: f64) {
     // Music that was on waits, and is there again once you close this.
@@ -812,6 +871,7 @@ pub fn stop_if(ui: &AppWindow, ids: &[i64]) { if with(|p| p.loaded).is_some_and(
 
 fn stop(ui: &AppWindow) {
     let video = with(|p| current(p).is_some_and(|q| q.video));
+    forget_queue();
     if crate::cast::sound_on() { crate::cast::stop(); }
     if let Some(m) = AUDIO.get() { let _ = m.command(&["stop"]); }
     with(|p| { *p = Player { turn: p.turn + 1, ..Default::default() }; });
@@ -990,6 +1050,7 @@ fn tick(ui: &AppWindow) {
         if p.last_media != (!paused, sec) { p.last_media = (!paused, sec); Some(p.art_file.clone()) } else { None }
     });
     if let Some(art) = send {
+        if !idle { keep_queue(pos, dur); }
         crate::jvm::media_update(&ns.get_title(), &ns.get_artist(), &ns.get_album(), &art, !paused, (pos * 1000.0) as i64, (dur * 1000.0) as i64, ns.get_talk());
     }
 }
@@ -1451,7 +1512,7 @@ pub fn wire(ui: &AppWindow) {
     ns.on_toggle(move || {
         let Some(ui) = w.upgrade() else { return };
         if crate::cast::sound_on() { crate::cast::toggle(); return; }
-        let Some(m) = AUDIO.get() else { return };
+        let Some(m) = AUDIO.get() else { load_current(&ui); return }; // (still from the last time Lumen was open)
         let paused = m.get_flag("pause").unwrap_or(true);
         if let Some(at) = with(|p| p.back_at.take()) { with(|p| p.start_at = at); load_current(&ui); return; }
         // a finished queue: start again
@@ -1483,7 +1544,8 @@ pub fn wire(ui: &AppWindow) {
     });
     let w = ui.as_weak();
     ns.on_set_sound(move || { let (Some(ui), Some(m)) = (w.upgrade(), AUDIO.get()) else { return }; song_sound(&ui, m); });
-    ns.on_seek(move |s| { if crate::cast::sound_on() { crate::cast::jump_to(s as f64); } else if let Some(m) = AUDIO.get() { let _ = m.command(&["seek", &format!("{s}"), "absolute"]); } });
+    let w = ui.as_weak();
+    ns.on_seek(move |s| { if crate::cast::sound_on() { crate::cast::jump_to(s as f64); } else if AUDIO.get().is_none_or(|m| m.get_f64("time-pos").is_none()) { if let Some(ui) = w.upgrade() { ui.global::<NowState>().set_position(s); with(|p| if p.back_at.is_some() { p.back_at = Some(s as f64); } else { p.start_at = s as f64; }); } } else if let Some(m) = AUDIO.get() { let _ = m.command(&["seek", &format!("{s}"), "absolute"]); } });
     let w = ui.as_weak();
     ns.on_toggle_shuffle(move || {
         let Some(ui) = w.upgrade() else { return };

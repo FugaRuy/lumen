@@ -68,17 +68,21 @@ export component ListenScreen inherits Rectangle {
     property <bool> video: NowState.kind == "video";
     property <bool> book: NowState.kind == "book";
     property <bool> several: NowState.queue.length > 1 || NowState.chapters > 1;
+    // On its side: what it is on the left, the buttons on the right.
+    property <bool> wide: root.width > root.height;
+    property <length> half: root.wide ? root.width * 0.46 : root.width;
+    property <length> head: root.wide ? max(8px, root.top-inset / 2) : root.top-inset;
     background: Theme.surface;
     clip: true;
     TouchArea { }
     // The tab's light, from the picture down.
     Rectangle { height: parent.height * 0.62; y: 0; background: @linear-gradient(180deg, Theme.glow 0%, Theme.glow.with-alpha(0) 100%); }
 
-    if root.video: Rectangle { x: 0; y: 0; height: root.top-inset; background: #000000; }
+    if root.video && !root.wide: Rectangle { x: 0; y: 0; height: root.top-inset; background: #000000; }
     // A video: its picture stays where it was, dark, because it's off. Tap it to turn it on again.
     if root.video: Rectangle {
-        x: 0; y: root.top-inset;
-        width: parent.width; height: self.width * 9 / 16;
+        x: 0; y: root.wide ? 0 : root.top-inset;
+        width: root.half; height: self.width * 9 / 16;
         clip: true;
         background: Theme.surface-container-highest;
         if NowState.has-cover: Image { source: NowState.cover; width: parent.width; height: parent.height; image-fit: cover; }
@@ -92,21 +96,23 @@ export component ListenScreen inherits Rectangle {
         TouchArea { clicked => { NowState.open-origin(); } }
     }
 
-    VerticalLayout {
-        padding-top: root.top-inset;
-        padding-bottom: root.bottom-inset + 20px;
+    Rectangle {
         HorizontalLayout {
+            x: 0; y: root.head;
+            width: parent.width;
             height: 56px;
-            vertical-stretch: 0;
             padding-left: 4px;
             padding-right: 4px;
             IconButton { icon: Icons.keyboard-arrow-down; icon-size: 30px; ink: root.video ? #ffffff : Theme.on-surface; y: 4px; clicked => { NowState.full = false; } }
             Label { horizontal-stretch: 1; text: root.video ? "" : root.book ? "Audiobook" : "Podcast"; font-weight: Type.medium; vertical-alignment: center; horizontal-alignment: center; }
-            if CastState.can: CastButton { y: 4px; ink: root.video ? #ffffff : Theme.on-surface; }
-            IconButton { icon: Icons.close; ink: root.video ? #ffffff : Theme.on-surface; y: 4px; clicked => { NowState.stop(); } }
+            if CastState.can: CastButton { y: 4px; ink: root.video && !root.wide ? #ffffff : Theme.on-surface; }
+            IconButton { icon: Icons.close; ink: root.video && !root.wide ? #ffffff : Theme.on-surface; y: 4px; clicked => { NowState.stop(); } }
         }
-        if root.video: Rectangle { vertical-stretch: 0; height: root.width * 9 / 16 - 56px; }
 
+        about := VerticalLayout {
+        x: 0; y: root.video ? (root.wide ? 0px : root.top-inset) + root.half * 9 / 16 : root.head + 56px;
+        width: root.half;
+        height: self.preferred-height;
         // What it is. An episode or a book stands beside its cover.
         HorizontalLayout {
             vertical-stretch: 0;
@@ -133,7 +139,7 @@ export component ListenScreen inherits Rectangle {
                 if NowState.chapter != "": Label { text: NowState.chapter; font-size: 14px; color: Theme.on-surface-variant; overflow: elide; }
             }
         }
-        VerticalLayout {
+        if !(root.video && root.wide): VerticalLayout {
             vertical-stretch: 0;
             padding: 20px;
             padding-bottom: 0px;
@@ -145,13 +151,18 @@ export component ListenScreen inherits Rectangle {
             }
         }
 
+        }
+
         // The middle: how far it is, in big numbers, or what comes next.
         Rectangle {
-            vertical-stretch: 1;
-            min-height: 90px;
+            x: root.wide ? root.half : 0;
+            y: root.wide ? root.head + 52px : about.y + about.height;
+            width: root.width - self.x;
+            height: max(0px, low.y - self.y);
+            clip: true;
             if NowState.view != "queue": VerticalLayout {
                 alignment: center;
-                Big { text: Clock.text(bar.at); font-size: 64px; horizontal-alignment: center; color: bar.held ? Theme.primary : Theme.on-surface; }
+                Big { text: Clock.text(bar.at); font-size: root.wide ? 48px : 64px; horizontal-alignment: center; color: bar.held ? Theme.primary : Theme.on-surface; }
                 Label { text: NowState.duration > 0 ? Clock.text(max(0, NowState.duration - bar.at)) + " left" : ""; font-size: 16px; horizontal-alignment: center; color: Theme.on-surface-variant; }
             }
             if NowState.view == "queue": ql := ListView {
@@ -177,6 +188,11 @@ export component ListenScreen inherits Rectangle {
             }
         }
 
+        low := VerticalLayout {
+        x: root.wide ? root.half : 0;
+        width: root.width - self.x;
+        height: self.preferred-height;
+        y: root.height - self.height - root.bottom-inset - (root.wide ? 8px : 20px);
         HorizontalLayout { vertical-stretch: 0; padding-left: 20px; padding-right: 20px; bar := Bar { } }
         HorizontalLayout {
             vertical-stretch: 0;
@@ -205,7 +221,7 @@ export component ListenScreen inherits Rectangle {
         Flickable {
             vertical-stretch: 0;
             height: 56px;
-            width: root.width;
+            width: low.width;
             content-width: max(self.width, sp.preferred-width);
             sp := HorizontalLayout {
                 padding-left: 20px;
@@ -219,6 +235,7 @@ export component ListenScreen inherits Rectangle {
                 if NowState.about: Chip { text: "About"; clicked => { NowState.show-about(); } }
                 for v in [1, 1.25, 1.5, 1.75, 2, 0.8]: Chip { text: v + "×"; selected: abs(NowState.speed - v) < 0.01; clicked => { NowState.set-speed(v); } }
             }
+        }
         }
     }
 

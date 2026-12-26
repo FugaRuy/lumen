@@ -1250,17 +1250,19 @@ export component FullPlayer inherits Rectangle {
         return m + ":" + (sec < 10 ? "0" : "") + sec;
     }
     TouchArea { }
+    // On its side: the cover (or the queue, or the lyrics) left, the buttons right.
+    property <bool> wide: root.width > root.height;
+    property <length> half: root.wide ? root.width * 0.44 : root.width;
 
     // The cover fills the room: blurred, and darker towards the buttons.
     if NowState.has-cover: Image { source: NowState.backdrop; width: parent.width; height: parent.height; image-fit: cover; opacity: Theme.oled ? 0.35 : 0.72; }
     if NowState.has-cover: Rectangle { background: @linear-gradient(180deg, Theme.surface.with-alpha(0.25) 0%, Theme.surface.with-alpha(0.35) 40%, Theme.surface.with-alpha(0.86) 72%, Theme.surface.with-alpha(0.94) 100%); }
 
-    VerticalLayout {
-        padding-top: root.top-inset;
-        padding-bottom: root.bottom-inset + 16px;
+    Rectangle {
         HorizontalLayout {
+            x: 0; y: root.wide ? max(8px, root.top-inset / 2) : root.top-inset;
+            width: parent.width;
             height: 56px;
-            vertical-stretch: 0;
             padding-left: 4px;
             padding-right: 4px;
             IconButton { icon: Icons.keyboard-arrow-down; icon-size: 30px; ink: Theme.on-surface; y: 4px; clicked => { NowState.full = false; } }
@@ -1275,8 +1277,10 @@ export component FullPlayer inherits Rectangle {
         }
 
         // Middle: cover / queue / lyrics
-        Rectangle {
-            vertical-stretch: 1;
+        mid := Rectangle {
+            x: 0; y: root.wide ? max(8px, root.top-inset / 2) + 48px : root.top-inset + 56px;
+            width: root.half;
+            height: max(0px, root.wide ? root.height - self.y - root.bottom-inset - 8px : low.y - self.y);
             // The cover comes along with your finger: sideways for the next or previous song, down to put the player away.
             if NowState.view == "": drag := TouchArea {
                 property <bool> aside: abs(self.mouse-x - self.pressed-x) > abs(self.mouse-y - self.pressed-y);
@@ -1352,6 +1356,11 @@ export component FullPlayer inherits Rectangle {
             }
         }
 
+        low := VerticalLayout {
+        x: root.wide ? root.half : 0;
+        width: root.width - self.x;
+        height: self.preferred-height;
+        y: root.wide ? max(mid.y, (root.height - self.height) / 2 + 12px) : root.height - self.height - root.bottom-inset - 16px;
         // Title / artist
         HorizontalLayout {
             vertical-stretch: 0;
@@ -1420,6 +1429,7 @@ export component FullPlayer inherits Rectangle {
             if !NowState.talk: Small { horizontal-stretch: 1; icon: Icons.lyrics; text: "Lyrics"; on: NowState.view == "lyrics"; clicked => { NowState.show(NowState.view == "lyrics" ? "" : "lyrics"); } }
             if !NowState.talk: Small { width: 52px; icon: Icons.graphic-eq; on: NowState.pace != 1 || NowState.room > 0; clicked => { NowState.asking = "sound"; } }
             Small { width: NowState.sleep-min > 0 ? 96px : 52px; icon: Icons.bedtime; text: NowState.sleep-min > 0 ? NowState.sleep-min + " min" : ""; on: NowState.sleep-min > 0; clicked => { NowState.asking = "sleep"; } }
+        }
         }
     }
 
