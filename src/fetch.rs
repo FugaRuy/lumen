@@ -118,16 +118,25 @@ impl Brake {
 
 fn clock(s: f64) -> String { let s = s.max(0.0) as u64; if s >= 3600 { format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{:02}:{:02}", s / 60, s % 60) } }
 
+fn missing(parts: &[Part]) -> u64 { parts.iter().map(|p| p.len.saturating_sub(p.have().iter().sum::<u64>())).sum() }
+/// Picture and sound are put together in a new file: is there room for that too? (Twenty videos were fetched whole on a full
+/// phone, and failed one by one at that last step.)
+fn room_to_join(d: &Path, to: &Path, parts: &[Part]) -> Result<()> {
+    let _ = std::fs::create_dir_all(d);
+    let total: u64 = parts.iter().map(|p| p.len).sum();
+    let free = |p: &Path| fs4::available_space(p).unwrap_or(u64::MAX);
+    // (nearly always the same storage)
+    let (a, b) = (free(d), free(to));
+    if b < total + (30 << 20) || a.abs_diff(b) < 1 << 20 && a < missing(parts) + total + (30 << 20) { bail!(FULL); }
+    Ok(())
+}
+
 /// Gets all of them, side by side. Can be dropped (paused, cancelled) at any moment.
 async fn get_all(app: &App, jid: u64, parts: &[Part]) -> Result<()> {
     let total: u64 = parts.iter().map(|p| p.len).sum();
     // (a full phone says so now, and not after an hour)
-    for p in parts {
-        let dir = p.path.parent().unwrap_or(Path::new("."));
-        std::fs::create_dir_all(dir)?;
-        let need: u64 = p.len - p.have().iter().sum::<u64>();
-        if fs4::available_space(dir).is_ok_and(|free| free < need + (30 << 20)) { bail!(FULL); }
-    }
+    for p in parts { std::fs::create_dir_all(p.path.parent().unwrap_or(Path::new(".")))?; }
+    if let Some(p) = parts.first() { if fs4::available_space(p.path.parent().unwrap_or(Path::new("."))).is_ok_and(|free| free < missing(parts) + (30 << 20)) { bail!(FULL); } }
     let noted = Noted { parts, have: parts.iter().map(|p| Mutex::new(p.have())).collect() };
     let have = &noted.have;
     let mut todo = VecDeque::new();
@@ -315,6 +324,7 @@ async fn youtube(app: &App, job: &Job, item: &Item, id: &str, w: Wish, to: Place
         tokio::join!(chapters, cuts, subs)
     };
     let parts = [video_part, sound_part];
+    room_to_join(&d, to.dir, &parts)?;
     tokio::pin!(extras);
     let mut more = None;
     {

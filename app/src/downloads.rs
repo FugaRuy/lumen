@@ -94,7 +94,7 @@ fn job_row(j: &lumen::jobs::Job, engine: &lumen::Embedded, of: &Of) -> Job {
     let pct = j.progress / 100.0;
     let wait = if j.status == "queued" { lumen::jobs::waits_for(&engine.app, j) } else { String::new() };
     let line = match j.status.as_str() {
-        "queued" if wait == "Waiting for the internet" => wait.clone(),
+        "queued" if lumen::jobs::must_wait(&wait) => wait.clone(),
         "queued" => if wait.is_empty() { if j.stage.starts_with("The connection") { j.stage.clone() } else { "Waiting".to_string() } } else { format!("{wait}. Tap the arrow to start now") },
         "paused" => format!("Paused · {:.0}%", j.progress),
         "running" => {
@@ -112,7 +112,7 @@ fn job_row(j: &lumen::jobs::Job, engine: &lumen::Embedded, of: &Of) -> Job {
         _ => "Finished".into(),
     };
     let can_open = j.status == "done" && j.item_id.is_some();
-    Job { group: 0, open: false, inside: false, id: j.id as i32, kind: of.kind.as_str().into(), title: of.title.as_str().into(), line: line.into(), status: j.status.as_str().into(), pct, can_open, can_share: j.status == "done" && j.kind == "export" && folder_of(&j.out) != j.out, waits: !wait.is_empty() && wait != "Waiting for the internet" }
+    Job { group: 0, open: false, inside: false, id: j.id as i32, kind: of.kind.as_str().into(), title: of.title.as_str().into(), line: line.into(), status: j.status.as_str().into(), pct, can_open, can_share: j.status == "done" && j.kind == "export" && folder_of(&j.out) != j.out, waits: !wait.is_empty() && !lumen::jobs::must_wait(&wait) }
 }
 
 thread_local! {
@@ -216,7 +216,7 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ds.on_start_all(move || {
         let Some(e) = engine() else { return };
-        each(e.app.jobs.snapshot().iter().filter(|j| j.status == "queued" && !lumen::jobs::waits_for(&e.app, j).is_empty()).map(|j| j.id).collect(), "resume", w.clone());
+        each(e.app.jobs.snapshot().iter().filter(|j| j.status == "queued" && !{ let w = lumen::jobs::waits_for(&e.app, j); w.is_empty() || lumen::jobs::must_wait(&w) }).map(|j| j.id).collect(), "resume", w.clone());
     });
     let w = ui.as_weak();
     ds.on_clear_failed(move || { if let Some(e) = engine() { for i in e.app.jobs.ids_with(&["error"]) { e.app.jobs.remove(i); } } soon(&w); });

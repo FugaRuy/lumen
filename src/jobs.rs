@@ -35,6 +35,18 @@ pub fn held(app: &App) -> bool { METERED.load(Ordering::Relaxed) && app.settings
 /// Set by the phone app: there's no internet at all. Downloads wait for it (forty chapters failed one after another).
 pub static NO_NET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const NET: &str = "waiting for the internet";
+/// The phone is nearly full: nothing new is started until there's room again.
+static NO_ROOM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const LOW: u64 = 150 << 20;
+/// Looked at every few seconds.
+fn look_for_room(app: &App, now: bool) {
+    static AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    { let mut a = AT.lock(); if !now && a.is_some_and(|a| a.elapsed() < Duration::from_secs(4)) { return; } *a = Some(std::time::Instant::now()); }
+    let dir = app.settings.read().media_dir.clone();
+    // (the folder may not be there yet)
+    let p = Path::new(&dir).ancestors().find(|p| p.exists()).map(|p| p.to_path_buf());
+    NO_ROOM.store(p.and_then(|p| fs4::available_space(p).ok()).is_some_and(|f| f < LOW), Ordering::Relaxed);
+}
 /// The stage of a download that was stopped because Wi-Fi went away.
 const WIFI: &str = "waiting for Wi-Fi";
 /// Downloads that lost their connection, or whose site was too busy: tried again after a moment, three times.
@@ -71,9 +83,14 @@ pub fn night_wait(app: &App) -> Option<u32> {
     let (a, b) = (s.night_from % 24, s.night_to % 24);
     (s.night_only && (!within(a, b, hour()) || METERED.load(Ordering::Relaxed))).then_some(a)
 }
+const NO_NET_YET: &str = "Waiting for the internet";
+const PHONE_FULL: &str = "Your phone is full. Goes on when there's room";
+/// Those can't be started anyway, whatever you tap.
+pub fn must_wait(words: &str) -> bool { matches!(words, NO_NET_YET | PHONE_FULL) }
 /// What a download that hasn't started waits for, in words ("" = its turn).
 pub fn waits_for(app: &App, j: &Job) -> String {
-    if NO_NET.load(Ordering::Relaxed) && (j.kind == "download" || j.kind == "gallery") { return "Waiting for the internet".into(); }
+    if NO_NET.load(Ordering::Relaxed) && (j.kind == "download" || j.kind == "gallery") { return NO_NET_YET.into(); }
+    if NO_ROOM.load(Ordering::Relaxed) && (j.kind == "download" || j.kind == "gallery") { return PHONE_FULL.into(); }
     if held(app) && uses_data(j) { return "Waiting for Wi-Fi".into(); }
     match night_wait(app) { Some(h) if !is_now(j) && j.item_id.is_some_and(|i| app.db.is_title(i)) => night_words(app, h), _ => String::new() }
 }
@@ -284,9 +301,8 @@ pub fn enqueue_download(app: &App, item_id: i64, preset: &str) -> Option<u64> {
     }
     let it = app.db.item(item_id)?;
     if it.url.starts_with("torrent:") {
-        // The torrent engine does it itself: the rest of something you only watched so far.
-        let (hash, file) = it.url["torrent:".len()..].split_once('/')?;
-        return crate::torrent::get_rest(app, hash, file.parse().ok()).then_some(0);
+        // The torrent engine does it itself.
+        return crate::torrent::fetch(app, &it).then_some(0);
     }
     if it.status == "done" && Path::new(&it.file).exists() {
         return None;
@@ -321,6 +337,17 @@ pub fn resume(app: &App) {
 /// Manga chapters say which manga they're from ("Chapter 12" alone isn't much help).
 fn title_of(it: &crate::db::Item) -> String { if it.section == "manga" && !it.source_title.is_empty() && !it.title.contains(&it.source_title) { format!("{} · {}", it.source_title, it.title) } else { it.title.clone() } }
 
+/// What may be at work at the same time: so many downloads as you chose, and next to them one song, chapter or podcast (so a
+/// song doesn't wait for twenty films), and one conversion (that takes minutes, and no internet).
+#[derive(Default)]
+struct Lanes { limit: usize, all: usize, small: usize, made: usize }
+impl Lanes {
+    fn small(j: &Job) -> bool { j.kind == "download" && (j.preset == "msrc" || j.preset == "audio" || j.preset.starts_with("music-") || j.preset.starts_with("webnovel")) }
+    fn count(&mut self, j: &Job) { if j.kind == "export" { self.made += 1; } else { self.all += 1; if Self::small(j) { self.small += 1; } } }
+    fn room(&self, j: &Job) -> bool { if j.kind == "export" { self.made == 0 } else { self.all < self.limit || self.limit > 1 && self.small == 0 && Self::small(j) } }
+    fn full(&self) -> bool { self.made > 0 && self.all >= self.limit && (self.small > 0 || self.limit < 2) }
+}
+
 pub async fn dispatcher(app: App) {
     loop {
         let _ = tokio::time::timeout(Duration::from_millis(600), app.jobs.wake.notified()).await;
@@ -328,7 +355,9 @@ pub async fn dispatcher(app: App) {
         let held = held(&app);
         let none = NO_NET.load(Ordering::Relaxed);
         if none { app.jobs.hold_running(|j| j.kind == "download" || j.kind == "gallery", NET); }
-        let not_yet = |j: &Job| none && (j.kind == "download" || j.kind == "gallery") || too_soon(j.id);
+        look_for_room(&app, false);
+        let full = NO_ROOM.load(Ordering::Relaxed);
+        let not_yet = |j: &Job| (none || full) && (j.kind == "download" || j.kind == "gallery") || too_soon(j.id);
         if held { app.jobs.hold_running(uses_data, WIFI); }
         let night: std::collections::HashSet<i64> = if night_wait(&app).is_some() { app.db.titles_going() } else { Default::default() };
         let big = |j: &Job| j.item_id.is_some_and(|i| night.contains(&i)) && !is_now(j);
@@ -338,14 +367,15 @@ pub async fn dispatcher(app: App) {
             let mut going = app.jobs.going.lock();
             let mut ids = vec![];
             for j in l.iter_mut().filter(|j| j.status == "queued" && is_now(j) && !not_yet(j) && !going.contains(&j.id)) { j.status = "running".into(); ids.push(j.id); }
-            let running = l.iter().filter(|j| j.status == "running" && !is_now(j)).count();
-            let now = ids.len();
+            let mut lanes = Lanes { limit, ..Default::default() };
+            for j in l.iter().filter(|j| j.status == "running" && !is_now(j)) { lanes.count(j); }
             for j in l.iter_mut().filter(|j| j.status == "queued" && !(held && uses_data(j)) && !big(j) && !not_yet(j) && !going.contains(&j.id)) {
-                if running + ids.len() - now >= limit {
-                    break;
+                if lanes.full() { break; }
+                if lanes.room(j) {
+                    lanes.count(j);
+                    j.status = "running".into();
+                    ids.push(j.id);
                 }
-                j.status = "running".into();
-                ids.push(j.id);
             }
             going.extend(&ids);
             ids
@@ -415,6 +445,12 @@ async fn run(app: App, id: u64) {
             more
         } => {
             app.jobs.update(id, |j| { j.status = "queued".into(); j.stage = "The connection was lost, trying again".into(); j.speed.clear(); j.eta.clear(); });
+            if let Some(item) = job.item_id { app.db.set_status(item, "queued", None, ""); }
+        }
+        // Nearly nothing left on the phone: all of them wait, and don't fail one after another. (One film that is too big for
+        // what's left does fail.)
+        Err(e) if !cancelled && e.to_string() == crate::fetch::FULL && { look_for_room(&app, true); NO_ROOM.load(Ordering::Relaxed) } => {
+            app.jobs.update(id, |j| { j.status = "queued".into(); j.stage.clear(); j.speed.clear(); j.eta.clear(); });
             if let Some(item) = job.item_id { app.db.set_status(item, "queued", None, ""); }
         }
         Err(e) => {
@@ -948,6 +984,16 @@ mod wifi_tests {
     }
 
     /// Songs, chapters and books were forgotten when Lumen was closed: only videos went on.
+    #[test]
+    fn a_song_does_not_wait_for_twenty_films() {
+        let j = |kind: &str, preset: &str| Job { kind: kind.into(), preset: preset.into(), ..Default::default() };
+        let go = |limit: usize, l: &[(&str, &str)]| { let mut x = Lanes { limit, ..Default::default() }; l.iter().filter(|(k, p)| { let j = j(k, p); !x.full() && x.room(&j) && { x.count(&j); true } }).map(|x| format!("{} {}", x.0, x.1)).collect::<Vec<_>>() };
+        let all = [("download", "best"), ("download", "best"), ("download", "best"), ("export", "phone"), ("download", "msrc"), ("download", "music-m4a"), ("export", "phone")];
+        assert_eq!(go(2, &all), ["download best", "download best", "export phone", "download msrc"]);
+        assert_eq!(go(1, &all), ["download best", "export phone"]);
+        assert_eq!(go(2, &all[4..]), ["download msrc", "download music-m4a", "export phone"]);
+    }
+
     #[tokio::test]
     async fn every_kind_goes_on_after_a_restart() {
         let app = crate::test_app();

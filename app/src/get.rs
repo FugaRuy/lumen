@@ -37,7 +37,7 @@ fn state_of(e: &lumen::Embedded, it: &lumen::db::Item, jobs: &[lumen::jobs::Job]
             return if t["state"] == "error" { ("error", 0.0) } else if t["state"] == "paused" { ("paused", p) } else { ("downloading", p) };
         }
     }
-    (if it.status == "error" { "error" } else if it.status == "queued" { "queued" } else { "remote" }, 0.0)
+    (if it.status == "error" { "error" } else if it.status == "queued" || it.status == "downloading" && it.url.starts_with("torrent:") { "queued" } else { "remote" }, 0.0)
 }
 
 /// The same, for lists that look at many items at once.

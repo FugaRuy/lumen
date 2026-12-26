@@ -411,6 +411,14 @@ fn nice_title(path: &str) -> String {
     file.replace(['.', '_'], " ").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// How much room a file takes on the phone (a film that's half there takes half, whatever its size says).
+fn taken(p: &Path) -> u64 {
+    #[cfg(unix)]
+    { use std::os::unix::fs::MetadataExt; std::fs::metadata(p).map(|m| (m.blocks() * 512).min(m.len())).unwrap_or(0) }
+    #[cfg(not(unix))]
+    { std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) }
+}
+
 /// Start downloading the chosen files; `watch`: only what is played of them (see `watch_only`). Returns the library
 /// source id and the first playable item.
 pub async fn add(app: &App, hash: &str, wanted: Vec<usize>, watch: bool) -> Result<Value> {
@@ -447,6 +455,11 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>, watch: bool) -> Resu
     }
 
     let folder = torrent_dir(app).join(safe_name(&name));
+    // (a full phone says so now, not at 80 %)
+    if !watch {
+        let need: u64 = files.iter().filter(|f| chosen.contains(&f.0) && !watch_only.contains(&f.0)).map(|f| f.2.saturating_sub(taken(&folder.join(&f.1)))).sum();
+        if folder.ancestors().find(|p| p.exists()).and_then(|p| fs4::available_space(p).ok()).is_some_and(|free| free < need + (100 << 20)) { bail!(crate::fetch::FULL); }
+    }
     let blocked = kill_switch_blocks(app);
     let profile = app.settings().stream_profile;
     let opts = AddTorrentOptions {
@@ -536,6 +549,40 @@ pub fn get_rest(app: &App, hash: &str, file: Option<i64>) -> bool {
     }
     // (sync_loop wakes it if it was asleep)
     true
+}
+
+/// Downloads one file of a torrent: the rest of what you watched, or all of it, also when the torrent itself was let go.
+pub fn fetch(app: &App, it: &crate::db::Item) -> bool {
+    let Some((hash, idx)) = it.url.strip_prefix("torrent:").and_then(|r| r.split_once('/')).and_then(|(h, i)| Some((h.to_string(), i.parse::<usize>().ok()?))) else { return false };
+    if it.status == "done" && Path::new(&it.file).exists() { return false; }
+    if get_rest(app, &hash, Some(idx as i64)) { return true; }
+    let known = handle(app, &hash).is_ok();
+    if known && it.status == "downloading" { return false; }
+    app.db.set_status(it.id, "downloading", Some("torrent"), "");
+    let (app, id) = (app.clone(), it.id);
+    tokio::spawn(async move {
+        let r = async {
+            let files = if known { waiting_again(&app, &hash)? } else {
+                let magnet = app.db.kv(&format!("magnet:{hash}")).unwrap_or_else(|| hash.clone());
+                inspect(&app, Some(magnet), None).await?;
+                if app.db.torrents().iter().any(|t| t.hash == hash) { app.db.delete_torrent(&hash); }
+                app.torrents.pending.lock().get(&hash).map(|p| p.2.iter().map(|f| f.1.clone()).collect()).unwrap_or_default()
+            };
+            let mut pick = vec![idx];
+            if let Some(p) = files.get(idx) { pick.extend(crate::subs::belongs(p, &files).into_iter().map(|x| x.0)); }
+            add(&app, &hash, pick, false).await
+        }.await;
+        if let Err(e) = r { app.db.set_status(id, "error", None, &crate::words::once(&format!("{e:#}"))); }
+    });
+    true
+}
+/// Puts a torrent you have where `add` looks for it, and gives the names of its files.
+fn waiting_again(app: &App, hash: &str) -> Result<Vec<String>> {
+    let h = handle(app, hash)?;
+    let (bytes, files) = h.with_metadata(|m| (m.torrent_bytes.clone(), m.file_infos.iter().enumerate().map(|(i, f)| (i, f.relative_filename.to_string_lossy().replace('\\', "/"), f.len)).collect::<Vec<_>>()))?;
+    let names = files.iter().map(|f| f.1.clone()).collect();
+    app.torrents.pending.lock().insert(hash.into(), (bytes, h.name().unwrap_or_default(), files, vec![]));
+    Ok(names)
 }
 
 /// Stop downloading one file: what's there of it stays, for when you watch it or go on.
@@ -649,20 +696,14 @@ pub fn file_gone(app: &App, it: &crate::db::Item) {
     tokio::spawn(async move {
         static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _one = ONE.lock().await;
-        let Ok(h) = handle(&app, &hash) else { return };
-        let Ok((bytes, files)) = h.with_metadata(|m| (m.torrent_bytes.clone(), m.file_infos.iter().enumerate().map(|(i, f)| (i, f.relative_filename.to_string_lossy().replace('\\', "/"), f.len)).collect::<Vec<_>>())) else { return };
-        let name = h.name().unwrap_or_default();
-        let peers: Vec<SocketAddr> = vec![];
-        drop(h);
+        let Ok(paths) = waiting_again(&app, &hash) else { return };
         let left: Vec<usize> = app.db.items_with_url_prefix(&format!("torrent:{hash}/")).into_iter().filter(|i| i.id != id && i.status == "downloading").filter_map(|i| i.url.rsplit('/').next()?.parse().ok()).collect();
         let Ok(sess) = session(&app) else { return };
         if let Ok(k) = parse_hash(&hash) { let _ = sess.delete(TorrentIdOrHash::Hash(k), false).await; }
         app.db.delete_torrent(&hash);
-        if left.is_empty() { return; }
-        let paths: Vec<String> = files.iter().map(|f| f.1.clone()).collect();
+        if left.is_empty() { app.torrents.pending.lock().remove(&hash); return; }
         let mut pick = left.clone();
         for v in left { if let Some(p) = paths.get(v) { pick.extend(crate::subs::belongs(p, &paths).into_iter().map(|x| x.0)); } }
-        app.torrents.pending.lock().insert(hash.clone(), (bytes, name, files, peers));
         if let Err(e) = add(&app, &hash, pick, false).await { eprintln!("torrent: {}", crate::words::once(&e.to_string())); }
     });
 }
