@@ -31,7 +31,7 @@ fn android_main(app: AndroidApp) {
     let cache = files.parent().unwrap_or(&files).join("cache");
     lumen::ext::set_host(lumen::ext::Host { socket: cache.join("sources.sock"), start: Box::new(crate::jvm::sources_start), stop: Box::new(crate::jvm::sources_stop) });
     match prepare(&app, &files) {
-        Ok(()) => log("tools ready"),
+        Ok(()) => {}
         Err(e) => log(&format!("tools not ready: {e:#}")), // the app still opens; downloads say what's missing
     }
     crate::jvm::ask_notifications();
@@ -93,15 +93,34 @@ fn prepare(app: &AndroidApp, files: &Path) -> anyhow::Result<()> {
     for d in [&tools, &cache, &data, &media] { std::fs::create_dir_all(d)?; }
     let version = app_version();
 
-    let py = tools.join("python");
-    let ff = tools.join("ffmpeg");
-    unpack(&native.join("libpython.zip.so"), &py)?;
-    unpack(&native.join("libffmpeg.zip.so"), &ff)?;
-    let ytdlp = asset(app, "yt-dlp.pyz", &tools, &version)?;
-    let gdl = asset(app, "gallery-dl.pyz", &tools, &version)?;
-
-    let _ = (&ytdlp, &gdl);
+    // Who to trust on the internet: needed from the start, and only one small file.
+    let certs = tools.join("cert.pem");
+    if !certs.exists() { let _ = one_file(&native.join("libpython.zip.so"), "usr/etc/tls/cert.pem", &certs); }
+    // The rest takes a few seconds, once after installing, and is only for downloading and converting. Lumen is there already
+    // while that goes on; what needs a tool waits for it (tools::cmd).
+    lumen::tools::unpacking(true);
+    let (app, native2) = (app.clone(), native.clone());
+    std::thread::Builder::new().name("unpack".into()).spawn(move || {
+        crate::smooth::calm(5);
+        let from = std::time::Instant::now();
+        let r = (|| -> anyhow::Result<()> {
+            unpack(&native2.join("libpython.zip.so"), &tools.join("python"))?;
+            unpack(&native2.join("libffmpeg.zip.so"), &tools.join("ffmpeg"))?;
+            asset(&app, "yt-dlp.pyz", &tools, &version)?;
+            asset(&app, "gallery-dl.pyz", &tools, &version)?;
+            Ok(())
+        })();
+        lumen::tools::unpacking(false);
+        match r { Ok(()) => log(&format!("tools ready after {} ms", from.elapsed().as_millis())), Err(e) => log(&format!("tools not ready: {e:#}")) } // (downloads say what's missing)
+    })?;
     tell_engine(files, &native, &media)
+}
+
+fn one_file(zip: &Path, name: &str, to: &Path) -> anyhow::Result<()> {
+    let mut z = zip::ZipArchive::new(std::fs::File::open(zip)?)?;
+    let mut b = Vec::new();
+    z.by_name(name)?.read_to_end(&mut b)?;
+    Ok(std::fs::write(to, b)?)
 }
 
 /// Where the tools are, for the engine. Also without a screen (night.rs): they were unpacked when Lumen was last open.
@@ -127,7 +146,8 @@ pub fn tell_engine(files: &Path, native: &Path, media: &Path) -> anyhow::Result<
     set("LUMEN_FFMPEG_DIR", &bin);
     set("LUMEN_QJS", &native.join("libqjs.so"));
     set("PYTHONHOME", &py.join("usr"));
-    set("SSL_CERT_FILE", &py.join("usr/etc/tls/cert.pem"));
+    let certs = tools.join("cert.pem");
+    set("SSL_CERT_FILE", &if certs.exists() { certs } else { py.join("usr/etc/tls/cert.pem") });
     set("HOME", files);
     set("TMPDIR", &cache);
     std::env::set_var("LD_LIBRARY_PATH", format!("{}:{}", py.join("usr/lib").display(), ff.join("usr/lib").display()));

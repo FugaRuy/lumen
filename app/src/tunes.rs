@@ -285,6 +285,7 @@ fn home(ui: &AppWindow, fresh: bool, by_itself: bool) {
             }
             ms.set_mix_sub(like_who(&songs).into());
             ms.set_has_mix_label(false);
+            crate::mark("Music filled");
             ms.set_picks(model(songs.iter().enumerate().map(|(i, s)| remote_song(i, s, "")).collect()));
             PICKS.with(|p| *p.borrow_mut() = songs.clone());
             mark_current(&ui);

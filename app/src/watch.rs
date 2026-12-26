@@ -362,6 +362,7 @@ pub fn apply(ui: &AppWindow, shelves: &[ShelfData]) {
         cards: ModelRc::from(Rc::new(VecModel::from(s.cards.iter().map(to_card).collect::<Vec<_>>()))),
     }).collect();
     ui.set_watch_shelves(ModelRc::from(Rc::new(VecModel::from(model))));
+    crate::mark("Watch filled");
     ui.set_watch_loading(false);
 }
 

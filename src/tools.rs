@@ -25,6 +25,15 @@ pub struct Tools {
 }
 
 /// The Android app hands Lumen its tools through these (see android/…/LumenService.java).
+/// The app is still unpacking them, the first time after it was installed.
+static UNPACKING: (parking_lot::Mutex<bool>, parking_lot::Condvar) = (parking_lot::Mutex::new(false), parking_lot::Condvar::new());
+pub fn unpacking(on: bool) { *UNPACKING.0.lock() = on; UNPACKING.1.notify_all(); }
+/// Waits until they're there (a minute at most: then whatever needs one says what's wrong).
+fn ready() {
+    let mut on = UNPACKING.0.lock();
+    if *on { let _ = UNPACKING.1.wait_while_for(&mut on, |on| *on, std::time::Duration::from_secs(60)); }
+}
+
 fn android_tools() -> Option<Tools> {
     let env = |k: &str| std::env::var_os(k).map(PathBuf::from).filter(|p| !p.as_os_str().is_empty());
     let python = env("LUMEN_PYTHON")?;
@@ -184,6 +193,7 @@ fn unpack(zip: &Path) -> anyhow::Result<()> {
 
 /// A child-process command with UTF-8 output and no console window on Windows.
 pub fn cmd(program: &Path) -> Command {
+    ready();
     let mut c = Command::new(program);
     c.env("PYTHONIOENCODING", "utf-8")
         .env("PYTHONUTF8", "1")

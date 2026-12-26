@@ -194,7 +194,7 @@ pub fn install(ui: &AppWindow, mpv: Arc<Mpv>) {
                 s.size = (size.width.max(2), size.height.max(2));
                 unsafe { s.draw(&ui) };
             }
-            RenderingState::AfterRendering => { crate::smooth::after(); crate::look::FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+            RenderingState::AfterRendering => { crate::mark("first picture"); crate::smooth::after(); crate::look::FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
             RenderingState::RenderingTeardown => {
                 // First: mpv turns the picture off for good when its renderer goes.
                 crate::player::window_gone();

@@ -127,12 +127,25 @@ fn note_problems(data: &std::path::Path) {
     });
 }
 
+/// How long opening takes, step by step, in the phone's log and in a report.
+pub fn mark(what: &str) {
+    static FROM: OnceLock<std::time::Instant> = OnceLock::new();
+    static SAID: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(vec![]);
+    let ms = FROM.get_or_init(std::time::Instant::now).elapsed().as_millis();
+    let mut said = SAID.lock();
+    if said.iter().any(|s| s == what) { return; }
+    said.push(what.to_string());
+    eprintln!("opening: {ms} ms {what}");
+}
+
 /// Builds the window, wires it to the engine and runs until the app is closed.
 pub fn run(data: PathBuf) -> anyhow::Result<()> {
+    mark("begins");
     let data = space::pick(data);
     note_problems(&data);
     jvm::draw_pdfs();
     let ui = AppWindow::new()?;
+    mark("window made");
     *WINDOW.lock() = Some(ui.as_weak());
     // The preview on a computer: a phone's status and gesture bars.
     if std::env::var("LUMEN_BARS").is_ok() { ui.set_fake_top(36.0); ui.set_fake_bottom(24.0); }
@@ -175,11 +188,13 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     tester::wire(&ui);
     report::wire(&ui);
     welcome::wire(&ui);
+    mark("window wired");
     let weak = ui.as_weak();
     rt().spawn(async move {
         let reopened = std::fs::remove_file(data.join("reopened")).is_ok();
         match engine(data).await {
             Ok(_) => {
+                mark("library open");
                 if reopened { toast(weak.clone(), "Something went wrong, so Lumen opened again. Sorry about that.".into()); }
                 let w = weak.clone();
                 let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { music::refresh(&ui); settings::apply_look(&ui); cast::apply(&ui); if settings::local()["output_button"] == false { jvm::media_plain(true); } space::start(&ui); past::load(&ui); net::show(&ui); welcome::start(&ui); music::restore(&ui); again::start(&ui); player::set_decoding(settings::local()["decoding"].as_str().unwrap_or("")); backup::auto(); own::refresh(ui.as_weak(), true); news::start(&ui); if ui.get_tab() == TAB_MUSIC { account::maybe_ask(&ui, "music"); } } });
