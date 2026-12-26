@@ -636,6 +636,44 @@ timeout 30 adb logcat -d | grep -iE "panicked|FATAL EXCEPTION|JNI ERROR" | head 
 timeout 30 adb shell wm size reset ; timeout 30 adb shell wm density reset
 if timeout 30 adb shell dumpsys window | grep mCurrentFocus | grep -q "$PKG"; then ok "every tab looked at with the room of an S24+"; else warn "Lumen wasn't in front when its tabs were looked at (see screenshots 33 to 36)"; fi
 
+# Downloads while you use other apps (Android 14 and later: Loading.java), and waiting for Wi-Fi without anything running.
+ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=1280x720:rate=30:duration=40 -c:v libx264 -preset ultrafast -b:v 3M -minrate 3M -maxrate 3M -bufsize 1M /tmp/www/slow.mp4 ; ls -la /tmp/www/slow.mp4
+python3 tests/slow_server.py 9963 /tmp/www/slow.mp4 250 </dev/null >/dev/null 2>&1 & SLOW=$!
+trap 'kill $WWW ${TOR1:-} ${TOR2:-} ${MOCK:-} ${SLOW:-} 2>/dev/null || true' EXIT
+timeout 20 adb forward tcp:8686 tcp:8686 >/dev/null
+cat > /tmp/slow.py <<'EOF'
+import json, sys, time, urllib.request
+B = "http://127.0.0.1:8686"
+def call(p, body=None):
+    r = urllib.request.Request(B + p, data=None if body is None else json.dumps(body).encode(), headers={"content-type": "application/json"})
+    return json.loads(urllib.request.urlopen(r, timeout=30).read())
+def state(i): return next(((x["status"], round(x["progress"]), x["stage"], x.get("error")) for x in call("/api/jobs") if x.get("item_id") == i), None)
+if sys.argv[1] == "add":
+    s = call("/api/settings"); s.update(wifi_only=True, night_only=False); call("/api/settings", s)
+    t = call("/api/discover/take", {"title": f"Slow {sys.argv[2]}", "download": True, "meta_type": "movie", "meta_id": f"tt000010{sys.argv[2]}", "stream": {"kind": "direct", "url": f"http://10.0.2.2:9963/slow{sys.argv[2]}.mp4"}})
+    open("/tmp/slow-id", "w").write(str(t["item"])); time.sleep(6); print("added:", state(t["item"]))
+else:
+    i = int(open("/tmp/slow-id").read()); end = time.time() + int(sys.argv[2])
+    while time.time() < end:
+        try: s = state(i)
+        except Exception as e: s = repr(e)
+        if s and s[0] in ("done", "error"): break
+        time.sleep(4)
+    print("in the end:", s); sys.exit(s is None or s[0] != "done")
+EOF
+job() { timeout 30 adb shell dumpsys jobscheduler $PKG | grep -A60 "Loading" | grep -E "JOB #|Required network|RUNNING|Ready|User-Initiated|Running for" | head -8 ; }
+python3 /tmp/slow.py add 1 ; timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 8 ; job
+timeout 30 adb shell cmd statusbar expand-notifications ; sleep 2 ; shot 43b-downloading ; timeout 30 adb shell cmd statusbar collapse
+timeout 30 adb logcat -d -s Lumen:* | grep -iE "as a job|KeepAlive|without a screen" | tail -5
+if timeout 30 adb shell dumpsys activity services $PKG | grep -q "KeepAlive"; then warn "the old way (6 hours a day) is still used"; else ok "downloads go on as a transfer you started"; fi
+if python3 /tmp/slow.py wait 200; then ok "a download finished while another app was open"; else warn "a download in the background didn't finish"; fi
+timeout 60 adb shell am start -n $MAIN >/dev/null ; sleep 4
+timeout 30 adb shell svc wifi disable ; sleep 8 ; python3 /tmp/slow.py add 2 ; timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 20 ; job
+if timeout 30 adb shell dumpsys power | grep -iE "PARTIAL_WAKE_LOCK.*lumen"; then warn "Lumen keeps the phone awake while it only waits for Wi-Fi"; else ok "waiting for Wi-Fi keeps nothing awake"; fi
+timeout 30 adb shell svc wifi enable ; sleep 10 ; job ; timeout 20 adb forward tcp:8686 tcp:8686 >/dev/null
+if python3 /tmp/slow.py wait 240; then ok "it went on by itself when the Wi-Fi was back"; else timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E | tail -20; warn "it didn't go on when the Wi-Fi was back"; fi
+timeout 60 adb shell am start -n $MAIN >/dev/null ; sleep 3
+
 # "Only at night": a movie waits by day, and downloads at the hour you chose while Lumen is closed.
 timeout 20 adb forward tcp:8686 tcp:8686 >/dev/null
 NOW=$(timeout 30 adb shell date +%H | tr -d '\r'); NOW=$((10#$NOW)); FROM=$(( (NOW + 3) % 24 ))
@@ -680,7 +718,7 @@ done
 ok "Lumen's own server only answers Lumen"
 echo "ALL GOOD"
 # The emulator can hang while shutting down (seen on GitHub's servers) — stop it hard ourselves.
-kill $WWW ${TOR1:-} ${TOR2:-} ${MOCK:-} 2>/dev/null || true
+kill $WWW ${TOR1:-} ${TOR2:-} ${MOCK:-} ${SLOW:-} 2>/dev/null || true
 adb emu kill >/dev/null 2>&1 || true
 sleep 5
 pkill -9 -f qemu-system >/dev/null 2>&1 || true

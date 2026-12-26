@@ -16,7 +16,9 @@ pub fn tick() {
     match lumen::jobs::working(&e.app) {
         Some((pct, text)) => {
             s.idle_since = None;
-            let what = format!("{pct}|{}", if crate::space::inside() { "Downloading".into() } else { text });
+            // Only on Wi-Fi: then Android may stop it when that's gone, and starts it again when it's back.
+            let net = if lumen::jobs::wants_wifi(&e.app) { "wifi" } else { "any" };
+            let what = format!("{pct}|{net}|{}", if crate::space::inside() { "Downloading".into() } else { text });
             // The notification doesn't need to change more often than every 3 seconds.
             if what == s.what || s.at.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) || s.refused.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) { return; }
             if crate::jvm::working(&what) { s.what = what; s.at = Some(Instant::now()); s.refused = None; } else { s.refused = Some(Instant::now()); }
@@ -26,6 +28,7 @@ pub fn tick() {
             let since = *s.idle_since.get_or_insert_with(Instant::now);
             if since.elapsed() > Duration::from_secs(15) { crate::jvm::working(""); *s = Shown::default(); }
         }
-        None => {}
+        // (Android may still have a job for what's done by now)
+        None => { static TOLD: std::sync::Once = std::sync::Once::new(); TOLD.call_once(|| { crate::jvm::working(""); }); }
     }
 }

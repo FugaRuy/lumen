@@ -28,10 +28,12 @@ public class KeepAlive extends Service {
     private static volatile String text = "";
     private static volatile int percent = -1;
 
+    /** What the notification says, here and in Loading. */
+    static void says(String what, int pct) { text = what; percent = pct; }
+
     /** Starts it, or changes what it says. False: Android doesn't allow it now. */
     static boolean show(Context c, String what, int pct) {
-        text = what;
-        percent = pct;
+        says(what, pct);
         wanted = true;
         try {
             KeepAlive k = it;
@@ -56,7 +58,7 @@ public class KeepAlive extends Service {
         try { c.stopService(new Intent(c, KeepAlive.class)); } catch (Exception e) { }
     }
 
-    private static Notification note(Context c) {
+    static Notification note(Context c) {
         Intent open = c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());
         PendingIntent pi = PendingIntent.getActivity(c, 0, open, PendingIntent.FLAG_IMMUTABLE);
         PendingIntent qi = PendingIntent.getService(c, 1, new Intent(c, KeepAlive.class).setAction(QUIT), PendingIntent.FLAG_IMMUTABLE);
@@ -71,14 +73,18 @@ public class KeepAlive extends Service {
         return b.build();
     }
 
+    static void channel(Context c) {
+        NotificationChannel ch = new NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW);
+        ch.setDescription("Progress, while you use other apps");
+        ch.setShowBadge(false);
+        c.getSystemService(NotificationManager.class).createNotificationChannel(ch);
+    }
+
     @Override public IBinder onBind(Intent intent) { return null; }
 
     @Override public void onCreate() {
         super.onCreate();
-        NotificationChannel ch = new NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW);
-        ch.setDescription("Progress, while you use other apps");
-        ch.setShowBadge(false);
-        getSystemService(NotificationManager.class).createNotificationChannel(ch);
+        channel(this);
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(ID, note(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
             else startForeground(ID, note(this));
@@ -135,6 +141,7 @@ public class KeepAlive extends Service {
         if (intent != null && QUIT.equals(intent.getAction())) {
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
+            Loading.stop(this);
             android.os.Process.killProcess(android.os.Process.myPid()); // quits Lumen completely
         }
         if (intent != null && Night.GO.equals(intent.getAction())) new Thread(() -> Night.work(this), "lumen-night").start();

@@ -482,7 +482,7 @@ jobs:
           command -v ffmpeg
 
       - name: Test on an Android emulator
-        timeout-minutes: 45
+        timeout-minutes: 60
         uses: reactivecircus/android-emulator-runner@v2
         env:
           # The emulator sometimes never exits after the test; don't wait for it.

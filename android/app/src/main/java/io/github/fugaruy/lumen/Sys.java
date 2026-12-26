@@ -572,12 +572,18 @@ public final class Sys {
     }
 
     /** Downloads going on: shows them as a notification, which also keeps them going in the background. "" = nothing
-     *  to do any more. "42|Downloading 3 files" (-1 = no progress bar). 0 when Android doesn't allow it now. */
+     *  to do any more. "42|wifi|Downloading 3 files": the percentage (-1 = no progress bar, -2 = it only waits), and whether
+     *  it needs Wi-Fi ("wifi" or "any"). 0 when Android doesn't allow it now. */
     public static float working(Activity a, String what) {
         Context c = a.getApplicationContext();
-        int bar = what.indexOf('|');
-        if (bar < 0) { KeepAlive.stop(c); return 1f; }
-        return KeepAlive.show(c, what.substring(bar + 1), Integer.parseInt(what.substring(0, bar))) ? 1f : 0f;
+        String[] p = what.split("\\|", 3);
+        if (p.length < 3) { Loading.stop(c); KeepAlive.stop(c); return 1f; }
+        return moving(c, p[2], Integer.parseInt(p[0]), "wifi".equals(p[1])) ? 1f : 0f;
+    }
+    static boolean moving(Context c, String what, int pct, boolean wifi) {
+        KeepAlive.says(what, pct);
+        if (Loading.show(c, pct != -2, wifi)) { KeepAlive.stop(c); return true; }
+        return KeepAlive.show(c, what, pct);
     }
 
     /** Notifications need to be allowed on Android 13 and later. */

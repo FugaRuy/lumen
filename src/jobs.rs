@@ -32,6 +32,8 @@ pub struct Job {
 pub static METERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Are downloads waiting for Wi-Fi right now?
 pub fn held(app: &App) -> bool { METERED.load(Ordering::Relaxed) && app.settings.read().wifi_only }
+/// Would what's downloading stop without Wi-Fi? (Not when you said "now" to something on mobile data.)
+pub fn wants_wifi(app: &App) -> bool { app.settings.read().wifi_only && !(METERED.load(Ordering::Relaxed) && app.jobs.snapshot().iter().any(|j| j.status == "running" && uses_data(j) || is_now(j) && j.status == "queued")) }
 /// Set by the phone app: there's no internet at all. Downloads wait for it (forty chapters failed one after another).
 pub static NO_NET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const NET: &str = "waiting for the internet";
