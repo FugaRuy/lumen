@@ -15,10 +15,11 @@ impl Tv {
         Tv { http, transport, rendering, manager, last: Status::default(), seen: 0.0, started: Instant::now(), on: None }
     }
 
+    // (the first time, many TVs ask whoever is watching whether this phone may; that takes as long as it takes to find the remote)
     async fn ask(&self, (url, service): &(String, String), what: &str, with: &[(&str, &str)]) -> Result<String> {
         let args: String = with.iter().map(|(k, v)| format!("<{k}>{}</{k}>", plain(v))).collect();
         let body = format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:{what} xmlns:u=\"{service}\">{args}</u:{what}></s:Body></s:Envelope>");
-        let r = self.http.post(url).header("Content-Type", "text/xml; charset=\"utf-8\"").header("SOAPACTION", format!("\"{service}#{what}\"")).timeout(Duration::from_secs(10)).body(body).send().await.map_err(|_| anyhow!("it doesn't answer"))?;
+        let r = self.http.post(url).header("Content-Type", "text/xml; charset=\"utf-8\"").header("SOAPACTION", format!("\"{service}#{what}\"")).timeout(Duration::from_secs(if what == "SetAVTransportURI" { 45 } else { 10 })).body(body).send().await.map_err(|_| anyhow!("it doesn't answer"))?;
         let ok = r.status().is_success();
         let text = r.text().await.unwrap_or_default();
         if !ok { bail!("{}", field(&text, "errorCode").map(|c| format!("it says no ({c}{})", field(&text, "errorDescription").map(|d| format!(": {d}")).unwrap_or_default())).unwrap_or("it says no".into())); }

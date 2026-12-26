@@ -163,7 +163,7 @@ impl Link {
 // ---------------------------------------------------------------- what's played
 
 struct Sub { key: String, label: String, lang: String }
-struct Thing { src: Value, info: Value, input: String, sound: Option<String>, headers: Vec<(String, String)>, subs: Vec<Sub>, sub: String, audio_n: usize, video: bool, duration: f64, title: String, under: String, art: Option<serve::What>, on_phone: bool }
+struct Thing { src: Value, info: Value, input: String, sound: Option<String>, headers: Vec<(String, String)>, subs: Vec<Sub>, sub: String, audio_n: usize, video: bool, duration: f64, title: String, under: String, art: Option<serve::What>, on_phone: bool, keep: bool, broke: Option<Instant> }
 
 async fn prepare(app: &App, w: Wish) -> Result<Thing> {
     let it = app.db.item(w.item).ok_or_else(|| anyhow!("That isn't in your library any more"))?;
@@ -201,7 +201,7 @@ async fn prepare(app: &App, w: Wish) -> Result<Thing> {
     let art = if poster.starts_with("http") { Some(serve::What::Web { url: poster, headers: vec![], mime: "image/jpeg".into() }) }
         else { std::fs::read(&poster).ok().filter(|b| b.len() < 4 << 20).map(|b| serve::What::Picture(b, "image/jpeg".into())) };
     let duration = info["duration"].as_f64().filter(|d| *d > 0.0).or(it.duration).unwrap_or(0.0);
-    Ok(Thing { input, sound, headers, subs, sub, audio_n, video, duration, title, under, art, on_phone, info, src })
+    Ok(Thing { input, sound, headers, subs, sub, audio_n, video, duration, title, under, art, on_phone, info, keep: video || it.section != "music" && crate::yt::video_id(&it.url).is_none(), broke: None, src })
 }
 fn short(l: &str) -> &str { l.split(['-', '_']).next().unwrap_or(l) }
 fn name(l: &str) -> String { let n = media::lang_name(short(l)); if n.is_empty() { "Subtitles".into() } else { n } }
@@ -245,7 +245,8 @@ async fn as_vtt(app: &App, b: &[u8]) -> Result<String> {
 // ---------------------------------------------------------------- the evening
 
 /// How it went with one video, or with one place in it.
-enum After { Again(f64), Next(Wish), Way, Over }
+/// `Way`: another way of giving it; true = the TV said no to this one.
+enum After { Again(f64), Next(Wish), Way(bool), Over }
 
 async fn work(app: &App, dev: &Device, mut wish: Wish, now: &Mutex<Now>, mut rx: mpsc::UnboundedReceiver<Do>) -> Result<()> {
     let cast = matches!(dev.kind, Kind::Cast);
@@ -283,7 +284,7 @@ async fn work(app: &App, dev: &Device, mut wish: Wish, now: &Mutex<Now>, mut rx:
             let how = ways[way.min(ways.len() - 1)];
             let last = way + 1 >= ways.len();
             match one(app, dev, &mut link, &door, &mut t, wish.item, how, last, &sinks, from, now, &mut rx).await {
-                Ok(After::Way) => { REFUSED.lock().push((dev.id.clone(), kind.clone(), how)); way += 1; from = now.lock().pos.max(from); }
+                Ok(After::Way(no)) => { if no { REFUSED.lock().push((dev.id.clone(), kind.clone(), how)); } way += 1; from = now.lock().pos.max(from); }
                 Ok(After::Again(at)) => from = at,
                 Ok(o) => break o,
                 Err(e) => { link.stop().await; return Err(e); }
@@ -298,7 +299,7 @@ async fn one(app: &App, dev: &Device, link: &mut Link, door: &serve::Door, t: &m
     let cast = matches!(dev.kind, Kind::Cast);
     let live = how != How::AsIs;
     let vcodec = t.info["video"]["codec"].as_str().unwrap_or("");
-    { let mut n = now.lock(); n.stage = if how == How::Remake && t.video { format!("Making it fit for {}…", dev.name) } else { format!("Starting on {}…", dev.name) }; n.playing = false; n.pos = from; }
+    { let mut n = now.lock(); n.stage = if how == How::Remake && t.video { format!("Making it fit for {}…", dev.name) } else { format!("Starting on {}…{}", dev.name, if cast { "" } else { " It may ask you if that's OK." }) }; n.playing = false; n.pos = from; }
     // What's made on the way starts at a full picture, or sound and picture would run apart.
     let base = if !live || from < 0.5 { 0.0 } else if how == How::Wrap && t.video { media::keyframe_before(app, &t.input, from).await } else { from };
     door.clear();
@@ -326,19 +327,26 @@ async fn one(app: &App, dev: &Device, link: &mut Link, door: &serve::Door, t: &m
         loop {
             tokio::select! {
                 r = &mut loading => break r,
-                d = rx.recv() => match d { None | Some(Do::Stop) => { later.push(Do::Stop); break Ok(()); } Some(Do::Item(w)) => return Ok(After::Next(w)), Some(d) => later.push(d) },
+                d = rx.recv() => match d {
+                    None | Some(Do::Stop) => { later.push(Do::Stop); break Ok(()); }
+                    Some(Do::Item(w)) => return Ok(After::Next(w)),
+                    Some(Do::Seek(to)) => return Ok(After::Again(to.clamp(0.0, if t.duration > 1.0 { t.duration - 1.0 } else { f64::MAX }))),
+                    Some(d) => later.push(d),
+                },
             }
         }
     };
     if let Err(e) = r {
         println!("cast: {how:?} doesn't work: {e}");
         if last || e.to_string().contains("connection to it") { bail!("{}: {e}", dev.name); }
-        return Ok(After::Way);
+        return Ok(After::Way(!e.to_string().contains("answer")));
     }
     // ---- it goes on
     let place = |s: &Status| if live { base + s.pos } else { s.pos };
     let (mut started, begun, mut lost, mut saved) = (false, Instant::now(), 0u32, Instant::now());
     let mut jumped: Option<(f64, Instant)> = None;
+    // When it last played. An evening that's over doesn't keep the phone awake all night.
+    let mut lively = Instant::now();
     let mut beat = tokio::time::interval(Duration::from_millis(1000));
     loop {
         let d = if let Some(d) = (!later.is_empty()).then(|| later.remove(0)) { Some(d) } else {
@@ -346,28 +354,42 @@ async fn one(app: &App, dev: &Device, link: &mut Link, door: &serve::Door, t: &m
         };
         let here = { let n = now.lock(); match (n.playing, n.at) { (true, Some(a)) => n.pos + a.elapsed().as_secs_f64(), _ => n.pos } };
         match d {
-            Some(Do::Stop) => { if started { save(app, item, here, t.duration).await; } link.stop().await; return Ok(After::Over); }
-            Some(Do::Item(w)) => { if started { save(app, item, here, t.duration).await; } return Ok(After::Next(w)); }
+            Some(Do::Stop) => { if started { save(app, t, item, here).await; } link.stop().await; return Ok(After::Over); }
+            Some(Do::Item(w)) => { if started { save(app, t, item, here).await; } return Ok(After::Next(w)); }
             Some(Do::Seek(to)) => {
                 let to = to.clamp(0.0, if t.duration > 1.0 { t.duration - 1.0 } else { f64::MAX });
-                if live || now.lock().ended { return Ok(After::Again(to)); }
                 { let mut n = now.lock(); n.pos = to; n.at = Some(Instant::now()); }
+                if live || now.lock().ended {
+                    // Starting again from there takes a moment: several taps in a row are one jump.
+                    let mut to = to;
+                    while let Ok(Some(d)) = tokio::time::timeout(Duration::from_millis(450), rx.recv()).await {
+                        match d {
+                            Do::Seek(t) => { to = t.max(0.0); now.lock().pos = to; }
+                            Do::Stop => { link.stop().await; return Ok(After::Over); }
+                            Do::Item(w) => return Ok(After::Next(w)),
+                            _ => {}
+                        }
+                    }
+                    return Ok(After::Again(to));
+                }
                 jumped = Some((to, Instant::now()));
                 if link.seek(to).await.is_err() { return Ok(After::Again(to)); }
             }
             Some(Do::Subs(k)) => { t.sub = k; return Ok(After::Again(here)); }
             Some(Do::Sound(n)) => { t.audio_n = n; return Ok(After::Again(here)); }
             Some(Do::Play) => { if now.lock().ended { return Ok(After::Again(0.0)); } if link.play().await.is_ok() { let mut n = now.lock(); n.pos = here; n.at = Some(Instant::now()); n.playing = true; } }
-            Some(Do::Pause) => { if link.pause().await.is_ok() { let mut n = now.lock(); n.pos = here; n.playing = false; } save(app, item, here, t.duration).await; }
+            Some(Do::Pause) => { if link.pause().await.is_ok() { let mut n = now.lock(); n.pos = here; n.playing = false; } save(app, t, item, here).await; }
             Some(Do::Volume(v)) => { let v = v.clamp(0.0, 1.0); now.lock().volume = Some(v); let _ = link.volume(v).await; }
             None => {
-                if now.lock().ended { if begun.elapsed() > Duration::from_secs(6 * 3600) { return Ok(After::Over); } continue; }
+                if { let n = now.lock(); n.playing || !n.stage.is_empty() } { lively = Instant::now(); }
+                if lively.elapsed() > Duration::from_secs(if now.lock().ended { 600 } else { 3600 }) { save(app, t, item, here).await; link.stop().await; return Ok(After::Over); }
+                if now.lock().ended { continue; }
                 let s = match link.status().await {
                     Ok(s) => { lost = 0; s }
                     Err(e) => {
                         lost += 1;
                         now.lock().stage = format!("Looking for {}…", dev.name);
-                        if lost > 8 { save(app, item, here, t.duration).await; bail!("{}: {e}", dev.name); }
+                        if lost > 8 { save(app, t, item, here).await; bail!("{}: {e}", dev.name); }
                         tokio::time::sleep(Duration::from_millis(1500)).await;
                         if cast { if let Ok(l) = Link::connect(app, dev).await { *link = l; let _ = if let Link::Chrome(c) = link { c.back().await } else { Ok(()) }; } }
                         continue;
@@ -387,23 +409,25 @@ async fn one(app: &App, dev: &Device, link: &mut Link, door: &serve::Door, t: &m
                         if s.volume.is_some() { n.volume = s.volume; }
                             (n.playing, n.pos)
                         };
-                        if on && saved.elapsed() > Duration::from_secs(10) { saved = Instant::now(); save(app, item, pos, t.duration).await; }
+                        if on && saved.elapsed() > Duration::from_secs(10) { saved = Instant::now(); save(app, t, item, pos).await; }
                         // Files on the phone start within seconds: when one doesn't, the TV doesn't understand it.
-                        if !started && !last && t.on_phone && begun.elapsed() > Duration::from_secs(45) { return Ok(After::Way); }
+                        if !started && !last && t.on_phone && begun.elapsed() > Duration::from_secs(45) { return Ok(After::Way(true)); }
                     }
-                    Play::Broken if !started && !last => { println!("cast: {how:?} doesn't work"); return Ok(After::Way); }
-                    Play::Broken => { save(app, item, here, t.duration).await; bail!("{} can't play this", dev.name); }
+                    Play::Broken if !started && !last => { println!("cast: {how:?} doesn't work"); return Ok(After::Way(true)); }
+                    // (once a minute it may have been the Wi-Fi)
+                    Play::Broken if started && t.broke.is_none_or(|b| b.elapsed() > Duration::from_secs(60)) => { t.broke = Some(Instant::now()); return Ok(After::Again(here)); }
+                    Play::Broken => { save(app, t, item, here).await; bail!("{} can't play this", dev.name); }
                     // A TV doesn't know how long something is that's made on the way: stopped before the end is someone with its remote.
-                    Play::Ended if live && !cast && started && t.duration > 0.0 && here < t.duration - 30.0 => { save(app, item, here, t.duration).await; return Ok(After::Over); }
+                    Play::Ended if live && !cast && started && t.duration > 0.0 && here < t.duration - 30.0 => { save(app, t, item, here).await; return Ok(After::Over); }
                     // (and a Chromecast calls it the end when it breaks off)
                     Play::Ended if live && t.duration > 0.0 && here < t.duration - 40.0 => {
                         if begun.elapsed() > Duration::from_secs(20) { return Ok(After::Again(here)); }
-                        if !last { return Ok(After::Way); }
+                        if !last { return Ok(After::Way(true)); }
                         bail!("{}: the video broke off", dev.name);
                     }
-                    Play::Ended if !started && !last => return Ok(After::Way),
+                    Play::Ended if !started && !last => return Ok(After::Way(true)),
                     Play::Ended => {
-                        if t.duration > 0.0 { save(app, item, t.duration, t.duration).await; }
+                        if t.duration > 0.0 { save(app, t, item, t.duration).await; }
                         if let Some(id) = next(t).filter(|_| app.settings().autoplay_next && !ALONE.load(std::sync::atomic::Ordering::Relaxed)) {
                             let lang = |k: &str| t.subs.iter().find(|s| s.key == k).map(|s| s.lang.clone());
                             return Ok(After::Next(Wish { item: id, from: None, subs: lang(&t.sub).into_iter().collect(), sound: t.info["audio"][t.audio_n]["lang"].as_str().unwrap_or("").into(), only_sound: false }));
@@ -411,7 +435,7 @@ async fn one(app: &App, dev: &Device, link: &mut Link, door: &serve::Door, t: &m
                         let mut n = now.lock();
                         (n.ended, n.playing, n.pos) = (true, false, n.dur);
                     }
-                    Play::Taken => { save(app, item, here, t.duration).await; return Ok(After::Over); }
+                    Play::Taken => { save(app, t, item, here).await; return Ok(After::Over); }
                 }
             }
         }
@@ -422,4 +446,4 @@ fn ending(mime: &str) -> &'static str {
     match mime { "video/webm" => "webm", "video/x-matroska" | "audio/x-matroska" => "mkv", "audio/mpeg" => "mp3", "audio/mp4" | "audio/aac" => "m4a", "audio/flac" => "flac", "audio/ogg" | "video/ogg" => "ogg", "audio/wav" => "wav", "video/mp2t" => "ts", "video/x-msvideo" => "avi", _ => "mp4" }
 }
 
-async fn save(app: &App, item: i64, pos: f64, dur: f64) { if dur > 0.0 && pos > 1.0 { crate::api::progress_for(app, item, pos.min(dur), dur).await; } }
+async fn save(app: &App, t: &Thing, item: i64, pos: f64) { let dur = t.duration; if t.keep && dur > 0.0 && pos > 1.0 { crate::api::progress_for(app, item, pos.min(dur), dur).await; } }

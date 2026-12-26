@@ -154,7 +154,7 @@ impl Chrome {
             media["textTrackStyle"] = json!({ "backgroundColor": "#00000000", "foregroundColor": "#FFFFFFFF", "edgeType": "OUTLINE", "edgeColor": "#000000FF", "fontScale": 1.0, "fontFamily": "Roboto", "fontGenericFamily": "SANS_SERIF" });
             on = json!([1]);
         }
-        let a = self.ask(&p, MEDIA, json!({ "type": "LOAD", "sessionId": self.known.lock().session.clone(), "media": media, "autoplay": true, "currentTime": from, "activeTrackIds": on }), 30).await?;
+        let a = self.ask(&p, MEDIA, json!({ "type": "LOAD", "sessionId": self.known.lock().session.clone(), "media": media, "autoplay": true, "currentTime": from, "activeTrackIds": on }), 75).await?;
         match a["type"].as_str() {
             Some("MEDIA_STATUS") => Ok(()),
             Some("LOAD_CANCELLED") => bail!("something else was started on it"),
