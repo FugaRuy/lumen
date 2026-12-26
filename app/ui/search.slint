@@ -1,7 +1,7 @@
 // Search & Discover: a Material search bar; popular catalogs while empty, results as you type.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, Shelf, ShelfRow, IconButton, Label, EmptyState, Page, Past, PastChips, SearchBar } from "components.slint";
+import { Net, Card, Shelf, ShelfRow, IconButton, Label, EmptyState, Page, Past, PastChips, SearchBar } from "components.slint";
 
 export global SearchState {
     in-out property <bool> open;
@@ -52,7 +52,7 @@ export component SearchScreen inherits Page {
             icon: Icons.search;
             title: SearchState.none ? "No movies or shows yet" : SearchState.note != "" ? SearchState.note : "Find something to watch";
             body: SearchState.none ? "Movies and shows come from add-ons, and you don't have one yet. You can already search for podcasts." : SearchState.note != "" ? "" : "Movies and shows from your add-ons, and podcasts by name. Tap one for its episodes.";
-            action: SearchState.none ? "Add a source" : ""; clicked => { SearchState.add-source(); }
+            action: SearchState.none ? "Add a source" : Net.failed(SearchState.note) ? "Try again" : ""; clicked => { if SearchState.none { SearchState.add-source(); } else { Net.again(); } }
         }
         if SearchState.rows.length > 0: Flickable {
             vertical-stretch: 1;

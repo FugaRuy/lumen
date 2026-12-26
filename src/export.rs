@@ -419,6 +419,7 @@ pub fn report(app: &App) -> Value {
     let caches = json!([
         { "id": "manga", "name": "Manga picture cache", "hint": "Pages and covers kept for online reading", "size": dir_size(&app.data.join("mcache")) },
         { "id": "subs", "name": "Subtitle cache", "hint": "Converted subtitles", "size": sub_cache_size(app) },
+        { "id": "pics", "name": "Pictures from the web", "hint": "Posters and thumbnails", "size": dir_size(&app.data.join("pics")) },
         { "id": "tmp", "name": "Temporary files", "hint": "Leftovers from conversions", "size": dir_size(&app.data.join("tmp")) },
         { "id": "converted", "name": "Opened CBR / CB7 comics", "hint": "Readable copies of RAR and 7z comics (made again when needed)", "size": dir_size(&app.data.join("converted")) },
     ]);
@@ -501,10 +502,10 @@ pub fn cleanup(app: &App, what: &str) -> Result<(usize, u64)> {
                 n += 1;
             }
         }
-        "caches" => for k in ["manga", "subs", "tmp", "converted"] { if let Ok((_, b)) = cleanup(app, k) { bytes += b; n = 1; } },
+        "caches" => for k in ["manga", "pics", "subs", "tmp", "converted"] { if let Ok((_, b)) = cleanup(app, k) { bytes += b; n = 1; } },
         "ears" => { bytes = dir_size(&crate::ears::folder(app)); crate::ears::delete(app); n = 1; }
         "eyes" => { bytes = dir_size(&crate::eyes::folder(app)) + dir_size(&app.data.join("pages-en")); crate::eyes::delete(app); n = 1; }
-        "exports" | "manga" | "subs" | "tmp" | "converted" => {
+        "exports" | "manga" | "pics" | "subs" | "tmp" | "converted" => {
             let d = match what { "exports" => root(app), "manga" => app.data.join("mcache"), w => app.data.join(w) };
             let (freed, skipped) = remove_tree(&d);
             bytes = freed;

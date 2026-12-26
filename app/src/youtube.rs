@@ -179,6 +179,7 @@ pub fn show(ui: &AppWindow) {
     if ui.global::<YtState>().get_feed().row_count() == 0 { load_feed(ui, false); }
 }
 
+pub fn page_again(ui: &AppWindow) { load_page(ui, false); }
 pub fn reselect(ui: &AppWindow) { load_feed(ui, false); }
 /// The internet went or came back: another list.
 pub fn forget_feed(ui: &AppWindow) { fill(ui, Which::Feed, vec![], None, false); }

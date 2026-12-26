@@ -188,6 +188,9 @@ export component Lines inherits Rectangle {
 export global Net {
     in property <bool> off;
     in property <bool> back;        // just back again
+    /// Whether these words say that something didn't work (then it can be tried again), and doing that.
+    pure callback failed(string) -> bool;
+    callback again();
 }
 
 /// A slim line over the bottom bar while there's no internet, and for a moment when it's back.

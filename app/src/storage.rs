@@ -118,7 +118,7 @@ fn apply(ss: &StorageState, s: &Value, ic: &crate::Icons) {
     if r["count"].as_u64().unwrap_or(0) > 0 {
         clean.push(row("read_manga", "Manga chapters you've read", format!("{} · {} (bookmarked ones are kept)", files(r["count"].as_u64().unwrap_or(0)), size(r["size"].as_u64().unwrap_or(0))), "Delete"));
     }
-    if caches > 0 { clean.push(row("caches", "Temporary files", format!("{} · manga pages, subtitles and comics that are made again when you need them", size(caches)), "Clear")); }
+    if caches > 0 { clean.push(row("caches", "Temporary files", format!("{} · pictures, manga pages and subtitles that are fetched again when you need them", size(caches)), "Clear")); }
     for (k, t) in [("ears", "What it needs to write subtitles"), ("eyes", "What it needs to translate manga")] {
         let b = s["helpers"][k].as_u64().unwrap_or(0);
         if b > 1_000_000 { clean.push(row(k, t, format!("{} · it's downloaded again when you use it", size(b)), "Delete")); }

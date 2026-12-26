@@ -281,9 +281,9 @@ export component YouTubeTab inherits Rectangle {
         if YtState.feed.length == 0 && !YtState.loading: EmptyState {
             vertical-stretch: 1;
             icon: Icons.smart-display;
-            title: YtState.note != "" ? YtState.note : YtState.view == 1 && YtState.channels.length > 0 ? "No videos from your channels" : YtState.view == 1 ? "No subscriptions yet" : YtState.view == 2 ? "Nothing watched yet" : YtState.view == 3 ? "Nothing saved for later" : "Search for something to watch";
-            body: YtState.note != "" ? "" : YtState.view == 1 && YtState.channels.length > 0 ? "What they put online shows up here. Tap a channel to see all of it." : YtState.view == 1 ? "Open a channel and tap Subscribe. Its new videos show up here." : YtState.view == 2 && YtState.note == "" ? "Videos you play show up here." : YtState.view == 3 ? "Hold your finger on a video and choose Watch later." : YtState.view == 0 ? "Your home fills up with videos like the ones you watch." : "";
-            action: YtState.view < 2 && !Net.off && !(YtState.view == 1 && YtState.channels.length > 0) ? "Search" : ""; clicked => { YtState.search(); }
+            title: YtState.note != "" ? YtState.note : Net.off && YtState.view < 2 ? "No internet" : YtState.view == 1 && YtState.channels.length > 0 ? "No videos from your channels" : YtState.view == 1 ? "No subscriptions yet" : YtState.view == 2 ? "Nothing watched yet" : YtState.view == 3 ? "Nothing saved for later" : "Search for something to watch";
+            body: YtState.note != "" ? "" : Net.off && YtState.view < 2 ? "Without it, the videos you downloaded show here. There are none yet." : YtState.view == 1 && YtState.channels.length > 0 ? "What they put online shows up here. Tap a channel to see all of it." : YtState.view == 1 ? "Open a channel and tap Subscribe. Its new videos show up here." : YtState.view == 2 && YtState.note == "" ? "Videos you play show up here." : YtState.view == 3 ? "Hold your finger on a video and choose Watch later." : YtState.view == 0 ? "Your home fills up with videos like the ones you watch." : "";
+            action: Net.failed(YtState.note) ? "Try again" : YtState.view < 2 && !Net.off && !(YtState.view == 1 && YtState.channels.length > 0) ? "Search" : ""; clicked => { if Net.failed(YtState.note) { Net.again(); } else { YtState.search(); } }
         }
         if YtState.feed.length > 0: lv := ListView {
         mouse-drag-pan-enabled: true;
@@ -407,6 +407,7 @@ export component YtPageScreen inherits Page {
             icon: Icons.search;
             title: YtPage.note != "" ? YtPage.note : YtPage.kind == "search" ? "Search YouTube" : "Nothing here";
             body: "";
+            action: Net.failed(YtPage.note) ? "Try again" : ""; clicked => { Net.again(); }
         }
         if !YtPage.typing && YtPage.items.length > 0: ListView {
             mouse-drag-pan-enabled: true;

@@ -143,6 +143,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     jvm::give_ffmpeg_java_vm();
     player::setup(&ui);
     if let Some(c) = jvm::codecs() { eprintln!("video chip: {c}"); lumen::yt::device::set_codecs(&c); }
+    net::wire(&ui);
     detail::wire(&ui);
     discover::wire(&ui);
     downloads::wire(&ui);

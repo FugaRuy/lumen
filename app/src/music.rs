@@ -1036,7 +1036,7 @@ fn search(ui: &AppWindow, q: String, kind: i32, typing: bool) {
         let mut list = yours(&engine, &q, kind);
         let have: std::collections::HashSet<(String, String)> = list.iter().map(|v| (low(v, "title"), low(v, "artist"))).collect();
         list.extend(found.into_iter().filter(|v| kind != 0 || !have.contains(&(low(v, "title"), low(v, "artist")))));
-        let note = match &r { Err(_) if !list.is_empty() => String::new(), Err(e) => lumen::words::once(&format!("Couldn't search: {e}")), Ok(_) if list.is_empty() => format!("Nothing found for “{q}”"), _ => String::new() };
+        let note = match &r { Err(_) if crate::net::off() => "No internet".into(), Err(e) => lumen::words::once(&format!("Couldn't search: {e}")), Ok(_) if list.is_empty() => format!("Nothing found for “{q}”"), _ => String::new() };
         let l2 = list.clone();
         let w2 = w.clone();
         let _ = slint::invoke_from_event_loop(move || {

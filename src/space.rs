@@ -335,6 +335,8 @@ pub fn forget(app: &App, sources: &[i64]) {
             let _ = c.execute("DELETE FROM follows WHERE meta_id IN (SELECT meta_id FROM items WHERE source_id=?1) OR EXISTS(SELECT 1 FROM items WHERE source_id=?1 AND meta_id LIKE follows.meta_id||':%')", [sid]);
             let _ = c.execute("DELETE FROM seen WHERE meta_id IN (SELECT meta_id FROM items WHERE source_id=?1)", [sid]);
             for k in ["marks", "direct", "song-was"] { let _ = c.execute("DELETE FROM settings WHERE key IN (SELECT 'kv:'||?2||':'||id FROM items WHERE source_id=?1)", rusqlite::params![sid, k]); }
+            let pics: Vec<String> = c.prepare("SELECT thumb FROM items WHERE source_id=?1 UNION SELECT thumb FROM sources WHERE id=?1").and_then(|mut q| q.query_map([sid], |r| r.get(0)).map(|m| m.flatten().collect())).unwrap_or_default();
+            for u in pics.iter().filter(|u| u.starts_with("http")) { crate::pics::drop(app, u); }
             let metas: Vec<String> = c.prepare("SELECT DISTINCT meta_id FROM items WHERE source_id=?1 AND meta_id<>''").and_then(|mut q| q.query_map([sid], |r| r.get(0)).map(|m| m.flatten().collect())).unwrap_or_default();
             bases.extend(metas.iter().map(|m| crate::addons::split_video_id(m).0));
             let title: String = c.query_row("SELECT title FROM sources WHERE id=?1", [sid], |r| r.get(0)).unwrap_or_default();
@@ -355,7 +357,7 @@ pub fn forget(app: &App, sources: &[i64]) {
     crate::watching::unhide(app, &keys);
     app.db.no_empty_sources();
     // Pictures, subtitles and lyrics that were kept for it.
-    let starts: Vec<String> = all.iter().flat_map(|i| [format!("i{i}-"), format!("fi{i}-"), format!("{i}."), format!("{i}-"), format!("heard-{i}.")]).chain(sources.iter().map(|s| format!("s{s}-"))).collect();
+    let starts: Vec<String> = all.iter().flat_map(|i| [format!("i{i}-"), format!("fi{i}-"), format!("{i}."), format!("{i}-"), format!("heard-{i}.")]).chain(sources.iter().flat_map(|s| [format!("s{s}-"), format!("m{s}.")])).collect();
     let starts: std::collections::HashSet<&str> = starts.iter().map(String::as_str).collect();
     for d in ["covers", "covers/found", "subs", "lyrics"] {
         for f in std::fs::read_dir(app.data.join(d)).into_iter().flatten().flatten() {

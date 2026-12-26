@@ -709,6 +709,7 @@ export component BrowseScreen inherits Page {
             icon: Icons.explore;
             title: BrowseState.note != "" ? BrowseState.note : "Nothing here";
             body: BrowseState.check != "" ? "Open the site's own page, pass its check there, and come back." : "";
+            action: BrowseState.check == "" && Net.failed(BrowseState.note) ? "Try again" : ""; clicked => { Net.again(); }
             if BrowseState.check != "": HorizontalLayout { alignment: center; FilledButton { text: "Open the site"; icon: Icons.public; clicked => { BrowseState.open-check(); } } }
         }
         if BrowseState.results.length > 0: grid := PosterGrid {
@@ -758,6 +759,7 @@ export component BookSearchScreen inherits Page {
             icon: Icons.menu-book;
             title: BookSearchState.note != "" ? BookSearchState.note : BookSearchState.listen ? "Search free audiobooks" : "Search free books";
             body: "";
+            action: Net.failed(BookSearchState.note) ? "Try again" : ""; clicked => { Net.again(); }
         }
         if BookSearchState.results.length > 0: Flickable {
             vertical-stretch: 1;
@@ -830,6 +832,7 @@ export component FindScreen inherits Page {
             icon: Icons.search;
             title: FindState.note != "" ? FindState.note : "Find a manga";
             body: FindState.note != "" ? "" : "Every source you use is searched at once.";
+            action: Net.failed(FindState.note) && !FindState.moving ? "Try again" : ""; clicked => { Net.again(); }
         }
         if FindState.results.length > 0: Flickable {
             vertical-stretch: 1;

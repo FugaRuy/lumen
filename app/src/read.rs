@@ -669,6 +669,7 @@ fn book_search(ui: &AppWindow, q: String) {
                     load_rows(&ui, "search", list.iter().map(|x| x["thumb"].as_str().or(x["cover"].as_str()).unwrap_or("").to_string()).collect());
                     with(|s| s.results = list);
                 }
+                Err(_) if crate::net::off() => bs.set_note("No internet".into()),
                 Err(e) => bs.set_note(format!("Couldn't search: {}", crate::manga::plain(&e.to_string())).into()),
             }
         });

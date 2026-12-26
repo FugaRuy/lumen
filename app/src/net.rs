@@ -21,7 +21,7 @@ fn online() -> bool {
 
 /// Every two seconds, on the network's thread. From Wi-Fi to mobile data there's a moment without any: that doesn't count.
 pub fn look() {
-    static MISSED: AtomicU32 = AtomicU32::new(0);
+    static MISSED: AtomicU32 = AtomicU32::new(2); // (none when Lumen starts: that's known at once)
     let on = online();
     let missed = if on { MISSED.store(0, Relaxed); 0 } else { MISSED.fetch_add(1, Relaxed) + 1 };
     let now = missed >= 3 || (OFF.load(Relaxed) && !on);
@@ -38,8 +38,30 @@ fn changed(ui: &AppWindow) {
     }
     crate::youtube::forget_feed(ui);
     crate::discover::popular_again(ui);
-    if !off() { crate::detail::back_online(ui); }
-    crate::show_tab(ui, ui.get_tab());
+    if !off() { crate::detail::back_online(ui); again(ui); }
+    // (not back to the start of the settings while you're on one of its pages)
+    if ui.get_tab() == crate::TAB_SETTINGS { crate::settings::reload(ui.as_weak()); } else { crate::show_tab(ui, ui.get_tab()); }
+}
+/// Do these words say that something didn't work, rather than that there's nothing?
+fn failed(note: &str) -> bool { ["Couldn't", "No internet", "No answer", "Nothing found. No answer"].iter().any(|w| note.starts_with(w)) || note.contains("Couldn't reach") }
+
+pub fn wire(ui: &AppWindow) {
+    let n = ui.global::<Net>();
+    n.on_failed(|t| failed(&t));
+    let w = ui.as_weak();
+    n.on_again(move || { if let Some(ui) = w.upgrade() { again(&ui); } });
+}
+/// "Try again", and by itself when the internet is back: what's on the screen and didn't work.
+fn again(ui: &AppWindow) {
+    let (m, y, s) = (ui.global::<crate::MusicSearchState>(), ui.global::<crate::YtPage>(), ui.global::<crate::SearchState>());
+    if m.get_open() && failed(&m.get_note()) { m.invoke_search(m.get_query(), m.get_kind()); }
+    if y.get_open() && failed(&y.get_note()) { crate::youtube::page_again(ui); }
+    if s.get_open() && failed(&s.get_note()) { s.invoke_search(s.get_query()); }
+    let (b, f, r) = (ui.global::<crate::BookSearchState>(), ui.global::<crate::FindState>(), ui.global::<crate::BrowseState>());
+    if b.get_open() && failed(&b.get_note()) { b.invoke_search(b.get_query()); }
+    if f.get_open() && !f.get_moving() && failed(&f.get_note()) { f.invoke_search(); }
+    if r.get_open() && r.get_check().is_empty() && failed(&r.get_note()) { r.invoke_set_mode(r.get_mode()); }
+    if ui.get_tab() == crate::TAB_YOUTUBE && failed(&ui.global::<crate::YtState>().get_note()) { crate::youtube::reselect(ui); }
 }
 pub fn show(ui: &AppWindow) { ui.global::<Net>().set_off(off()); if off() { ui.global::<Net>().set_back(false); } }
 
@@ -48,4 +70,13 @@ pub fn missing(ui: &AppWindow, what: &str) -> bool {
     if !off() { return false; }
     crate::toast(ui.as_weak(), format!("No internet. {what}"));
     true
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn what_can_be_tried_again() {
+        for t in ["Couldn't reach YouTube: no answer", "No internet", "Nothing found. No answer from Webtoons.", "Project Gutenberg: Couldn't reach www.gutenberg.org"] { assert!(super::failed(t), "{t}"); }
+        for t in ["", "Nothing found for “rain”", "Nothing here", "Search YouTube"] { assert!(!super::failed(t), "{t}"); }
+    }
 }

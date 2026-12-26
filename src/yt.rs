@@ -406,7 +406,10 @@ async fn related_mix(app: &App, round: usize) -> Result<Value> {
     if lists.iter().all(|l| l.is_empty()) && round == 0 {
         // nothing watched yet: popular music, gaming, news and so on
         let qs = ["trending today", "new music videos", "gaming highlights", "documentary", "podcast clips"];
-        for r in futures::future::join_all(qs.iter().map(|q| search(app, q, "videos", Default::default(), None))).await.into_iter().flatten() {
+        let found = futures::future::join_all(qs.iter().map(|q| search(app, q, "videos", Default::default(), None))).await;
+        // (YouTube is gone, which is something else than having nothing for you)
+        if found.iter().all(|r| r.is_err()) { if let Some(Err(e)) = found.into_iter().next() { return Err(e); } return Ok(json!({ "items": [] })); }
+        for r in found.into_iter().flatten() {
             lists.push(r["items"].as_array().cloned().unwrap_or_default().into_iter().take(8).collect());
         }
     }
@@ -660,6 +663,7 @@ async fn find_stream(app: &App, id: &str, audio_only: bool) -> Result<Value> {
     // For a screenshot: what each kind of client was told, short.
     let told = errors.iter().map(|(n, e)| format!("{}: {}", PLAYER_CLIENTS[*n].shown, if is_robot(e) { "robot check" } else { e.trim_start_matches("link refused ") })).collect::<Vec<_>>().join(" · ");
     eprintln!("  YouTube {id}: {told}");
+    if errors.iter().any(|e| e.1.starts_with("(no answer")) && errors.iter().all(|e| e.1.starts_with("(no answer") || e.1.starts_with("(not signed in")) { bail!("YouTube doesn't answer. Is your internet slow or gone?"); }
     let refused = errors.iter().any(|e| is_robot(&e.1) || e.1.starts_with("link refused"));
     // The plainest reason, if it's about the video itself (e.g. "Video unavailable").
     if let Some((_, e)) = errors.iter().find(|e| !e.1.starts_with("link refused") && !is_robot(&e.1) && !e.1.starts_with("(") && (!refused || PLAYER_CLIENTS[e.0].name == "VISIONOS")) { bail!("{e}"); }

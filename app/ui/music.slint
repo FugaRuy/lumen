@@ -1043,6 +1043,7 @@ export component MusicSearchScreen inherits Page {
             icon: Icons.music-note;
             title: MusicSearchState.note != "" ? MusicSearchState.note : "Find music";
             body: MusicSearchState.note != "" ? "" : "Search YouTube Music, or paste a YouTube, YouTube Music or Spotify playlist or album link to add all of it.";
+            action: Net.failed(MusicSearchState.note) ? "Try again" : ""; clicked => { Net.again(); }
         }
         if MusicSearchState.results.length > 0: Flickable {
             vertical-stretch: 1;
@@ -1071,6 +1072,12 @@ export component MusicSearchScreen inherits Page {
                             Image { source: Icons.chevron-right; width: 24px; height: 24px; y: 26px; colorize: Theme.on-surface-variant; }
                         }
                     }
+                }
+                // (what you have is there; the rest couldn't be asked)
+                if Net.failed(MusicSearchState.note): HorizontalLayout {
+                    padding-left: 16px; padding-right: 4px; height: 56px;
+                    Label { text: Net.off ? "No internet, so this is only what you have" : "YouTube doesn't answer, so this is only what you have"; font-size: Type.body-medium; color: Theme.on-surface-variant; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                    if !Net.off: TextButton { y: 8px; text: "Try again"; clicked => { Net.again(); } }
                 }
             }
         }

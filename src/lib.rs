@@ -25,6 +25,7 @@ pub mod manga;
 pub mod ext;
 pub mod connect;
 pub mod probe;
+pub mod pics;
 pub mod undo;
 pub mod watching;
 pub mod words;
@@ -303,6 +304,7 @@ pub async fn boot(data: PathBuf, port: u16) -> anyhow::Result<(App, axum::Router
     // One value for the whole program: tests start several engines, so there the comics test sets it.
     if !cfg!(test) { let _ = reader::CONVERTED.set(app.data.join("converted")); }
     msrc::load_passed(app.data.join("site-checks.json"));
+    tokio::spawn(pics::care(app.clone()));
     undo::init(&app);
     manga::init(&app);
     ext::init(&app);
@@ -372,20 +374,14 @@ impl Embedded {
     /// Raw bytes from the API (covers, thumbnails); follows the engine's redirects to web images.
     pub async fn bytes(&self, path: &str) -> anyhow::Result<Vec<u8>> {
         use tower::ServiceExt;
-        // A picture on the web (posters from add-ons): fetch it directly, at most 16 MB.
-        if path.starts_with("https://") || path.starts_with("http://") {
-            let r = self.app.http.get(path).timeout(std::time::Duration::from_secs(20)).send().await?.error_for_status()?;
-            if r.content_length().is_some_and(|n| n > 16 << 20) { anyhow::bail!("picture too big"); }
-            let b = r.bytes().await?;
-            if b.len() > 16 << 20 { anyhow::bail!("picture too big"); }
-            return Ok(b.to_vec());
-        }
+        // A picture on the web (posters from add-ons), or the one that was kept.
+        if path.starts_with("https://") || path.starts_with("http://") { return pics::get(&self.app, path).await; }
         let mut req = axum::http::Request::builder().uri(path).header("host", "localhost").body(axum::body::Body::empty())?;
         req.extensions_mut().insert(axum::extract::ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))));
         let res = self.router.clone().oneshot(req).await?;
         if res.status().is_redirection() {
             let to = res.headers().get("location").and_then(|l| l.to_str().ok()).unwrap_or("").to_string();
-            if to.starts_with("http") { return Ok(self.app.http.get(&to).send().await?.error_for_status()?.bytes().await?.to_vec()); }
+            if to.starts_with("http") { return pics::get(&self.app, &to).await; }
             anyhow::bail!("redirect to {to}");
         }
         if !res.status().is_success() { anyhow::bail!("{}", res.status()); }
