@@ -301,7 +301,7 @@ async fn fetch(src: &Src, r: &Req) -> Result<(String, String)> {
         if (status.as_u16() == 403 || status.as_u16() == 503 || status.as_u16() == 429) && (cf || text.contains("challenge-platform") || text.contains("Just a moment")) {
             bail!("{host} wants to check {}that you're a person. Open its page, pass the check there, and come back [check:{}]", if has_passed(&r.url) { "again " } else { "" }, origin_of(&r.url));
         }
-        if status.as_u16() == 404 { bail!("{host} says this page doesn't exist (404) — the site may have moved it"); }
+        if status.as_u16() == 404 { bail!("{host} says this page doesn't exist (404). The site may have moved it"); }
         bail!("{host} answered with an error ({status})");
     }
     let mut c = cache().lock();
@@ -1272,7 +1272,7 @@ pub async fn pages(src: &Src, chapter_url: &str) -> Result<Vec<String>> {
         }
         if ok && !imgs.is_empty() { return Ok(imgs); }
     }
-    match last_err { Some(e) => Err(e), None => bail!("No pages were found in this chapter — it may be locked or need a login on the site") }
+    match last_err { Some(e) => Err(e), None => bail!("No pages were found in this chapter. It may be locked or need a login on the site") }
 }
 
 /// Headers pictures need (most sites refuse pictures without the right Referer).

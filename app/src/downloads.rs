@@ -263,7 +263,7 @@ pub fn wire(ui: &AppWindow) {
         let w = w.clone();
         crate::rt().spawn(async move {
             match engine.call("DELETE", &format!("/api/torrents/{hash}?files={files}"), None).await {
-                Ok(_) => crate::toast(w.clone(), if files { "Torrent and its files removed".into() } else { "Torrent removed — files kept".into() }),
+                Ok(_) => crate::toast(w.clone(), if files { "Torrent and its files removed".into() } else { "Torrent removed, files kept".into() }),
                 Err(e) => crate::toast(w.clone(), format!("Couldn't remove it: {e}")),
             }
             let _ = slint::invoke_from_event_loop(move || soon(&w));

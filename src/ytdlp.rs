@@ -255,7 +255,7 @@ pub fn friendly(msg: &str) -> String {
                 (uses your browser's YouTube login) and try again.".to_string();
     }
     if l.contains("could not copy") && l.contains("cookie") {
-        return "Couldn't read your browser's cookies — close that browser completely and try again, or pick Firefox / a cookies.txt file in Advanced → Downloads & formats.".to_string();
+        return "Couldn't read your browser's cookies. Close that browser completely and try again, or pick Firefox / a cookies.txt file in Advanced → Downloads & formats.".to_string();
     }
     if l.contains("player response") || l.contains("unable to extract") || l.contains("unable to download api page") { return "The site gave something else than a video. Try again in a while".into(); }
     if l.contains("video unavailable") || l.contains("has been removed") { return "This video isn't there any more".into(); }

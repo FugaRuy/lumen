@@ -724,7 +724,7 @@ async fn run_gallery(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Res
         bail!("{}", errors.last().cloned().unwrap_or_else(|| "gallery-dl failed".into()));
     }
     if crate::protect::check_file(app, &dest, false).await.is_err() {
-        bail!("A threat was found in the gallery folder and was quarantined — see Torrents → Protection log");
+        bail!("A threat was found in the gallery folder and was quarantined. See Torrents → Protection log");
     }
     app.jobs.update(id, |j| j.stage = format!("{count} files saved to {}", dest.display()));
     Ok(())

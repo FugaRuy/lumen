@@ -51,7 +51,7 @@ pub fn wire(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return };
         match crate::jvm::clipboard() {
             Some(t) => { let l = pick_link(&t); ui.global::<AddState>().set_url(l.as_str().into()); look_up(&ui, l); }
-            None => crate::toast(ui.as_weak(), "Nothing to paste — copy a link first".into()),
+            None => crate::toast(ui.as_weak(), "Nothing to paste. Copy a link first".into()),
         }
     });
     let w = ui.as_weak();
@@ -82,7 +82,7 @@ pub fn wire(ui: &AppWindow) {
         let w = w.clone();
         crate::rt().spawn(async move {
             match engine.call("POST", "/api/gallery", Some(json!({ "url": pick_link(&url) }))).await {
-                Ok(_) => done(w, "Downloading the pictures — see Downloads".into()),
+                Ok(_) => done(w, "Downloading the pictures. See Downloads".into()),
                 Err(e) => crate::toast(w, format!("Couldn't start it: {e}")),
             }
         });
@@ -306,7 +306,7 @@ fn finish(ui: &AppWindow, download: bool) {
     crate::rt().spawn(async move {
         let r = if torrent {
             let idx: Vec<Value> = v["files"].as_array().into_iter().flatten().zip(&picks).filter(|(_, p)| **p).map(|(f, _)| f["idx"].clone()).collect();
-            engine.call("POST", "/api/torrents/add", Some(json!({ "hash": v["hash"], "files": idx }))).await.map(|_| format!("Downloading {} files — see Downloads", idx.len()))
+            engine.call("POST", "/api/torrents/add", Some(json!({ "hash": v["hash"], "files": idx }))).await.map(|_| format!("Downloading {} files. See Downloads", idx.len()))
         } else {
             let entries = v["entries"].as_array().cloned().unwrap_or_default();
             let selected: Vec<Value> = entries.iter().zip(&picks).filter(|(_, p)| **p).map(|(e, _)| e["url"].clone()).collect();
@@ -318,8 +318,8 @@ fn finish(ui: &AppWindow, download: bool) {
             });
             engine.call("POST", "/api/add", Some(body)).await.map(|r| {
                 let q = r["queued"].as_i64().unwrap_or(0);
-                if download && q == 0 { "Already downloaded — it's in your library".to_string() }
-                else if download { format!("Downloading {q} — see Downloads{}", if follow { "; new uploads will download too" } else { "" }) }
+                if download && q == 0 { "Already downloaded. It's in your library".to_string() }
+                else if download { format!("Downloading {q}. See Downloads{}", if follow { "; new uploads will download too" } else { "" }) }
                 else { format!("Added {} to your library{}", n, if follow { " and following" } else { "" }) }
             })
         };

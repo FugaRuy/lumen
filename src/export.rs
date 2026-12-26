@@ -18,8 +18,8 @@ pub struct Profile {
 
 pub const PROFILES: &[Profile] = &[
     Profile { id: "phone", name: "Phone (MP4)", hint: "Plays on any phone, tablet, Windows and TV. Keeps the quality up to 1080p; subtitles included.", audio: false, ext: "mp4", folder: "Phone" },
-    Profile { id: "phone-small", name: "Phone, small file (720p)", hint: "About a third of the size — good for lots of episodes on the phone.", audio: false, ext: "mp4", folder: "Phone (small)" },
-    Profile { id: "windows", name: "Windows & TV (MKV, all tracks)", hint: "Every audio track and subtitle kept, nothing re-encoded — quick. For VLC, Windows Media Player, TVs.", audio: false, ext: "mkv", folder: "Windows" },
+    Profile { id: "phone-small", name: "Phone, small file (720p)", hint: "About a third of the size. Good for lots of episodes on the phone.", audio: false, ext: "mp4", folder: "Phone (small)" },
+    Profile { id: "windows", name: "Windows & TV (MKV, all tracks)", hint: "Every audio track and subtitle kept, nothing re-encoded. Quick. For VLC, Windows Media Player, TVs.", audio: false, ext: "mkv", folder: "Windows" },
     Profile { id: "mp3", name: "MP3 (320 kbps)", hint: "Works on everything, with cover art and tags.", audio: true, ext: "mp3", folder: "Music (MP3)" },
     Profile { id: "m4a", name: "AAC / M4A (256 kbps)", hint: "Smaller than MP3 at the same quality; great on phones.", audio: true, ext: "m4a", folder: "Music (M4A)" },
     Profile { id: "opus", name: "Opus (small)", hint: "Smallest files that still sound good. Android, VLC, browsers.", audio: true, ext: "opus", folder: "Music (Opus)" },
@@ -81,7 +81,7 @@ pub fn enqueue(app: &App, ids: &[i64], profile_id: &str) -> Result<usize> {
         app.jobs.add(Job { kind: "export".into(), url: format!("item:{}", it.id), preset: p.id.into(), title, ..Default::default() });
         n += 1;
     }
-    if n == 0 { bail!("Nothing to export — download these first (picture and book formats are under the Read section)"); }
+    if n == 0 { bail!("Nothing to export. Download these first (picture and book formats are under the Read section)"); }
     Ok(n)
 }
 
@@ -188,7 +188,7 @@ pub async fn run(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<
     let it = app.db.item(id).ok_or_else(|| anyhow!("It was removed from your library"))?;
     if job.preset.starts_with(crate::ears::TAG) { return crate::ears::run(app, job, &it, cancel).await; }
     if let Some(w) = crate::clips::Want::parse(&job.preset) { return crate::clips::run(app, job, &it, w, cancel).await; }
-    if it.status != "done" || !Path::new(&it.file).is_file() { bail!("The downloaded file is gone — download it again first"); }
+    if it.status != "done" || !Path::new(&it.file).is_file() { bail!("The downloaded file is gone. Download it again first"); }
     let p = profile(&job.preset).ok_or_else(|| anyhow!("Unknown export format"))?;
     let dest = out_path(app, &it, p);
     if let Some(d) = dest.parent() { std::fs::create_dir_all(d).map_err(|e| anyhow!("Couldn't make the export folder {}: {e}", d.display()))?; }
@@ -512,7 +512,7 @@ pub fn cleanup(app: &App, what: &str) -> Result<(usize, u64)> {
             let (freed, skipped) = remove_tree(&d);
             bytes = freed;
             n = 1;
-            if skipped > 0 && freed == 0 { bail!("Those files are in use right now (an export still running?) — try again in a moment"); }
+            if skipped > 0 && freed == 0 { bail!("Those files are in use right now (an export still running?). Try again in a moment"); }
             if skipped > 0 { eprintln!("clean-up {what}: {skipped} file(s) in use were left"); }
         }
         _ => bail!("Unknown clean-up"),

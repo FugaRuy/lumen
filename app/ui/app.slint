@@ -43,6 +43,7 @@ component WatchTab inherits Rectangle {
     in property <length> top-inset;
     callback open(Card);
     callback open-popular(Card);
+    callback held-popular(Card);
     callback open-hero();
     callback held-hero();
     callback held(Card, string);
@@ -73,25 +74,31 @@ component WatchTab inherits Rectangle {
         }
         if root.shelves.length > 0 || root.popular.length > 0 || root.has-hero: Scroller {
             place: "watch";
+            // Something of yours came or went above what you're looking at (a movie you saved): what you look at stays where it is.
+            property <length> mine-h: mine.preferred-height;
+            property <length> was;
+            changed mine-h => { if self.was > 0 && self.content-y < -300px { self.content-y = min(0px, self.content-y - (self.mine-h - self.was)); } self.was = self.mine-h; }
             vertical-stretch: 1;
             content-height: col.preferred-height;
             col := VerticalLayout {
                 width: root.width;
                 padding-top: 4px;
                 padding-bottom: 24px;
-                spacing: 8px;
-                if root.has-hero: HorizontalLayout { padding-left: 16px; padding-right: 16px; padding-bottom: 4px; Hero { card: root.hero; clicked => { root.open-hero(); } held => { root.held-hero(); } } }
-                for s in root.shelves: ShelfRow {
-                    shelf: s;
-                    open(c) => { root.open(c); }
-                    held(c, k) => { root.held(c, k); }
-                    see-all(k) => { root.see-all(k); }
+                mine := VerticalLayout {
+                    spacing: 8px;
+                    if root.has-hero: HorizontalLayout { padding-left: 16px; padding-right: 16px; padding-bottom: 4px; Hero { card: root.hero; clicked => { root.open-hero(); } held => { root.held-hero(); } } }
+                    for s in root.shelves: ShelfRow {
+                        shelf: s;
+                        open(c) => { root.open(c); }
+                        held(c, k) => { root.held(c, k); }
+                        see-all(k) => { root.see-all(k); }
+                    }
                 }
                 for s in root.popular: ShelfRow {
                     shelf: s;
                     more: false;
-                    can-hold: false;
                     open(c) => { root.open-popular(c); }
+                    held(c, k) => { root.held-popular(c); }
                 }
             }
         }
@@ -127,6 +134,7 @@ export component AppWindow inherits Window {
     in property <HeroCard> watch-hero;
     in property <bool> has-watch-hero;
     callback open-popular(Card);
+    callback held-popular(Card);
     callback open-hero();
     in property <string> toast;
     /// What the button in the message says ("Undo"), "" = no button.
@@ -208,6 +216,7 @@ export component AppWindow inherits Window {
                 hero: root.watch-hero;
                 has-hero: root.has-watch-hero;
                 open-popular(c) => { root.open-popular(c); }
+                held-popular(c) => { root.held-popular(c); }
                 open-hero => { root.open-hero(); }
                 held-hero => { root.held-hero(); }
                 held(c, k) => { root.held-card(c, k); }

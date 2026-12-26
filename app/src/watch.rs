@@ -99,6 +99,25 @@ fn ahead_card(v: &serde_json::Value) -> CardData {
         ..Default::default()
     }
 }
+/// "Your list": what the number on each card stands for.
+static LIST: parking_lot::Mutex<Vec<(i64, crate::discover::Meta)>> = parking_lot::const_mutex(vec![]);
+fn listed(engine: &lumen::Embedded, limit: usize) -> Vec<CardData> {
+    let l = crate::discover::saved(engine);
+    let mut list = vec![];
+    let cards = l.into_iter().take(limit).map(|(m, cover)| {
+        let id = ahead_id(&serde_json::json!({ "vid": crate::discover::id_of(&m) }));
+        let (title, sub) = crate::discover::card_of(&m);
+        list.push((id, m));
+        CardData { id, is_source: true, title, sub, cover, ..Default::default() }
+    }).collect();
+    *LIST.lock() = list;
+    cards
+}
+fn listed_at(id: i64) -> Option<crate::discover::Meta> { LIST.lock().iter().find(|l| l.0 == id).map(|l| l.1.clone()) }
+pub fn open_listed(ui: &AppWindow, id: i64) { if let Some(m) = listed_at(id) { crate::discover::open_saved(ui, m) } }
+/// Its "See all" page is open and something went out of it.
+pub fn list_changed(ui: &AppWindow) { if ui.global::<crate::GridState>().get_open() && GRID.with(|g| *g.borrow() == "list") { see_all(ui, "list".into()); } }
+
 /// Tapped: the next episode of a show you stream plays, from the best source there is.
 pub fn open_ahead(ui: &AppWindow, id: i64) {
     let Some(v) = KEYS.lock().get(&id).and_then(|k| k.1.clone()) else { return };
@@ -113,6 +132,7 @@ pub fn held(ui: &AppWindow, c: Card, going: bool) {
     let ic = ui.global::<crate::Icons>();
     let id = c.id as i64;
     let mut rows = vec![];
+    if c.is_source && id < 0 { if let Some(m) = listed_at(id) { crate::discover::held_title(ui, m); } return; }
     if c.is_source {
         let Some(s) = engine.app.db.source(id) else { return };
         let items = engine.app.db.items(&ItemQuery { source: Some(id), sort: Some("order".into()), limit: Some(100_000), ..Default::default() }).unwrap_or_default();
@@ -237,6 +257,8 @@ pub fn fetch(engine: &lumen::Embedded) -> Vec<ShelfData> {
     if !cont.is_empty() {
         shelves.push(ShelfData { title: "Continue watching".into(), kind: "video", key: "continue".into(), cards: cont });
     }
+    let list = listed(engine, 200);
+    if !list.is_empty() { shelves.push(ShelfData { title: "Your list".into(), kind: "poster", key: "list".into(), cards: list.into_iter().take(20).collect() }); }
     let shows: Vec<CardData> = sources.iter().filter(|s| s.kind == "show").map(source_card).collect();
     if !shows.is_empty() { shelves.push(ShelfData { title: "Shows".into(), kind: "poster", key: "shows".into(), cards: shows }); }
     let movies: Vec<CardData> = sources.iter().filter(|s| s.kind == "movie").map(source_card).collect();
@@ -413,6 +435,7 @@ fn fetch_all(engine: &lumen::Embedded, key: &str) -> Option<ShelfData> {
     let sources = || db.sources().unwrap_or_default();
     let (title, kind, cards): (&str, &'static str, Vec<CardData>) = match key {
         "continue" => ("Continue watching", "video", going_on(engine, 300)),
+        "list" => ("Your list", "poster", listed(engine, 2000)),
         "recent" => ("Recently added", "video", added(db.items(&q(None, "added", 2000)).unwrap_or_default(), 1000).iter().map(item_card).collect()),
         "shows" => ("Shows", "poster", sources().iter().filter(|s| s.kind == "show").map(source_card).collect()),
         "movies" => ("Movies", "poster", sources().iter().filter(|s| s.kind == "movie").map(source_card).collect()),

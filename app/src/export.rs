@@ -38,7 +38,7 @@ fn ready(i: &Item) -> bool { i.status == "done" && !i.file.is_empty() && std::pa
 /// Opens the choices for these items (only what's downloaded counts).
 pub fn open(ui: &AppWindow, items: Vec<Item>, title: &str) {
     let items: Vec<Item> = items.into_iter().filter(ready).collect();
-    if items.is_empty() { crate::toast(ui.as_weak(), "Download it first — then you can export it".into()); return; }
+    if items.is_empty() { crate::toast(ui.as_weak(), "Download it first, then you can export it".into()); return; }
     let n = items.len();
     let kinds: Vec<(&str, &str, &str)> = if items.iter().all(is_read) {
         let kind = |k: &str| items.iter().all(|i| lumen::reader::kind_of(std::path::Path::new(&i.file)) == k);
@@ -103,7 +103,7 @@ pub fn wire(ui: &AppWindow) {
         let ids: Vec<i64> = items.iter().map(|i| i.id).collect();
         crate::rt().spawn(async move {
             match engine.call("POST", "/api/export", Some(json!({ "ids": ids, "profile": kind }))).await {
-                Ok(r) => crate::toast(w, format!("Exporting {} — see Downloads", match r["count"].as_i64() { Some(1) | None => "1 file".to_string(), Some(n) => format!("{n} files") })),
+                Ok(r) => crate::toast(w, format!("Exporting {}. See Downloads", match r["count"].as_i64() { Some(1) | None => "1 file".to_string(), Some(n) => format!("{n} files") })),
                 Err(e) => crate::toast(w, format!("Couldn't export: {e}")),
             }
         });

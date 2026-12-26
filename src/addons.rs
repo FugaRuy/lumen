@@ -665,7 +665,7 @@ pub async fn get_next_ahead(app: &App, typ: &str, vid: &str) -> Result<Option<St
 /// Followed shows: tells about newly aired episodes, and downloads them (Settings → Notifications).
 pub async fn check_follows(app: &App, hours: i64, how: crate::news::How) {
     for (typ, id, name, poster, added_at, last_check) in app.db.follows() {
-        if now() - last_check < hours * 3600 { continue; }
+        if typ == "movie" || now() - last_check < hours * 3600 { continue; } // (a movie in your list is just that)
         let download = app.settings().follow_download;
         // While Lumen is closed nothing can download, so it looks again at the next start.
         if !(how.light && download) { app.db.follow_checked(&id); }

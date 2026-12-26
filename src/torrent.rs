@@ -106,7 +106,7 @@ pub async fn start(app: App) {
 
     if s.killswitch && protect::adapter_up(&s.vpn_adapter).is_none() {
         *app.torrents.start_error.lock() = Some(format!(
-            "Waiting for your VPN{} to connect — torrents stay off until then.",
+            "Waiting for your VPN{} to connect. Torrents stay off until then.",
             if s.vpn_adapter.is_empty() || s.vpn_adapter == protect::AUTO { String::new() } else { format!(" ({})", s.vpn_adapter) }
         ));
         app.torrents.blocked.store(true, Ordering::Relaxed);
@@ -177,7 +177,7 @@ pub async fn start(app: App) {
         }
         Err(e) => {
             let msg = if s.killswitch {
-                format!("Couldn't pin torrents to {} — they stay off to protect you ({e:#})", if s.vpn_adapter == protect::AUTO { "your VPN" } else { &s.vpn_adapter })
+                format!("Couldn't pin torrents to {}. They stay off to protect you ({e:#})", if s.vpn_adapter == protect::AUTO { "your VPN" } else { &s.vpn_adapter })
             } else {
                 format!("Torrent engine failed to start: {e:#}")
             };

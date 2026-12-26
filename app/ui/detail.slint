@@ -163,7 +163,7 @@ component SourceList inherits VerticalLayout {
         padding-top: 8px;
         padding-bottom: 8px;
         spacing: 12px;
-        Label { text: "No torrent sources set up yet. Sources come from add-ons such as Torrentio — add it to see every torrent for movies and episodes."; color: Theme.on-surface-variant; font-size: Type.body-medium; wrap: word-wrap; }
+        Label { text: "No torrent sources set up yet. Sources come from add-ons such as Torrentio. Add it to see every torrent for movies and episodes."; color: Theme.on-surface-variant; font-size: Type.body-medium; wrap: word-wrap; }
         HorizontalLayout { alignment: start; FilledButton { text: "Add Torrentio"; icon: Icons.extension; clicked => { DetailState.add-torrentio(); } } }
     }
     for x[i] in DetailState.sources: SourceRow {

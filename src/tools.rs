@@ -304,7 +304,7 @@ pub async fn update_ytdlp(http: &reqwest::Client, tools: &Tools) -> anyhow::Resu
         .send().await?.error_for_status()?.bytes().await?;
     let got = crate::auth::hex(&Sha256::digest(&bytes));
     if got != expected {
-        anyhow::bail!("Checksum mismatch — download rejected (expected {expected}, got {got})");
+        anyhow::bail!("Checksum mismatch. Download rejected (expected {expected}, got {got})");
     }
     let target = &tools.ytdlp_loose;
     let dir = target.parent().unwrap();
@@ -395,7 +395,7 @@ pub fn cookies_json_to_netscape(json_text: &str) -> anyhow::Result<(String, usiz
             if c["secure"].as_bool().unwrap_or(false) { "TRUE" } else { "FALSE" });
         n += 1;
     }
-    if n == 0 { anyhow::bail!("No YouTube or Google cookies in that file — export them while signed in to youtube.com"); }
+    if n == 0 { anyhow::bail!("No YouTube or Google cookies in that file. Export them while signed in to youtube.com"); }
     Ok((out, n))
 }
 

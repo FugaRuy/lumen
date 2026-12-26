@@ -958,7 +958,7 @@ fn subscribe(ui: &AppWindow, body: Value) {
     let w = ui.as_weak();
     crate::rt().spawn(async move {
         match engine.call("POST", "/api/yt/subscribe", Some(body)).await {
-            Ok(_) => crate::toast(w, if on { "Subscribed — new videos show in Subscriptions".into() } else { "Unsubscribed".into() }),
+            Ok(_) => crate::toast(w, if on { "Subscribed. New videos show in Subscriptions".into() } else { "Unsubscribed".into() }),
             Err(e) => crate::toast(w, format!("{e}")),
         }
     });

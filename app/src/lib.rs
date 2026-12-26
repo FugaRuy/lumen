@@ -196,7 +196,7 @@ fn wire(ui: &AppWindow) {
     let weak = ui.as_weak();
     ui.on_open_card(move |c| {
         if c.is_source {
-            if let Some(ui) = weak.upgrade() { detail::open(&ui, c.id as i64); }
+            if let Some(ui) = weak.upgrade() { if c.id < 0 { watch::open_listed(&ui, c.id as i64) } else { detail::open(&ui, c.id as i64) } }
         } else if let Some(ui) = weak.upgrade() { open_item(&ui, c.id as i64); }
     });
     let weak = ui.as_weak();
@@ -259,6 +259,8 @@ fn wire(ui: &AppWindow) {
     });
     let weak = ui.as_weak();
     ui.on_open_hero(move || { if let Some(ui) = weak.upgrade() { watch::open_hero(&ui); } });
+    let weak = ui.as_weak();
+    ui.on_held_popular(move |c| { if let Some(ui) = weak.upgrade() { discover::held_popular(&ui, c.id as usize); } });
     let weak = ui.as_weak();
     ui.on_open_popular(move |c| { if let Some(ui) = weak.upgrade() { discover::open_popular(&ui, c.id as usize); } });
     let weak = ui.as_weak();

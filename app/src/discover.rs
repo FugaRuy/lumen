@@ -27,7 +27,7 @@ pub struct Title {
 }
 
 #[derive(Clone)]
-struct Meta { typ: String, id: String, name: String, poster: String, sub: String }
+pub struct Meta { typ: String, id: String, name: String, poster: String, sub: String }
 
 thread_local! {
     /// The cards on the search screen, by card id.
@@ -62,6 +62,7 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ss.on_hold_card(move |mut c| {
         let (Some(ui), Some(m)) = (w.upgrade(), CARDS.with(|cs| cs.borrow().get(c.id as usize).cloned())) else { return };
+        if !m.typ.starts_with("your-") { return held_title(&ui, m); }
         (c.id, c.is_source) = (m.id.parse().unwrap_or(0), m.typ == "your-source");
         crate::watch::held(&ui, c, false);
     });
@@ -346,7 +347,7 @@ fn open_page(ui: &AppWindow, m: Meta, from: Option<i64>) {
     ds.set_seasons(ModelRc::default());
     ds.set_episodes(ModelRc::default());
     ds.set_season(0);
-    ds.set_can_follow(m.typ != "movie");
+    ds.set_can_follow(true);
     ds.set_can_mark(m.typ == "movie");
     ds.set_marked(false);
     ds.set_follow(false);
@@ -363,8 +364,7 @@ fn open_page(ui: &AppWindow, m: Meta, from: Option<i64>) {
     crate::rt().spawn(async move {
         let meta = engine.call("GET", &format!("/api/discover/meta/{}/{}", enc(&m.typ), enc(&m.id)), None).await;
         let have = engine.call("GET", &format!("/api/discover/have/{}", enc(&m.id)), None).await.unwrap_or(json!({}));
-        let follows = if m.typ != "movie" { engine.call("GET", "/api/discover/follow", None).await.unwrap_or(json!([])) } else { json!([]) };
-        let following = follows.as_array().into_iter().flatten().any(|f| f["id"] == m.id.as_str());
+        let following = engine.app.db.follows().iter().any(|f| f.1 == m.id);
         // No add-on describes it (or it didn't answer): a movie still has its sources, a show what you have of it.
         let meta = if from.is_some() && m.typ == "movie" { Ok(meta.unwrap_or(json!({}))) } else { meta };
         if let (Some(source), true) = (from.filter(|_| m.typ != "movie"), meta.as_ref().map_or(true, |v| v["id"].is_null() && v["name"].is_null())) {
@@ -715,7 +715,7 @@ pub fn downloaded(n: Option<usize>) -> Vec<i64> {
 
 /// What following something does, depending on Settings → Notifications.
 pub fn following() -> &'static str {
-    if crate::settings::engine_flag("follow_download") { "Following — new episodes download by themselves" } else { "Following — you'll be told about new episodes" }
+    if crate::settings::engine_flag("follow_download") { "Following. New episodes download by themselves" } else { "Following. You'll be told about new episodes" }
 }
 
 pub fn toggle_follow(ui: &AppWindow) {
@@ -723,13 +723,56 @@ pub fn toggle_follow(ui: &AppWindow) {
     let ds = ui.global::<DetailState>();
     let on = !ds.get_follow();
     ds.set_follow(on);
-    let Some(body) = crate::detail::with_title(|t| json!({ "type": t.typ, "id": t.id, "name": t.name, "poster": t.poster, "on": on })) else { return };
-    let w = ui.as_weak();
-    crate::rt().spawn(async move {
-        let _ = engine.call("POST", "/api/discover/follow", Some(body)).await;
-        crate::toast(w, if on { following().into() } else { "Not following any more".into() });
+    let Some(m) = crate::detail::with_title(|t| Meta { typ: t.typ.clone(), id: t.id.clone(), name: t.name.clone(), poster: t.poster.clone(), sub: String::new() }) else { return };
+    save(ui, &engine, m, on);
+}
+
+/// Into "Your list" in Watch, or out of it: a movie to see later, a show whose new episodes you want to hear about.
+fn save(ui: &AppWindow, engine: &lumen::Embedded, m: Meta, on: bool) {
+    engine.app.db.follow_set(&m.typ, &m.id, &m.name, &m.poster, on);
+    crate::watch::refresh(ui.as_weak());
+    crate::watch::list_changed(ui);
+    let ds = ui.global::<DetailState>();
+    if crate::detail::with_title(|t| t.id == m.id) == Some(true) { ds.set_follow(on); }
+    let said = match (on, m.typ == "movie") { (true, true) => "Saved in Watch → Your list".to_string(), (true, false) => following().into(), (false, true) => "Taken out of your list".into(), (false, false) => "Not following any more".into() };
+    if on { return crate::toast(ui.as_weak(), said); }
+    crate::toast_with(ui.as_weak(), said, "Undo", move |ui| if let Some(e) = crate::ENGINE.get().cloned() { save(ui, &e, m.clone(), true) });
+}
+
+/// What you saved or follow and don't have in your library yet (once you have, it's under Shows or Movies). The newest first.
+pub fn saved(engine: &lumen::Embedded) -> Vec<(Meta, String)> {
+    let have = engine.app.db.sources().unwrap_or_default();
+    let mut l = engine.app.db.follows();
+    l.sort_by_key(|f| std::cmp::Reverse(f.4));
+    let mine = |typ: &str, id: &str| have.iter().any(|s| s.url == format!("show:{typ}:{id}") || s.url == format!("movie:{typ}:{id}"));
+    // (a movie you marked as watched has been there long enough)
+    l.into_iter().filter(|(typ, id, ..)| !mine(typ, id) && !(typ == "movie" && engine.app.db.seen(id).contains(id)))
+        .map(|(typ, id, name, poster, ..)| { let p = poster.clone(); (Meta { sub: if typ == "movie" { "Movie".into() } else { "Show".into() }, typ, id, name, poster }, p) }).collect()
+}
+pub fn card_of(m: &Meta) -> (String, String) { (m.name.clone(), m.sub.clone()) }
+pub fn id_of(m: &Meta) -> &str { &m.id }
+pub fn open_saved(ui: &AppWindow, m: Meta) { open_title(ui, m) }
+
+/// A finger held on the poster of something from the catalogs.
+pub fn held_title(ui: &AppWindow, m: Meta) {
+    let Some(engine) = engine() else { return };
+    let ic = ui.global::<crate::Icons>();
+    let on = engine.app.db.follows().iter().any(|f| f.1 == m.id);
+    let mut rows = vec![crate::menu::row("open", ic.get_info(), "Open its page")];
+    if m.typ != "podcast" {
+        rows.push(match (m.typ == "movie", on) {
+            (true, false) => crate::menu::row2("save", ic.get_bookmark(), "Save for later", "In Watch → Your list"),
+            (true, true) => crate::menu::row("save", ic.get_bookmark_fill(), "Take out of your list"),
+            (false, false) => crate::menu::row2("save", ic.get_bookmark(), "Follow", if crate::settings::engine_flag("follow_download") { "New episodes download by themselves" } else { "You'll be told about new episodes" }),
+            (false, true) => crate::menu::row("save", ic.get_bookmark_fill(), "Stop following"),
+        });
+    }
+    crate::menu::open(ui, &m.name.clone(), &m.sub.clone(), rows, move |ui, k| match k {
+        "open" => if m.typ == "podcast" { open_podcast(ui, m.clone()) } else { open_title(ui, m.clone()) },
+        _ => save(ui, &engine, m.clone(), !on),
     });
 }
+pub fn held_popular(ui: &AppWindow, i: usize) { if let Some(m) = POPULAR.with(|p| p.borrow().get(i).cloned()) { held_title(ui, m); } }
 
 // ------------------------------------------------------------------ sources (every stream found)
 
@@ -808,8 +851,8 @@ fn src_item(st: &Value, best: bool) -> crate::SrcItem {
     let mut tags = vec![];
     let cam = a["cam"] == true;
     let dead = a["seeders"].as_i64() == Some(0);
-    if cam { tags.push("Cam copy — poor quality".to_string()); }
-    if dead { tags.push("No seeders — may not start".to_string()); }
+    if cam { tags.push("Filmed in a cinema: poor quality".to_string()); }
+    if dead { tags.push("Nobody shares it now, may not start".to_string()); }
     if a["hdr"] == true { tags.push("HDR".into()); }
     for (key, name) in [("hevc", "HEVC"), ("av1", "AV1")] {
         if a[key] == true { tags.push(if lumen::yt::device::lacks(key) { format!("{name}, heavy for this phone") } else { name.to_string() }); }

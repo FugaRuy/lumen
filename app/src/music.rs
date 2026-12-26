@@ -1469,7 +1469,7 @@ pub fn wire(ui: &AppWindow) {
             crate::toast(ui.as_weak(), "Adding to your library…".into());
             crate::rt().spawn(async move {
                 match engine.call("POST", "/api/music/add", Some(json!({ "url": url, "download": true }))).await {
-                    Ok(r) => crate::toast(w.clone(), format!("Downloading {} — see Downloads", songs_n(r["queued"].as_i64().unwrap_or(0)))),
+                    Ok(r) => crate::toast(w.clone(), format!("Downloading {}. See Downloads", songs_n(r["queued"].as_i64().unwrap_or(0)))),
                     Err(e) => crate::toast(w.clone(), format!("Couldn't download: {e}")),
                 }
                 let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { refresh(&ui); } });
@@ -1480,7 +1480,7 @@ pub fn wire(ui: &AppWindow) {
         let w = w.clone();
         crate::rt().spawn(async move {
             match engine.call("POST", "/api/music/download", Some(body)).await {
-                Ok(r) => crate::toast(w, if r["queued"].as_i64().unwrap_or(0) == 0 { "Already downloaded".into() } else { format!("Downloading {} — see Downloads", songs_n(r["queued"].as_i64().unwrap_or(0))) }),
+                Ok(r) => crate::toast(w, if r["queued"].as_i64().unwrap_or(0) == 0 { "Already downloaded".into() } else { format!("Downloading {}. See Downloads", songs_n(r["queued"].as_i64().unwrap_or(0))) }),
                 Err(e) => crate::toast(w, format!("Couldn't download: {e}")),
             }
         });
@@ -1735,7 +1735,7 @@ pub fn wire(ui: &AppWindow) {
                 let w = w.clone();
                 crate::rt().spawn(async move {
                     match engine.call("POST", "/api/music/download", Some(json!({ "ids": [id] }))).await {
-                        Ok(r) => crate::toast(w, if r["queued"].as_i64().unwrap_or(0) == 0 { "Already downloaded".into() } else { "Downloading — see Downloads".into() }),
+                        Ok(r) => crate::toast(w, if r["queued"].as_i64().unwrap_or(0) == 0 { "Already downloaded".into() } else { "Downloading. See Downloads".into() }),
                         Err(e) => crate::toast(w, format!("Couldn't download: {e}")),
                     }
                 });

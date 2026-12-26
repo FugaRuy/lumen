@@ -128,7 +128,7 @@ fn restart_after(w: Weak<AppWindow>, what: &'static str, f: impl FnOnce(&lumen::
     crate::rt().spawn(async move {
         let r = tokio::task::spawn_blocking(move || f(&engine.app)).await.map_err(anyhow::Error::from).and_then(|r| r);
         match r {
-            Ok(()) => { crate::toast(w, format!("{what} — Lumen is restarting…")); tokio::time::sleep(std::time::Duration::from_millis(1200)).await; crate::jvm::restart(); }
+            Ok(()) => { crate::toast(w, format!("{what}. Lumen is restarting…")); tokio::time::sleep(std::time::Duration::from_millis(1200)).await; crate::jvm::restart(); }
             Err(e) => { crate::toast(w.clone(), format!("{e}")); crate::settings::reload(w); }
         }
     });
@@ -153,7 +153,7 @@ pub fn redownload(ui: &AppWindow) {
     crate::rt().spawn(async move {
         let ids = lumen::backup::missing(&engine.app);
         match engine.call("POST", "/api/items/bulk", Some(json!({ "ids": ids, "action": "download" }))).await {
-            Ok(r) => { lumen::backup::clear_missing(&engine.app); crate::toast(w.clone(), format!("Downloading {} again — see Downloads", r["count"])); }
+            Ok(r) => { lumen::backup::clear_missing(&engine.app); crate::toast(w.clone(), format!("Downloading {} again. See Downloads", r["count"])); }
             Err(e) => crate::toast(w.clone(), format!("Couldn't start: {e}")),
         }
         crate::settings::reload(w);

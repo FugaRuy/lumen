@@ -596,7 +596,7 @@ pub fn wire(ui: &AppWindow) {
                 ui.global::<SettingsState>().set_busy(true);
                 crate::rt().spawn(async move {
                     match engine.call("POST", "/api/addons", Some(json!({ "url": crate::discover::TORRENTIO }))).await {
-                        Ok(_) => crate::toast(w.clone(), "Added Torrentio — movies and episodes now list their torrents".into()),
+                        Ok(_) => crate::toast(w.clone(), "Added Torrentio. Movies and episodes now list their torrents".into()),
                         Err(e) => crate::toast(w.clone(), format!("Couldn't add it: {e}")),
                     }
                     reload(w);

@@ -139,7 +139,7 @@ async fn trakt_poll(app: App, device_code: String, mut every: u64, until: i64) {
             }
             400 => {} // still waiting for you
             429 => every += 1,
-            _ => { let mut a = acct(&app, "trakt"); a["error"] = json!("Trakt sign-in was refused or expired — try Connect again"); save_acct(&app, "trakt", &a); return; }
+            _ => { let mut a = acct(&app, "trakt"); a["error"] = json!("Trakt sign-in was refused or expired. Try Connect again"); save_acct(&app, "trakt", &a); return; }
         }
     }
 }
@@ -153,7 +153,7 @@ pub async fn anilist_token(app: &App, token: &str) -> Result<String> {
     save_acct(app, "anilist", &a);
     let v = match anilist(app, "query{Viewer{id name}}", json!({})).await {
         Ok(v) => v,
-        Err(e) => { disconnect_with(app, "anilist", "AniList didn't accept the sign-in — press Connect again"); return Err(e); }
+        Err(e) => { disconnect_with(app, "anilist", "AniList didn't accept the sign-in. Press Connect again"); return Err(e); }
     };
     a["user"] = v["Viewer"]["name"].clone();
     a.as_object_mut().map(|o| o.remove("error"));
@@ -162,7 +162,7 @@ pub async fn anilist_token(app: &App, token: &str) -> Result<String> {
 }
 
 pub async fn mal_callback(app: &App, code: &str, state: &str) -> Result<String> {
-    let (_, verifier) = pending().lock().remove(state).ok_or_else(|| anyhow!("This sign-in link is old — press Connect again in Lumen"))?;
+    let (_, verifier) = pending().lock().remove(state).ok_or_else(|| anyhow!("This sign-in link is old. Press Connect again in Lumen"))?;
     let a = acct(app, "mal");
     let mut form = vec![("client_id", s(&a, "client_id")), ("grant_type", "authorization_code".into()), ("code", code.to_string()),
                         ("redirect_uri", redirect(app, "mal")), ("code_verifier", verifier)];
@@ -195,7 +195,7 @@ async fn anilist(app: &App, query: &str, vars: Value) -> Result<Value> {
     let code = r.status();
     let v: Value = r.json().await.unwrap_or_default();
     if let Some(e) = v["errors"].as_array().and_then(|e| e.first()) {
-        if code.as_u16() == 401 || e["status"].as_i64() == Some(401) { disconnect_with(app, "anilist", "AniList signed you out — press Connect again"); }
+        if code.as_u16() == 401 || e["status"].as_i64() == Some(401) { disconnect_with(app, "anilist", "AniList signed you out. Press Connect again"); }
         bail!("AniList: {}", e["message"].as_str().unwrap_or("error"));
     }
     if !code.is_success() { bail!("AniList answered {code}"); }
@@ -225,7 +225,7 @@ async fn refresh_if_needed(app: &App, svc: &str) -> Result<()> {
         _ => return Ok(()),
     };
     if r.status().as_u16() == 400 || r.status().as_u16() == 401 {
-        disconnect_with(app, svc, &format!("{} signed you out — press Connect again", name(svc)));
+        disconnect_with(app, svc, &format!("{} signed you out. Press Connect again", name(svc)));
         bail!("{} signed you out", name(svc));
     }
     let t: Value = r.error_for_status()?.json().await?;
@@ -246,7 +246,7 @@ async fn mal_req(app: &App, method: reqwest::Method, path: &str, form: Option<Ve
     if let Some(f) = form { rq = rq.form(&f); }
     let r = rq.send().await.context("Couldn't reach MyAnimeList")?;
     let st = r.status();
-    if st.as_u16() == 401 { disconnect_with(app, "mal", "MyAnimeList signed you out — press Connect again"); bail!("MyAnimeList signed you out"); }
+    if st.as_u16() == 401 { disconnect_with(app, "mal", "MyAnimeList signed you out. Press Connect again"); bail!("MyAnimeList signed you out"); }
     if st.as_u16() == 404 { return Ok(Value::Null); }
     let v: Value = r.json().await.unwrap_or_default();
     if !st.is_success() { bail!("MyAnimeList: {}", v["message"].as_str().or(v["error"].as_str()).unwrap_or("error")); }
@@ -261,7 +261,7 @@ async fn trakt_req(app: &App, method: reqwest::Method, path: &str, body: Option<
     if let Some(b) = body { rq = rq.json(&b); }
     let r = rq.send().await.context("Couldn't reach Trakt")?;
     let st = r.status();
-    if st.as_u16() == 401 { disconnect_with(app, "trakt", "Trakt signed you out — press Connect again"); bail!("Trakt signed you out"); }
+    if st.as_u16() == 401 { disconnect_with(app, "trakt", "Trakt signed you out. Press Connect again"); bail!("Trakt signed you out"); }
     if !st.is_success() { bail!("Trakt answered {st}"); }
     Ok(r.json().await.unwrap_or_default())
 }

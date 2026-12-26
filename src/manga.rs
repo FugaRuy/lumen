@@ -174,7 +174,7 @@ fn prefs(app: &App) -> HashMap<String, (bool, bool, String)> {
 }
 
 pub fn get_source(app: &App, id: &str) -> Result<Src> {
-    all_sources(app).into_iter().find(|s| s.id == id).ok_or_else(|| anyhow!("The source “{id}” isn't installed any more — install it again from Browse → Sources, or migrate this manga"))
+    all_sources(app).into_iter().find(|s| s.id == id).ok_or_else(|| anyhow!("The source “{id}” isn't installed any more. Install it again from Browse → Sources, or migrate this manga"))
 }
 
 pub fn install(app: &App, def: &Value, origin: &str) -> Result<Src> {
@@ -232,7 +232,7 @@ pub async fn refresh(app: &App, id: i64, details: bool, chapters: bool) -> Resul
     }
     if !chapters { return Ok(Refreshed { new: vec![], total: 0 }); }
     let list = match ready { Some(l) => l, None => msrc::chapters(&src, &m.url).await? };
-    if list.is_empty() { bail!("No chapters were found — the site may have changed, or this title has none yet"); }
+    if list.is_empty() { bail!("No chapters were found. The site may have changed, or this title has none yet"); }
     let first_time = one::<i64>(app, "SELECT COUNT(*) FROM items WHERE source_id=?1", &[&id]).unwrap_or(0) == 0;
     let mark_new = !first_time && m.in_library;
     let mut new = vec![];
@@ -446,7 +446,7 @@ async fn img_handler(State(app): State<App>, Path(key): Path<String>) -> Respons
         return bytes(mime, b, 86_400 * 7);
     }
     let Some((src, url, referer)) = registry().lock().get(&key).cloned() else {
-        return (StatusCode::GONE, "This picture link expired — reopen the chapter").into_response();
+        return (StatusCode::GONE, "This picture link expired. Reopen the chapter").into_response();
     };
     match get_picture(&app, &src, &url, &referer).await {
         Ok((b, mime)) => {
@@ -827,7 +827,7 @@ async fn source_set(State(app): State<App>, Path(id): Path<String>, Json(b): Jso
 async fn source_remove(State(app): State<App>, Path(id): Path<String>) -> R {
     let n = exec(&app, "DELETE FROM msources WHERE id=?1", &[&id]);
     sources_changed();
-    if n == 0 { return Err(anyhow!("Built-in sources can't be removed — you can switch them off instead").into()); }
+    if n == 0 { return Err(anyhow!("Built-in sources can't be removed. You can switch them off instead").into()); }
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -969,7 +969,7 @@ fn manga_json(app: &App, id: i64) -> Option<Value> {
     if let Some(site) = v["url"].as_str().and_then(|u| u.strip_prefix("mihon:")).and_then(|r| r.split_once(':')).map(|x| x.0.to_string()) {
         v["mihon_site"] = json!(site);
         v["src_name"] = json!(format!("{site} (from your Mihon backup)"));
-        v["warning"] = json!(format!("This came from your Mihon backup, from “{site}”, which isn't added in Lumen yet. Add that site (Browse → Add a site), or use ⋯ → Migrate to find it on a source you have — your read chapters come along."));
+        v["warning"] = json!(format!("This came from your Mihon backup, from “{site}”, which isn't added in Lumen yet. Add that site (Browse → Add a site), or use ⋯ → Migrate to find it on a source you have. Your read chapters come along."));
         return Some(v);
     }
     v["src_name"] = json!(name);
@@ -1137,7 +1137,7 @@ async fn chapter_pages(State(app): State<App>, Path(id): Path<i64>) -> R {
     }
     let m = m.ok_or_else(|| anyhow!("This chapter has no manga"))?;
     if m.msrc == LOCAL || m.msrc == LINK || m.msrc.is_empty() {
-        return Err(anyhow!("Download this chapter first — it can't be read online").into());
+        return Err(anyhow!("Download this chapter first. It can't be read online").into());
     }
     let src = get_source(&app, &m.msrc)?;
     let pages = pages_of(&app, &src, &it.url).await?;

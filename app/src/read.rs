@@ -707,7 +707,7 @@ fn book_add(ui: &AppWindow, i: usize, download: bool) {
         match engine.call("POST", "/api/read/add", Some(json!({ "section": section, "url": url, "hint": x, "download": download }))).await {
             Ok(v) => {
                 let q = v["queued"].as_i64().unwrap_or(0);
-                crate::toast(w.clone(), if q > 0 { format!("Downloading “{}” — tap it on the Read tab when it's ready", v["title"].as_str().unwrap_or("")) } else { format!("Added “{}”", v["title"].as_str().unwrap_or("")) });
+                crate::toast(w.clone(), if q > 0 { format!("Downloading “{}”. Tap it on the Read tab when it's ready", v["title"].as_str().unwrap_or("")) } else { format!("Added “{}”", v["title"].as_str().unwrap_or("")) });
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = w.upgrade() else { return };
                     refresh(&ui);
@@ -866,7 +866,7 @@ pub fn wire(ui: &AppWindow) {
             let r = if manga { engine.call("POST", &format!("/api/manga/m/{id}/download"), Some(json!({ "what": what.as_str() }))).await }
                     else { engine.call("POST", "/api/read/download", Some(json!({ "source": id }))).await };
             match r {
-                Ok(v) => crate::toast(w.clone(), match v["queued"].as_i64() { Some(0) => "Nothing new to download".into(), Some(n) => format!("Downloading {n} — see Downloads"), None => "Downloading — see Downloads".into() }),
+                Ok(v) => crate::toast(w.clone(), match v["queued"].as_i64() { Some(0) => "Nothing new to download".into(), Some(n) => format!("Downloading {n}. See Downloads"), None => "Downloading. See Downloads".into() }),
                 Err(e) => crate::toast(w.clone(), format!("Couldn't download: {}", crate::manga::plain(&e.to_string()))),
             }
             let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { load_page(&ui, false); } });
@@ -897,7 +897,7 @@ pub fn wire(ui: &AppWindow) {
             if manga && !on { crate::undo::call(w, "POST", &format!("/api/manga/m/{id}/library"), Some(json!({ "in": false })), |_| "Removed from your library".into(), |ui| { load_page(ui, false); refresh(ui); }).await; return; }
             let _ = if manga { engine.call("POST", &format!("/api/manga/m/{id}/library"), Some(json!({ "in": on }))).await }
                     else { engine.call("POST", &format!("/api/sources/{id}"), Some(json!({ "follow": on }))).await };
-            crate::toast(w.clone(), if on { if manga { "In your library — new chapters show in Updates".into() } else { "Following — new items download by themselves".into() } } else if manga { "Removed from your library".into() } else { "Not following".into() });
+            crate::toast(w.clone(), if on { if manga { "In your library. New chapters show in Updates".into() } else { "Following. New ones download by themselves".into() } } else if manga { "Removed from your library".into() } else { "Not following".into() });
         });
     });
     let w = ui.as_weak();

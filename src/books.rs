@@ -814,7 +814,7 @@ async fn direct_file(app: &App, job: &Job, it: &crate::db::Item, dir: &Path, mut
     if res.status() == reqwest::StatusCode::UNAUTHORIZED { bail!("{} wants your name and password. Remove it in Read → Books → Browse and add it again with them", host_of(&it.url)); }
     let res = res.error_for_status()?;
     let ct = res.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    if ct.contains("text/html") && !it.url.contains(".htm") { bail!("That link opens a web page, not a file — it may need a login or the book isn't free"); }
+    if ct.contains("text/html") && !it.url.contains(".htm") { bail!("That link opens a web page, not a file. It may need a login or the book isn't free"); }
     let resumed = res.status() == reqwest::StatusCode::PARTIAL_CONTENT;
     let total = res.content_length().map(|l| l + if resumed { have } else { 0 });
     let mut f = tokio::fs::OpenOptions::new().create(true).write(true).append(resumed).truncate(!resumed).open(&part).await?;
@@ -993,7 +993,7 @@ fn local_item(app: &App, sid: i64, section: &str, path: &Path, title: &str) -> R
 /// Save a chapter, a whole series, or a book in a format you choose. Returns the file made.
 pub async fn export(app: &App, ids: &[i64], format: &str, name: &str) -> Result<PathBuf> {
     let items: Vec<crate::db::Item> = ids.iter().filter_map(|i| app.db.item(*i)).filter(|i| i.status == "done" && !i.file.is_empty()).collect();
-    if items.is_empty() { bail!("Download it first — there's nothing saved to export yet"); }
+    if items.is_empty() { bail!("Download it first. There's nothing saved to export yet"); }
     let out_dir = PathBuf::from(app.settings().media_dir).join("Exports");
     std::fs::create_dir_all(&out_dir)?;
     let series = items[0].source_id.and_then(|x| app.db.source(x)).filter(|s| !s.url.starts_with("lumen:") && items.len() > 1).map(|s| s.title);

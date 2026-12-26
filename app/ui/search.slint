@@ -14,7 +14,7 @@ export global SearchState {
     callback search(string);
     callback edited(string);
     callback open-card(Card);
-    callback hold-card(Card);        // only what's in your library
+    callback hold-card(Card);
     callback back();
 }
 
@@ -65,7 +65,6 @@ export component SearchScreen inherits Page {
                 for s in SearchState.rows: ShelfRow {
                     shelf: s;
                     more: false;
-                    can-hold: s.key == "yours";
                     open(c) => { SearchState.open-card(c); }
                     held(c, k) => { SearchState.hold-card(c); }
                 }
