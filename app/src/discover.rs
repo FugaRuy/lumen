@@ -48,6 +48,8 @@ pub fn wire(ui: &AppWindow) {
     // Back from the search field: same order as everywhere (player → page → search).
     ss.on_back(move || { if let Some(ui) = w.upgrade() { if !ui.invoke_back() { close(&ui); } } });
     let w = ui.as_weak();
+    ss.on_add_source(move || if let Some(ui) = w.upgrade() { crate::connect::open(&ui, ""); });
+    let w = ui.as_weak();
     ss.on_search(move |q| { if let Some(ui) = w.upgrade() { crate::past::add(&ui, "watch", &q); search(&ui, q.to_string()); } });
     let w = ui.as_weak();
     ss.on_edited(move |q| {
@@ -75,7 +77,10 @@ pub fn wire(ui: &AppWindow) {
 pub fn open(ui: &AppWindow) {
     let ss = ui.global::<SearchState>();
     ss.set_open(true);
-    if ss.get_rows().row_count() == 0 && ss.get_query().is_empty() { search(ui, String::new()); }
+    // (an empty field each time, not what you looked for yesterday: that's in the list of past searches)
+    let old = !ss.get_query().is_empty();
+    if old { ss.set_query("".into()); }
+    if old || ss.get_rows().row_count() == 0 { search(ui, String::new()); }
 }
 
 pub fn close(ui: &AppWindow) {
@@ -197,6 +202,7 @@ fn search(ui: &AppWindow, q: String) {
     let ss = ui.global::<SearchState>();
     ss.set_busy(true);
     ss.set_note("".into());
+    ss.set_none(false);
     let n = SEARCH_N.with(|s| { let mut s = s.borrow_mut(); *s += 1; *s });
     let w = ui.as_weak();
     let scale = ui.window().scale_factor();
@@ -215,7 +221,7 @@ fn search(ui: &AppWindow, q: String) {
             Ok(v) => {
                 groups = group(&v, q.is_empty());
                 podcasts(&mut groups, &pods);
-                if groups.is_empty() { note = if q.is_empty() { "Nothing to show yet — add a source in Settings → Add-ons".into() } else { format!("Nothing found for “{q}”{}", if pods.is_err() { ". Podcasts couldn't be searched just now." } else { "" }) }; }
+                if groups.is_empty() { note = if q.is_empty() { NONE.into() } else { format!("Nothing found for “{q}”{}", if pods.is_err() { ". Podcasts couldn't be searched just now." } else { "" }) }; }
             }
             Err(e) => { podcasts(&mut groups, &pods); if groups.is_empty() { note = if crate::net::off() { "No internet".into() } else { lumen::words::once(&format!("Couldn't search: {e}")) }; } }
         }
@@ -255,9 +261,12 @@ fn show_found(w: &slint::Weak<AppWindow>, n: u64, groups: Vec<(String, Vec<Meta>
         CARDS.with(|c| *c.borrow_mut() = all);
         ss.set_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
         ss.set_busy(!done);
+        ss.set_none(note == NONE);
         ss.set_note(note.into());
     });
 }
+/// No add-on yet: the page says so, with a button to add one.
+const NONE: &str = "none";
 
 const PODCASTS: &str = "Podcasts";
 const YOURS: &str = "In your library";

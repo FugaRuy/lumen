@@ -451,6 +451,20 @@ pub fn slow_turn(ui: slint::Weak<AppWindow>, after: Duration, turn: u64) {
 }
 pub fn fail_turn(ui: slint::Weak<AppWindow>, msg: String, turn: u64) { if is_turn(turn) { fail(ui, msg); } }
 
+/// Another video than the last one: nothing of that one stays on the screen (its chapters, its episodes, its end).
+fn another(ui: &AppWindow) {
+    let ps = ui.global::<PlayerState>();
+    ps.set_has_chapters(false);
+    forget_peeks(ui);
+    whole_bar(&ps);
+    ps.set_chapter("".into());
+    ps.set_skip_label("".into());
+    (ps.set_has_prev(false), ps.set_has_next(false), ps.set_has_episodes(false), ps.set_has_next_picture(false));
+    ps.set_quality_label("".into());
+    ps.set_ends("".into());
+    menu::forget();
+}
+
 /// Opens the player straight away with a message (e.g. while a stream is being picked). Stops what was playing.
 pub fn show_loading(ui: &AppWindow, title: &str, text: &str) -> u64 {
     let turn = next_turn();
@@ -479,15 +493,8 @@ pub fn show_loading(ui: &AppWindow, title: &str, text: &str) -> u64 {
     ps.set_locked(false);
     ps.set_sheet("".into());
     ps.set_show_next_card(false);
-    ps.set_has_chapters(false);
-    forget_peeks(ui);
-    whole_bar(&ps);
-    ps.set_chapter("".into());
-    ps.set_skip_label("".into());
+    another(ui);
     ps.set_sync(false);
-    (ps.set_has_prev(false), ps.set_has_next(false), ps.set_has_episodes(false), ps.set_has_next_picture(false));
-    ps.set_ends("".into());
-    menu::forget();
     crate::clip::shut(ui, false);
     activity(ui);
     crate::fit::fresh();
@@ -593,9 +600,11 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
     if crate::cast::on() { let _ = ui.upgrade_in_event_loop(move |ui| crate::cast::send(&ui, id, from)); return; }
     let waits = WAITS.swap(false, Relaxed);
     crate::music::pause();
-    LAST.store(id, Relaxed);
+    let other = LAST.swap(id, Relaxed) != id;
     let Some(engine) = crate::ENGINE.get().cloned() else { return };
-    let shared = engine.app.db.item(id).is_some_and(|i| i.status != "done" && i.url.starts_with("torrent:"));
+    let it = engine.app.db.item(id);
+    let shared = it.as_ref().is_some_and(|i| i.status != "done" && i.url.starts_with("torrent:"));
+    let name = it.map(|i| i.title).unwrap_or_default();
     let why = if !why.is_empty() { why.to_string() } else if shared { "Looking for people who share this…".into() } else { "Loading…".to_string() };
     let turn = next_turn();
     let draws_before = crate::video::DRAWS.load(Relaxed);
@@ -604,6 +613,10 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = ui2.upgrade() {
                 let ps = ui.global::<PlayerState>();
+                if other {
+                    another(&ui);
+                    if !ps.get_page() && !(ps.get_open() && ps.get_loading()) { ps.set_title(name.into()); ps.set_subtitle("".into()); }
+                }
                 ps.set_open(true);
                 ps.set_loading(true);
                 ps.set_loading_text(why.into());
@@ -1248,9 +1261,9 @@ fn info(m: &Mpv) -> Vec<Track> {
     let bits = if ["pixelformat", "hw-pixelformat"].iter().any(|k| s(&format!("video-params/{k}")).contains("10")) { " · 10-bit" } else { "" };
     rows.push(("Picture", if matches!(s("vid").as_str(), "no" | "") { "off".into() } else { format!("{} · {:.0}×{:.0} · {:.0} fps{hdr}{bits}", s("video-format"), n("width"), n("height"), n("container-fps")) }));
     rows.push(("Decoded by", match s("hwdec-current").as_str() { "" | "no" => "the processor".into(), h => format!("the video chip ({h})") }));
-    rows.push(("Drawing", format!("{} drawn, {:.0} skipped, brightest {}{}", crate::video::DRAWS.load(Relaxed), n("frame-drop-count") + n("decoder-frame-drop-count"), crate::video::BRIGHTEST.load(Relaxed), if s("gpu-dumb-mode") == "yes" { ", simple mode" } else { "" }) + &match HELPED.load(Relaxed) { 0 => String::new(), n => format!(", set going again {n}×") }));
-    rows.push(("Sound", if matches!(s("aid").as_str(), "no" | "") { "off".into() } else { format!("{} · {:.0} channels · {}", s("audio-codec-name"), n("audio-params/channel-count"), s("current-ao")) }));
-    rows.push(("Clocks", format!("{} · {} new pictures", clocks(m), crate::video::NEW.load(Relaxed))));
+    rows.push(("Drawing", format!("{} of {} drawn, {:.0} skipped, brightest {}{}", crate::video::DRAWS.load(Relaxed), crate::video::NEW.load(Relaxed), n("frame-drop-count") + n("decoder-frame-drop-count"), crate::video::BRIGHTEST.load(Relaxed), if s("gpu-dumb-mode") == "yes" { ", simple mode" } else { "" }) + &match HELPED.load(Relaxed) { 0 => String::new(), n => format!(", set going again {n}×") }));
+    rows.push(("Sound", if matches!(s("aid").as_str(), "no" | "") { "off".into() } else { format!("{} · {} · {}", s("audio-codec-name"), match n("audio-params/channel-count") as i64 { 1 => "mono".into(), 2 => "stereo".into(), 6 => "5.1".into(), 8 => "7.1".into(), c => format!("{c} channels") }, s("current-ao")) }));
+    rows.push(("Clocks", clocks(m)));
     rows.push(("Ready ahead", format!("{:.0} s", n("demuxer-cache-duration"))));
     rows.push(("Comes from", match &now {
         Some(x) if x.torrent.is_some() => crate::ENGINE.get().and_then(|e| lumen::torrent::waiting_for(&e.app, x.torrent.as_deref().unwrap_or(""))).map(|t| t.0).unwrap_or_else(|| "people who share it".into()),

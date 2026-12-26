@@ -267,12 +267,15 @@ component Player inherits Rectangle {
 
     // Double-tap: "+10 s" on the side that was tapped.
     if root.ripple-side != 0: Rectangle {
-        x: root.ripple-side < 0 ? -parent.width * 0.08 : parent.width * 0.66;
-        width: parent.width * 0.42;
-        y: -parent.height * 0.1;
-        height: parent.height * 1.2;
-        background: #ffffff1c;
-        border-radius: self.height / 2;
+        x: root.ripple-side < 0 ? 0 : parent.width - self.width;
+        width: parent.width * 0.36;
+        clip: true;
+        // (a piece of a big circle, that bulges to the middle)
+        Rectangle {
+            width: parent.height * 1.3; height: self.width; border-radius: self.width / 2;
+            x: root.ripple-side < 0 ? parent.width - self.width : 0;
+            background: #ffffff1c;
+        }
         VerticalLayout {
             alignment: center; spacing: 6px;
             Image { source: root.ripple-side < 0 ? Icons.replay-10 : Icons.forward-10; height: 40px; colorize: #ffffff; }
@@ -351,13 +354,13 @@ component Player inherits Rectangle {
                 border-radius: 17px;
                 ch := HorizontalLayout {
                     padding-left: 2px; spacing: 2px; alignment: start;
-                    Label { text: PlayerState.chapter != "" ? PlayerState.chapter : "Chapters"; color: #ffffff; font-size: 14px; font-weight: Type.medium; max-width: root.width * 0.42; overflow: elide; }
-                    Image { source: Icons.chevron-right; width: 20px; colorize: #ffffffb0; }
+                    Label { text: PlayerState.chapter != "" ? PlayerState.chapter : "Chapters"; color: #ffffff; font-size: 14px; font-weight: Type.medium; max-width: root.width * 0.42; overflow: elide; vertical-alignment: center; }
+                    Image { source: Icons.chevron-right; width: 20px; vertical-alignment: center; colorize: #ffffffb0; }
                 }
                 TouchArea { clicked => { root.open("chapters"); } }
             }
             Rectangle { horizontal-stretch: 1; }
-            Label { text: PlayerState.skip-label == "" && !(root.show-next-card && root.has-next) ? PlayerState.ends : ""; color: #ffffffb8; font-size: 13px; }
+            Label { text: PlayerState.skip-label == "" && !(root.show-next-card && root.has-next) ? PlayerState.ends : ""; color: #ffffffb8; font-size: 13px; vertical-alignment: center; }
         }
         // The bar, with the time on both sides of it (upright: under it).
         HorizontalLayout {

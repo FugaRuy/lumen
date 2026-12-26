@@ -111,6 +111,7 @@ pub fn act(ui: &AppWindow, key: &str) {
 /// A notification was tapped: goes there once the engine is ready.
 pub fn tapped() -> Option<Value> { engine()?; serde_json::from_str(&crate::jvm::news_tap()?).ok() }
 pub fn follow(ui: &AppWindow, v: Value) {
+    if v["to"] == "back1" { let r = ui.invoke_back(); println!("back: {r}"); return; } // (for tests: the Back gesture, once)
     if v["to"] == "panel" { crate::player::menu::open_panel(ui, v["page"].as_str().unwrap_or("more")); return; } // (for tests: over what's open)
     // Out of whatever is open (the same steps as Back, until there's nothing left to close).
     // ("over": tests, that look whether what's open stays underneath)

@@ -8,7 +8,9 @@ export global SearchState {
     in-out property <string> query;
     in-out property <bool> busy;
     in-out property <string> note;       // "No results", errors
+    in-out property <bool> none;         // no add-on at all, so nothing to show before you search
     in-out property <[Shelf]> rows;
+    callback add-source();
     callback search(string);
     callback edited(string);
     callback open-card(Card);
@@ -87,8 +89,9 @@ export component SearchScreen inherits Page {
         if SearchState.rows.length == 0 && !SearchState.busy: EmptyState {
             vertical-stretch: 1;
             icon: Icons.search;
-            title: SearchState.note != "" ? SearchState.note : "Find something to watch";
-            body: SearchState.note != "" ? "" : "Movies and shows from Cinemeta and your add-ons, and podcasts by name. Tap one for its episodes.";
+            title: SearchState.none ? "No movies or shows yet" : SearchState.note != "" ? SearchState.note : "Find something to watch";
+            body: SearchState.none ? "Movies and shows come from add-ons, and you don't have one yet. You can already search for podcasts." : SearchState.note != "" ? "" : "Movies and shows from your add-ons, and podcasts by name. Tap one for its episodes.";
+            action: SearchState.none ? "Add a source" : ""; clicked => { SearchState.add-source(); }
         }
         if SearchState.rows.length > 0: Flickable {
             vertical-stretch: 1;
