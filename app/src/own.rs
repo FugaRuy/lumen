@@ -19,6 +19,9 @@ fn n_of(kind: &str) -> usize { if kind == "music" { 1 } else { 0 } }
 fn added() -> Vec<(String, PathBuf)> {
     local()["own_folders"].as_array().into_iter().flatten().filter_map(|x| x.as_str()?.split_once(':').map(|(k, p)| (k.to_string(), PathBuf::from(p)))).collect()
 }
+/// How many folders you added, and whether Lumen has been able to look in them since it started.
+pub fn folders(kind: &str) -> usize { added().iter().filter(|x| x.0 == kind).count() }
+pub fn seen(kind: &str) -> bool { FOUND.lock()[n_of(kind)].is_some() }
 fn save_added(v: &[(String, PathBuf)]) {
     crate::settings::keep("own_folders", json!(v.iter().map(|(k, p)| format!("{k}:{}", p.display())).collect::<Vec<_>>()));
 }

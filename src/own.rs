@@ -74,7 +74,7 @@ pub async fn add_books(app: &App, section: &str, files: &[PathBuf]) -> Result<(u
     let name = match section { "book" => "Books", "novel" => "Novels", "manga" => "Comics", "audiobook" => "Audiobooks", _ => bail!("Unknown section") };
     let root = PathBuf::from(app.settings().media_dir).join("My files").join(name);
     std::fs::create_dir_all(&root)?;
-    let mut bad = vec![];
+    let (mut bad, mut back) = (vec![], 0);
     for f in files {
         let file = f.file_name().unwrap_or_default().to_string_lossy().to_string();
         let kind = crate::reader::kind_of(f);
@@ -88,11 +88,13 @@ pub async fn add_books(app: &App, section: &str, files: &[PathBuf]) -> Result<(u
         }
         std::fs::create_dir_all(&dir)?;
         let to = dir.join(&file);
+        // One that was in the library but whose file was gone: it's there again, with your place in it.
+        if !to.exists() && app.db.has_url(&format!("file:{}", to.display())) { back += 1; }
         if std::fs::rename(f, &to).is_err() { std::fs::copy(f, &to)?; let _ = std::fs::remove_file(f); }
     }
     if bad.len() == files.len() { return Ok((0, bad)); }
     let r = crate::books::import_folder(app, section, &root.to_string_lossy()).await?;
-    Ok((r["added"].as_u64().unwrap_or(0) as usize, bad))
+    Ok((r["added"].as_u64().unwrap_or(0) as usize + back, bad))
 }
 
 #[cfg(test)]

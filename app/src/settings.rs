@@ -369,7 +369,9 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
                 if lumen::backup::can_undo(&e.app) { v.push(action("backup-undo", "Undo the last restore", "Goes back to the library from before it", "Undo", false)); }
             }
             v.push(header("What's in it"));
-            v.push(info("Library, progress, history, playlists, sources and settings", "Not your downloaded files. You sign in to Trakt, AniList and MyAnimeList again on a new phone."));
+            v.push(info("Library, progress, history, playlists, sources and settings", "And covers you chose yourself. Not what you downloaded: that can be downloaded again. You sign in to YouTube, Trakt, AniList and MyAnimeList again."));
+            let (n, bytes, left) = extra["books"].as_array().map(|a| (a[0].as_u64().unwrap_or(0), a[1].as_u64().unwrap_or(0), a[2].as_u64().unwrap_or(0))).unwrap_or_default();
+            if n > 0 { v.push(info("Books and comics you added yourself", &format!("{n} {}, {}{}", if n == 1 { "file" } else { "files" }, crate::downloads::size(bytes), match left { 0 => String::new(), 1 => ". 1 bigger one doesn't fit: keep that yourself".into(), l => format!(". {l} bigger ones don't fit: keep those yourself") }))); }
             v.push(info("Keep the file to yourself", "It shows what you watch and read, and add-on links can hold private keys."));
             "Backup"
         }
@@ -812,7 +814,7 @@ fn load(ui: &AppWindow) {
         let track = engine.call("GET", "/api/track", None).await.map(|t| t["services"].clone()).unwrap_or(Value::Null);
         // (this one waits for yt-dlp to say its version, a few seconds the first time)
         let info_v = if ["", "advanced", "tools", "about"].contains(&here.as_str()) { engine.call("GET", "/api/info", None).await.unwrap_or(Value::Null) } else { Value::Null };
-        let extra = if here.starts_with("manga-") { crate::manga::fetch(&here).await } else if here == "torrents" { engine.call("GET", "/api/torrents/status", None).await.unwrap_or(Value::Null) } else { Value::Null };
+        let extra = if here.starts_with("manga-") { crate::manga::fetch(&here).await } else if here == "backup" { let e = engine.clone(); let b = tokio::task::spawn_blocking(move || lumen::backup::books(&e.app)).await.unwrap_or_default(); json!({ "books": [b.0, b.1, b.2] }) } else if here == "torrents" { engine.call("GET", "/api/torrents/status", None).await.unwrap_or(Value::Null) } else { Value::Null };
         let engine2 = engine.clone();
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = w.upgrade() else { return };

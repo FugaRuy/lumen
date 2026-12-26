@@ -162,7 +162,8 @@ component Row inherits Rectangle {
     if root.r.kind != "header" && root.r.kind != "page" && root.r.kind != "tiles" && root.r.kind != "foot" && root.r.kind != "logo" && root.r.kind != "empty" && root.r.kind != "big" && root.r.kind != "note": Rectangle {
         StateLayer { pressed: ta.pressed; }
         ta := TouchArea {
-            enabled: root.r.kind != "info" && (root.r.kind != "action" || root.r.action == "");
+            // (the whole row does what its button says; what takes something away only with the button itself)
+            enabled: root.r.kind != "info" && (root.r.kind != "action" || root.r.action == "" || !root.r.danger);
             clicked => {
                 if root.r.kind == "switch" { SettingsState.set-switch(root.r.key, !root.r.on); }
                 else if root.r.kind == "action" { SettingsState.action(root.r.key); }

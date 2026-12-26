@@ -69,6 +69,13 @@ fn rows(ui: &AppWindow) {
     }
     let names: Vec<String> = lumen::ytaccount::list(&e.app)["accounts"].as_array().into_iter().flatten().filter_map(|a| a["name"].as_str().map(String::from)).collect();
     v.push(BackRow { key: "yt".into(), title: "YouTube".into(), sub: if names.is_empty() { "Sign-ins are never in a backup".into() } else { format!("Signed in: {}", names.join(", ")).into() }, icon: ic.get_smart_display_fill(), button: "Sign in".into(), busy: false, done: !names.is_empty() });
+    // Folders of the phone: Android forgot that Lumen may look in them.
+    for (kind, title) in [("video", "Your own videos"), ("music", "Your own music")] {
+        let n = crate::own::folders(kind);
+        if n == 0 { continue; }
+        let ok = crate::own::seen(kind);
+        v.push(BackRow { key: format!("own-scan:{kind}").into(), title: title.into(), sub: if ok { "They play again".into() } else { format!("In {n} {} on this phone. Android asks once more whether Lumen may see them", if n == 1 { "folder" } else { "folders" }).into() }, icon: ic.get_folder_fill(), button: "Allow".into(), busy: false, done: ok });
+    }
     let n = lumen::backup::missing(&e.app).len();
     let going = GOT.get();
     if n > 0 || going > 0 { v.push(BackRow { key: "files".into(), title: "Your downloads".into(), sub: if going > 0 { format!("{going} are being downloaded again").into() } else { format!("{n} {} on the phone when you made the backup", if n == 1 { "file was" } else { "files were" }).into() }, icon: ic.get_download_fill(), button: "Get".into(), busy: false, done: going > 0 }); }
@@ -135,6 +142,7 @@ pub fn wire(ui: &AppWindow) {
         match k.as_str() {
             "yt" => ui.global::<crate::AccountState>().invoke_sign_in("youtube".into()),
             "files" => { if let Some(e) = engine() { GOT.set(lumen::backup::missing(&e.app).len()); } crate::backup::redownload(&ui); rows(&ui); }
+            k if k.starts_with("own-scan:") => crate::own::act(&ui, k),
             _ => {}
         }
     });

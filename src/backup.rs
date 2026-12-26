@@ -14,7 +14,54 @@ const FORMAT: u64 = 1;
 const APP_SETTINGS: &str = "app-settings.json";
 /// Far above any real library; stops a broken or hostile zip from filling the phone.
 const MAX_DB: u64 = 4 << 30;
+const MAX_OWN: u64 = 200 << 20;
 const UNDO: &str = "before-restore.db";
+
+/// Kept by entry number next to the library, and not made again by itself: covers you chose, and subtitles the phone wrote.
+const OWN: [(&str, &str); 2] = [("covers/own", ""), ("subs", "heard-")];
+const OLD_OWN: &str = "before-restore-files";
+/// What's there of it: ("subs/heard-12.srt", the file).
+fn own_files(base: &Path) -> Vec<(String, PathBuf)> {
+    OWN.iter().flat_map(|(d, start)| std::fs::read_dir(base.join(d)).into_iter().flatten().flatten().filter_map(move |e| {
+        let n = e.file_name().to_string_lossy().to_string();
+        (e.path().is_file() && n.starts_with(start) && !n.ends_with(".new")).then(|| (format!("{d}/{n}"), e.path()))
+    })).collect()
+}
+/// Is this one of those, by its name? (A backup can come from anywhere: nothing else is ever written.)
+fn own_name(n: &str) -> bool {
+    n.rsplit_once('/').is_some_and(|(d, f)| OWN.iter().any(|(o, start)| *o == d && f.starts_with(start)) && f.len() < 80 && f.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) && !f.contains(".."))
+}
+/// Books and comics you copied into Lumen: they go when it's uninstalled, and nobody else has them for you. The smallest
+/// first, until it's enough for one backup. (name in "My files", the file, its size)
+const MAX_BOOKS: u64 = 300 << 20;
+fn own_books(media: &str) -> (Vec<(String, PathBuf, u64)>, usize) {
+    let root = Path::new(media).join("My files");
+    let (mut dirs, mut l) = (vec![(root, 0)], vec![]);
+    while let Some((d, deep)) = dirs.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let (p, Ok(m)) = (e.path(), e.metadata()) else { continue };
+            if m.is_dir() { if deep < 6 { dirs.push((p, deep + 1)); } } else { l.push((p, m.len())); }
+        }
+    }
+    l.sort_by_key(|x| x.1);
+    let (all, mut room) = (l.len(), MAX_BOOKS);
+    let base = Path::new(media);
+    let l: Vec<_> = l.into_iter().take_while(|x| { let ok = x.1 <= room; if ok { room -= x.1; } ok }).filter_map(|(p, n)| Some((p.strip_prefix(base).ok()?.to_string_lossy().replace('\\', "/"), p, n))).collect();
+    let left = all - l.len();
+    (l, left)
+}
+/// For the Backup page: how many go along, how big, and how many don't fit.
+pub fn books(app: &App) -> (usize, u64, usize) { let (l, left) = own_books(&app.settings().media_dir); (l.len(), l.iter().map(|x| x.2).sum(), left) }
+/// A path that stays inside "My files", whatever the backup says.
+fn book_name(n: &str) -> bool { n.starts_with("My files/") && n.len() < 1000 && n.split('/').all(|p| !p.is_empty() && p != "." && p != "..") && !n.contains(['\\', '\0', ':']) }
+
+fn put_own(from: &Path, to: &Path, take: bool) {
+    for (n, f) in own_files(from) {
+        let t = to.join(n);
+        if let Some(d) = t.parent() { let _ = std::fs::create_dir_all(d); }
+        let _ = if take { std::fs::rename(&f, &t) } else { std::fs::copy(&f, &t).map(|_| ()) };
+    }
+}
 
 pub struct Made { pub path: PathBuf, pub size: u64, pub items: i64 }
 
@@ -63,12 +110,12 @@ fn scrub(c: &Connection) -> Result<()> {
 pub fn create(app: &App) -> Result<Made> {
     if crate::space::is_private(&app.data) { bail!("The private space goes along in the backup you make in the normal Lumen"); }
     let private = crate::space::pack(&app.data).context("couldn't copy the private space")?;
-    make(&app.data, &app.db.conn(), &app.data.join("tmp").join("backup"), private)
+    make(&app.data, &app.db.conn(), &app.data.join("tmp").join("backup"), private, true)
 }
 /// The same of a library that isn't running (the private space).
-pub(crate) fn zip_of(data: &Path, tmp: &Path) -> Result<Made> { make(data, &Connection::open(data.join("library.db"))?, tmp, None) }
+pub(crate) fn zip_of(data: &Path, tmp: &Path) -> Result<Made> { make(data, &Connection::open(data.join("library.db"))?, tmp, None, false) }
 
-fn make(data: &Path, db: &Connection, dir: &Path, private: Option<(Vec<u8>, Vec<u8>)>) -> Result<Made> {
+fn make(data: &Path, db: &Connection, dir: &Path, private: Option<(Vec<u8>, Vec<u8>)>, books: bool) -> Result<Made> {
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir)?;
     let snap = dir.join("library.db");
@@ -91,6 +138,23 @@ fn make(data: &Path, db: &Connection, dir: &Path, private: Option<(Vec<u8>, Vec<
     if let Ok(b) = std::fs::read(data.join(APP_SETTINGS)) {
         z.start_file(APP_SETTINGS, opt)?;
         z.write_all(&b)?;
+    }
+    let mut room = MAX_OWN;
+    for (n, f) in own_files(data) {
+        let Ok(b) = std::fs::read(&f) else { continue };
+        if !own_name(&n) || b.len() as u64 > room { continue; }
+        room -= b.len() as u64;
+        z.start_file(format!("own/{n}"), opt)?;
+        z.write_all(&b)?;
+    }
+    if books {
+        // (books are packed already)
+        let stored = opt.compression_method(zip::CompressionMethod::Stored);
+        for (n, f, _) in own_books(&read_settings(db).media_dir).0 {
+            let (true, Ok(mut f)) = (book_name(&n), File::open(&f)) else { continue };
+            z.start_file(format!("files/{n}"), stored)?;
+            std::io::copy(&mut f, &mut z)?;
+        }
     }
     if let Some((head, all)) = private {
         z.start_file(crate::space::HEAD, opt)?;
@@ -149,12 +213,32 @@ pub(crate) fn stage_into(data: &Path, db: &Db, cur: &Settings, file: &Path) -> R
             if n > MAX_DB { bail!("This backup is too big to be a Lumen library"); }
         }
         check(&to)?;
-        adapt(db, cur, &to, m["platform"].as_str() == Some(std::env::consts::OS))?;
         if let Ok(e) = z.by_name(APP_SETTINGS) {
             let mut b = vec![];
             e.take(1 << 20).read_to_end(&mut b)?;
             if serde_json::from_slice::<Value>(&b).is_ok_and(|v| v.is_object()) { std::fs::write(dir.join(APP_SETTINGS), b)?; }
         }
+        let names: Vec<String> = z.file_names().filter(|n| n.strip_prefix("own/").is_some_and(own_name)).map(String::from).collect();
+        let mut room = MAX_OWN;
+        for n in names {
+            let (Ok(e), t) = (z.by_name(&n), dir.join(&n)) else { continue };
+            if let Some(d) = t.parent() { std::fs::create_dir_all(d)?; }
+            room = room.saturating_sub(std::io::copy(&mut e.take(room), &mut File::create(&t)?)?);
+        }
+        // Your own books: back in Lumen's folder. One that's there already stays.
+        let names: Vec<String> = z.file_names().filter(|n| n.strip_prefix("files/").is_some_and(book_name)).map(String::from).collect();
+        let mut room = MAX_BOOKS;
+        for n in names {
+            let (Ok(e), t) = (z.by_name(&n), Path::new(&cur.media_dir).join(&n["files/".len()..])) else { continue };
+            if t.exists() || e.size() > room { continue; }
+            room -= e.size();
+            if let Some(d) = t.parent() { std::fs::create_dir_all(d)?; }
+            let part = t.with_extension("part");
+            std::io::copy(&mut e.take(MAX_BOOKS), &mut File::create(&part)?)?;
+            std::fs::rename(&part, &t)?;
+        }
+        // (after the books: it looks which files are here)
+        adapt(db, cur, &to, m["platform"].as_str() == Some(std::env::consts::OS))?;
         for f in [crate::space::HEAD, crate::space::PACKED] { if let Ok(e) = z.by_name(f) { std::io::copy(&mut e.take(MAX_DB), &mut File::create(dir.join(f))?)?; } }
         std::fs::write(dir.join("ready"), b"1")?;
         Ok(())
@@ -219,16 +303,17 @@ fn adapt(db: &Db, cur: &Settings, path: &Path, same_platform: bool) -> Result<()
     let mut missing: Vec<i64> = vec![];
     for (id, file, url, preset, subs) in done {
         if file.is_empty() || Path::new(&file).exists() { continue; }
-        if url.starts_with("file:") || preset == "file" { continue; } // your own file: it may come back
         // The same download, under this device's folder?
         if let Some(rest) = file.strip_prefix(old_media.as_str()).filter(|_| !old_media.is_empty()) {
             let here = format!("{}{}", s.media_dir, rest);
             if Path::new(&here).exists() {
                 let esc = |p: &str| serde_json::to_string(p).map(|j| j.trim_matches('"').to_string()).unwrap_or_default();
                 tx.execute("UPDATE items SET file=?2, subs=?3 WHERE id=?1", params![id, here, subs.replace(&esc(&old_media), &esc(&s.media_dir))])?;
+                if url == format!("file:{file}") { tx.execute("UPDATE OR IGNORE items SET url=?2 WHERE id=?1", params![id, format!("file:{here}")])?; }
                 continue;
             }
         }
+        if url.starts_with("file:") || preset == "file" { continue; } // your own file: it may come back
         tx.execute("UPDATE items SET status='remote', file='', subs='[]' WHERE id=?1", params![id])?;
         // A torrent's files need the torrent itself, which a backup doesn't hold.
         if !url.starts_with("torrent:") { missing.push(id); }
@@ -258,6 +343,7 @@ pub fn stage_undo(app: &App) -> Result<()> {
     // A copy through SQLite, so changes still in its side file (-wal) are included.
     Connection::open(&old)?.execute("VACUUM INTO ?1", params![dir.join("library.db").to_string_lossy()])?;
     if let Ok(b) = std::fs::read(app.data.join("before-restore.json")) { std::fs::write(dir.join(APP_SETTINGS), b)?; }
+    put_own(&app.data.join(OLD_OWN), &dir.join("own"), false);
     std::fs::write(dir.join("ready"), b"undo")?;
     Ok(())
 }
@@ -284,7 +370,11 @@ pub fn apply_pending(data: &Path) {
             return;
         }
         // Pictures, lyrics and subtitles are cached by entry number, which now means something else.
+        // (your own covers and the subtitles the phone wrote stay with the library they're of)
+        let _ = std::fs::remove_dir_all(data.join(OLD_OWN));
+        put_own(data, &data.join(OLD_OWN), true);
         for d in ["covers", "lyrics", "subs"] { let _ = std::fs::remove_dir_all(data.join(d)); }
+        put_own(&dir.join("own"), data, true);
     }
     if dir.join(APP_SETTINGS).exists() {
         let _ = std::fs::rename(data.join(APP_SETTINGS), data.join("before-restore.json"));
@@ -321,8 +411,18 @@ mod tests {
         s.proxy_url = "socks5://me:SECRET-PROXY-A@host:1".into(); s.concurrency = 7; s.yt_cookies_file = "SECRET-COOKIE-A".into();
         a.db.save_settings(&s).unwrap();
         std::fs::write(a_dir.join(APP_SETTINGS), br#"{"oled":true}"#).unwrap();
+        // A cover you chose and subtitles the phone wrote go along; what's made again by itself doesn't.
+        let put = |d: &Path, n: &str, t: &str| { let f = d.join(n); std::fs::create_dir_all(f.parent().unwrap()).unwrap(); std::fs::write(f, t).unwrap(); };
+        for (n, t) in [("covers/own/3.img", "mine"), ("covers/7.jpg", "again"), ("subs/heard-1.srt", "heard"), ("subs/1-e0.v2.vtt", "again")] { put(&a_dir, n, t); }
+        // So do books you copied in.
+        std::fs::create_dir_all(format!("{media}/My files/Books")).unwrap();
+        std::fs::write(format!("{media}/My files/Books/Mine.txt"), "a book").unwrap();
+        assert_eq!(books(&a), (1, 6, 0));
+        let book = add(&format!("file:{media}/My files/Books/Mine.txt"));
+        a.db.set_done(book, &format!("{media}/My files/Books/Mine.txt"), &json!([]), false);
         let made = create(&a).unwrap();
-        assert!(made.items >= 4);
+        assert!(made.items >= 5);
+        std::fs::remove_dir_all(format!("{media}/My files")).unwrap();
 
         // No sign-in is anywhere in the backup, not even in unused parts of the file.
         let mut z = zip::ZipArchive::new(File::open(&made.path).unwrap()).unwrap();
@@ -339,6 +439,7 @@ mod tests {
         std::fs::create_dir_all(format!("{b_media}/Show")).unwrap();
         std::fs::write(format!("{b_media}/Show/2.mp4"), b"x").unwrap();
         assert_eq!(about(&made.path).unwrap().items, made.items);
+        put(&b_dir, "covers/own/1.img", "of before");
         stage(&b, &made.path).unwrap();
         assert!(b.db.sources().unwrap().iter().any(|s| s.title == "Before"), "nothing changes before the restart");
         apply_pending(&b_dir);
@@ -351,8 +452,16 @@ mod tests {
         assert_eq!(c.db.item(moved).unwrap().file, format!("{b_media}/Show/2.mp4"));
         assert_eq!(missing(&c), vec![gone]);
         assert_eq!(c.db.kv("track:trakt").as_deref(), Some("TOKEN-B"));
-        assert_eq!((c.settings().concurrency, c.settings().media_dir), (7, b_media));
+        assert_eq!((c.settings().concurrency, c.settings().media_dir), (7, b_media.clone()));
         assert_eq!(std::fs::read(b_dir.join(APP_SETTINGS)).unwrap(), br#"{"oled":true}"#);
+
+        let mine = c.db.item(book).unwrap();
+        assert_eq!((std::fs::read_to_string(&mine.file).unwrap().as_str(), mine.url), ("a book", format!("file:{b_media}/My files/Books/Mine.txt")));
+        assert!(["My files/../x", "/x", "My files//x", "Other/x", "My files/..", "My files/a\\..\\b"].iter().all(|n| !book_name(n)) && book_name("My files/Comics/One Piece/1.cbz"));
+        let has = |n: &str| std::fs::read_to_string(b_dir.join(n)).ok();
+        assert_eq!((has("covers/own/3.img").as_deref(), has("subs/heard-1.srt").as_deref()), (Some("mine"), Some("heard")));
+        assert!(has("covers/7.jpg").is_none() && has("subs/1-e0.v2.vtt").is_none() && has("covers/own/1.img").is_none());
+        assert!(["covers/own/../../x.img", "covers/x.img", "subs/1.srt", "/etc/x", "covers/own/.."].iter().all(|n| !own_name(n)));
 
         assert!(b_dir.join("welcome-back").exists());
 
@@ -363,6 +472,7 @@ mod tests {
         apply_pending(&b_dir);
         let d = app(&b_dir).await;
         assert!(d.db.sources().unwrap().iter().any(|s| s.title == "Before"));
+        assert!(has("covers/own/1.img").as_deref() == Some("of before") && has("covers/own/3.img").is_none());
         assert!(!b_dir.join("welcome-back").exists(), "going back isn't a new start");
         for d in [a_dir, b_dir] { let _ = std::fs::remove_dir_all(d); }
     }

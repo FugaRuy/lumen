@@ -1749,7 +1749,12 @@ fn item_path(app: &App, id: i64) -> Option<(crate::db::Item, std::path::PathBuf)
 }
 
 async fn read_info(State(app): State<App>, Path(id): Path<i64>) -> R {
-    let (it, p) = item_path(&app, id).ok_or_else(|| anyhow::anyhow!("Download this first — it isn't saved yet"))?;
+    let (it, p) = item_path(&app, id).ok_or_else(|| match app.db.item(id) {
+        // It was here: say which file it is, and how to get it back.
+        Some(i) if i.status == "done" => { let own = i.url.starts_with("file:") || i.preset == "file";
+            anyhow::anyhow!("“{}” isn't on your phone any more. {}", std::path::Path::new(&i.file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or(i.title), if own { "Choose it again in Settings → My files, and you go on where you were." } else { "Download it again." }) }
+        _ => anyhow::anyhow!("Download it first"),
+    })?;
     let kind = crate::reader::kind_of(&p);
     let mut v = match kind {
         "epub" | "text" | "html" => { let (p2, t) = (p.clone(), it.title.clone()); tokio::task::spawn_blocking(move || crate::reader::book_info(&p2, &t)).await?? }
