@@ -544,6 +544,7 @@ export component ReaderScreen inherits Rectangle {
                 }
             }
             if ReaderState.rows.length > 0: ListView {
+        mouse-drag-pan-enabled: true;
                 vertical-stretch: 1;
                 for r[i] in ReaderState.rows: Rectangle {
                     height: rl.preferred-height;
@@ -583,6 +584,7 @@ export component ReaderScreen inherits Rectangle {
             if ReaderState.finding: LinearProgress { }
             if ReaderState.find-note != "": HorizontalLayout { padding-left: 20px; padding-right: 20px; padding-top: 6px; Label { text: ReaderState.find-note; color: Theme.on-surface-variant; wrap: word-wrap; } }
             ListView {
+        mouse-drag-pan-enabled: true;
                 vertical-stretch: 1;
                 for h[i] in ReaderState.hits: Rectangle {
                     height: hl.preferred-height;

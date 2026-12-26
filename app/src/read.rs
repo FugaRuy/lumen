@@ -837,13 +837,4 @@ fn close_page(ui: &AppWindow) {
 }
 
 /// Back inside Read; true if handled.
-pub fn back(ui: &AppWindow) -> bool {
-    if crate::reader::back(ui) { return true; }
-    if ui.global::<crate::FindState>().get_moving() && crate::manga::back(ui) { return true; }
-    if ui.global::<PageState>().get_picking_cats() && crate::manga::back(ui) { return true; }
-    if ui.global::<PageState>().get_open() { close_page(ui); return true; }
-    if crate::manga::back(ui) { return true; }
-    if ui.global::<BookSearchState>().get_open() { ui.global::<BookSearchState>().invoke_back(); return true; }
-    if ui.global::<BrowseState>().get_open() { ui.global::<BrowseState>().invoke_back(); return true; }
-    false
-}
+pub fn page_back(ui: &AppWindow) -> bool { ui.global::<PageState>().get_open() && { close_page(ui); true } }

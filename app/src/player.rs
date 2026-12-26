@@ -909,6 +909,7 @@ fn start_polling(ui: &AppWindow) {
     let t = slint::Timer::default();
     let w = ui.as_weak();
     let mut last_save = Instant::now();
+    let mut reached = 0.0; // (at the very end mpv doesn't always say where it is)
     t.start(slint::TimerMode::Repeated, Duration::from_millis(250), move || {
         let (Some(ui), Some(m)) = (w.upgrade(), mpv()) else { return };
         let ps = ui.global::<PlayerState>();
@@ -1018,8 +1019,10 @@ fn start_polling(ui: &AppWindow) {
                 if new && pos < p.0 + 3.0 { skip_part(&ui, &p, last(&p)); }
             }
         }
-        let end = loaded && m.get_flag("eof-reached").unwrap_or(false);
+        if let Some(p) = m.get_f64("time-pos") { reached = p; }
+        let mut end = loaded && m.get_flag("eof-reached").unwrap_or(false);
         if !end && ps.get_ended() { ps.set_ended(false); }
+        if end && !ps.get_ended() && broke_off(&ui, &m, reached, dur) { end = false; }
         if end && !ps.get_ended() {
             let (next, youtube) = NOW.lock().as_ref().map(|n| (n.next.clone(), n.youtube)).unwrap_or_default();
             save_progress(dur, dur);
@@ -1041,6 +1044,26 @@ fn start_polling(ui: &AppWindow) {
     });
     POLL.with(|p| *p.borrow_mut() = Some(t));
 }
+
+/// It stops long before its end: the connection broke off, or a part of the file is missing. That's not "watched", and no
+/// reason to go to the next one. A stream is asked for again from there; a file says what's wrong. True: taken care of.
+fn broke_off(ui: &AppWindow, m: &Mpv, at: f64, dur: f64) -> bool {
+    static BROKE: Mutex<(i64, f64)> = Mutex::new((0, 0.0));
+    if !too_early(at, dur) { return false; }
+    let Some(id) = NOW.lock().as_ref().map(|n| n.id) else { return false };
+    let on_phone = crate::ENGINE.get().and_then(|e| e.app.db.item(id)).is_some_and(|i| i.status == "done");
+    let again = { let mut b = BROKE.lock(); let again = b.0 == id && (at - b.1).abs() < 5.0; *b = (id, at); again };
+    save_progress(at, dur);
+    eprintln!("player: broke off at {at:.1} of {dur:.1} s{}", if again { ", again" } else { "" });
+    if !on_phone && !again { open_as(ui.as_weak(), id, Some(at), "The connection broke off. Going on…"); return true; }
+    // (a length that was only guessed: then this is just its end)
+    if at > dur * 0.9 { return false; }
+    if let Some(n) = NOW.lock().as_mut() { n.loaded = false; }
+    let _ = m.set("pause", "yes");
+    show_error(ui, &format!("it stops at {}, and it should last {}. {}", fmt(at), fmt(dur), if on_phone { "The rest of the file is missing." } else { "The rest doesn't come in." }));
+    true
+}
+pub fn too_early(at: f64, dur: f64) -> bool { dur > 30.0 && at < dur - 15.0 && at < dur * 0.97 }
 
 fn skip_part(ui: &AppWindow, p: &(f64, f64, String), to_next: bool) {
     let next = NOW.lock().as_ref().and_then(|n| n.next.clone());
@@ -1726,6 +1749,12 @@ mod tests {
         assert_eq!(super::chapter_name("12", 11), "Chapter 12");
         assert_eq!(super::chapter_name(" The storm ", 2), "The storm");
         assert_eq!(super::chapter_name("第1章", 0), "第1章");
+    }
+    #[test]
+    fn broken_off() {
+        assert!(super::too_early(2.0, 200.0) && super::too_early(3000.0, 5400.0));
+        // (the end, or as good as; a length that isn't known)
+        for (at, dur) in [(199.0, 200.0), (0.0, 0.0), (12.0, 20.0), (5380.0, 5400.0), (7050.0, 7200.0)] { assert!(!super::too_early(at, dur), "{at} of {dur}"); }
     }
     #[test]
     fn hwdec_spelling() {

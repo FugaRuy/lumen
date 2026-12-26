@@ -195,7 +195,7 @@ fn qualities() -> Vec<Track> {
     let Some(n) = NOW.lock().clone() else { return vec![] };
     let picked = PICKED.load(Relaxed);
     let one = |id: u64, title: String, detail: String, selected: bool| Track { selected, ..row("quality", id as i32, &title, &detail) };
-    let mut v = vec![one(0, "Automatic".into(), format!("What this connection and phone can handle{}", if picked == 0 { format!(" · now {}p", n.size) } else { String::new() }), picked == 0)];
+    let mut v = vec![one(0, "Automatic".into(), format!("Fits your connection and phone{}", if picked == 0 { format!(" · now {}p", n.size) } else { String::new() }), picked == 0)];
     // Data for an hour, so you can choose with a data limit in mind (with the sound, about 58 MB).
     v.extend(n.sizes.iter().map(|s| one(s.0, format!("{}p{}", s.0, if s.1 > 30 { s.1.to_string() } else { String::new() }), if s.2 > 0 { let mb = s.2 as f64 * 3600.0 / 8e6 + 58.0; if mb >= 1000.0 { format!("about {:.1} GB an hour", mb / 1000.0) } else { format!("about {:.0} MB an hour", mb) } } else { String::new() }, picked == s.0)));
     v

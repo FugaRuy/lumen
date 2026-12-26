@@ -199,39 +199,10 @@ fn wire(ui: &AppWindow) {
         // Android's back gesture: close a sheet → leave the player → back to the first tab → (else) leave the app.
         let Some(ui) = weak.upgrade() else { return false };
         if let Some(done) = space::back(&ui) { return done; }
-        if ui.global::<ReaderState>().get_open() && ui.global::<SettingsState>().get_confirm_key() != "" { ui.global::<SettingsState>().set_confirm_key("".into()); return true; }
-        if ui.global::<MenuState>().get_open() { menu::close(&ui); return true; }
-        if !ui.global::<PlayerState>().get_open() && player::menu::back(&ui) { return true; } // (which TV, for a song)
-        if ui.global::<ReportState>().get_open() { ui.global::<ReportState>().invoke_close(); return true; }
-        if ui.global::<WelcomeState>().get_open() { return ui.global::<WelcomeState>().get_back() && { ui.global::<WelcomeState>().invoke_done(); true }; }
-        let acc = ui.global::<AccountState>();
-        if acc.get_leaving() != "" { acc.set_leaving("".into()); return true; }
-        if acc.get_ask() != "" { acc.invoke_later(); return true; }
-        if acc.get_open() != "" { acc.set_open("".into()); return true; }
-        let ps = ui.global::<PlayerState>();
-        if ps.get_open() { player::back(&ui); return true; }
-        if ui.global::<ExportState>().get_open() { ui.global::<ExportState>().set_open(false); return true; }
-        if ui.global::<YtPage>().get_open() && ui.global::<YtPage>().get_filtering() { ui.global::<YtPage>().set_filtering(false); return true; }
-        if ui.global::<FilterState>().get_open() { ui.global::<FilterState>().invoke_close(); return true; }
-        // (what's on top of the settings, of a catalog…: the newest first)
-        if ui.global::<ConnectState>().get_open() { ui.global::<ConnectState>().invoke_back(); return true; }
-        if ui.global::<SettingsState>().get_open() && ui.global::<StoreState>().get_open() && !ui.global::<StoreState>().get_on_top() && ui.global::<SettingsState>().get_confirm_key() == "" { ui.global::<SettingsState>().invoke_back(); return true; }
-        if ui.global::<StoreState>().get_open() && ui.global::<SettingsState>().get_confirm_key() == "" { ui.global::<StoreState>().invoke_back(); return true; }
-        if ui.global::<TestState>().get_open() && !ui.global::<SettingsState>().get_open() { ui.global::<TestState>().invoke_back(); return true; }
-        if read::back(&ui) { return true; }
-        if ui.global::<CatalogState>().get_open() { ui.global::<CatalogState>().invoke_back(); return true; }
-        if youtube::back(&ui) { return true; }
-        if music::back(&ui) { return true; }
-        if ui.global::<DetailState>().get_open() { detail::close(&ui); return true; }
-        if ui.global::<AddState>().get_open() { ui.global::<AddState>().invoke_back(); return true; }
-        if ui.global::<StorageState>().get_open() { ui.global::<StorageState>().set_open(false); return true; }
-        if ui.global::<SettingsState>().get_confirm_key() != "" { ui.global::<SettingsState>().set_confirm_key("".into()); return true; }
-        if ui.global::<SettingsState>().get_open() { ui.global::<SettingsState>().invoke_back(); return true; }
-        if ui.global::<DownloadsState>().get_open_page() { ui.global::<DownloadsState>().set_open_page(false); return true; }
-        if ui.global::<GridState>().get_open() { ui.global::<GridState>().set_open(false); return true; }
-        if ui.global::<SearchState>().get_open() { discover::close(&ui); return true; }
-        if pick::back(&ui) { return true; }
+        if ui.global::<WelcomeState>().get_open() && !ui.global::<MenuState>().get_open() { return ui.global::<WelcomeState>().get_back() && { ui.global::<WelcomeState>().invoke_done(); true }; }
+        for (_, page) in BACK { if page(&ui) { return true; } }
         if ui.get_tab() == TAB_SETTINGS && ui.global::<SettingsState>().get_deep() { ui.global::<SettingsState>().invoke_back(); return true; }
+        if music::tab_back(&ui) { return true; }
         if ui.get_tab() != 0 { ui.set_tab(0); return true; }
         false
     });
@@ -421,6 +392,50 @@ pub fn fmt_duration(secs: f64) -> String {
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
 }
 
+/// What Android's Back closes, the page on top first: the order in which app.slint draws them, turned around (a test checks
+/// that). Each says whether there was something to close. In another order Back closes a page you can't see.
+#[allow(clippy::type_complexity)]
+const BACK: [(&str, fn(&AppWindow) -> bool); 34] = [
+    ("MenuSheet", |ui| ui.global::<MenuState>().get_open() && { menu::close(ui); true }),
+    ("PlayPanel", |ui| !ui.global::<PlayerState>().get_open() && player::menu::back(ui)), // (which TV, for a song)
+    ("ReportScreen", |ui| ui.global::<ReportState>().get_open() && { ui.global::<ReportState>().invoke_close(); true }),
+    ("Dialog", |ui| ui.global::<SettingsState>().get_confirm_key() != "" && { ui.global::<SettingsState>().set_confirm_key("".into()); true }),
+    ("SignInQuestion", |ui| ui.global::<AccountState>().get_ask() != "" && { ui.global::<AccountState>().invoke_later(); true }),
+    ("AccountSheet", |ui| {
+        let a = ui.global::<AccountState>();
+        if a.get_leaving() != "" { a.set_leaving("".into()); return true; }
+        a.get_open() != "" && { a.set_open("".into()); true }
+    }),
+    ("YtFilterSheet", |ui| ui.global::<YtPage>().get_open() && ui.global::<YtPage>().get_filtering() && { ui.global::<YtPage>().set_filtering(false); true }),
+    ("PlayerScreen", |ui| ui.global::<PlayerState>().get_open() && { player::back(ui); true }),
+    ("ConnectScreen", |ui| ui.global::<ConnectState>().get_open() && { ui.global::<ConnectState>().invoke_back(); true }),
+    ("FilterSheet", |ui| ui.global::<FilterState>().get_open() && { ui.global::<FilterState>().invoke_close(); true }),
+    ("ExportSheet", |ui| ui.global::<ExportState>().get_open() && { ui.global::<ExportState>().set_open(false); true }),
+    ("SongSheet", music::sheet_back),
+    ("SongEditScreen", songedit::back),
+    ("ReaderScreen", |ui| !ui.global::<NowState>().get_full() && reader::back(ui)),
+    ("FullPlayer", music::now_back),
+    ("ListScreen", |ui| ui.global::<ListState>().get_open() && { music::leave(ui); true }),
+    ("MusicPageScreen", |ui| ui.global::<MusicPage>().get_open() && { ui.global::<MusicPage>().invoke_back(); true }),
+    ("MusicSearchScreen", |ui| ui.global::<MusicSearchState>().get_open() && !ui.global::<DetailState>().get_open() && { ui.global::<MusicSearchState>().invoke_back(); true }),
+    ("FindScreen", |ui| (ui.global::<PageState>().get_picking_cats() || ui.global::<FindState>().get_moving() || !ui.global::<PageState>().get_open()) && manga::back(ui)),
+    ("ReadPageScreen", read::page_back),
+    ("BookSearchScreen", |ui| ui.global::<BookSearchState>().get_open() && { ui.global::<BookSearchState>().invoke_back(); true }),
+    ("DetailScreen", |ui| ui.global::<DetailState>().get_open() && { detail::close(ui); true }), // (those above it are opened from it)
+    ("BrowseScreen", |ui| ui.global::<BrowseState>().get_open() && { ui.global::<BrowseState>().invoke_back(); true }),
+    ("CatalogScreen", |ui| ui.global::<CatalogState>().get_open() && { ui.global::<CatalogState>().invoke_back(); true }),
+    ("YtPageScreen", youtube::back),
+    ("TesterScreen", |ui| ui.global::<TestState>().get_open() && (!ui.global::<SettingsState>().get_open() || ui.global::<StoreState>().get_on_top()) && { ui.global::<TestState>().invoke_back(); true }),
+    ("SettingsScreen", |ui| ui.global::<SettingsState>().get_open() && !(ui.global::<StoreState>().get_open() && ui.global::<StoreState>().get_on_top()) && { ui.global::<SettingsState>().invoke_back(); true }),
+    ("StoreScreen", |ui| ui.global::<StoreState>().get_open() && { ui.global::<StoreState>().invoke_back(); true }),
+    ("AddScreen", |ui| ui.global::<AddState>().get_open() && { ui.global::<AddState>().invoke_back(); true }),
+    ("PickScreen", pick::back),
+    ("StorageScreen", |ui| ui.global::<StorageState>().get_open() && { ui.global::<StorageState>().set_open(false); true }),
+    ("DownloadsScreen", |ui| ui.global::<DownloadsState>().get_open_page() && { ui.global::<DownloadsState>().set_open_page(false); true }),
+    ("GridScreen", |ui| ui.global::<GridState>().get_open() && { ui.global::<GridState>().set_open(false); true }),
+    ("SearchScreen", |ui| ui.global::<SearchState>().get_open() && { discover::close(ui); true }),
+];
+
 #[cfg(test)]
 mod tests {
     /// The player is see-through: the picture is drawn underneath it. A page that isn't in the box for pages (app.slint) lies over the
@@ -439,5 +454,24 @@ mod tests {
             let what = what.split([' ', '{']).next().unwrap_or("");
             assert!(MAY.contains(&what), "{what} isn't in the box for pages in app.slint: it would lie over a video");
         }
+    }
+
+    /// Back closes what's on top. The search under "Now playing" was closed instead of that, and it looked as if Back did nothing.
+    #[test]
+    fn back_goes_from_the_top_down() {
+        let ui = include_str!("../ui/app.slint");
+        let from = ui.find("if SearchState.open: SearchScreen {").expect("the first page");
+        let mut drawn: Vec<&str> = vec![];
+        for line in ui[from..].lines() {
+            let l = line.trim();
+            if !l.starts_with("if ") { continue; }
+            let Some(what) = l.split(": ").find_map(|p| { let n = p.split([' ', '{']).next()?; (p.contains('{') && n.chars().next()?.is_ascii_uppercase()).then_some(n) }) else { continue };
+            if !["Rectangle", "MiniPlayer", "CastBar", "YtWatchPanel", "Label", "SpaceScreen", "WelcomeScreen", "ListenScreen"].contains(&what) && !drawn.contains(&what) { drawn.push(what); }
+        }
+        // (a title page is drawn above these, but makes way for them: they're opened from it)
+        let back: Vec<&str> = super::BACK.iter().map(|b| b.0).rev().collect();
+        for d in &drawn { assert!(back.contains(d), "Back doesn't know {d} (BACK in lib.rs)"); }
+        let but = |l: &[&str]| l.iter().filter(|x| **x != "DetailScreen").map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(but(&back), but(&drawn), "Back, turned around, isn't the order in which the pages lie on each other");
     }
 }

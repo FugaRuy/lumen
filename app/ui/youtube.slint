@@ -50,6 +50,9 @@ export global YtState {
     callback search();
     callback scrolled(int);              // first visible row (for loading pictures)
     callback held(int);                  // things to do with it
+    // Subscriptions: the channels themselves, above their videos
+    in-out property <[Vid]> channels;
+    callback open-channel(int);
 }
 
 /// Search, channel and playlist pages share one screen.
@@ -86,6 +89,9 @@ export global YtPage {
     in-out property <int> f-date;
     in-out property <int> f-long;
     callback filter(int, int, int);
+    // how far down the list is; `put` counts up when Lumen puts it somewhere (back to where you were, or to the top)
+    in-out property <length> down;
+    in-out property <int> put;
 }
 
 /// The watch page under the small player.
@@ -222,7 +228,7 @@ export component VideoRow inherits Rectangle {
         }
         if root.v.kind != "channel": Thumb { width: 144px; height: 81px; y: 12px; corner: 12px; v: root.v; }
         VerticalLayout {
-            alignment: start;
+            alignment: root.v.kind == "channel" ? center : start;
             spacing: 4px;
             // Two lines, also for scripts with taller letters.
                 Rectangle {
@@ -230,7 +236,7 @@ export component VideoRow inherits Rectangle {
                     clip: true;
                     tl := Label { width: parent.width; height: parent.height; text: root.v.title; font-size: Type.body-medium; font-weight: Type.medium; wrap: word-wrap; overflow: elide; vertical-alignment: top; }
                 }
-            Label { text: root.v.channel; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
+            if root.v.channel != "": Label { text: root.v.channel; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
             Label { text: root.v.meta; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
         }
         if root.v.status != "": GetButton { width: 56px; status: root.v.status; pct: root.v.pct; clicked => { root.get(); } }
@@ -254,14 +260,33 @@ export component YouTubeTab inherits Rectangle {
             picked(n) => { YtState.pick-view(n); }
         }
         Rectangle { height: 4px; if YtState.loading: LinearProgress { track: transparent; } }
+        if YtState.view == 1 && YtState.channels.length > 0: Flickable {
+            height: 100px;
+            content-width: ch.preferred-width;
+            ch := HorizontalLayout {
+                padding-left: 12px; padding-right: 12px; alignment: start;
+                for c[i] in YtState.channels: Rectangle {
+                    width: 76px; height: 100px;
+                    StateLayer { border-radius: 16px; pressed: cta.pressed; }
+                    Rectangle {
+                        y: 8px; width: 56px; height: 56px; border-radius: 28px; clip: true; background: Theme.primary-container;
+                        if c.has-image: Image { source: c.image; width: 100%; height: 100%; image-fit: cover; }
+                        if !c.has-image: Image { source: Icons.person; width: 26px; colorize: Theme.on-primary-container; }
+                    }
+                    Label { x: 4px; y: 70px; width: parent.width - 8px; text: c.title; font-size: 12px; horizontal-alignment: center; overflow: elide; color: Theme.on-surface-variant; }
+                    cta := TouchArea { clicked => { YtState.open-channel(i); } }
+                }
+            }
+        }
         if YtState.feed.length == 0 && !YtState.loading: EmptyState {
             vertical-stretch: 1;
             icon: Icons.smart-display;
-            title: YtState.note != "" ? YtState.note : YtState.view == 1 ? "No subscriptions yet" : YtState.view == 2 ? "Nothing watched yet" : YtState.view == 3 ? "Nothing saved for later" : "Search for something to watch";
-            body: YtState.view == 1 ? "Open a channel and tap Subscribe. Its new videos show up here." : YtState.view == 2 && YtState.note == "" ? "Videos you play show up here." : YtState.view == 3 ? "Hold your finger on a video and choose Watch later." : YtState.view == 0 ? "Your home fills up with videos like the ones you watch." : "";
-            action: YtState.view < 2 && !Net.off ? "Search" : ""; clicked => { YtState.search(); }
+            title: YtState.note != "" ? YtState.note : YtState.view == 1 && YtState.channels.length > 0 ? "No videos from your channels" : YtState.view == 1 ? "No subscriptions yet" : YtState.view == 2 ? "Nothing watched yet" : YtState.view == 3 ? "Nothing saved for later" : "Search for something to watch";
+            body: YtState.note != "" ? "" : YtState.view == 1 && YtState.channels.length > 0 ? "What they put online shows up here. Tap a channel to see all of it." : YtState.view == 1 ? "Open a channel and tap Subscribe. Its new videos show up here." : YtState.view == 2 && YtState.note == "" ? "Videos you play show up here." : YtState.view == 3 ? "Hold your finger on a video and choose Watch later." : YtState.view == 0 ? "Your home fills up with videos like the ones you watch." : "";
+            action: YtState.view < 2 && !Net.off && !(YtState.view == 1 && YtState.channels.length > 0) ? "Search" : ""; clicked => { YtState.search(); }
         }
         if YtState.feed.length > 0: lv := ListView {
+        mouse-drag-pan-enabled: true;
             property <int> up: Tops.up;
             vertical-stretch: 1;
             init => { Tops.at = true; }
@@ -290,15 +315,15 @@ export component YtPageScreen inherits Page {
     VerticalLayout {
         // header
         if YtPage.kind == "search": Rectangle {
-            height: 64px + root.top-inset;
+            height: 72px + root.top-inset;
             Rectangle {
-                x: 8px; y: root.top-inset + 8px;
-                width: parent.width - 16px; height: 48px;
-                border-radius: 24px;
+                x: Theme.margin; y: root.top-inset + 8px;
+                width: parent.width - 2 * Theme.margin; height: 56px;
+                border-radius: 28px;
                 background: Theme.surface-container-high;
                 HorizontalLayout {
                     padding-left: 4px; padding-right: 4px;
-                    IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { YtPage.back(); } }
+                    IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; y: 4px; clicked => { YtPage.back(); } }
                     Rectangle {
                         horizontal-stretch: 1;
                         input := TextInput {
@@ -314,7 +339,7 @@ export component YtPageScreen inherits Page {
                         }
                         if YtPage.query == "": Label { x: 0; height: parent.height; text: "Search YouTube"; color: Theme.on-surface-variant; font-size: Type.body-large; vertical-alignment: center; }
                     }
-                    if YtPage.query != "": IconButton { icon: Icons.close; clicked => { YtPage.query = ""; YtPage.typed(""); input.focus(); } }
+                    if YtPage.query != "": IconButton { icon: Icons.close; y: 4px; clicked => { YtPage.query = ""; YtPage.typed(""); input.focus(); } }
                 }
             }
         }
@@ -331,7 +356,11 @@ export component YtPageScreen inherits Page {
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
-                Label { text: YtPage.title; font-family: Theme.display; font-weight: Type.bold; font-size: Type.title-large; overflow: elide; }
+                // (two lines: beside the button there isn't much room for a name)
+                Rectangle {
+                    height: min(46px, yt-name.preferred-height); clip: true;
+                    yt-name := Label { width: 100%; height: 100%; text: YtPage.title; font-family: Theme.display; font-weight: Type.bold; font-size: 18px; wrap: word-wrap; overflow: elide; vertical-alignment: center; }
+                }
                 Label { text: YtPage.subtitle; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
             }
             VerticalLayout {
@@ -400,8 +429,13 @@ export component YtPageScreen inherits Page {
             body: "";
         }
         if !YtPage.typing && YtPage.items.length > 0: ListView {
+            mouse-drag-pan-enabled: true;
             vertical-stretch: 1;
+            property <int> put: YtPage.put;
+            init => { self.content-y = -YtPage.down; }
+            changed put => { self.content-y = -YtPage.down; }
             changed content-y => {
+                YtPage.down = -self.content-y;
                 YtPage.scrolled(Math.floor(-self.content-y / 106px));
                 if -self.content-y + self.visible-height > YtPage.items.length * 106px - 600px { YtPage.more(); }
             }

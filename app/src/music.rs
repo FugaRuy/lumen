@@ -6,7 +6,7 @@ use crate::images::{self, Slot};
 use crate::mpv::{Event, Mpv};
 use crate::tunes;
 pub use crate::tunes::refresh;
-use crate::{AppWindow, ListState, MusicPage, MusicSearchState, MusicState, NowState, Song, SongMenu};
+use crate::{AppWindow, ListState, MusicSearchState, MusicState, NowState, Song, SongMenu};
 use lumen::db::{Item, ItemQuery};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -70,6 +70,8 @@ struct Player {
     start_at: f64,
     /// The turn in which a song was already looked up again after its link did not work.
     again: u64,
+    /// The song that broke off last, and where.
+    broke: (i64, f64),
     /// The current song waits for a YouTube sign-in.
     after_sign_in: bool,
     /// The place last saved for a podcast or audiobook (item, 5-second step).
@@ -842,7 +844,21 @@ fn events(w: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = w.upgrade() else { return };
                     let ns = ui.global::<NowState>();
-                    if ns.get_talk() { if let Some(id) = with(|p| p.loaded) { save_place(id, ns.get_position() as f64, ns.get_duration() as f64, true); } }
+                    // It stops long before its end: the connection broke off. Asked for again from there, once at the same place.
+                    let (at, dur) = (ns.get_position() as f64, ns.get_duration() as f64);
+                    let of = engine().zip(with(|p| current(p))).filter(|_| crate::player::too_early(at, dur)).map(|(e, q)| { let there = e.app.db.item(q.id).is_some_and(|i| i.status == "done"); (q, there) });
+                    if let Some((q, on_phone)) = of {
+                        let again = with(|p| { let a = p.broke.0 == q.id && (at - p.broke.1).abs() < 5.0; p.broke = (q.id, at); a });
+                        eprintln!("music: broke off at {at:.1} of {dur:.1} s{}", if again { ", again" } else { "" });
+                        if !on_phone && !again { with(|p| p.start_at = at); return load_current(&ui); }
+                        if ns.get_talk() && at < dur * 0.9 {
+                            save_place(q.id, at, dur, false);
+                            crate::toast(ui.as_weak(), format!("“{}” stops here: {}", q.title, if on_phone { "the rest of the file is missing" } else { "the rest doesn't come in" }));
+                            ns.set_playing(false);
+                            return;
+                        }
+                    }
+                    if ns.get_talk() { if let Some(id) = with(|p| p.loaded) { save_place(id, at, dur, true); } }
                     if with(|p| { let s = p.sleep_end_of_song; p.sleep_end_of_song = false; s }) {
                         pause(); ui.global::<NowState>().set_playing(false); ui.global::<NowState>().set_sleep_min(0); return;
                     }
@@ -1116,7 +1132,7 @@ fn arrive(ui: &AppWindow, s: Spot) {
     });
 }
 /// Back from a page of songs: to the one before it, or closed.
-fn leave(ui: &AppWindow) {
+pub fn leave(ui: &AppWindow) {
     let ls = ui.global::<ListState>();
     let to = CAME_BY.with(|c| c.borrow_mut().pop());
     HERE.with(|h| h.replace(None));
@@ -1634,21 +1650,25 @@ pub fn wire(ui: &AppWindow) {
     });
 }
 
-/// Back gesture inside Music; true if it did something.
-pub fn back(ui: &AppWindow) -> bool {
-    let ms = ui.global::<MusicState>();
+/// Back: what you can do with a song.
+pub fn sheet_back(ui: &AppWindow) -> bool {
     let sm = ui.global::<SongMenu>();
-    if crate::songedit::back(ui) { return true; }
-    if sm.get_open() { if sm.get_picking() { sm.set_picking(false); } else { sm.set_open(false); } return true; }
+    if !sm.get_open() { return false; }
+    if sm.get_picking() { sm.set_picking(false); } else { sm.set_open(false); }
+    true
+}
+/// What plays now, over the whole screen: first what's open in it.
+pub fn now_back(ui: &AppWindow) -> bool {
     let ns = ui.global::<NowState>();
-    if ns.get_full() { if !ns.get_asking().is_empty() { ns.set_asking("".into()); } else if !ns.get_view().is_empty() { ns.set_view("".into()); } else { ns.set_full(false); } return true; }
-    if ui.global::<ListState>().get_open() { leave(ui); return true; }
-    if ui.global::<MusicPage>().get_open() { ui.global::<MusicPage>().invoke_back(); return true; }
-    if ui.global::<MusicSearchState>().get_open() { ui.global::<MusicSearchState>().invoke_back(); return true; }
-    if ui.get_tab() == crate::TAB_MUSIC {
-        if ms.get_filter() == 0 && ms.get_asking() { ms.set_asking(false); tunes::load_home(ui, false); return true; }
-        // Back from Songs, Playlists or Albums: to Home first.
-        if ms.get_filter() != 0 { ms.invoke_pick_filter(0); return true; }
-    }
+    if !ns.get_full() { return false; }
+    if !ns.get_asking().is_empty() { ns.set_asking("".into()); } else if !ns.get_view().is_empty() { ns.set_view("".into()); } else { ns.set_full(false); }
+    true
+}
+/// Back from Songs, Playlists or Albums: to Home first.
+pub fn tab_back(ui: &AppWindow) -> bool {
+    let ms = ui.global::<MusicState>();
+    if ui.get_tab() != crate::TAB_MUSIC { return false; }
+    if ms.get_filter() == 0 && ms.get_asking() { ms.set_asking(false); tunes::load_home(ui, false); return true; }
+    if ms.get_filter() != 0 { ms.invoke_pick_filter(0); return true; }
     false
 }

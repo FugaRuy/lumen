@@ -283,9 +283,17 @@ export component AppWindow inherits Window {
 
         // A show / movie / channel page over the tabs.
         if YtPage.open: YtPageScreen {
-            width: parent.width; height: parent.height;
-            top-inset: root.top; bottom-inset: root.bottom;
+            x: 0; y: 0;
+            width: parent.width; height: parent.height - (root.bar ? 68px + root.bottom : 0);
+            top-inset: root.top; bottom-inset: root.bar ? 0 : root.bottom;
             visible: !PlayerState.open && !NowState.full && !ReaderState.open;
+        }
+        if YtPage.open && root.bar && !PlayerState.open: Rectangle {
+            y: parent.height - self.height;
+            height: 68px + root.bottom;
+            background: Theme.surface-container;
+            if !root.tv-bar: MiniPlayer { y: 2px; }
+            if root.tv-bar: CastBar { y: 2px; }
         }
         if CatalogState.open: CatalogScreen {
             width: parent.width; height: parent.height;

@@ -154,6 +154,7 @@ export component ListenScreen inherits Rectangle {
                 Label { text: NowState.duration > 0 ? Clock.text(max(0, NowState.duration - bar.at)) + " left" : ""; font-size: 16px; horizontal-alignment: center; color: Theme.on-surface-variant; }
             }
             if NowState.view == "queue": ql := ListView {
+        mouse-drag-pan-enabled: true;
                 y: 16px;
                 height: parent.height - 16px;
                 for q[i] in NowState.queue: Rectangle {

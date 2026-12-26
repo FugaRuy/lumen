@@ -437,7 +437,10 @@ pub async fn subscriptions(app: &App) -> Result<Value> {
     }
     let subs = subs_list(app);
     let futs = subs.iter().map(|s| channel_feed(app, s["id"].as_str().unwrap_or("")));
-    let mut all: Vec<Value> = futures::future::join_all(futs).await.into_iter().flatten().flatten().collect();
+    let mut got = futures::future::join_all(futs).await;
+    // (none of them answered: that's not "nothing new")
+    if !got.is_empty() && got.iter().all(|r| r.is_err()) { return Err(got.swap_remove(0).unwrap_err()); }
+    let mut all: Vec<Value> = got.into_iter().flatten().flatten().collect();
     all.sort_by(|a, b| b["ts"].as_i64().cmp(&a["ts"].as_i64()));
     Ok(json!({ "items": all.into_iter().take(150).collect::<Vec<_>>(), "next": null }))
 }
@@ -1011,10 +1014,19 @@ pub async fn sponsor_segments(app: &App, id: &str) -> Value {
 
 // ------------------------------------------------------------------ subscriptions & history (kept in Lumen)
 
-fn subs_list(app: &App) -> Vec<Value> {
+pub fn subs_list(app: &App) -> Vec<Value> {
     app.db.kv("yt_subs").and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok()).unwrap_or_default()
 }
-pub fn subs(app: &App) -> Value { Value::Array(subs_list(app)) }
+/// The channels you're subscribed to: here on the phone, and those of your account.
+pub async fn subs(app: &App) -> Value {
+    let mut l: Vec<Value> = subs_list(app).iter().map(|s| json!({ "kind": "channel", "id": s["id"], "title": s["title"], "thumb": s["avatar"] })).collect();
+    if has_account(app, false) {
+        if let Ok(v) = call(app, false, "browse", json!({ "browseId": "FEchannels" })).await {
+            for c in page(&v)["items"].as_array().into_iter().flatten().filter(|c| c["kind"] == "channel") { if !l.iter().any(|x| x["id"] == c["id"]) { l.push(c.clone()); } }
+        }
+    }
+    Value::Array(l)
+}
 pub fn is_subscribed(app: &App, channel_id: &str) -> bool { subs_list(app).iter().any(|s| s["id"] == channel_id) }
 pub fn subscribe(app: &App, id: &str, title: &str, avatar: &str, on: bool) {
     let mut l = subs_list(app);

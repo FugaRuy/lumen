@@ -138,7 +138,7 @@ async fn youtube(app: &App, hours: i64, how: How) {
         let from = since.entry("").or_insert(json!(now())).as_i64().unwrap_or(0);
         for v in items { let ts = now() - ago_secs(v["published"].as_str().unwrap_or("")); if ts > from { found.push((v, ts)); } }
     }
-    let channels: Vec<String> = crate::yt::subs(app).as_array().into_iter().flatten().filter_map(|s| s["id"].as_str().map(String::from)).collect();
+    let channels: Vec<String> = crate::yt::subs_list(app).iter().filter_map(|s| s["id"].as_str().map(String::from)).collect();
     since.retain(|k, _| k.is_empty() || channels.contains(k));
     let mut feeds = futures::stream::iter(channels.clone().into_iter().map(|c| async move { let r = crate::yt::channel_feed(app, &c).await; (c, r) })).buffer_unordered(6);
     let mut reached = channels.is_empty();

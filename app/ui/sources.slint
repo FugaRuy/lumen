@@ -291,6 +291,7 @@ export component StoreScreen inherits Page {
             body: StoreState.note != "" ? "" : "Tap + and paste a store's link. Its sources show up here.";
         }
         if StoreState.items.length > 0: lv := ListView {
+        mouse-drag-pan-enabled: true;
             vertical-stretch: 1;
             changed content-y => { StoreState.scrolled(floor(-self.content-y / 72px)); }
             for s[i] in StoreState.items: StoreRow { s: s; clicked => { StoreState.open-item(i); } get => { StoreState.get(i); } }
@@ -471,6 +472,7 @@ export component CatalogScreen inherits Page {
         Rectangle { vertical-stretch: 0; height: 4px; if CatalogState.busy: LinearProgress { track: transparent; } }
         if CatalogState.rows.length == 0 && !CatalogState.busy: EmptyState { vertical-stretch: 1; icon: Icons.menu-book; title: CatalogState.note != "" ? CatalogState.note : "Nothing here"; body: ""; }
         if CatalogState.rows.length > 0: ListView {
+        mouse-drag-pan-enabled: true;
             vertical-stretch: 1;
             changed content-y => { CatalogState.scrolled(floor(-self.content-y / 84px)); if -self.content-y + self.visible-height > CatalogState.rows.length * 84px - 500px { CatalogState.more(); } }
             for r[i] in CatalogState.rows: Rectangle {

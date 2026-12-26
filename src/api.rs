@@ -395,7 +395,7 @@ fn qs<'a>(q: &'a Q, k: &str) -> Option<&'a str> { q.get(k).map(String::as_str).f
 
 async fn yt_home(State(app): State<App>, q: Q) -> R { Ok(Json(crate::yt::home(&app, qs(&q, "next")).await?)) }
 async fn yt_subs_feed(State(app): State<App>) -> R { Ok(Json(crate::yt::subscriptions(&app).await?)) }
-async fn yt_subs_list(State(app): State<App>) -> R { Ok(Json(crate::yt::subs(&app))) }
+async fn yt_subs_list(State(app): State<App>) -> R { Ok(Json(crate::yt::subs(&app).await)) }
 async fn yt_subscribe(State(app): State<App>, Json(b): Json<Value>) -> R {
     let id = b["id"].as_str().unwrap_or("");
     if !id.starts_with("UC") { return Err(anyhow::anyhow!("That isn't a channel").into()); }

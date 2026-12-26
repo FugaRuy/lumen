@@ -19,8 +19,13 @@ struct List {
     gen: u64,
 }
 
+/// A page you went on from: Back shows it again as it was.
+struct Kept { kind: SharedString, id: String, title: SharedString, subtitle: SharedString, query: SharedString, subscribed: bool, avatar: Option<slint::Image>, tab: i32, how: (i32, i32, i32), items: Vec<Value>, next: Option<String>, down: f32 }
+
 #[derive(Default)]
 struct St {
+    trail: Vec<Kept>,
+    channels: Vec<Value>,
     feed: List,
     page: List,
     related: List,
@@ -178,10 +183,36 @@ pub fn reselect(ui: &AppWindow) { load_feed(ui, false); }
 /// The internet went or came back: another list.
 pub fn forget_feed(ui: &AppWindow) { fill(ui, Which::Feed, vec![], None, false); }
 
+/// The channels you're subscribed to, in a row above their videos.
+fn load_channels(ui: &AppWindow) {
+    let Some(engine) = engine() else { return };
+    let (w, px) = (ui.as_weak(), (56.0 * ui.window().scale_factor()) as u32);
+    crate::rt().spawn(async move {
+        let l: Vec<Value> = engine.call("GET", "/api/yt/subs/list", None).await.ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        let same = l.clone();
+        let _ = w.upgrade_in_event_loop(move |ui| {
+            if with(|s| s.channels == same) && !same.is_empty() && ui.global::<YtState>().get_channels().row_count() > 0 { return; }
+            ui.global::<YtState>().set_channels(ModelRc::from(Rc::new(VecModel::from(same.iter().map(vid).collect::<Vec<_>>()))));
+            with(|s| s.channels = same);
+        });
+        for (i, c) in l.iter().enumerate() {
+            let Some(u) = c["thumb"].as_str().filter(|u| !u.is_empty()) else { continue };
+            let Some(p) = crate::images::load(&engine, u, px, px, crate::images::Slot::Square).await else { continue };
+            let id = c["id"].clone();
+            let _ = w.upgrade_in_event_loop(move |ui| {
+                if with(|s| s.channels.get(i).is_none_or(|c| c["id"] != id)) { return; }
+                let m = ui.global::<YtState>().get_channels();
+                if let Some(mut x) = m.row_data(i) { x.image = p.to_image(); x.has_image = true; m.set_row_data(i, x); }
+            });
+        }
+    });
+}
+
 fn load_feed(ui: &AppWindow, more: bool) {
     let Some(engine) = engine() else { return };
     let ys = ui.global::<YtState>();
     let view = ys.get_view();
+    if view == 1 && !more && !crate::net::off() { load_channels(ui); }
     let next = list(Which::Feed, |l| { if more && (l.busy || l.next.is_none()) { return None; } l.busy = true; Some(l.next.clone()) });
     let Some(next) = next else { return };
     if more && next.is_none() { return; }
@@ -218,6 +249,16 @@ fn load_feed(ui: &AppWindow, more: bool) {
 
 fn open_page(ui: &AppWindow, kind: &str, id: &str, title: &str) {
     let yp = ui.global::<YtPage>();
+    if !yp.get_open() { with(|s| s.trail.clear()); }
+    else if yp.get_items().row_count() > 0 {
+        let k = Kept {
+            kind: yp.get_kind(), id: with(|s| s.page_id.clone()), title: yp.get_title(), subtitle: yp.get_subtitle(), query: yp.get_query(), subscribed: yp.get_subscribed(),
+            avatar: yp.get_has_avatar().then(|| yp.get_avatar()), tab: yp.get_tab(), how: (yp.get_f_sort(), yp.get_f_date(), yp.get_f_long()),
+            items: list(Which::Page, |l| l.items.clone()), next: list(Which::Page, |l| l.next.clone()), down: yp.get_down(),
+        };
+        with(|s| { if s.trail.len() >= 20 { s.trail.remove(0); } s.trail.push(k); });
+    }
+    yp.set_down(0.0);
     yp.set_open(true);
     yp.set_kind(kind.into());
     yp.set_title(title.into());
@@ -232,6 +273,30 @@ fn open_page(ui: &AppWindow, kind: &str, id: &str, title: &str) {
     if kind != "search" { load_page(ui, false); }
 }
 
+/// The page before this one, as you left it. False: there is none.
+fn page_before(ui: &AppWindow) -> bool {
+    let Some(k) = with(|s| s.trail.pop()) else { return false };
+    let yp = ui.global::<YtPage>();
+    yp.set_kind(k.kind);
+    yp.set_title(k.title);
+    yp.set_subtitle(k.subtitle);
+    yp.set_query(k.query);
+    yp.set_subscribed(k.subscribed);
+    yp.set_has_avatar(k.avatar.is_some());
+    if let Some(a) = k.avatar { yp.set_avatar(a); }
+    yp.set_tab(k.tab);
+    (yp.set_f_sort(k.how.0), yp.set_f_date(k.how.1), yp.set_f_long(k.how.2));
+    yp.set_typing(false);
+    yp.set_note("".into());
+    yp.set_loading(false);
+    with(|s| s.page_id = k.id);
+    fill(ui, Which::Page, k.items, k.next, false);
+    yp.set_down(k.down);
+    yp.set_put(yp.get_put() + 1);
+    pictures(ui, Which::Page, (k.down / 106.0) as usize);
+    true
+}
+
 fn load_page(ui: &AppWindow, more: bool) {
     let Some(engine) = engine() else { return };
     let yp = ui.global::<YtPage>();
@@ -240,7 +305,7 @@ fn load_page(ui: &AppWindow, more: bool) {
     let how = format!("&sort={}&date={}&long={}", ["", "new", "views"][yp.get_f_sort().clamp(0, 2) as usize], ["", "today", "week", "month", "year"][yp.get_f_date().clamp(0, 4) as usize], ["", "short", "middle", "long"][yp.get_f_long().clamp(0, 3) as usize]);
     let next = list(Which::Page, |l| { if l.busy { return None; } if more && l.next.is_none() { return None; } l.busy = true; Some(l.next.clone()) });
     let Some(next) = next else { return };
-    if !more { yp.set_loading(true); yp.set_note("".into()); }
+    if !more { yp.set_loading(true); yp.set_note("".into()); yp.set_down(0.0); yp.set_put(yp.get_put() + 1); }
     let gen = list(Which::Page, |l| l.gen);
     let w = ui.as_weak();
     let scale = ui.window().scale_factor();
@@ -262,7 +327,7 @@ fn load_page(ui: &AppWindow, more: bool) {
             match r {
                 Ok(v) => {
                     if !more && kind == "channel" {
-                        yp.set_title(v["title"].as_str().unwrap_or("").into());
+                        if let Some(t) = v["title"].as_str().filter(|t| !t.is_empty()) { yp.set_title(t.into()); }
                         yp.set_subtitle(v["subs"].as_str().unwrap_or("").into());
                         yp.set_subscribed(v["subscribed"] == true);
                         with(|s| s.current["page_avatar"] = v["avatar"].clone());
@@ -273,7 +338,7 @@ fn load_page(ui: &AppWindow, more: bool) {
                         yp.set_subtitle(if v["next"].is_string() { format!("{n}+ videos") } else { format!("{n} videos") }.into());
                     }
                     let items: Vec<Value> = v["items"].as_array().cloned().unwrap_or_default();
-                    if !more && items.is_empty() { yp.set_note("Nothing found".into()); }
+                    if !more && items.is_empty() { yp.set_note(if yp.get_kind() == "search" { format!("Nothing found for “{}”", yp.get_query()) } else { "Nothing here".into() }.into()); }
                     fill(&ui, Which::Page, items, v["next"].as_str().map(String::from), more);
                 }
                 Err(e) => { list(Which::Page, |l| l.busy = false); if !more { yp.set_note(if crate::net::off() { "No internet".into() } else { lumen::words::once(&format!("Couldn't reach YouTube: {e}")).into() }); } }
@@ -492,6 +557,8 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ys.on_get(move |i| { if let Some(ui) = w.upgrade() { if let Some(v) = list(Which::Feed, |l| l.items.get(i as usize).cloned()) { crate::get::video(&ui, &v, false); } } });
     let w = ui.as_weak();
+    ys.on_open_channel(move |i| { if let Some(ui) = w.upgrade() { if let Some(c) = with(|s| s.channels.get(i as usize).cloned()) { open_value(&ui, c); } } });
+    let w = ui.as_weak();
     ys.on_search(move || { if let Some(ui) = w.upgrade() { open_page(&ui, "search", "", ""); } });
 
     let yp = ui.global::<YtPage>();
@@ -500,6 +567,7 @@ pub fn wire(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return };
         let yp = ui.global::<YtPage>();
         if yp.get_kind() == "search" && yp.get_typing() && yp.get_items().row_count() > 0 { yp.set_typing(false); return; }
+        if page_before(&ui) { ui.invoke_focus_keys(); return; }
         yp.set_open(false);
         ui.invoke_focus_keys();
     });
