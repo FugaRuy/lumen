@@ -688,6 +688,8 @@ async fn one_pkg(State(app): State<App>, Path(pkg): Path<String>) -> R {
 }
 async fn remove(State(app): State<App>, Path(pkg): Path<String>) -> R {
     if !good_pkg(&pkg) { return Err(anyhow!("Not a source").into()); }
+    // (your manga from it stay: they still say what it was called)
+    for s in sources(&app).iter().filter(|s| s.origin == pkg) { app.db.set_kv(&format!("srcname:{}", s.id), &s.name); }
     exec(&app, "DELETE FROM xapks WHERE pkg=?1", &[&pkg]);
     app.db.set_kv("ext_gone", "1"); // (its settings and cookies go a bit later: you may take it back)
     crate::undo::delete(&file(&app, &pkg));

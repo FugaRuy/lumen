@@ -36,11 +36,18 @@ pub fn open(ui: &AppWindow, store: &str) {
     st.set_open(true);
     load(ui);
     // New versions since the last time (at most every 6 hours).
+    look_again(ui, false);
+}
+/// Asks the stores what's new. `now`: you tapped the arrow, so also when that was a moment ago.
+fn look_again(ui: &AppWindow, now: bool) {
     let (Some(engine), w) = (engine(), ui.as_weak()) else { return };
+    if now { ui.global::<StoreState>().set_busy(true); }
     crate::rt().spawn(async move {
-        let r = engine.call("POST", "/api/ext/refresh", Some(json!({}))).await.unwrap_or(Value::Null);
+        let r = engine.call("POST", "/api/ext/refresh", Some(json!({ "now": now }))).await.unwrap_or(Value::Null);
         let trouble: Vec<String> = r["trouble"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(String::from)).collect();
+        let up = if now { engine.call("GET", "/api/ext", None).await.ok().and_then(|v| v["updates"].as_array().map(Vec::len)).unwrap_or(0) } else { 0 };
         if let Some(t) = trouble.first() { crate::toast(w.clone(), t.clone()); }
+        else if now { crate::toast(w.clone(), match up { 0 => "Everything is up to date".into(), 1 => "There's a new version of 1 source".into(), n => format!("There are new versions of {n} sources") }); }
         let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { if ui.global::<StoreState>().get_open() { load(&ui); } } });
     });
 }
@@ -186,6 +193,8 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     st.on_update_all(move || { if let Some(ui) = w.upgrade() { update_all(&ui); } });
     let w = ui.as_weak();
+    st.on_look_again(move || { if let Some(ui) = w.upgrade() { look_again(&ui, true); } });
+    let w = ui.as_weak();
     st.on_add_store(move || { if let Some(ui) = w.upgrade() { crate::connect::open(&ui, ""); } });
     let w = ui.as_weak();
     st.on_scrolled(move |i| { if let Some(ui) = w.upgrade() { icons(&ui, i.max(0) as usize); } });
@@ -224,7 +233,7 @@ pub fn rows(d: &Value, ic: &crate::Icons, v: &mut Vec<SetRow>) {
     let (stores, mine, up) = (list("stores"), list("installed"), list("updates").len());
     v.push(header("Stores"));
     if up > 0 { v.push(action("store-update", &if up == 1 { "1 update".to_string() } else { format!("{up} updates") }, "New versions of your sources", "Update", false)); }
-    for x in &stores { v.push(crate::settings::page_row(&format!("manga-store:{}", s(x, "url")), ic.get_storage(), s(x, "name"), &format!("{} sources", x["count"]))); }
+    for x in &stores { v.push(crate::settings::page_row(&format!("manga-store:{}", s(x, "url")), ic.get_storage(), s(x, "name"), &(if x["count"] == 1 { "1 source".to_string() } else { format!("{} sources", x["count"]) }))); }
     if stores.is_empty() { v.push(info("No stores yet", "With Add a source above, paste the link of a store with sources for Mihon.")); }
     if !mine.is_empty() { v.push(header("Installed from a store")); }
     for x in &mine {

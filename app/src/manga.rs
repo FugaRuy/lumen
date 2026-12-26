@@ -270,6 +270,7 @@ pub fn find(ui: &AppWindow, moving: bool) {
     fs.set_moving(moving);
     fs.set_results(ModelRc::default());
     fs.set_note("".into());
+    fs.set_check("".into());
     fs.set_query(if moving { ui.global::<PageState>().get_title() } else { "".into() });
     fs.set_open(true);
     if moving { search(ui); }
@@ -286,6 +287,7 @@ fn search(ui: &AppWindow) {
     ui.invoke_focus_keys();
     fs.set_busy(true);
     fs.set_note("".into());
+    fs.set_check("".into());
     let rows = Rc::new(VecModel::<Row>::default());
     fs.set_results(ModelRc::from(rows));
     FOUND.with(|f| f.borrow_mut().clear());
@@ -305,6 +307,7 @@ fn search(ui: &AppWindow) {
             .map(|x| (s(x, "id").to_string(), s(x, "name").to_string())).collect();
         let none = srcs.is_empty();
         let mut failed: Vec<String> = vec![];
+        let mut checks: Vec<(String, String)> = vec![]; // (its name, its page)
         let mut set = tokio::task::JoinSet::new();
         let mut todo = srcs.into_iter();
         loop {
@@ -320,7 +323,7 @@ fn search(ui: &AppWindow) {
             }
             let Some(r) = set.join_next().await else { break };
             let Ok((id, name, r)) = r else { continue };
-            let items: Vec<Value> = match r { Ok(v) => v["items"].as_array().cloned().unwrap_or_default().into_iter().take(6).filter(|i| !(i["in_library"] == true && have.contains(&s(i, "title").to_lowercase()))).collect(), Err(_) => { failed.push(name); continue; } };
+            let items: Vec<Value> = match r { Ok(v) => v["items"].as_array().cloned().unwrap_or_default().into_iter().take(6).filter(|i| !(i["in_library"] == true && have.contains(&s(i, "title").to_lowercase()))).collect(), Err(e) => { match crate::check::split(&e.to_string()).1 { Some(u) => checks.push((name, u)), None => failed.push(name) } continue; } };
             if items.is_empty() { continue; }
             show_found(&w, &engine, id, name, items, gen, scale);
         }
@@ -330,6 +333,10 @@ fn search(ui: &AppWindow) {
             let fs = ui.global::<FindState>();
             fs.set_busy(false);
             let empty = fs.get_results().row_count() == 0;
+            // (one at a time: after the first, the next one asks)
+            let one = checks.first().cloned().unwrap_or_default();
+            fs.set_check_name(one.0.into());
+            fs.set_check(one.1.into());
             fs.set_note(match (empty, failed.is_empty()) {
                 (true, _) if none => if moving { "You have no other source to move it to. Add one in Settings → Manga → Manga sources.".into() } else { "No sources yet. Add one in Settings → Manga → Manga sources.".into() },
                 (true, true) => format!("Nothing found for “{q}”"),
@@ -442,6 +449,8 @@ pub fn wire(ui: &AppWindow) {
     fs.on_back(move || { if let Some(ui) = w.upgrade() { back(&ui); } });
     let w = ui.as_weak();
     fs.on_search(move || { if let Some(ui) = w.upgrade() { crate::past::add(&ui, "read", &ui.global::<FindState>().get_query()); search(&ui); } });
+    let w = ui.as_weak();
+    fs.on_open_check(move || { if let Some(ui) = w.upgrade() { crate::check::open(&ui, ui.global::<FindState>().get_check().to_string(), |ui| if ui.global::<FindState>().get_open() { search(ui); }); } });
     let w = ui.as_weak();
     fs.on_typed(move |q| { if let Some(ui) = w.upgrade() { typed(&ui, q.to_string()); } });
     let w = ui.as_weak();

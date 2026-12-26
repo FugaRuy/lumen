@@ -183,6 +183,7 @@ export struct StoreItem {
 }
 
 export global StoreState {
+    callback look-again();       // is there something new, now
     in-out property <bool> open;
     in-out property <bool> on-top;           // opened from the settings, so it's above them
     in-out property <string> title;
@@ -253,6 +254,7 @@ export component StoreScreen inherits Page {
     VerticalLayout {
         TopBar {
             title: StoreState.title; top-inset: root.top-inset; back: true; back-clicked => { StoreState.back(); }
+            IconButton { icon: Icons.refresh; ink: Theme.on-surface; clicked => { StoreState.look-again(); } }
             IconButton { icon: Icons.add; ink: Theme.on-surface; clicked => { StoreState.add-store(); } }
         }
         HorizontalLayout {

@@ -112,6 +112,9 @@ export global FindState {
     in-out property <string> note;
     in-out property <string> confirm;    // the question before moving
     in-out property <[Row]> results;
+    in-out property <string> check;      // the page of a site that wants to see a person first, and which source that is
+    in-out property <string> check-name;
+    callback open-check();
     callback back();
     callback search();
     callback typed(string);
@@ -835,6 +838,17 @@ export component FindScreen inherits Page {
         }
         if FindState.moving: HorizontalLayout { padding-left: 20px; padding-right: 20px; padding-bottom: 8px; Label { text: "Move it to one of these. What you've read comes along."; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; } }
         if FindState.busy: LinearProgress { track: transparent; }
+        if FindState.check != "" && !FindState.busy: HorizontalLayout {
+            padding-left: 16px; padding-right: 16px; padding-top: 4px; padding-bottom: 8px;
+            Rectangle {
+                border-radius: Theme.corner-l; background: Theme.surface-container-high;
+                HorizontalLayout {
+                    padding: 14px; padding-right: 10px; spacing: 10px;
+                    VerticalLayout { horizontal-stretch: 1; alignment: center; Label { text: FindState.check-name + " wants to check that you're a person first"; wrap: word-wrap; } }
+                    VerticalLayout { alignment: center; TextButton { text: "Open the site"; clicked => { FindState.open-check(); } } }
+                }
+            }
+        }
         if FindState.results.length == 0 && !FindState.busy && FindState.note == "" && Past.read.length > 0 && !FindState.moving: PastList {
             vertical-stretch: 1;
             of: "read"; list: Past.read; bottom: root.bottom-inset;

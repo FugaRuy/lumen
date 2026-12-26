@@ -173,8 +173,11 @@ fn prefs(app: &App) -> HashMap<String, (bool, bool, String)> {
         .unwrap_or_default()
 }
 
+/// What a source that was removed was called.
+fn gone_name(app: &App, id: &str) -> String { app.db.kv(&format!("srcname:{id}")).unwrap_or_else(|| if id.starts_with('x') && id[1..].bytes().all(|b| b.is_ascii_digit()) { "Unknown source".into() } else { id.to_string() }) }
+
 pub fn get_source(app: &App, id: &str) -> Result<Src> {
-    all_sources(app).into_iter().find(|s| s.id == id).ok_or_else(|| anyhow!("The source “{id}” isn't installed any more. Install it again from Browse → Sources, or migrate this manga"))
+    all_sources(app).into_iter().find(|s| s.id == id).ok_or_else(|| anyhow!("The source “{}” isn't installed any more. Install it again (Settings → Manga → Manga sources), or move this manga to another source: ⋮ at the top of its page", gone_name(app, id)))
 }
 
 pub fn install(app: &App, def: &Value, origin: &str) -> Result<Src> {
@@ -963,7 +966,7 @@ fn manga_json(app: &App, id: i64) -> Option<Value> {
     let (name, reading, base) = match src_id.as_str() {
         LOCAL => ("Local folder".to_string(), String::new(), String::new()),
         LINK | "" => ("Pasted link".to_string(), String::new(), String::new()),
-        s => get_source(app, s).map(|x| (x.name, x.reading, x.base)).unwrap_or((format!("{s} (not installed)"), String::new(), String::new())),
+        s => get_source(app, s).map(|x| (x.name, x.reading, x.base)).unwrap_or((format!("{} (not installed)", gone_name(app, s)), String::new(), String::new())),
     };
     // From a Mihon backup, for a site Lumen doesn't have (yet).
     if let Some(site) = v["url"].as_str().and_then(|u| u.strip_prefix("mihon:")).and_then(|r| r.split_once(':')).map(|x| x.0.to_string()) {
