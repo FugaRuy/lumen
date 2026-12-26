@@ -116,7 +116,6 @@ impl Brake {
     }
 }
 
-fn clock(s: f64) -> String { let s = s.max(0.0) as u64; if s >= 3600 { format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{:02}:{:02}", s / 60, s % 60) } }
 
 fn missing(parts: &[Part]) -> u64 { parts.iter().map(|p| p.len.saturating_sub(p.have().iter().sum::<u64>())).sum() }
 /// Picture and sound are put together in a new file: is there room for that too? (Twenty videos were fetched whole on a full
@@ -197,7 +196,7 @@ async fn get_all(app: &App, jid: u64, parts: &[Part]) -> Result<()> {
                 j.stage = "downloading".into();
                 j.progress = (g as f64 * 100.0 / total.max(1) as f64) as f32;
                 (j.speed, j.eta) = if per < 1.0 { Default::default() } else {
-                    (if per >= 1048576.0 { format!("{:.1}MiB/s", per / 1048576.0) } else { format!("{:.0}KiB/s", per / 1024.0) }, clock(total.saturating_sub(g) as f64 / per))
+                    (crate::measure::speed(per), crate::measure::time(total.saturating_sub(g) as f64 / per))
                 };
             });
             tokio::time::sleep(Duration::from_millis(300)).await;

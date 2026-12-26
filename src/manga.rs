@@ -565,7 +565,7 @@ pub async fn download_chapter(app: &App, job: &Job, it: &crate::db::Item, dir: &
         app.jobs.update(job.id, |j| {
             j.progress = (d as f32 / total.max(1) as f32 * 97.0).max(2.0);
             j.stage = format!("{d}/{total} pages");
-            j.speed = format!("{:.1} MB/s", bytes_done as f64 / secs / 1e6);
+            j.speed = crate::measure::speed(bytes_done as f64 / secs);
         });
     }
     if !failed.is_empty() {

@@ -836,8 +836,8 @@ async fn direct_file(app: &App, job: &Job, it: &crate::db::Item, dir: &Path, mut
             let speed = (done - if resumed { have } else { 0 }) as f64 / secs;
             app.jobs.update(job.id, |j| {
                 j.progress = total.map(|t| (done as f64 / t.max(1) as f64 * 100.0) as f32).unwrap_or(50.0);
-                j.speed = format!("{:.1} MB/s", speed / 1e6);
-                j.eta = total.filter(|_| speed > 0.0).map(|t| fmt_eta((t.saturating_sub(done)) as f64 / speed)).unwrap_or_default();
+                j.speed = crate::measure::speed(speed);
+                j.eta = total.filter(|_| speed > 0.0).map(|t| crate::measure::time((t.saturating_sub(done)) as f64 / speed)).unwrap_or_default();
                 j.stage = "downloading".into();
             });
         }
@@ -851,10 +851,6 @@ async fn direct_file(app: &App, job: &Job, it: &crate::db::Item, dir: &Path, mut
     Ok(dest)
 }
 
-fn fmt_eta(s: f64) -> String {
-    let s = s as u64;
-    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{:02}:{:02}", s / 60, s % 60) }
-}
 
 fn unique(p: PathBuf) -> PathBuf {
     if !p.exists() { return p; }

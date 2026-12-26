@@ -42,6 +42,8 @@ pub mod space;
 pub mod collection;
 pub mod pick;
 pub mod protect;
+pub mod clock;
+pub mod measure;
 pub mod safe;
 pub mod skip;
 pub mod songs;

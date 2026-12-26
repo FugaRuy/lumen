@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 
 static HEARD: parking_lot::Mutex<VecDeque<String>> = parking_lot::Mutex::new(VecDeque::new());
 /// Everything Lumen prints passes here; the last lines are kept for a report.
-pub fn heard(line: &str) { let mut h = HEARD.lock(); if h.len() >= 250 { h.pop_front(); } h.push_back(format!("{} {}", crate::backup::date(lumen::db::now()), line.chars().take(400).collect::<String>())); }
+pub fn heard(line: &str) { let mut h = HEARD.lock(); if h.len() >= 250 { h.pop_front(); } h.push_back(format!("{} {}", &lumen::clock::stamp()[5..], line.chars().take(400).collect::<String>())); }
 
 /// Takes out what's nobody's business: addresses keep only the site, and long codes, mails, quoted titles and folders go.
 fn tidy(l: &str) -> String {
@@ -59,7 +59,7 @@ fn send(ui: &AppWindow) {
         let dir = std::env::temp_dir().join("report");
         let done = (|| -> anyhow::Result<bool> {
             std::fs::create_dir_all(&dir)?;
-            let when = crate::backup::stamp();
+            let when = lumen::clock::stamp();
             let t = dir.join(format!("Lumen report {when}.txt"));
             std::fs::write(&t, note)?;
             let mut l = vec![t];

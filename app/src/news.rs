@@ -64,7 +64,7 @@ pub fn list(ic: &crate::Icons, v: &mut Vec<SetRow>) {
     v.push(action("news-check", "Look for more", "", "Check", false));
     let mut day = String::new();
     for n in &all {
-        let d = day_of(n["at"].as_i64().unwrap_or(0));
+        let d = lumen::clock::recent(n["at"].as_i64().unwrap_or(0));
         if d != day { v.push(header(&d)); day = d; }
         let icon = match n["kind"].as_str().unwrap_or("") { "shows" => ic.get_tv(), "podcasts" => ic.get_podcasts(), "videos" => ic.get_smart_display(), _ => ic.get_menu_book() };
         let text = n["text"].as_str().unwrap_or("");
@@ -72,12 +72,6 @@ pub fn list(ic: &crate::Icons, v: &mut Vec<SetRow>) {
     }
     v.push(header(""));
     v.push(action("news-clear", "Clear the list", "", "Clear", false));
-}
-
-fn day_of(at: i64) -> String {
-    let today = crate::backup::date(lumen::db::now());
-    let d = crate::backup::date(at);
-    if d == today { "Today".into() } else if d == crate::backup::date(lumen::db::now() - 86_400) { "Yesterday".into() } else { d }
 }
 
 pub fn act(ui: &AppWindow, key: &str) {

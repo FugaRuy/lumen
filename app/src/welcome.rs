@@ -111,7 +111,7 @@ pub fn look(ui: &AppWindow) {
 }
 /// For the card in Settings.
 pub fn newer() -> Option<String> {
-    NEWER.with(|n| { let n = n.borrow(); (n["newer"] == true).then(|| { let k = n["news"].as_array().map_or(0, |l| l.len()); if k > 0 { format!("{k} new thing{}, {}", if k == 1 { "" } else { "s" }, crate::downloads::size(n["size"].as_u64().unwrap_or(0))) } else { crate::downloads::size(n["size"].as_u64().unwrap_or(0)) } }) })
+    NEWER.with(|n| { let n = n.borrow(); (n["newer"] == true).then(|| { let k = n["news"].as_array().map_or(0, |l| l.len()); if k > 0 { format!("{k} new thing{}, {}", if k == 1 { "" } else { "s" }, lumen::measure::size(n["size"].as_u64().unwrap_or(0))) } else { lumen::measure::size(n["size"].as_u64().unwrap_or(0)) } }) })
 }
 pub fn update_rows(v: &mut Vec<SetRow>) {
     let n = NEWER.with(|n| n.borrow().clone());

@@ -422,11 +422,6 @@ fn open_page(ui: &AppWindow, m: Meta, from: Option<i64>) {
 }
 
 /// "2025-02-01" → "1 Feb 2025".
-pub fn date_words(d: &str) -> String {
-    let p: Vec<&str> = d.split('-').collect();
-    let m = p.get(1).and_then(|m| m.parse::<usize>().ok()).and_then(|m| ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].get(m.wrapping_sub(1)));
-    match (p.as_slice(), m) { ([y, _, d], Some(m)) => format!("{} {m} {y}", d.trim_start_matches('0')), _ => d.to_string() }
-}
 fn ep_status(vid: &str, have: Option<&Value>, now: &mut Option<crate::get::States>) -> (&'static str, f32, bool, f32) {
     let wait = || if ASKED_FOR.with(|p| p.borrow().get(vid).is_some_and(|t| t.elapsed() < Duration::from_secs(90))) { "queued" } else { "remote" };
     let Some(h) = have else { return (wait(), 0.0, false, 0.0) };
@@ -462,7 +457,9 @@ pub fn show_season(ui: &AppWindow, i: usize) {
         let name = v["name"].as_str().or(v["title"].as_str()).unwrap_or("").to_string();
         let mut sub = Vec::new();
         if let Some(e) = e { sub.push(format!("E{e}")); }
-        if let Some(d) = v["released"].as_str().and_then(|d| d.get(0..10)) { sub.push(date_words(d)); }
+        if let Some(t) = v["released"].as_str().or(v["firstAired"].as_str()).and_then(lumen::clock::read) {
+            sub.push(if lumen::addons::aired(v, None) { lumen::clock::day(t) } else { format!("Out {}", lumen::clock::comes(t)) });
+        }
         Episode {
             id: *n as i32,
             title: if name.is_empty() { format!("Episode {}", e.unwrap_or(0)).into() } else { name.into() },
@@ -650,8 +647,7 @@ pub fn download(ui: &AppWindow, n: Option<usize>) {
         let some = crate::detail::with_title(|t| {
             if t.typ == "movie" || t.videos.is_empty() { return None; }
             let vid = |n: &usize| t.videos[*n]["id"].as_str().unwrap_or("").to_string();
-            let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
-            let out = |n: &usize| t.videos[*n]["released"].as_str().and_then(|d| d.get(..10)).is_none_or(|d| d <= today.as_str());
+            let out = |n: &usize| lumen::addons::aired(&t.videos[*n], None);
             let have = |n: &usize| t.have.get(&vid(n)).is_some_and(|h| matches!(h["status"].as_str(), Some("done" | "downloading" | "queued" | "paused")));
             let mut all: Vec<usize> = (0..t.videos.len()).filter(|n| t.videos[*n]["season"].as_i64().unwrap_or(1) > 0).filter(out).collect();
             all.sort_by_key(|n| (t.videos[*n]["season"].as_i64().unwrap_or(1), t.videos[*n]["episode"].as_i64().unwrap_or(0)));

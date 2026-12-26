@@ -216,7 +216,7 @@ async fn comics(app: &App, id: &str, log: &mut Log) -> Out {
     log.step("Loading a page", async {
         let (b, _) = if apk { ext::picture(&src, &pages[0]).await? } else { msrc::fetch_image(&msrc::image_headers(&src, &ch.url), &pages[0]).await? };
         if msrc::sniff_mime(&b).is_none() { bail!("The site sent something that isn't a picture") }
-        Ok(((), crate::export::human(b.len() as u64)))
+        Ok(((), crate::measure::size(b.len() as u64)))
     }).await?;
     if src.has_search {
         let word = cards[0].title.split_whitespace().max_by_key(|w| w.chars().count()).unwrap_or("a").to_string();

@@ -101,7 +101,7 @@ fn show(ui: &AppWindow) {
         ts.set_rows(model(rows));
     });
 }
-fn ago(t: i64) -> String { let d = (lumen::db::now() - t).max(0); match d { 0..=89 => "just now".into(), 90..=5399 => format!("{} minutes ago", (d + 30) / 60), 5400..=129_599 => format!("{} hours ago", (d + 1800) / 3600), _ => crate::backup::date(t) } }
+fn ago(t: i64) -> String { let d = (lumen::db::now() - t).max(0); match d { 0..=89 => "just now".into(), 90..=5399 => format!("{} minutes ago", (d + 30) / 60), 5400..=129_599 => format!("{} hours ago", (d + 1800) / 3600), _ => lumen::clock::day(t) } }
 
 /// The pictures of the sources, once each.
 fn icons(ui: &AppWindow) {

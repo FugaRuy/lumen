@@ -459,8 +459,7 @@ pub fn around(ui: slint::Weak<AppWindow>, id: i64, turn: u64) {
             let path = format!("/api/discover/meta/{}/{}", enc(&typ), enc(&show));
             let ask = engine.call("GET", &path, None);
             let Ok(Ok(m)) = tokio::time::timeout(Duration::from_secs(20), ask).await else { break 'show };
-            let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
-            let mut v: Vec<&Value> = m["videos"].as_array().into_iter().flatten().filter(|v| v["season"].as_i64().unwrap_or(0) > 0 && v["released"].as_str().or(v["firstAired"].as_str()).is_none_or(|d| d.is_empty() || d < today.as_str())).collect();
+            let mut v: Vec<&Value> = m["videos"].as_array().into_iter().flatten().filter(|v| v["season"].as_i64().unwrap_or(0) > 0 && lumen::addons::aired(v, None)).collect();
             v.sort_by_key(|v| (v["season"].as_i64().unwrap_or(0), v["episode"].as_i64().unwrap_or(0)));
             w.show = true;
             w.name = m["name"].as_str().unwrap_or("").to_string();

@@ -226,13 +226,12 @@ fn open(ui: &AppWindow, place: &str, i: usize) {
 
 /// "Thursday evening": what the mix is called.
 fn moment() -> String {
-    // SAFETY: both only write into the values given to them.
-    let t = unsafe { let now = libc::time(std::ptr::null_mut()); let mut t: libc::tm = std::mem::zeroed(); libc::localtime_r(&now, &mut t); t };
-    let hour = t.tm_hour;
+    let t = lumen::clock::here(lumen::db::now());
+    let hour = t.hour;
     // After midnight it's still the evening before.
-    let day = if hour < 5 { (t.tm_wday + 6) % 7 } else { t.tm_wday };
+    let day = if hour < 5 { (t.weekday() + 6) % 7 } else { t.weekday() };
     let part = match hour { 5..=11 => "morning", 12..=16 => "afternoon", 17..=21 => "evening", _ => "night" };
-    format!("{} {part}", ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][day.clamp(0, 6) as usize])
+    format!("{} {part}", ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][day])
 }
 
 /// "Songs like A, B and C": the artists that come first in the mix.

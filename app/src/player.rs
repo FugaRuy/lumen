@@ -255,13 +255,13 @@ pub fn toggle(ui: &AppWindow, m: &Mpv) {
 pub fn around_the_edges(ui: &AppWindow, speed: f64, pos: f64, dur: f64) {
     thread_local! { static POWER: RefCell<Option<(Instant, String)>> = const { RefCell::new(None) }; }
     let ps = ui.global::<PlayerState>();
-    let now = chrono::Local::now();
-    let clock = now.format("%H:%M").to_string();
+    let now = lumen::db::now();
+    let clock = lumen::clock::hm(now);
     if ps.get_clock() != clock.as_str() { ps.set_clock(clock.into()); }
     let power = POWER.with_borrow_mut(|p| { if p.as_ref().is_none_or(|p| p.0.elapsed() > Duration::from_secs(20)) { *p = Some((Instant::now(), crate::jvm::battery().map(|b| format!("{b} %")).unwrap_or_default())); } p.as_ref().map(|p| p.1.clone()).unwrap_or_default() });
     if ps.get_battery() != power.as_str() { ps.set_battery(power.into()); }
     let left = if dur > 0.0 { (dur - pos).max(0.0) / speed.max(0.1) } else { 0.0 };
-    let ends = if left > 0.0 && left < 86_400.0 { format!("Ends at {}", (now + chrono::Duration::seconds(left as i64)).format("%H:%M")) } else { String::new() };
+    let ends = if left > 0.0 && left < 86_400.0 { format!("Ends at {}", lumen::clock::hm(now + left as i64)) } else { String::new() };
     if ps.get_ends() != ends.as_str() { ps.set_ends(ends.into()); }
 }
 

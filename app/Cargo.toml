@@ -29,7 +29,6 @@ glow = "0.16"
 libc = "0.2"
 ndk-context = "0.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 scraper = "0.29"
 regex = "1"
 

@@ -28,10 +28,6 @@ fn is_torrent(u: &str) -> bool {
     l.starts_with("magnet:") || (l.starts_with("http") && l.split(['?', '#']).next().unwrap_or("").ends_with(".torrent"))
 }
 
-fn dur(s: f64) -> String {
-    let s = s as u64;
-    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
-}
 
 /// Finds a link in shared text ("Look at this https://…").
 pub fn pick_link(t: &str) -> String {
@@ -249,7 +245,7 @@ fn show_media(a: &AddState, v: Value, settings: &Value) {
     a.set_sub(sub.join(" · ").into());
     let picks: Vec<Pick> = entries.iter().map(|e| {
         let mut s = vec![];
-        if let Some(d) = e["duration"].as_f64().filter(|d| *d > 0.0) { s.push(dur(d)); }
+        if let Some(d) = e["duration"].as_f64().filter(|d| *d > 0.0) { s.push(lumen::measure::time(d)); }
         if let Some(u) = e["uploader"].as_str().filter(|u| !u.is_empty() && entries.len() > 1) { s.push(u.to_string()); }
         let have = e["in_library"] == true;
         Pick { title: e["title"].as_str().unwrap_or("").into(), sub: s.join(" · ").into(), selected: !have || entries.len() == 1, have }
@@ -275,10 +271,10 @@ fn show_torrent(a: &AddState, v: Value) {
     let files = v["files"].as_array().cloned().unwrap_or_default();
     a.set_title(v["name"].as_str().unwrap_or("Torrent").into());
     let total: u64 = files.iter().filter_map(|f| f["len"].as_u64()).sum();
-    a.set_sub(format!("{} files · {}", files.len(), crate::downloads::size(total)).into());
+    a.set_sub(format!("{} files · {}", files.len(), lumen::measure::size(total)).into());
     let picks: Vec<Pick> = files.iter().map(|f| {
         let path = f["path"].as_str().unwrap_or("");
-        let mut s = vec![crate::downloads::size(f["len"].as_u64().unwrap_or(0))];
+        let mut s = vec![lumen::measure::size(f["len"].as_u64().unwrap_or(0))];
         if let Some(r) = f["reason"].as_str().filter(|r| !r.is_empty()) { s.push(r.to_string()); }
         Pick { title: path.rsplit('/').next().unwrap_or(path).into(), sub: s.join(" · ").into(), selected: f["selected"] == true, have: false }
     }).collect();

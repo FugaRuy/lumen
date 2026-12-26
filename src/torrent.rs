@@ -235,8 +235,8 @@ pub fn waiting_for(app: &App, hash: &str) -> Option<(String, f64)> {
         0 if peers.seen == 0 => "Looking for people who share this…".into(),
         0 => format!("Found {} people, connecting…", peers.seen),
         n if speed < 0.05 => format!("Connected to {n}, waiting for the first part…"),
-        1 => format!("Loading from 1 person · {speed:.1} MB/s"),
-        n => format!("Loading from {n} people · {speed:.1} MB/s"),
+        1 => format!("Loading from 1 person · {}", crate::measure::speed(speed * 1_048_576.0)),
+        n => format!("Loading from {n} people · {}", crate::measure::speed(speed * 1_048_576.0)),
     }, speed))
 }
 
@@ -646,7 +646,7 @@ pub fn list(app: &App) -> Value {
                 v["down_mbps"] = st.pointer("/live/download_speed/mbps").cloned().unwrap_or(json!(0));
                 v["up_mbps"] = st.pointer("/live/upload_speed/mbps").cloned().unwrap_or(json!(0));
                 v["peers"] = st.pointer("/live/snapshot/peer_stats/live").cloned().unwrap_or(json!(0));
-                v["eta"] = st.pointer("/live/time_remaining/human_readable").cloned().unwrap_or(Value::Null);
+                v["eta"] = st.pointer("/live/time_remaining/duration/secs").and_then(|x| x.as_u64()).map(|s| json!(crate::measure::left_of(s))).unwrap_or(Value::Null);
             }
             None => v["state"] = json!("missing"),
         }

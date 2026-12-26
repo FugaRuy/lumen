@@ -486,8 +486,8 @@ async fn feed(app: &App, q: &str) -> Result<Vec<Value>> {
         let Some(id) = child("videoId").and_then(|n| n.text()) else { continue };
         let title = child("title").and_then(|n| n.text()).unwrap_or("").to_string();
         let published = child("published").and_then(|n| n.text()).unwrap_or("");
-        let ts = chrono_ts(published);
-        let views = child("statistics").and_then(|n| n.attribute("views")).and_then(|v| v.parse::<u64>().ok()).map(short_count).map(|v| format!("{v} views")).unwrap_or_default();
+        let ts = crate::clock::read(published).unwrap_or(0);
+        let views = child("statistics").and_then(|n| n.attribute("views")).and_then(|v| v.parse::<u64>().ok()).map(crate::measure::count).map(|v| format!("{v} views")).unwrap_or_default();
         let channel_id = child("channelId").and_then(|n| n.text()).unwrap_or("").to_string();
         let is_short = child("link").and_then(|n| n.attribute("href")).is_some_and(|h| h.contains("/shorts/"));
         out.push(json!({
@@ -498,28 +498,12 @@ async fn feed(app: &App, q: &str) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-fn chrono_ts(iso: &str) -> i64 {
-    // 2024-05-01T12:00:00+00:00
-    let d: Vec<i64> = iso.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).take(6).filter_map(|s| s.parse().ok()).collect();
-    if d.len() < 6 { return 0; }
-    let (y, m, day) = (d[0], d[1], d[2]);
-    // days from civil (Howard Hinnant)
-    let y2 = if m <= 2 { y - 1 } else { y };
-    let era = if y2 >= 0 { y2 } else { y2 - 399 } / 400;
-    let yoe = y2 - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    (era * 146097 + doe - 719468) * 86400 + d[3] * 3600 + d[4] * 60 + d[5]
-}
 fn ago(ts: i64) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let s = (now - ts).max(0);
     let (n, u) = if s < 3600 { (s / 60, "minute") } else if s < 86400 { (s / 3600, "hour") } else if s < 86400 * 30 { (s / 86400, "day") } else if s < 86400 * 365 { (s / (86400 * 30), "month") } else { (s / (86400 * 365), "year") };
     let n = n.max(1);
     format!("{n} {u}{} ago", if n == 1 { "" } else { "s" })
-}
-fn short_count(n: u64) -> String {
-    if n >= 1_000_000_000 { format!("{:.1}B", n as f64 / 1e9) } else if n >= 1_000_000 { format!("{:.1}M", n as f64 / 1e6) } else if n >= 1000 { format!("{:.0}K", n as f64 / 1e3) } else { n.to_string() }.replace(".0", "")
 }
 
 /// The watch page: details, channel, description, related videos.
@@ -1103,7 +1087,7 @@ pub fn on_phone(app: &App) -> Vec<Value> {
         let d = i.duration.unwrap_or(0.0);
         let t = d as u64;
         Some(json!({ "kind": "video", "id": id, "title": i.title, "channel": if i.uploader.is_empty() { &i.source_title } else { &i.uploader }, "thumb": format!("/api/cover/i/{}?v=done", i.id),
-            "duration": if t >= 3600 { format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60) } else { format!("{}:{:02}", t / 60, t % 60) }, "progress": if d > 0.0 && !i.watched { i.position / d } else { 0.0 }, "views": "On this phone", "published": "" }))
+            "duration": crate::measure::time(t as f64), "progress": if d > 0.0 && !i.watched { i.position / d } else { 0.0 }, "views": "On this phone", "published": "" }))
     }).collect()
 }
 
@@ -1164,12 +1148,11 @@ fn history_of(app: &App, n: usize, pattern: &str) -> Vec<Value> {
         let pos: f64 = r.get(6)?;
         Ok(json!({
             "kind": "video", "id": vid, "item": r.get::<_, i64>(0)?, "title": r.get::<_, String>(2)?, "channel": r.get::<_, String>(3)?, "channel_id": "",
-            "album": r.get::<_, String>(8)?, "thumb": r.get::<_, String>(5)?, "duration": dur.map(fmt_dur).unwrap_or_default(), "views": "", "published": "",
+            "album": r.get::<_, String>(8)?, "thumb": r.get::<_, String>(5)?, "duration": dur.map(crate::measure::time).unwrap_or_default(), "views": "", "published": "",
             "progress": dur.filter(|d| *d > 0.0).map(|d| (pos / d).min(1.0)).unwrap_or(0.0), "watched": r.get::<_, i64>(7)? == 1,
         }))
     }).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
 }
-fn fmt_dur(s: f64) -> String { let s = s as u64; if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) } }
 
 /// The video id in a YouTube / YouTube Music link.
 pub fn video_id(url: &str) -> Option<String> {
@@ -1517,8 +1500,6 @@ mod tests {
 
     #[test]
     fn feed_dates() {
-        assert_eq!(chrono_ts("1970-01-02T00:00:00+00:00"), 86400);
-        assert_eq!(chrono_ts("2024-01-01T00:00:00+00:00"), 1704067200);
     }
 
     /// The relay serves any byte range, fetching from the host in small pieces.

@@ -147,15 +147,11 @@ pub async fn calm(app: &App, id: &str, title: &str) -> Value {
 
 // ---------------------------------------------------------------- dislikes
 
-pub fn short_count(n: u64) -> String {
-    let f = |x: f64, s: &str| if x < 10.0 { format!("{x:.1}{s}").replace(".0", "") } else { format!("{x:.0}{s}") };
-    if n >= 1_000_000 { f(n as f64 / 1e6, "M") } else if n >= 1000 { f(n as f64 / 1e3, "K") } else { n.to_string() }
-}
 pub async fn dislikes(app: &App, id: &str) -> Option<String> {
     if !app.settings().show_dislikes { return None; }
     let url = format!("{}/votes?videoId={id}", std::env::var("LUMEN_VOTES_API").unwrap_or_else(|_| "https://returnyoutubedislikeapi.com".into()));
     let v: Value = app.http.get(url).header("User-Agent", "Lumen").timeout(Duration::from_secs(6)).send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
-    v["dislikes"].as_u64().map(short_count)
+    v["dislikes"].as_u64().map(crate::measure::count)
 }
 
 // ---------------------------------------------------------------- pictures while dragging
@@ -231,7 +227,6 @@ mod tests {
         assert_eq!((c["title"].as_str(), c["thumb"].as_str()), (Some("How NASA makes food"), Some("https://dearrow-thumb.ajay.app/api/v1/getThumbnail?videoID=abcdefghijk&time=12.5")));
         let down = json!({ "titles": [{ "title": "Nonsense", "original": false, "votes": -1, "locked": false }] });
         assert!(calm_from(&down, "abcdefghijk", "Fine as it is")["title"].is_null());
-        assert_eq!((short_count(999), short_count(1234), short_count(45_600), short_count(2_000_000)), ("999".into(), "1.2K".into(), "46K".into(), "2M".into()));
     }
     #[test]
     fn small_pictures() {

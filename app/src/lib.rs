@@ -122,7 +122,7 @@ fn note_problems(data: &std::path::Path) {
         std::panic::set_hook(Box::new(move |i| {
             let what = i.payload().downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| i.payload().downcast_ref::<String>().cloned()).unwrap_or_default();
             let t = std::thread::current();
-            let _ = std::fs::write(&file, format!("Lumen {} · {}\n{} ({})\n{}", env!("CARGO_PKG_VERSION"), backup::date(lumen::db::now()), i.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default(), t.name().unwrap_or("?"), what));
+            let _ = std::fs::write(&file, format!("Lumen {} · {}\n{} ({})\n{}", env!("CARGO_PKG_VERSION"), lumen::clock::day(lumen::db::now()), i.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default(), t.name().unwrap_or("?"), what));
             before(i);
         }));
     });

@@ -2,6 +2,7 @@
 //! and the storage summary.
 
 use crate::{AppWindow, DownloadsState, Job};
+use lumen::measure::size;
 use serde_json::Value;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
@@ -18,10 +19,6 @@ thread_local! {
 
 fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
 
-pub fn size(b: u64) -> String {
-    let b = b as f64;
-    if b >= 1e9 { format!("{:.1} GB", b / 1e9) } else if b >= 1e6 { format!("{:.0} MB", b / 1e6) } else if b >= 1e3 { format!("{:.0} KB", b / 1e3) } else { format!("{b:.0} B") }
-}
 
 fn kind_of(j: &lumen::jobs::Job, engine: &lumen::Embedded) -> String {
     if j.kind != "download" { return j.kind.clone(); }
@@ -58,13 +55,9 @@ fn of(j: &lumen::jobs::Job, engine: &lumen::Embedded) -> Of {
     o
 }
 
-fn eta_text(eta: &str) -> String {
-    // yt-dlp gives "00:32" or "01:02:03"
-    let parts: Vec<u64> = eta.split(':').filter_map(|p| p.trim().parse().ok()).collect();
-    let secs = parts.iter().fold(0u64, |a, p| a * 60 + p);
-    if parts.is_empty() { return eta.to_string(); }
-    if secs < 60 { format!("{secs} s left") } else if secs < 3600 { format!("{} min left", secs.div_ceil(60)) } else { format!("{} h {} min left", secs / 3600, (secs % 3600) / 60) }
-}
+
+/// librqbit counts in pieces of 1024 × 1024.
+fn speed(m: &Value) -> String { lumen::measure::speed(m.as_f64().unwrap_or(0.0) * 1_048_576.0) }
 
 /// "Downloads/Lumen/Clips/x.mp4" → "Downloads/Lumen/Clips" (older ones have no name in it).
 fn folder_of(out: &str) -> &str { match out.rsplit_once('/') { Some((d, n)) if n.contains('.') => d, _ => out } }
@@ -100,8 +93,8 @@ fn job_row(j: &lumen::jobs::Job, engine: &lumen::Embedded, of: &Of) -> Job {
         "running" => {
             let mut p = vec![format!("{:.0}%", j.progress)];
             if !j.stage.is_empty() && j.stage != "download" && j.stage != "downloading" { p.push(j.stage.clone()); }
-            if !j.speed.is_empty() { p.push(j.speed.replace("MiB/s", " MB/s").replace("KiB/s", " KB/s")); }
-            if !j.eta.is_empty() { p.push(eta_text(&j.eta)); }
+            if !j.speed.is_empty() { p.push(j.speed.clone()); }
+            if !j.eta.is_empty() { p.push(lumen::measure::left(&j.eta)); }
             p.join(" · ")
         }
         "error" => if j.error.is_empty() { "Failed".into() } else { said(&j.error) },
@@ -356,8 +349,7 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                 let waits = status == "paused" && !no_vpn && !finished && night.is_some() && t["auto_paused"] == true;
                 let line = match status {
                     "kept" => {
-                        let speed = t["down_mbps"].as_f64().unwrap_or(0.0);
-                        let now = if state == "live" && speed >= 0.05 { format!("Watching, {speed:.1} MB/s · ") } else { String::new() };
+                        let now = if state == "live" && t["down_mbps"].as_f64().is_some_and(|x| x >= 0.05) { format!("Watching, {} · ", speed(&t["down_mbps"])) } else { String::new() };
                         format!("{now}Only what you watched is here: {} of {}", size(kept), size(of))
                     }
                     "error" => if err.is_empty() { "Not running".to_string() } else { err.to_string() },
@@ -366,12 +358,12 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                     "paused" if held && t["auto_paused"] == true => format!("Waiting for Wi-Fi · {} of {}", size(done), size(total)),
                     "paused" => format!("Paused · {} of {}", size(done), size(total)),
                     "done" if paused => format!("Finished · {}", size(total)),
-                    "done" => format!("{} · sharing back {:.1} MB/s", size(total), t["up_mbps"].as_f64().unwrap_or(0.0)),
+                    "done" => format!("{} · sharing back {}", size(total), speed(&t["up_mbps"])),
                     _ => {
                         let mut p = vec![format!("{} of {}", size(done), size(total))];
-                        p.push(format!("{:.1} MB/s", t["down_mbps"].as_f64().unwrap_or(0.0)));
+                        p.push(speed(&t["down_mbps"]));
                         p.push(match t["peers"].as_u64().unwrap_or(0) { 0 => "looking for people who share it".into(), 1 => "from 1 person".into(), n => format!("from {n} people") });
-                        if let Some(e) = t["eta"].as_str() { p.push(format!("{e} left")); }
+                        if let Some(e) = t["eta"].as_str() { p.push(e.to_string()); }
                         p.join(" · ")
                     }
                 };

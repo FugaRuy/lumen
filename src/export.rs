@@ -343,14 +343,10 @@ pub(crate) async fn finish(app: &App, jid: u64, dest: &Path, extras: Vec<PathBuf
     let size = std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
     let name = dest.file_name().unwrap_or_default().to_string_lossy().to_string();
     let shown = hand_over(app, jid, dest, extras).await?.map(|d| format!("{d}/{name}")).unwrap_or_else(|| dest.to_string_lossy().to_string());
-    app.jobs.update(jid, |j| { j.out = shown.clone(); j.stage = format!("saved · {}", crate::export::human(size)); });
+    app.jobs.update(jid, |j| { j.out = shown.clone(); j.stage = format!("saved · {}", crate::measure::size(size)); });
     Ok(())
 }
 
-pub fn human(b: u64) -> String {
-    let f = b as f64;
-    if f >= 1e9 { format!("{:.1} GB", f / 1e9) } else if f >= 1e6 { format!("{:.0} MB", f / 1e6) } else { format!("{:.0} KB", f / 1e3) }
-}
 
 /// A finished export's file, if it's still inside an export folder (for downloading it to a phone).
 pub fn job_file(app: &App, job: &Job) -> Option<PathBuf> {

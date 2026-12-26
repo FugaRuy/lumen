@@ -1,6 +1,6 @@
 //! Storage screen: disk use, what uses it, clean-ups and the biggest downloads.
 
-use crate::downloads::size;
+use lumen::measure::size;
 use crate::{AppWindow, StorageState, StoreRow};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, VecModel};

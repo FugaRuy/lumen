@@ -39,15 +39,6 @@ pub fn how_long(d: f64) -> String {
     let m = (d / 60.0).round() as i64;
     if d < 60.0 { crate::fmt_duration(d) } else if m < 60 { format!("{m} min") } else if m % 60 == 0 { format!("{} h", m / 60) } else { format!("{} h {} min", m / 60, m % 60) }
 }
-/// "Today", "19 Dec", or with the year when it isn't this one.
-fn day(at: i64) -> String {
-    let now = lumen::db::now();
-    let (d, today) = (crate::backup::date(at), crate::backup::date(now));
-    if d == today { return "Today".into(); }
-    if d == crate::backup::date(now - 86_400) { return "Yesterday".into(); }
-    let (short, year) = d.rsplit_once(' ').unwrap_or((&d, ""));
-    if today.ends_with(year) { short.into() } else { d.clone() }
-}
 fn ep_sub(it: &Item) -> String {
     let mut parts = Vec::new();
     if let Some(e) = it.episode { parts.push(format!("E{e}")); }
@@ -63,7 +54,7 @@ fn episode(it: &Item, now: &mut crate::get::States, old: Option<&Episode>, date:
     Episode {
         id: it.id as i32,
         title: it.title.as_str().into(),
-        sub: match date { Some(d) => { let l = ep_sub(&Item { episode: None, ..it.clone() }); if l.is_empty() { day(*d) } else { format!("{} · {l}", day(*d)) } } None => ep_sub(it) }.into(),
+        sub: match date { Some(d) => { let l = ep_sub(&Item { episode: None, ..it.clone() }); if l.is_empty() { lumen::clock::recent(*d) } else { format!("{} · {l}", lumen::clock::recent(*d)) } } None => ep_sub(it) }.into(),
         progress: if dur > 0.0 { (it.position / dur) as f32 } else { 0.0 },
         watched: it.watched,
         status: status.into(),
@@ -200,7 +191,7 @@ fn in_groups(items: &[Item], dates: &std::collections::HashMap<i64, i64>) -> Vec
     if dates.len() * 10 >= items.len() * 9 {
         let mut v: Vec<(String, Vec<i64>)> = vec![];
         for i in items {
-            let y = dates.get(&i.id).map(|d| crate::backup::date(*d).rsplit(' ').next().unwrap_or("").to_string()).unwrap_or_else(|| "Older".into());
+            let y = dates.get(&i.id).map(|d| lumen::clock::day(*d).rsplit(' ').next().unwrap_or("").to_string()).unwrap_or_else(|| "Older".into());
             match v.iter_mut().find(|g| g.0 == y) { Some(g) => g.1.push(i.id), None => v.push((y, vec![i.id])) }
         }
         if v.len() > 1 && v.iter().all(|g| g.1.len() <= 400) { return v; }

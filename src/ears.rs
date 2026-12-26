@@ -320,7 +320,7 @@ fn listen(app: &App, jid: u64, id: i64, ffmpeg: &Path, input: &str, track: i64, 
             if new && saved.elapsed() > Duration::from_secs(3) || last { saved = Instant::now(); if last { covered = to; add(&mut h.parts, from, to); } save(app, id, &h); }
             let p = (before + here) / all;
             let left = began.elapsed().as_secs_f64() / p.max(0.001) * (1.0 - p);
-            app.jobs.update(jid, |j| { j.progress = (p * 100.0).min(99.0) as f32; j.stage = "listening and writing".into(); j.eta = if p > 0.02 { clock(left) } else { String::new() }; });
+            app.jobs.update(jid, |j| { j.progress = (p * 100.0).min(99.0) as f32; j.stage = "listening and writing".into(); j.eta = if p > 0.02 { crate::measure::time(left) } else { String::new() }; });
             if last { break; }
         }
         let ok = child.wait().is_ok_and(|s| s.success());
@@ -333,8 +333,6 @@ fn listen(app: &App, jid: u64, id: i64, ffmpeg: &Path, input: &str, track: i64, 
     app.jobs.update(jid, |j| { j.eta.clear(); j.stage = format!("{} lines", h.lines.len()); });
     Ok(())
 }
-/// "04:10", as other jobs say how long it takes.
-fn clock(s: f64) -> String { let s = s as u64; if s >= 3600 { format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{:02}:{:02}", s / 60, s % 60) } }
 thread_local! { static FED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 /// How much sound it has had already (its clock goes on from one part to the next).
 fn offset(_: &mut Ears) -> f64 { FED.with(|f| f.get()) as f64 / RATE as f64 }

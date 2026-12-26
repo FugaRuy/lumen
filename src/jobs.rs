@@ -69,13 +69,7 @@ fn uses_data(j: &Job) -> bool { (j.kind == "download" || j.kind == "gallery") &&
 // chose, and then for Wi-Fi. Songs, books and chapters never wait for the night.
 const NIGHT: &str = "waiting for the night";
 /// The hour on this device's clock.
-pub fn hour() -> u32 {
-    #[cfg(unix)]
-    // SAFETY: both only write into the values given to them.
-    unsafe { let now = libc::time(std::ptr::null_mut()); let mut t: libc::tm = std::mem::zeroed(); libc::localtime_r(&now, &mut t); t.tm_hour as u32 }
-    #[cfg(not(unix))]
-    { use chrono::Timelike; chrono::Local::now().hour() }
-}
+pub fn hour() -> u32 { crate::clock::here(crate::db::now()).hour as u32 }
 fn within(from: u32, to: u32, h: u32) -> bool { if from == to { true } else if from < to { h >= from && h < to } else { h >= from || h < to } }
 /// The hour from which big downloads may run, when they have to wait now.
 pub fn night_wait(app: &App) -> Option<u32> {
@@ -671,7 +665,7 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
             if let Some(rest) = l.strip_prefix("LUMENPROG ") {
                 let mut it = rest.split('|');
                 let pct = it.next().unwrap_or("").trim().trim_end_matches('%').trim().parse::<f32>().unwrap_or(0.0);
-                let speed = it.next().unwrap_or("").trim().to_string();
+                let speed = crate::measure::speed_of(it.next().unwrap_or(""));
                 let eta = it.next().unwrap_or("").trim().to_string();
                 if pct < 1.0 && parts == 0 { parts = 1; }
                 app.jobs.update(id, |j| {
@@ -812,7 +806,7 @@ pub fn tidy_watched(app: &App) -> (usize, u64) {
         n += 1;
     }
     if n > 0 {
-        println!("  {n} watched downloads deleted ({})", crate::export::human(bytes));
+        println!("  {n} watched downloads deleted ({})", crate::measure::size(bytes));
         app.db.set_kv("tidied", &serde_json::json!({ "at": now(), "n": n, "bytes": bytes }).to_string());
     }
     (n, bytes)

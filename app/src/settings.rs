@@ -195,8 +195,8 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             ]));
             v.push(tiles("Downloads and storage", vec![
                 page("downloads", ic.get_download_fill(), "Downloads", &format!("{} at once, {}", n("concurrency") as i64, if b("wifi_only") { "only on Wi-Fi" } else { "also on mobile data" })),
-                page("storage", ic.get_storage_fill(), "Storage", &if kept == 0 { "Nothing downloaded".to_string() } else { format!("{} used by Lumen", crate::downloads::size(kept)) }),
-                page("backup", ic.get_cloud_upload_fill(), "Backup", &if crate::space::inside() { "In the normal Lumen".to_string() } else { l["last_backup"].as_i64().map(|t| format!("Last: {}", crate::backup::date(t))).unwrap_or("No backup yet".into()) }),
+                page("storage", ic.get_storage_fill(), "Storage", &if kept == 0 { "Nothing downloaded".to_string() } else { format!("{} used by Lumen", lumen::measure::size(kept)) }),
+                page("backup", ic.get_cloud_upload_fill(), "Backup", &if crate::space::inside() { "In the normal Lumen".to_string() } else { l["last_backup"].as_i64().map(|t| format!("Last: {}", lumen::clock::day(t))).unwrap_or("No backup yet".into()) }),
             ]));
             v.push(tiles("App", vec![
                 page("look", ic.get_palette_fill(), "Colours", match (l["colours"] == "one", l["oled"] == true) { (false, false) => "One per tab", (false, true) => "One per tab, pure black", (true, false) => "Orange everywhere", (true, true) => "Orange, pure black" }),
@@ -280,7 +280,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             let days = n("delete_watched_days") as i64;
             let names: Vec<&str> = TIDY.iter().map(|d| d.1).collect();
             v.push(choice("delete_watched_days", "Delete what I've watched", "Downloaded videos and podcasts. What you haven't finished and your own files always stay.", TIDY.iter().find(|d| d.0 == days).map(|d| d.1).unwrap_or(names[0]), &names));
-            if let Some(t) = engine().and_then(|e| e.app.db.kv("tidied")).and_then(|t| serde_json::from_str::<Value>(&t).ok()) { v.push(info("Last time", &format!("{}: {} deleted, {} freed", crate::backup::date(t["at"].as_i64().unwrap_or(0)), if t["n"] == 1 { "1 video".to_string() } else { format!("{} videos", t["n"]) }, crate::downloads::size(t["bytes"].as_u64().unwrap_or(0))))); }
+            if let Some(t) = engine().and_then(|e| e.app.db.kv("tidied")).and_then(|t| serde_json::from_str::<Value>(&t).ok()) { v.push(info("Last time", &format!("{}: {} deleted, {} freed", lumen::clock::day(t["at"].as_i64().unwrap_or(0)), if t["n"] == 1 { "1 video".to_string() } else { format!("{} videos", t["n"]) }, lumen::measure::size(t["bytes"].as_u64().unwrap_or(0))))); }
             "Downloads"
         }
         "youtube" => {
@@ -362,7 +362,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
         "private" => { crate::space::rows(&mut v); "Private space" }
         "backup" if crate::space::inside() => { v.push(info("This space goes along by itself", "In the backup you make in the normal Lumen, locked with your code. Files you downloaded don't.")); "Backup" }
         "backup" => {
-            v.push(action("backup-now", "Back up now", &format!("Saved in Downloads → Lumen on this phone{}", l["last_backup"].as_i64().map(|t| format!(". Last one: {}", crate::backup::date(t))).unwrap_or_default()), "Back up", false));
+            v.push(action("backup-now", "Back up now", &format!("Saved in Downloads → Lumen on this phone{}", l["last_backup"].as_i64().map(|t| format!(". Last one: {}", lumen::clock::day(t))).unwrap_or_default()), "Back up", false));
             v.push(switch("auto_backup", "Every day by itself", "Replaces the last automatic one", l["auto_backup"] != false));
             v.push(action("backup-restore", "Restore a backup", "Choose the backup file", "Choose", false));
             if let Some(e) = engine() {
@@ -373,7 +373,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(header("What's in it"));
             v.push(info("Library, progress, history, playlists, sources and settings", "And covers you chose yourself. Not what you downloaded: that can be downloaded again. You sign in to YouTube, Trakt, AniList and MyAnimeList again."));
             let (n, bytes, left) = extra["books"].as_array().map(|a| (a[0].as_u64().unwrap_or(0), a[1].as_u64().unwrap_or(0), a[2].as_u64().unwrap_or(0))).unwrap_or_default();
-            if n > 0 { v.push(info("Books and comics you added yourself", &format!("{n} {}, {}{}", if n == 1 { "file" } else { "files" }, crate::downloads::size(bytes), match left { 0 => String::new(), 1 => ". 1 bigger one doesn't fit: keep that yourself".into(), l => format!(". {l} bigger ones don't fit: keep those yourself") }))); }
+            if n > 0 { v.push(info("Books and comics you added yourself", &format!("{n} {}, {}{}", if n == 1 { "file" } else { "files" }, lumen::measure::size(bytes), match left { 0 => String::new(), 1 => ". 1 bigger one doesn't fit: keep that yourself".into(), l => format!(". {l} bigger ones don't fit: keep those yourself") }))); }
             v.push(info("Keep the file to yourself", "It shows what you watch and read, and add-on links can hold private keys."));
             "Backup"
         }

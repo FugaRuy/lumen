@@ -584,29 +584,11 @@ fn ep_title(name: &str, v: &Value) -> String {
     if t.is_empty() { format!("{name} S{se:02}E{ep:02}") } else { format!("{name} S{se:02}E{ep:02} — {t}") }
 }
 
-/// A unix time as "YYYY-MM-DD" (UTC).
-fn ymd(ts: i64) -> String {
-    let z = ts.div_euclid(86_400) + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
-    format!("{y:04}-{m:02}-{d:02}")
-}
-
-fn today() -> String {
-    ymd(now())
-}
-
-pub fn aired(v: &Value, since: Option<&str>) -> bool {
+/// Is an episode out? With `since`: only what came out from that moment on (then a date is needed).
+pub fn aired(v: &Value, since: Option<i64>) -> bool {
     let rel = v["released"].as_str().or(v["firstAired"].as_str()).unwrap_or("");
-    let day = rel.get(..10).unwrap_or("");
-    if day.is_empty() { return since.is_none(); }
-    day <= today().as_str() && since.is_none_or(|s| day >= s)
+    let Some(t) = crate::clock::read(rel) else { return since.is_none() };
+    crate::clock::out(rel) == Some(true) && since.is_none_or(|s| t >= s)
 }
 
 /// One click: a movie, a season, or a whole show. Runs in the background as one job.
@@ -687,15 +669,15 @@ pub async fn check_follows(app: &App, hours: i64, how: crate::news::How) {
         if !(how.light && download) { app.db.follow_checked(&id); }
         let Ok(m) = meta_newer(app, &typ, &id, 60).await else { continue };
         // Only episodes that air on or after the day you followed the show.
-        let since = ymd(added_at);
+        let since = added_at.div_euclid(86_400) * 86_400;
         let mut eps: Vec<Value> = m["videos"].as_array().cloned().unwrap_or_default().into_iter()
-            .filter(|v| v["season"].as_i64().unwrap_or(0) > 0 && aired(v, Some(&since))).collect();
+            .filter(|v| v["season"].as_i64().unwrap_or(0) > 0 && aired(v, Some(since))).collect();
         eps.sort_by_key(|v| (v["season"].as_i64().unwrap_or(0), v["episode"].as_i64().unwrap_or(0)));
         for v in eps {
             let vid = s(&v, "id");
             if vid.is_empty() || app.db.have_meta(&vid) { continue; }
             let title = ep_title(&name, &v);
-            if aired(&v, Some(&ymd(now() - 7 * 86_400))) {
+            if aired(&v, Some(now() - 7 * 86_400)) {
                 let text = title.strip_prefix(&name).unwrap_or(&title).trim();
                 let open = json!({ "to": "show", "type": typ, "id": id, "name": name, "poster": poster });
                 crate::news::add(app, crate::news::News { kind: "shows", key: &format!("ep:{vid}"), title: &name, text, open }, how);
@@ -785,11 +767,9 @@ mod tests {
 
     #[test]
     fn dates() {
-        assert_eq!(ymd(0), "1970-01-01");
-        assert_eq!(ymd(1_797_724_800), "2026-12-20");
         assert!(aired(&json!({ "released": "2000-01-01T00:00:00.000Z" }), None));
         assert!(!aired(&json!({ "released": "2999-01-01T00:00:00.000Z" }), None));
-        assert!(!aired(&json!({ "released": "2020-01-01T00:00:00.000Z" }), Some("2021-01-01")));
+        assert!(!aired(&json!({ "released": "2020-01-01T00:00:00.000Z" }), Some(1_609_459_200)));
     }
 
     #[test]

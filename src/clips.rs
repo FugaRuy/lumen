@@ -18,7 +18,7 @@ impl Want {
     }
     fn long(&self) -> f64 { self.to - self.from }
 }
-fn clock(t: f64) -> String { let t = t.max(0.0) as i64; if t >= 3600 { format!("{}.{:02}.{:02}", t / 3600, t % 3600 / 60, t % 60) } else { format!("{}.{:02}", t / 60, t % 60) } }
+fn clock(t: f64) -> String { crate::measure::time(t).replace(':', ".") }
 
 /// {id, from, to (seconds; both 0 = all of it), kind: mp4 | gif | mp3, mb: 0 = as good as it gets}
 pub fn enqueue(app: &App, b: &Value) -> Result<u64> {
@@ -30,7 +30,7 @@ pub fn enqueue(app: &App, b: &Value) -> Result<u64> {
     if kind == "gif" && to - from > 60.0 { bail!("A GIF can be a minute at most. Choose Video for a longer piece"); }
     // (a video opened from a link has no name of its own here: the player knows it)
     let title = if it.title.trim().is_empty() { b["title"].as_str().unwrap_or("Clip").to_string() } else { it.title.clone() };
-    let what = if to > 0.0 { format!("{} to {}", clock(from).replace('.', ":"), clock(to).replace('.', ":")) } else { format!("{mb:.0} MB") };
+    let what = if to > 0.0 { format!("{} to {}", crate::measure::time(from), crate::measure::time(to)) } else { format!("{mb:.0} MB") };
     let id = app.jobs.add(Job { kind: "export".into(), url: format!("item:{}", it.id), preset: format!("{TAG}{}", json!({ "from": from, "to": to, "kind": kind, "mb": mb, "title": title })), title: format!("{} → {} ({what})", title, match kind { "gif" => "GIF", "mp3" => "Sound", _ => if to > 0.0 { "Clip" } else { "Video" } }), ..Default::default() });
     Ok(id)
 }
@@ -69,7 +69,7 @@ pub async fn run(app: &App, job: &Job, it: &Item, mut w: Want, cancel: oneshot::
     let whole = w.to <= 0.0;
     let dur = info["duration"].as_f64().unwrap_or(0.0);
     if whole { w.from = 0.0; w.to = dur; } else if dur > 0.0 { w.to = w.to.min(dur); }
-    if w.long() < 0.4 { bail!("There's nothing there: the video ends at {}", clock(dur).replace('.', ":")); }
+    if w.long() < 0.4 { bail!("There's nothing there: the video ends at {}", crate::measure::time(dur)); }
     let height = info["video"]["height"].as_i64().unwrap_or(0);
     if w.kind != "mp3" && info["video"].is_null() { bail!("This has no picture"); }
     let sound = ins.len() > 1 || info["audio"].as_array().is_some_and(|a| !a.is_empty());
