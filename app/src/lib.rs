@@ -504,4 +504,19 @@ mod tests {
             }
         }
     }
+
+    /// What lies under a full page isn't drawn (`covered` in app.slint). A new page that isn't in there costs the phone twice the work.
+    #[test]
+    fn pages_hide_what_is_under_them() {
+        let ui = include_str!("../ui/app.slint");
+        let covered = { let a = ui.find("property <bool> over:").unwrap(); &ui[a..a + ui[a..].find("// While the player is open").unwrap()] };
+        let from = ui.find("    // Every page goes in here").unwrap();
+        let mut n = 0;
+        for l in ui[from..from + ui[from..].find("\n    }\n").unwrap()].lines().map(str::trim).filter(|l| l.starts_with("if ") && l.contains("Screen {")) {
+            let state = l[3..].split([' ', ':']).next().unwrap().trim_start_matches('(');
+            assert!(covered.contains(state), "{state} isn't in `covered` (app.slint)");
+            n += 1;
+        }
+        assert!(n > 20, "{n} pages");
+    }
 }

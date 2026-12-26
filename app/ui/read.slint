@@ -209,7 +209,12 @@ export component PosterGrid inherits Flickable {
     property <length> cell: (self.width - 32px - (root.cols - 1) * 12px) / root.cols;
     property <length> row-h: root.cell * 1.45 + (root.subs ? 64px : 50px);
     property <int> slots: ceil(max(1px, root.seen) / root.row-h) + 2;
-    property <int> first: max(0, floor(-root.top-at / root.row-h));
+    property <int> passed: max(0, floor(-root.top-at / root.row-h));
+    // (kept apart: whatever is worked out from the place of the list is worked out again with every step of a scroll, and
+    // that would be every row on the screen. This one only changes when a row goes off it.)
+    property <int> first;
+    init => { root.first = root.passed; }
+    changed passed => { root.first = root.passed; }
     changed first => { root.near(root.first * root.cols); }
     content-height: ceil(root.cards.length / root.cols) * root.row-h + root.pad-bottom;
     // (a row that goes off at the top comes back at the bottom with the next posters)
@@ -290,7 +295,10 @@ component RowList inherits Rectangle {
     callback more(int);
     property <length> row-h: root.show-thumb ? 70px : 64px;
     property <int> slots: ceil(max(1px, root.seen) / root.row-h) + 2;
-    property <int> first: max(0, floor(-root.top-at / root.row-h));
+    property <int> passed: max(0, floor(-root.top-at / root.row-h));
+    property <int> first;             // (kept apart: see PosterGrid)
+    init => { root.first = root.passed; }
+    changed passed => { root.first = root.passed; }
     height: root.rows.length * root.row-h;
     for k in root.slots: Rectangle {
         property <int> at: root.first + mod(k + root.slots - mod(root.first, root.slots), root.slots);

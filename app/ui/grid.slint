@@ -40,7 +40,10 @@ export component GridScreen inherits Page {
             content-height: ceil(GridState.cards.length / root.cols) * root.cell-h + root.bottom-inset + 8px;
             // (only the rows on the screen exist)
             property <int> slots: ceil(max(1px, self.height) / root.cell-h) + 2;
-            property <int> first: max(0, floor((-self.content-y - 8px) / root.cell-h));
+            property <int> passed: max(0, floor((-self.content-y - 8px) / root.cell-h));
+            property <int> first;     // (kept apart: see PosterGrid in read.slint)
+            init => { self.first = self.passed; }
+            changed passed => { self.first = self.passed; }
             changed first => { GridState.near(self.first * root.cols); }
             for k in fl.slots: Rectangle {
                 property <int> at: fl.first + mod(k + fl.slots - mod(fl.first, fl.slots), fl.slots);

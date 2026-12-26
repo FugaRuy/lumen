@@ -188,9 +188,15 @@ export component AppWindow inherits Window {
     // (behind the bottom bar: see there)
     Warm { x: 0; y: root.height - root.bottom - 64px; width: 100%; height: 64px; soft: Art.glow; solid: Art.solid; ready: !PlayerState.open && !WelcomeState.open; }
 
+    // A page over the tabs covers all of it: the tab underneath stays as it is, but isn't drawn. (It was, for every picture
+    // while you scrolled the page: twice the work for the phone.)
+    property <bool> over: NowState.full || ReaderState.open || SongEdit.open;
+    property <bool> covered: root.over || SearchState.open || GridState.open || DownloadsState.open-page || StorageState.open || PickState.open || AddState.open || StoreState.open
+        || SettingsState.open || TestState.open || YtPage.open || CatalogState.open || BrowseState.open || BookSearchState.open || PageState.open || FindState.open || MusicSearchState.open
+        || MusicPage.open || ListState.open || DetailState.open || ConnectState.open;
     // While the player is open nothing else is drawn: the video is underneath it.
-    if !PlayerState.open: Glow { }
-    if !PlayerState.open: VerticalLayout {
+    if !PlayerState.open: Glow { visible: !root.covered; }
+    if !PlayerState.open: Rectangle { visible: !root.covered; VerticalLayout {
         Pull {
             vertical-stretch: 1;
             enabled: root.tab != 4;
@@ -235,7 +241,7 @@ export component AppWindow inherits Window {
                 { label: "Settings", icon: Icons.settings, icon-active: Icons.settings-fill },
             ];
         }
-    }
+    } }
 
     // Every page goes in here, so none can lie over a video: the player is see-through, the picture is drawn underneath it.
     // ("Pick for me" was forgotten once, and covered the movie. The test in app/src/lib.rs looks for pages outside of it.)
@@ -248,7 +254,7 @@ export component AppWindow inherits Window {
             height: parent.height;
             top-inset: root.top;
             bottom-inset: root.bottom;
-            visible: !PlayerState.open && !DetailState.open;
+            visible: !PlayerState.open && !DetailState.open && !root.over;
         }
 
         // "See all" for one shelf.
@@ -257,25 +263,25 @@ export component AppWindow inherits Window {
             height: parent.height;
             top-inset: root.top;
             bottom-inset: root.bottom;
-            visible: !PlayerState.open && !DetailState.open;
+            visible: !PlayerState.open && !DetailState.open && !root.over;
         }
 
         // Full-screen pages over the tabs.
         if DownloadsState.open-page: DownloadsScreen {
             width: parent.width; height: parent.height;
             top-inset: root.top; bottom-inset: root.bottom;
-            visible: !PlayerState.open && !DetailState.open;
+            visible: !PlayerState.open && !DetailState.open && !root.over;
         }
         if StorageState.open: StorageScreen {
             width: parent.width; height: parent.height;
             top-inset: root.top; bottom-inset: root.bottom;
-            visible: !PlayerState.open && !DetailState.open;
+            visible: !PlayerState.open && !DetailState.open && !root.over;
         }
-        if PickState.open: PickScreen { width: parent.width; height: parent.height; top-inset: root.top; bottom-inset: root.bottom; visible: !DetailState.open; }
+        if PickState.open: PickScreen { width: parent.width; height: parent.height; top-inset: root.top; bottom-inset: root.bottom; visible: !DetailState.open && !root.over; }
         if AddState.open: AddScreen {
             width: parent.width; height: parent.height;
             top-inset: root.top; bottom-inset: root.bottom;
-            visible: !PlayerState.open && !DetailState.open;
+            visible: !PlayerState.open && !DetailState.open && !root.over;
         }
         if StoreState.open: StoreScreen {
             width: parent.width; height: parent.height;
@@ -285,7 +291,7 @@ export component AppWindow inherits Window {
         if SettingsState.open: SettingsScreen {
             width: parent.width; height: parent.height;
             top-inset: root.top; bottom-inset: root.bottom;
-            visible: !PlayerState.open && !(StoreState.open && StoreState.on-top);
+            visible: !PlayerState.open && !(StoreState.open && StoreState.on-top) && !root.over;
         }
 
         if TestState.open: TesterScreen {

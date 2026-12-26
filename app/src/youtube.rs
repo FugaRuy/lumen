@@ -126,6 +126,8 @@ fn pictures(ui: &AppWindow, w: Which, first: usize) {
     let weak = ui.as_weak();
     crate::rt().spawn(async move {
         let mut set = tokio::task::JoinSet::new();
+        // Six pictures at a time. (Waiting for someone's calmer title doesn't count: a slow answer held up the pictures below it.)
+        let six = Arc::new(tokio::sync::Semaphore::new(6));
         for (k, i) in todo.into_iter().enumerate() {
             let v = &items[k];
             let channel = v["kind"] == "channel";
@@ -133,16 +135,17 @@ fn pictures(ui: &AppWindow, w: Which, first: usize) {
             if url.is_empty() { continue; }
             let (engine, weak) = (engine.clone(), weak.clone());
             let (pw, ph) = if channel { (th.min(320), th.min(320)) } else { (tw, th) };
-            while set.len() >= 6 { set.join_next().await; }
+            let six = six.clone();
             let (vid, title) = (v["id"].as_str().unwrap_or("").to_string(), v["was"].as_str().or(v["title"].as_str()).unwrap_or("").to_string());
             let plain = !matches!(v["kind"].as_str(), Some("video" | "short" | "live"));
             set.spawn(async move {
                 // Its calmer title and picture, if viewers wrote one. Its own picture waits a moment for that, not longer.
-                let mut own = tokio::spawn({ let (engine, url) = (engine.clone(), url); async move { crate::images::bytes(&engine, &url, pw).await.ok() } });
+                let mut own = tokio::spawn({ let (engine, url, six) = (engine.clone(), url, six.clone()); async move { let _one = six.acquire().await; crate::images::bytes(&engine, &url, pw).await.ok() } });
                 let (p, asks) = (format!("/api/yt/calm/{vid}?title={}", enc(&title)), engine.clone());
                 let ask = async move { if plain { return Value::Null; } tokio::time::timeout(Duration::from_secs(5), asks.call("GET", &p, None)).await.ok().and_then(|r| r.ok()).unwrap_or(Value::Null) };
                 tokio::pin!(ask);
-                let show = |b: Vec<u8>| { let weak = weak.clone(); async move {
+                let show = |b: Vec<u8>| { let (weak, six) = (weak.clone(), six.clone()); async move {
+                    let _one = six.acquire().await;
                     let Some(px) = tokio::task::spawn_blocking(move || crate::images::prepare(&b, pw, ph, crate::images::Slot::Square)).await.ok().flatten() else { return };
                     let _ = slint::invoke_from_event_loop(move || {
                         let Some(ui) = weak.upgrade() else { return };

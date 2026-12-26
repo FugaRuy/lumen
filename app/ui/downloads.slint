@@ -148,7 +148,10 @@ component JobList inherits Rectangle {
     callback rest(int, Job);
     callback share(int, Job);
     property <int> slots: ceil(max(1px, root.seen) / 84px) + 2;
-    property <int> first: max(0, floor(-root.top-at / 84px));
+    property <int> passed: max(0, floor(-root.top-at / 84px));
+    property <int> first;             // (kept apart: see PosterGrid in read.slint)
+    init => { root.first = root.passed; }
+    changed passed => { root.first = root.passed; }
     height: root.jobs.length * 84px;
     for k in root.slots: Rectangle {
         property <int> at: root.first + mod(k + root.slots - mod(root.first, root.slots), root.slots);
