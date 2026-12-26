@@ -4,7 +4,7 @@ import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { CastState, CastButton } from "cast.slint";
 import { ListView } from "std-widgets.slint";
-import { IconButton, Label, StateLayer, FilledButton, Dialog, Chip, LinearProgress } from "components.slint";
+import { IconButton, Label, Lines, StateLayer, FilledButton, Dialog, Chip, LinearProgress } from "components.slint";
 import { NowState } from "music.slint";
 
 global Clock {
@@ -66,7 +66,7 @@ export component ListenScreen inherits Rectangle {
     in property <length> bottom-inset;
     property <bool> video: NowState.kind == "video";
     property <bool> book: NowState.kind == "book";
-    property <bool> several: NowState.queue.length > 1;
+    property <bool> several: NowState.queue.length > 1 || NowState.chapters > 1;
     property <bool> sleeping;
     background: Theme.surface;
     clip: true;
@@ -128,8 +128,9 @@ export component ListenScreen inherits Rectangle {
                 alignment: center;
                 horizontal-stretch: 1;
                 spacing: 4px;
-                Big { text: NowState.title; font-size: root.video ? 23px : 21px; wrap: word-wrap; max-height: root.video ? 58px : 84px; overflow: elide; }
-                Label { text: NowState.artist; font-size: 16px; color: Theme.primary; overflow: elide; }
+                Lines { text: NowState.title; font-family: Theme.display; font-weight: Type.bold; font-size: root.video ? 23px : 21px; most: root.video ? 62px : 84px; }
+                if NowState.artist != "": Label { text: NowState.artist; font-size: 16px; color: Theme.primary; overflow: elide; }
+                if NowState.chapter != "": Label { text: NowState.chapter; font-size: 14px; color: Theme.on-surface-variant; overflow: elide; }
             }
         }
         VerticalLayout {
@@ -212,8 +213,10 @@ export component ListenScreen inherits Rectangle {
                 padding-top: 20px;
                 spacing: 8px;
                 alignment: start;
-                if root.several: Chip { text: root.book ? "Chapters" : "Up next"; selected: NowState.view == "queue"; clicked => { NowState.show(NowState.view == "queue" ? "" : "queue"); } }
+                if NowState.chapters > 1: Chip { text: "Chapters"; clicked => { NowState.show-chapters(); } }
+                if NowState.queue.length > 1: Chip { text: root.book ? (NowState.chapters > 1 ? "Parts" : "Chapters") : "Up next"; selected: NowState.view == "queue"; clicked => { NowState.show(NowState.view == "queue" ? "" : "queue"); } }
                 Chip { text: NowState.sleep-min > 0 ? "Stops in " + NowState.sleep-min + " min" : "Sleep timer"; selected: NowState.sleep-min > 0; clicked => { root.sleeping = true; } }
+                if NowState.about: Chip { text: "About"; clicked => { NowState.show-about(); } }
                 for v in [1, 1.25, 1.5, 1.75, 2, 0.8]: Chip { text: v + "×"; selected: abs(NowState.speed - v) < 0.01; clicked => { NowState.set-speed(v); } }
             }
         }

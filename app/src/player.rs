@@ -796,7 +796,7 @@ fn lang_list(first: &str, then: &str) -> String {
 /// Reads mpv's events (file loaded, ended, errors) on a thread of its own.
 /// The file is open: its own chapters, and where the intro and the ending are (asked for by the title's number).
 /// Many movies have chapters that are called "00:12:30.000", or nothing at all: that's no name.
-fn chapter_name(title: &str, i: usize) -> String {
+pub fn chapter_name(title: &str, i: usize) -> String {
     let t = title.trim();
     if t.chars().any(|c| !c.is_ascii_digit() && !matches!(c, ':' | '.' | ',' | ' ' | '-')) { t.to_string() } else { format!("Chapter {}", i + 1) }
 }

@@ -716,7 +716,7 @@ async fn probe(State(app): State<App>, Json(b): Json<ProbeB>) -> R {
     if b.url.contains("open.spotify.com") {
         return Err(anyhow::anyhow!("spotify").into());
     }
-    let p = ytdlp::probe(&app, &b.url, b.limit).await?;
+    let p = crate::links::probe(&app, &b.url, b.limit).await?;
     // Mark what's already in the library so the list can show it.
     let mut v = serde_json::to_value(&p)?;
     if let Some(arr) = v["entries"].as_array_mut() {

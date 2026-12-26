@@ -187,13 +187,23 @@ pub fn from_source(app: &App, src: &crate::db::Source, item: i64, e: &crate::db:
 
 // ---------------------------------------------------------------- podcast feeds
 
+/// The podcast itself: its name, who makes it, its picture.
+#[derive(Default, Clone, Debug, PartialEq)]
+pub struct Head { pub title: String, pub author: String, pub image: String }
+
 /// Reads a podcast feed (RSS): the newest episodes with the time they came out. The addresses are written the way
 /// yt-dlp writes them, because that's how the feed was added.
-pub fn rss(xml: &str) -> Option<Vec<(crate::db::Entry, i64)>> {
+pub fn rss(xml: &str) -> Option<(Head, Vec<crate::db::Entry>)> {
     let opt = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
     let doc = roxmltree::Document::parse_with_options(xml.trim_start_matches('\u{feff}').trim_start(), opt).ok()?;
     let channel = doc.root_element().children().find(|n| n.tag_name().name() == "channel")?;
     let author = channel.children().find(|n| n.tag_name().name() == "author").and_then(|n| n.text()).unwrap_or("").trim().to_string();
+    let own = |name: &str| channel.children().find(|n| n.tag_name().name() == name && n.tag_name().namespace().is_none());
+    let head = Head {
+        title: own("title").and_then(|n| n.text()).unwrap_or("").trim().to_string(), author: author.clone(),
+        image: channel.children().find(|n| n.tag_name().name() == "image" && n.attribute("href").is_some()).and_then(|n| n.attribute("href"))
+            .or_else(|| own("image")?.children().find(|n| n.tag_name().name() == "url")?.text()).unwrap_or("").trim().to_string(),
+    };
     let mut out = vec![];
     for it in channel.children().filter(|n| n.tag_name().name() == "item") {
         let plain = |name: &str| it.children().find(|c| c.tag_name().name() == name && c.tag_name().namespace().is_none()).and_then(|c| c.text()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
@@ -207,12 +217,15 @@ pub fn rss(xml: &str) -> Option<Vec<(crate::db::Entry, i64)>> {
         }
         let ts = plain("pubDate").and_then(|d| chrono::DateTime::parse_from_rfc2822(&d).ok()).map(|d| d.timestamp()).unwrap_or(0);
         let duration = itunes("duration").and_then(|d| d.split(':').map(|x| x.trim().parse::<f64>().ok()).try_fold(0.0, |a, x| Some(a * 60.0 + x?))).filter(|d| *d > 0.0);
-        out.push((crate::db::Entry {
+        // (the longest of the places where makers write it)
+        let about = [it.children().find(|c| c.tag_name().name() == "encoded").and_then(|c| c.text()).map(String::from), plain("description"), itunes("summary")].into_iter().flatten().map(|h| crate::links::words(&h, 6000)).max_by_key(|t| t.len()).unwrap_or_default();
+        let thumb = it.children().find(|c| c.tag_name().name() == "image").and_then(|c| c.attribute("href")).unwrap_or("").to_string();
+        out.push(crate::db::Entry {
             url, title: plain("title").or_else(|| itunes("title")).unwrap_or_else(|| "New episode".into()), uploader: author.clone(), duration,
-            episode: itunes("episode").and_then(|e| e.parse().ok()), season: itunes("season").and_then(|e| e.parse().ok()), audio, ..Default::default()
-        }, ts));
+            episode: itunes("episode").and_then(|e| e.parse().ok()), season: itunes("season").and_then(|e| e.parse().ok()), audio, date: ts, about, thumb, ..Default::default()
+        });
     }
-    Some(out)
+    Some((head, out))
 }
 /// The address without yt-dlp's note at the end.
 pub fn bare(url: &str) -> &str { url.split("#__youtubedl_smuggle=").next().unwrap_or(url) }
@@ -236,18 +249,20 @@ pub async fn check_closed(data: PathBuf) -> Option<String> {
 mod tests {
     use super::*;
 
-    const FEED: &str = r#"<?xml version="1.0"?><rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" version="2.0"><channel><title>T</title><itunes:author>Me</itunes:author>
-        <item><title>Two</title><itunes:title>x</itunes:title><guid>1-3 é"</guid><pubDate>Thu, 03 Dec 2026 08:00:00 GMT</pubDate><itunes:duration>1:06:40</itunes:duration><enclosure url="http://h/e.mp3?f=1&amp;e=3" type="audio/mpeg"/></item>
+    const FEED: &str = r#"<?xml version="1.0"?><rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" version="2.0"><channel><title>T</title><itunes:author>Me</itunes:author><itunes:image href="http://h/a.jpg"/>
+        <item><title>Two</title><itunes:title>x</itunes:title><guid>1-3 é"</guid><pubDate>Thu, 03 Dec 2026 08:00:00 GMT</pubDate><itunes:duration>1:06:40</itunes:duration><description>Short</description><itunes:summary>&lt;p&gt;Longer &amp;amp; better&lt;/p&gt;</itunes:summary><enclosure url="http://h/e.mp3?f=1&amp;e=3" type="audio/mpeg"/></item>
         <item><title>No file</title></item></channel></rss>"#;
 
     #[test]
     fn reads_podcast_feeds_like_yt_dlp() {
-        let v = rss(FEED).unwrap();
+        let (head, v) = rss(FEED).unwrap();
+        assert_eq!((head.title.as_str(), head.author.as_str(), head.image.as_str()), ("T", "Me", "http://h/a.jpg"));
         assert_eq!(v.len(), 1);
-        let (e, ts) = &v[0];
+        let e = &v[0];
+        assert_eq!(e.about, "Longer & better");
         // (what Python's yt-dlp makes of the same guid)
         assert_eq!(e.url, "http://h/e.mp3?f=1&e=3#__youtubedl_smuggle=%7B%22force_videoid%22%3A+%221-3+%5Cu00e9%5C%22%22%7D");
-        assert_eq!((bare(&e.url), e.title.as_str(), e.duration, e.audio, *ts), ("http://h/e.mp3?f=1&e=3", "Two", Some(4000.0), true, 1796284800));
+        assert_eq!((bare(&e.url), e.title.as_str(), e.duration, e.audio, e.date), ("http://h/e.mp3?f=1&e=3", "Two", Some(4000.0), true, 1796284800));
         assert!(rss("<html><body>no</body></html>").is_none());
     }
 

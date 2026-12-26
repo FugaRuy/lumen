@@ -1,7 +1,7 @@
 // A show, movie, channel or podcast: cover, Play/Continue, Download all, follow, seasons, episodes.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { HoldArea, IconButton, GetButton, Label, StateLayer, FilledButton, Chip, OutlinedButton, LinearProgress, Dialog, Page, SpaceState } from "components.slint";
+import { HoldArea, IconButton, GetButton, Lines, Label, StateLayer, FilledButton, Chip, OutlinedButton, LinearProgress, Dialog, Page, SpaceState } from "components.slint";
 
 /// Something else with the same story.
 export struct StoryCard { title: string, sub: string, kind: string, image: image, has-image: bool }
@@ -35,6 +35,7 @@ export global DetailState {
     in-out property <bool> open;
     in-out property <int> opened;               // counts the pages opened: each starts at the top
     in-out property <bool> loading;
+    in-out property <bool> square;              // a podcast: its pictures are square
     in-out property <string> title;
     in-out property <string> sub;        // "Show · 3 seasons · 12 offline"
     in-out property <string> summary;
@@ -115,7 +116,7 @@ component SourceRow inherits Rectangle {
             spacing: 2px;
             horizontal-stretch: 1;
             if root.s.best: Label { text: "Best match"; font-size: Type.label-medium; color: Theme.primary; }
-            Label { text: root.s.name; font-size: Type.body-medium; color: root.s.warn ? Theme.on-surface-variant : Theme.on-surface; wrap: word-wrap; overflow: elide; max-height: 40px; }
+            Lines { text: root.s.name; font-size: Type.body-medium; ink: root.s.warn ? Theme.on-surface-variant : Theme.on-surface; most: 40px; }
             Label { text: root.s.info; font-size: Type.body-small; color: Theme.on-surface-variant; wrap: word-wrap; }
             if root.s.tags != "": Label { text: root.s.tags; font-size: Type.body-small; color: root.s.warn ? Theme.error : Theme.tertiary; wrap: word-wrap; }
         }
@@ -189,12 +190,12 @@ component EpisodeRow inherits Rectangle {
         padding-bottom: 12px;
         spacing: 16px;
         Rectangle {
-            width: 114px;
+            width: DetailState.square ? 64px : 114px;
             height: 64px;
             border-radius: 12px;
             clip: true;
             background: Theme.surface-container-high;
-            if !root.ep.has-image: Image { source: Icons.smart-display; width: 24px; height: 24px; colorize: Theme.on-surface-variant; }
+            if !root.ep.has-image: Image { source: DetailState.square ? Icons.podcasts : Icons.smart-display; width: 24px; height: 24px; colorize: Theme.on-surface-variant; }
             if root.ep.has-image: Image { source: root.ep.image; width: parent.width; height: parent.height; image-fit: cover; }
             if root.ep.progress > 0 && !root.ep.watched: Rectangle {
                 y: parent.height - 3px; height: 3px; background: #ffffff40;
@@ -208,14 +209,12 @@ component EpisodeRow inherits Rectangle {
         VerticalLayout {
             alignment: center;
             spacing: 2px;
-            Label {
+            Lines {
                 text: root.ep.title;
                 font-size: Type.title-small;
                 font-weight: Type.medium;
-                color: root.ep.watched ? Theme.on-surface-variant : Theme.on-surface;
-                wrap: word-wrap;
-                overflow: elide;
-                max-height: 40px;
+                ink: root.ep.watched ? Theme.on-surface-variant : Theme.on-surface;
+                most: 40px;
             }
             Label { text: root.ep.sub; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
         }
@@ -251,14 +250,14 @@ export component DetailScreen inherits Page {
                     Rectangle { background: @linear-gradient(180deg, #00000066 0%, #00000000 40%, Theme.surface 100%); }
                 }
                 HorizontalLayout {
-                    y: root.header - 120px;
-                    height: 180px;
+                    y: root.header - (DetailState.square ? 80px : 120px);
+                    height: DetailState.square ? 132px : 180px;
                     padding-left: Theme.margin;
                     padding-right: Theme.margin;
                     spacing: 16px;
                     Rectangle {
-                        width: 120px;
-                        height: 180px;
+                        width: DetailState.square ? 132px : 120px;
+                        height: parent.height;
                         border-radius: 18px;
                         clip: true;
                         background: Theme.surface-container-high;
@@ -271,7 +270,7 @@ export component DetailScreen inherits Page {
                         alignment: end;
                         padding-bottom: 8px;
                         spacing: 4px;
-                        Label { text: DetailState.title; font-family: Theme.display; font-weight: Type.bold; font-size: 26px; wrap: word-wrap; overflow: elide; max-height: 96px; }
+                        Lines { text: DetailState.title; font-family: Theme.display; font-weight: Type.bold; font-size: 26px; most: 96px; }
                         Label { text: DetailState.sub; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; }
                     }
                 }
@@ -384,6 +383,17 @@ export component DetailScreen inherits Page {
         }
     }
 
+    // Scrolled past the picture: a bar with the name, so nothing runs under the buttons.
+    property <float> past: max(0, min(1, (-fl.content-y - (root.header - 60px - root.top-inset)) / 60px));
+    if root.past > 0: Rectangle {
+        y: 0; height: root.top-inset + 56px;
+        opacity: root.past;
+        background: Theme.surface;
+        TouchArea { }
+        Label { x: 60px; y: root.top-inset + 4px; height: 48px; width: parent.width - 120px - (DetailState.any-offline ? 48px : 0px) - (SpaceState.exists && DetailState.can-move ? 48px : 0px); text: DetailState.title; font-family: Theme.display; font-weight: Type.bold; font-size: 19px; vertical-alignment: center; overflow: elide; }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.on-surface.with-alpha(0.08); }
+    }
+
     // Back button over the header
     Rectangle {
         x: 4px;
@@ -448,7 +458,7 @@ export component DetailScreen inherits Page {
                     VerticalLayout {
                         alignment: center;
                         horizontal-stretch: 1;
-                        Label { text: DetailState.src-for; font-family: Theme.display; font-weight: Type.bold; font-size: 20px; wrap: word-wrap; overflow: elide; max-height: 48px; }
+                        Lines { text: DetailState.src-for; font-family: Theme.display; font-weight: Type.bold; font-size: 20px; most: 48px; }
                         Label { text: DetailState.src-total > 0 ? DetailState.src-total + " sources" : "Sources"; font-size: Type.body-medium; color: Theme.on-surface-variant; }
                     }
                     IconButton { icon: Icons.close; clicked => { DetailState.close-sheet(); } }

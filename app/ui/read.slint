@@ -452,7 +452,7 @@ export component ReadTab inherits Rectangle {
                     height: self.content-height;
                     interactive: false;
                     cards: ReadState.library;
-                    open(c) => { ReadState.open-shelf(c.id); }
+                    open(c) => { if c.is-source { ReadState.open-shelf(c.id); } else { ReadState.open-item(c.id); } }
                 }
             }
         }

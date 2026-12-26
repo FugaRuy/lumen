@@ -55,6 +55,7 @@ pub fn init(app: &App) {
         "ALTER TABLE items ADD COLUMN bookmark INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE items ADD COLUMN new_at INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE items ADD COLUMN pages INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE items ADD COLUMN about TEXT NOT NULL DEFAULT ''",
     ] {
         let _ = c.execute(sql, []);
     }

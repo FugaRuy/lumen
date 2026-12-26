@@ -15,6 +15,7 @@ export global MenuState {
     in-out property <bool> open;
     in property <string> title;
     in property <string> sub;
+    in property <string> body;      // something to read first (what an episode is about)
     in property <[MenuRow]> rows;
     callback pick(string);
     callback close();
@@ -47,6 +48,10 @@ export component MenuSheet inherits Rectangle {
                     spacing: 2px;
                     Rectangle { height: min(56px, ti.preferred-height); ti := Label { y: 0; width: parent.width; height: parent.height; text: MenuState.title; font-family: Theme.display; font-weight: Type.bold; font-size: 20px; wrap: word-wrap; overflow: elide; vertical-alignment: top; } }
                     if MenuState.sub != "": Label { text: MenuState.sub; font-size: Type.body-medium; color: Theme.on-surface-variant; overflow: elide; }
+                }
+                if MenuState.body != "": VerticalLayout {
+                    padding-left: 24px; padding-right: 24px; padding-bottom: 14px;
+                    Label { text: MenuState.body; font-size: Type.body-medium; color: Theme.on-surface.with-alpha(0.86); wrap: word-wrap; }
                 }
                 for r in MenuState.rows: Rectangle {
                     height: r.sub == "" ? 54px : 64px;

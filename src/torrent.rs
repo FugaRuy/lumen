@@ -484,6 +484,7 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>, watch: bool) -> Resu
             episode,
             idx: n as i64 + 1,
             audio: protect::AUDIO_EXT.contains(&protect::ext_of(path).as_str()),
+            ..Default::default()
         };
         let (id, _) = app.db.insert_item(src, &e)?;
         if !watch_only.contains(idx) && app.db.item(id).is_some_and(|i| i.status != "done") {

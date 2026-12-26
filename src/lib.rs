@@ -15,6 +15,7 @@ pub mod export;
 pub mod fetch;
 pub mod jobs;
 pub mod kindle;
+pub mod links;
 pub mod media;
 pub mod music;
 pub mod news;

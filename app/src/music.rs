@@ -72,6 +72,8 @@ struct Player {
     again: u64,
     /// The song that broke off last, and where.
     broke: (i64, f64),
+    /// Chapters inside the file (an audiobook in one piece): where they begin and what they're called.
+    chapters: Vec<(f64, String)>,
     /// The current song waits for a YouTube sign-in.
     after_sign_in: bool,
     /// The place last saved for a podcast or audiobook (item, 5-second step).
@@ -175,7 +177,8 @@ pub fn q_of(it: &Item) -> Q {
         id: it.id,
         talk,
         title: it.title.clone(),
-        artist: if talk && it.artist.is_empty() { it.source_title.clone() } else if it.artist.is_empty() { it.uploader.clone() } else { it.artist.clone() },
+        // (a file that stands alone: who wrote it, not the shelf it's on)
+        artist: if talk && it.artist.is_empty() && it.section == "audiobook" && it.source_title == "Audiobooks" { it.uploader.clone() } else if talk && it.artist.is_empty() { it.source_title.clone() } else if it.artist.is_empty() { it.uploader.clone() } else { it.artist.clone() },
         album: it.album.clone(),
         duration: it.duration.unwrap_or(0.0),
         thumb: it.thumb.clone(),
@@ -567,6 +570,10 @@ fn load_current(ui: &AppWindow) {
     ns.set_artist(q.artist.as_str().into());
     ns.set_album(q.album.as_str().into());
     ns.set_talk(q.talk);
+    ns.set_chapters(0);
+    ns.set_chapter("".into());
+    with(|p| p.chapters.clear());
+    ns.set_about(q.talk && engine.app.db.about(q.id).len() > 1);
     let kind = kind_of(&q);
     if ns.get_kind() != kind { ns.set_has_cover(false); }
     ns.set_kind(kind.into());
@@ -834,6 +841,26 @@ pub fn song_ended(ui: &AppWindow) {
     step(ui, true, false);
 }
 
+/// The next chapter inside this file, or the start of this one (just begun: the one before). False: there are none.
+fn to_chapter(ui: &AppWindow, on: bool) -> bool {
+    let pos = ui.global::<NowState>().get_position() as f64;
+    let Some(to) = with(|p| {
+        let l = &p.chapters;
+        if on { l.iter().find(|c| c.0 > pos + 0.3).map(|c| c.0) } else { l.iter().rev().find(|c| c.0 < pos - 3.0).or(l.first().filter(|_| pos > 0.5)).map(|c| c.0) }
+    }) else { return false };
+    seek_to(to);
+    true
+}
+fn seek_to(to: f64) { if crate::cast::sound_on() { crate::cast::jump_to(to); } else if let Some(m) = AUDIO.get() { let _ = m.command(&["seek", &format!("{to:.2}"), "absolute"]); } }
+/// The chapters of an audiobook in one file.
+fn show_chapters(ui: &AppWindow) {
+    let l = with(|p| p.chapters.clone());
+    let (ns, ic) = (ui.global::<NowState>(), ui.global::<crate::Icons>());
+    let now = l.iter().rposition(|c| c.0 <= ns.get_position() as f64 + 0.3);
+    let rows = l.iter().enumerate().map(|(i, c)| crate::menu::row2(&i.to_string(), if Some(i) == now { ic.get_graphic_eq() } else { ic.get_play_arrow() }, &c.1, &if c.0 < 1.0 { "0:00".to_string() } else { crate::fmt_duration(c.0) })).collect();
+    crate::menu::open(ui, "Chapters", &ns.get_title(), rows, move |_, k| if let Some(c) = k.parse::<usize>().ok().and_then(|i| l.get(i)) { seek_to(c.0); });
+}
+
 /// Events from the audio mpv (end of song → next) — runs on its own thread.
 fn events(w: slint::Weak<AppWindow>, m: Arc<Mpv>) {
     std::thread::Builder::new().name("music-events".into()).spawn(move || loop {
@@ -889,7 +916,16 @@ fn events(w: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                 let _ = m.set("start", "none");
                 with(|p| p.fails = 0);
                 let w = w.clone();
-                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { ui.global::<NowState>().set_loading(false); } });
+                let l: Value = m.get_string("chapter-list").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+                let l: Vec<(f64, String)> = l.as_array().into_iter().flatten().enumerate().map(|(i, c)| (c["time"].as_f64().unwrap_or(0.0), crate::player::chapter_name(c["title"].as_str().unwrap_or(""), i))).collect();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = w.upgrade() else { return };
+                    let ns = ui.global::<NowState>();
+                    ns.set_loading(false);
+                    let l = if ns.get_talk() && l.len() > 1 { l } else { vec![] };
+                    ns.set_chapters(l.len() as i32);
+                    with(|p| p.chapters = l);
+                });
             }
             Some(Event::PlaybackRestart) => {
                 let w = w.clone();
@@ -925,10 +961,17 @@ fn tick(ui: &AppWindow) {
     if !ns.get_has() || there && !crate::cast::sound_on() { return; }
     // (on a TV or speaker, crate::cast fills these in)
     let (pos, dur, paused) = if there { (ns.get_position() as f64, ns.get_duration() as f64, !ns.get_playing()) }
-        else { (m.get_f64("time-pos").or(with(|p| p.back_at)).unwrap_or(0.0), m.get_f64("duration").unwrap_or(ns.get_duration() as f64), with(|p| p.back_at).is_some() || m.get_flag("pause").unwrap_or(true)) };
+        else { (m.get_f64("time-pos").or(with(|p| p.back_at)).unwrap_or(if m.get_flag("idle-active").unwrap_or(false) { ns.get_position() as f64 } else { 0.0 }), // (over: it stays where it ended)
+             m.get_f64("duration").unwrap_or(ns.get_duration() as f64), with(|p| p.back_at).is_some() || m.get_flag("pause").unwrap_or(true)) };
     ns.set_position(pos as f32);
     if dur > 0.0 { ns.set_duration(dur as f32); }
-    ns.set_playing(!paused || ns.get_loading());
+    if ns.get_chapters() > 0 {
+        let c = with(|p| p.chapters.iter().rev().find(|c| c.0 <= pos + 0.3).map(|c| c.1.clone())).unwrap_or_default();
+        if ns.get_chapter() != c.as_str() { ns.set_chapter(c.into()); }
+    }
+    // (nothing loaded: the one that couldn't be played doesn't play, whatever its button says)
+    let idle = !there && m.get_flag("idle-active").unwrap_or(false);
+    ns.set_playing((!paused && !idle) || ns.get_loading());
     if ns.get_talk() && !ns.get_loading() && pos > 1.0 {
         let step = (pos / 5.0) as i64;
         if let Some(id) = with(|p| { let id = p.loaded?; if p.saved == (id, step) { return None; } p.saved = (id, step); Some(id) }) { save_place(id, pos, dur, false); }
@@ -1387,10 +1430,11 @@ pub fn wire(ui: &AppWindow) {
         if paused { crate::player::pause_if_open(&ui); }
     });
     let w = ui.as_weak();
-    ns.on_next(move || { if let Some(ui) = w.upgrade() { step(&ui, true, true); } });
+    ns.on_next(move || { if let Some(ui) = w.upgrade() { if !to_chapter(&ui, true) { step(&ui, true, true); } } });
     let w = ui.as_weak();
     ns.on_previous(move || {
         let Some(ui) = w.upgrade() else { return };
+        if to_chapter(&ui, false) { return; }
         // more than 3 s in: back to the start of this song
         if crate::cast::sound_on() { if ui.global::<NowState>().get_position() > 3.0 { crate::cast::jump_to(0.0); } else { step(&ui, false, true); } }
         else if AUDIO.get().and_then(|m| m.get_f64("time-pos")).unwrap_or(0.0) > 3.0 {
@@ -1469,6 +1513,13 @@ pub fn wire(ui: &AppWindow) {
         });
         ui.global::<NowState>().set_sleep_min(min.max(0));
         crate::toast(ui.as_weak(), match min { 0 => "Sleep timer off".into(), m if m < 0 => "Music stops after this song".into(), m => format!("Music stops in {m} min") });
+    });
+    let w = ui.as_weak();
+    ns.on_show_chapters(move || { if let Some(ui) = w.upgrade() { show_chapters(&ui); } });
+    let w = ui.as_weak();
+    ns.on_show_about(move || {
+        let (Some(ui), Some(q), Some(e)) = (w.upgrade(), with(|p| current(p)), engine()) else { return };
+        crate::menu::read(&ui, &q.title, &q.artist, &e.app.db.about(q.id), vec![], |_, _| {});
     });
     let w = ui.as_weak();
     ns.on_open_origin(move || { if let Some(ui) = w.upgrade() { open_origin(&ui); } });

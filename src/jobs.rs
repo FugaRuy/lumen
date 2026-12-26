@@ -1,5 +1,5 @@
 //! Download queue: runs yt-dlp / gallery-dl, tracks progress, and checks followed sources.
-use crate::{db::now, tools::{safe_name, split_args}, ytdlp, App};
+use crate::{db::now, tools::{safe_name, split_args}, App};
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -778,19 +778,22 @@ pub async fn check_source(app: &App, source_id: i64, how: crate::news::How) -> R
         let r = youtube_entries(app, source_id, &src.url).await;
         app.db.touch_source(source_id);
         r?.into_iter().map(|e| { let ts = e.idx; (e, ts) }).collect()
-    } else if let Some(mut feed) = { app.db.touch_source(source_id); podcast_entries(app, &src.url).await? } {
+    } else if let Some((_, mut feed)) = { app.db.touch_source(source_id); podcast(app, &src.url).await? } {
         // The newest goes before the ones that are already there (a feed's first episode is number 1).
         let old = app.db.items(&crate::db::ItemQuery { source: Some(source_id), section: Some("*".into()), limit: Some(100_000), ..Default::default() }).unwrap_or_default();
-        let have: std::collections::HashSet<&str> = old.iter().map(|i| crate::news::bare(&i.url)).collect();
-        feed.retain(|(e, _)| !have.contains(crate::news::bare(&e.url)));
+        let have: std::collections::HashMap<&str, i64> = old.iter().map(|i| (crate::news::bare(&i.url), i.id)).collect();
+        // (episodes from before Lumen kept dates and notes get them now)
+        let dates = app.db.dates(source_id);
+        for e in feed.iter() { if let Some(id) = have.get(crate::news::bare(&e.url)).filter(|id| !dates.contains_key(id)) { app.db.set_about(*id, e.date, &e.about); } }
+        feed.retain(|e| !have.contains_key(crate::news::bare(&e.url)));
         let first = old.iter().map(|i| i.idx).min().unwrap_or(1);
         let n = feed.len() as i64;
-        for (i, (e, _)) in feed.iter_mut().enumerate() { e.idx = first - n + i as i64; }
-        feed
+        for (i, e) in feed.iter_mut().enumerate() { e.idx = first - n + i as i64; }
+        feed.into_iter().map(|e| { let ts = e.date; (e, ts) }).collect()
     } else if how.light {
         return Ok(0);
     } else {
-        ytdlp::probe(app, &src.url, Some(30)).await?.entries.into_iter().map(|e| (e, 0)).collect()
+        crate::links::probe(app, &src.url, Some(30)).await?.entries.into_iter().map(|e| (e, 0)).collect()
     };
     let mut new_ids = vec![];
     for (e, ts) in entries.iter().filter(|(e, _)| !app.db.has_url(&e.url)) {
@@ -809,17 +812,17 @@ pub async fn check_source(app: &App, source_id: i64, how: crate::news::How) -> R
 }
 
 /// The episodes of a podcast feed, newest first. None = the address isn't a feed.
-async fn podcast_entries(app: &App, url: &str) -> Result<Option<Vec<(crate::db::Entry, i64)>>> {
+pub async fn podcast(app: &App, url: &str) -> Result<Option<(crate::news::Head, Vec<crate::db::Entry>)>> {
     let r = app.http.get(url).header("accept", "application/rss+xml, application/xml, text/xml, */*;q=0.5").timeout(Duration::from_secs(60)).send().await?;
     if !r.status().is_success() { return Ok(None); }
     if r.content_length().is_some_and(|n| n > 40 << 20) { return Ok(None); }
     let kind = r.headers().get("content-type").and_then(|t| t.to_str().ok()).unwrap_or("").to_lowercase();
-    if kind.contains("html") || kind.starts_with("audio") || kind.starts_with("video") { return Ok(None); }
+    if kind.contains("html") || ["audio", "video", "image", "application/octet", "application/zip", "application/pdf"].iter().any(|k| kind.starts_with(k)) { return Ok(None); }
     let text = r.text().await?;
-    let Some(mut v) = crate::news::rss(&text).filter(|v| !v.is_empty()) else { return Ok(None) };
+    let Some((head, mut v)) = crate::news::rss(&text).filter(|v| !v.1.is_empty()) else { return Ok(None) };
     // Some feeds list the oldest first.
-    if v.first().map(|x| x.1).unwrap_or(0) < v.last().map(|x| x.1).unwrap_or(0) { v.reverse(); }
-    Ok(Some(v))
+    if v.first().map(|x| x.date).unwrap_or(0) < v.last().map(|x| x.date).unwrap_or(0) { v.reverse(); }
+    Ok(Some((head, v)))
 }
 
 /// New uploads of a followed YouTube channel or playlist, from its feed.

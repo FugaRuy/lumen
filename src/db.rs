@@ -261,7 +261,7 @@ pub fn music_preset(id: &str) -> Option<Preset> {
     Some(Preset { id: id.into(), name: name.into(), args, audio: true })
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Item {
     pub id: i64,
     pub source_id: Option<i64>,
@@ -305,6 +305,9 @@ pub struct Entry {
     #[serde(default)] pub episode: Option<i64>,
     #[serde(default)] pub idx: i64,
     #[serde(default)] pub audio: bool,
+    /// When it came out, and what it's about (podcasts).
+    #[serde(default)] pub date: i64,
+    #[serde(default)] pub about: String,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -494,8 +497,18 @@ impl Db {
             params![source_id, e.url, e.title, e.uploader, e.duration, e.thumb, e.season, e.episode, e.idx, e.audio as i64, now()],
         )?;
         let id = c.query_row("SELECT id FROM items WHERE url=?1", params![e.url], |r| r.get(0))?;
+        if e.date > 0 || !e.about.is_empty() { let _ = c.execute("UPDATE items SET date_upload=CASE WHEN ?2>0 THEN ?2 ELSE date_upload END, about=CASE WHEN ?3='' THEN about ELSE ?3 END WHERE id=?1", params![id, e.date, e.about]); }
         Ok((id, n > 0))
     }
+    /// When everything in a podcast came out (what's known of it).
+    pub fn dates(&self, source_id: i64) -> std::collections::HashMap<i64, i64> {
+        let c = self.c();
+        let Ok(mut st) = c.prepare("SELECT id, date_upload FROM items WHERE source_id=?1 AND date_upload>0") else { return Default::default() };
+        st.query_map(params![source_id], |r| Ok((r.get(0)?, r.get(1)?))).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+    pub fn set_about(&self, id: i64, date: i64, about: &str) { let _ = self.c().execute("UPDATE items SET date_upload=?2, about=?3 WHERE id=?1", params![id, date, about]); }
+    /// What an episode is about, in the words of its makers.
+    pub fn about(&self, id: i64) -> String { self.c().query_row("SELECT about FROM items WHERE id=?1", params![id], |r| r.get(0)).unwrap_or_default() }
 
     pub fn set_meta(&self, id: i64, meta_type: &str, meta_id: &str) {
         let _ = self.c().execute("UPDATE items SET meta_type=?2, meta_id=?3 WHERE id=?1", params![id, meta_type, meta_id]);

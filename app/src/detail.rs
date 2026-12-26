@@ -18,6 +18,10 @@ struct Page {
     source: i64,
     items: Vec<Item>,
     seasons: Vec<Option<i64>>,
+    /// A long podcast or channel, in pieces instead of seasons: a year, or a hundred at a time.
+    groups: Vec<(String, Vec<i64>)>,
+    /// When each came out (podcasts).
+    dates: std::collections::HashMap<i64, i64>,
     /// A Discover title (movie or series from Cinemeta / add-ons) instead of a library source.
     title: Option<crate::discover::Title>,
     /// Keeps the page up to date for as long as it's open.
@@ -30,21 +34,36 @@ fn season_name(s: Option<i64>) -> String {
     match s { Some(0) => "Specials".into(), Some(n) => format!("Season {n}"), None => "All".into() }
 }
 
+/// "42 min", "1 h 5 min", "0:48".
+pub fn how_long(d: f64) -> String {
+    let m = (d / 60.0).round() as i64;
+    if d < 60.0 { crate::fmt_duration(d) } else if m < 60 { format!("{m} min") } else if m % 60 == 0 { format!("{} h", m / 60) } else { format!("{} h {} min", m / 60, m % 60) }
+}
+/// "Today", "19 Dec", or with the year when it isn't this one.
+fn day(at: i64) -> String {
+    let now = lumen::db::now();
+    let (d, today) = (crate::backup::date(at), crate::backup::date(now));
+    if d == today { return "Today".into(); }
+    if d == crate::backup::date(now - 86_400) { return "Yesterday".into(); }
+    let (short, year) = d.rsplit_once(' ').unwrap_or((&d, ""));
+    if today.ends_with(year) { short.into() } else { d.clone() }
+}
 fn ep_sub(it: &Item) -> String {
     let mut parts = Vec::new();
     if let Some(e) = it.episode { parts.push(format!("E{e}")); }
-    if let Some(d) = it.duration.filter(|d| *d > 0.0) { parts.push(if d >= 3600.0 || d < 60.0 { crate::fmt_duration(d) } else { format!("{} min", (d / 60.0).round()) }); }
-    if !it.uploader.is_empty() && it.episode.is_none() { parts.push(it.uploader.clone()); }
+    if let Some(d) = it.duration.filter(|d| *d > 0.0) { parts.push(how_long(d)); }
+    // (whose it is, when that isn't on the page already)
+    if !it.uploader.is_empty() && it.episode.is_none() && it.uploader != it.source_title && !it.is_audio { parts.push(it.uploader.clone()); }
     parts.join(" · ")
 }
 
-fn episode(it: &Item, now: &mut crate::get::States, old: Option<&Episode>) -> Episode {
+fn episode(it: &Item, now: &mut crate::get::States, old: Option<&Episode>, date: Option<&i64>) -> Episode {
     let (status, pct) = now.of_item(it);
     let dur = it.duration.unwrap_or(0.0);
     Episode {
         id: it.id as i32,
         title: it.title.as_str().into(),
-        sub: ep_sub(it).into(),
+        sub: match date { Some(d) => { let l = ep_sub(&Item { episode: None, ..it.clone() }); if l.is_empty() { day(*d) } else { format!("{} · {l}", day(*d)) } } None => ep_sub(it) }.into(),
         progress: if dur > 0.0 { (it.position / dur) as f32 } else { 0.0 },
         watched: it.watched,
         status: status.into(),
@@ -94,17 +113,22 @@ pub fn open_library(ui: &AppWindow, source: i64) {
     let Some(src) = engine.app.db.source(source) else { return };
     let items = engine.app.db.items(&ItemQuery { section: None, q: None, source: Some(source), status: None, sort: Some("idx".into()), limit: Some(2000) }).unwrap_or_default();
     let mut items = items;
-    items.sort_by_key(|i| (i.season.unwrap_or(0), i.episode.unwrap_or(i.idx), i.id));
-    let mut seasons: Vec<Option<i64>> = items.iter().map(|i| i.season).collect();
+    let talk = matches!(src.kind.as_str(), "podcast" | "feed") && items.iter().any(|i| i.is_audio);
+    let dates = if talk { engine.app.db.dates(source) } else { Default::default() };
+    // A podcast goes by the day (its makers number seasons and episodes as they like), the newest first.
+    if talk { items.sort_by_key(|i| (std::cmp::Reverse(dates.get(&i.id).copied().unwrap_or(0)), i.idx, i.id)); }
+    else { items.sort_by_key(|i| (i.season.unwrap_or(0), i.episode.unwrap_or(i.idx), i.id)); }
+    let mut seasons: Vec<Option<i64>> = if talk { vec![None] } else { items.iter().map(|i| i.season).collect() };
     seasons.dedup();
     seasons.sort_by_key(|s| match s { Some(0) => i64::MAX, Some(n) => *n, None => -1 }); // specials last
     seasons.dedup();
     let offline = items.iter().filter(|i| i.status == "done").count();
-    let kind = match src.kind.as_str() { "show" => "Show", "movie" => "Movie", "podcast" | "feed" => "Podcast", "playlist" => "Playlist", "channel" => "Channel", _ => "" };
+    let groups = if seasons.len() <= 1 { in_groups(&items, &dates) } else { vec![] };
+    let kind = match src.kind.as_str() { "show" | "series" => "Show", "movie" => "Movie", "feed" if !talk => "Channel", "podcast" | "feed" => "Podcast", "playlist" => "Playlist", "channel" => "Channel", _ => "" };
     let mut sub = vec![kind.to_string()];
     if seasons.len() > 1 { sub.push(format!("{} seasons", seasons.iter().filter(|s| s.is_some_and(|n| n > 0)).count())); }
     if src.kind != "movie" {
-        let unit = if matches!(src.kind.as_str(), "show" | "podcast" | "feed") { "episode" } else { "video" };
+        let unit = if talk || matches!(src.kind.as_str(), "show" | "series" | "podcast") { "episode" } else { "video" };
         sub.push(format!("{} {unit}{}", items.len(), if items.len() == 1 { "" } else { "s" }));
     }
     if offline > 0 { sub.push(format!("{offline} offline")); }
@@ -115,7 +139,9 @@ pub fn open_library(ui: &AppWindow, source: i64) {
     ds.set_summary("".into());
     ds.set_has_cover(false);
     ds.set_has_backdrop(false);
-    ds.set_seasons(ModelRc::from(Rc::new(VecModel::from(seasons.iter().map(|s| SharedString::from(season_name(*s))).collect::<Vec<_>>()))));
+    let names: Vec<SharedString> = if groups.is_empty() { seasons.iter().map(|s| SharedString::from(season_name(*s))).collect() } else { groups.iter().map(|g| g.0.as_str().into()).collect() };
+    ds.set_seasons(ModelRc::from(Rc::new(VecModel::from(names))));
+    ds.set_square(talk);
     ds.set_removing(false);
     ds.set_can_remove(!src.url.starts_with("local:")); // your own folders: Settings → My files
     ds.set_can_follow(src.kind != "movie");
@@ -133,7 +159,7 @@ pub fn open_library(ui: &AppWindow, source: i64) {
 
     // Start at the season of the episode you'd continue with.
     let resume = resume_item(&items);
-    let start_season = resume.and_then(|r| seasons.iter().position(|s| *s == r.season)).unwrap_or(0);
+    let start_season = resume.and_then(|r| if groups.is_empty() { seasons.iter().position(|s| *s == r.season) } else { groups.iter().position(|g| g.1.contains(&r.id)) }).unwrap_or(0);
     ds.set_season(start_season as i32);
     ds.set_resume_label(resume_label(&items).into());
     crate::look::page(ui, "title", None);
@@ -144,7 +170,7 @@ pub fn open_library(ui: &AppWindow, source: i64) {
     let timer = slint::Timer::default();
     let w = ui.as_weak();
     timer.start(slint::TimerMode::Repeated, Duration::from_secs(2), move || { if let Some(ui) = w.upgrade() { update(&ui); } });
-    PAGE.with(|p| *p.borrow_mut() = Some(Page { source, items, seasons, title: None, _timer: timer, looking: false }));
+    PAGE.with(|p| *p.borrow_mut() = Some(Page { source, items, seasons, groups, dates, title: None, _timer: timer, looking: false }));
     show_season(ui, start_season);
 
     // Pictures: the cover (poster + backdrop) and each episode's picture.
@@ -153,7 +179,7 @@ pub fn open_library(ui: &AppWindow, source: i64) {
     let e2 = engine.clone();
     crate::rt().spawn(async move {
         let path = format!("/api/cover/s/{source}");
-        let poster = images::load(&e2, &path, (120.0 * scale) as u32, (180.0 * scale) as u32, Slot::Shaped).await;
+        let poster = if talk { images::load(&e2, &path, (132.0 * scale) as u32, (132.0 * scale) as u32, Slot::Square).await } else { images::load(&e2, &path, (120.0 * scale) as u32, (180.0 * scale) as u32, Slot::Shaped).await };
         let back = images::load(&e2, &path, (412.0 * scale).min(1440.0) as u32, (220.0 * scale).min(769.0) as u32, Slot::Square).await;
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = w.upgrade() {
@@ -163,6 +189,20 @@ pub fn open_library(ui: &AppWindow, source: i64) {
             }
         });
     });
+}
+
+/// More than fits a list you scroll through: by the year it came out, or a hundred at a time.
+fn in_groups(items: &[Item], dates: &std::collections::HashMap<i64, i64>) -> Vec<(String, Vec<i64>)> {
+    if items.len() <= 150 { return vec![]; }
+    if dates.len() * 10 >= items.len() * 9 {
+        let mut v: Vec<(String, Vec<i64>)> = vec![];
+        for i in items {
+            let y = dates.get(&i.id).map(|d| crate::backup::date(*d).rsplit(' ').next().unwrap_or("").to_string()).unwrap_or_else(|| "Older".into());
+            match v.iter_mut().find(|g| g.0 == y) { Some(g) => g.1.push(i.id), None => v.push((y, vec![i.id])) }
+        }
+        if v.len() > 1 && v.iter().all(|g| g.1.len() <= 400) { return v; }
+    }
+    items.chunks(100).enumerate().map(|(n, c)| (format!("{}–{}", n * 100 + 1, n * 100 + c.len()), c.iter().map(|i| i.id).collect())).collect()
 }
 
 fn resume_item(items: &[Item]) -> Option<&Item> {
@@ -184,14 +224,16 @@ fn show_season(ui: &AppWindow, i: usize) {
     let Some(engine) = crate::ENGINE.get().cloned() else { return };
     if PAGE.with(|p| p.borrow().as_ref().is_some_and(|p| p.title.is_some())) { crate::discover::show_season(ui, i); return; }
     let Some(mut now) = crate::get::States::now() else { return };
+    let dates = PAGE.with(|p| p.borrow().as_ref().map(|p| p.dates.clone()).unwrap_or_default());
     let (list, source) = PAGE.with(|p| {
         let p = p.borrow();
         let Some(p) = p.as_ref() else { return (vec![], 0) };
+        if let Some(g) = p.groups.get(i) { let of: std::collections::HashSet<i64> = g.1.iter().copied().collect(); return (p.items.iter().filter(|it| of.contains(&it.id)).cloned().collect(), p.source); }
         let want = p.seasons.get(i).copied().flatten();
         let all = p.seasons.len() <= 1;
         (p.items.iter().filter(|it| all || it.season == want).take(400).cloned().collect::<Vec<_>>(), p.source)
     });
-    let eps: Vec<Episode> = list.iter().map(|it| episode(it, &mut now, None)).collect();
+    let eps: Vec<Episode> = list.iter().map(|it| episode(it, &mut now, None, dates.get(&it.id))).collect();
     let model = Rc::new(VecModel::from(eps));
     ui.global::<DetailState>().set_episodes(ModelRc::from(model));
     // pictures
@@ -199,10 +241,11 @@ fn show_season(ui: &AppWindow, i: usize) {
     let w = ui.as_weak();
     let ids: Vec<i64> = list.iter().map(|i| i.id).collect();
     let statuses: Vec<String> = list.iter().map(|i| i.status.clone()).collect();
+    let wide = if ui.global::<DetailState>().get_square() { 64.0 } else { 114.0 };
     crate::rt().spawn(async move {
         for (n, (id, st)) in ids.into_iter().zip(statuses).enumerate() {
             let path = format!("/api/cover/i/{id}?v={st}");
-            if let Some(px) = images::load(&engine, &path, (114.0 * scale) as u32, (64.0 * scale) as u32, Slot::Shaped).await {
+            if let Some(px) = images::load(&engine, &path, (wide * scale) as u32, (64.0 * scale) as u32, Slot::Shaped).await {
                 let w = w.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = w.upgrade() else { return };
@@ -237,7 +280,7 @@ fn update(ui: &AppWindow) {
         for n in 0..eps.row_count() {
             let Some(old) = eps.row_data(n) else { continue };
             if let Some(it) = p.items.iter().find(|i| i.id == old.id as i64) {
-                let new = episode(it, &mut now, Some(&old));
+                let new = episode(it, &mut now, Some(&old), p.dates.get(&it.id));
                 if new.status != old.status || (new.pct - old.pct).abs() > 0.005 || new.watched != old.watched || (new.progress - old.progress).abs() > 0.01 {
                     eps.set_row_data(n, new);
                 }
@@ -269,7 +312,8 @@ pub fn open_title(ui: &AppWindow, title: crate::discover::Title) {
     let w = ui.as_weak();
     timer.start(slint::TimerMode::Repeated, Duration::from_secs(2), move || { if let Some(ui) = w.upgrade() { update(&ui); } });
     crate::story::load(ui, format!("/api/story/{}/{}", crate::discover::enc(&title.typ), crate::discover::enc(&title.id)));
-    PAGE.with(|p| *p.borrow_mut() = Some(Page { source: 0, items: vec![], seasons: vec![], title: Some(title), _timer: timer, looking: false }));
+    PAGE.with(|p| *p.borrow_mut() = Some(Page { source: 0, items: vec![], seasons: vec![], groups: vec![], dates: Default::default(), title: Some(title), _timer: timer, looking: false }));
+    ui.global::<DetailState>().set_square(false);
     ui.global::<DetailState>().set_can_remove(false);
     ui.global::<DetailState>().set_can_move(false);
     ui.global::<DetailState>().set_removing(false);
@@ -303,17 +347,21 @@ fn hold(ui: &AppWindow, id: i32) {
     let Some(at) = eps.iter().position(|e| e.id == id) else { return };
     let e = eps[at].clone();
     // The channels show the newest first: "before" is what's above it in the list of a show, and below it in theirs.
-    let show = is_title() || PAGE.with(|p| p.borrow().as_ref().is_some_and(|p| p.items.iter().any(|i| i.episode.is_some())));
+    let show = !ui.global::<DetailState>().get_square() && (is_title() || PAGE.with(|p| p.borrow().as_ref().is_some_and(|p| p.items.iter().any(|i| i.episode.is_some()))));
     let ids = |l: &[Episode]| l.iter().map(|e| e.id).collect::<Vec<_>>();
     let before: Vec<i32> = if show { earlier(id).unwrap_or_else(|| ids(&eps[..=at])) } else { vec![] };
     let all = ids(&eps);
     let ic = ui.global::<crate::Icons>();
-    let mut l = vec![if e.watched { crate::menu::row("no", ic.get_visibility_off(), "Mark as not watched") } else { crate::menu::row("yes", ic.get_check_circle(), "Mark as watched") }];
+    // (podcasts are heard)
+    let talk = ui.global::<DetailState>().get_square();
+    let seen = if talk { "heard" } else { "watched" };
+    let mut l = vec![if e.watched { crate::menu::row("no", ic.get_visibility_off(), &format!("Mark as not {seen}")) } else { crate::menu::row("yes", ic.get_check_circle(), &format!("Mark as {seen}")) }];
     if before.len() > 1 { l.push(crate::menu::row2("before", ic.get_done_all(), "Watched up to here", &if before.len() == 2 { "This one and the one before it".to_string() } else { format!("This one and the {} before it", before.len() - 1) })); }
-    if all.len() > 1 { if eps.iter().all(|e| e.watched) { l.push(crate::menu::row2("none", ic.get_undo(), "Watch it all again", &format!("Marks all {} here as not watched", all.len()))); } else { l.push(crate::menu::row2("all", ic.get_done_all(), if show { "Watched the whole season" } else { "Watched all of them" }, &format!("All {} in this list", all.len()))); } }
+    if all.len() > 1 { if eps.iter().all(|e| e.watched) { l.push(crate::menu::row2("none", ic.get_undo(), if talk { "Hear it all again" } else { "Watch it all again" }, &format!("Marks all {} here as not {seen}", all.len()))); } else { l.push(crate::menu::row2("all", ic.get_done_all(), if talk { "Heard all of them" } else if show { "Watched the whole season" } else { "Watched all of them" }, &format!("All {} in this list", all.len()))); } }
     if e.progress > 0.01 || e.watched { l.push(crate::menu::row("start", ic.get_replay(), "Play from the start")); }
     let sub = e.sub.to_string();
-    crate::menu::open(ui, &e.title, &sub, l, move |ui, k| match k {
+    let about = if talk { crate::ENGINE.get().map(|e| e.app.db.about(id as i64)).unwrap_or_default() } else { String::new() };
+    crate::menu::read(ui, &e.title, &sub, &about, l, move |ui, k| match k {
         "yes" => mark(ui, vec![id], true, false), "no" => mark(ui, vec![id], false, false), "before" => mark(ui, before, true, false),
         "all" => mark(ui, all, true, false), "none" => mark(ui, all, false, false), _ => mark(ui, vec![id], false, true),
     });
@@ -522,7 +570,22 @@ pub fn wire(ui: &AppWindow) {
 
 #[cfg(test)]
 mod tests {
-    use super::one_title;
+    use super::{how_long, in_groups, one_title};
+    use lumen::db::Item;
+    #[test]
+    fn lengths() {
+        for (d, t) in [(48.0, "0:48"), (2472.0, "41 min"), (3600.0, "1 h"), (3900.0, "1 h 5 min"), (3590.0, "1 h")] { assert_eq!(how_long(d), t); }
+    }
+    #[test]
+    fn long_podcasts_go_by_year() {
+        let items: Vec<Item> = (0..260).map(|n| Item { id: n, ..Default::default() }).collect();
+        assert!(in_groups(&items[..150], &Default::default()).is_empty());
+        let g: Vec<(String, usize)> = in_groups(&items, &Default::default()).iter().map(|g| (g.0.clone(), g.1.len())).collect();
+        assert_eq!(g, [("1–100".to_string(), 100), ("101–200".into(), 100), ("201–260".into(), 60)]);
+        let dates = items.iter().map(|i| (i.id, 1_798_000_000 - i.id * 86_400 * 3)).collect();
+        let g: Vec<String> = in_groups(&items, &dates).into_iter().map(|g| g.0).collect();
+        assert_eq!(g, ["2026", "2025", "2024"]);
+    }
     /// The page of a movie from the library has to be the one with the sources: that's decided here.
     #[test]
     fn what_the_library_has_leads_to_its_title() {

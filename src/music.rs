@@ -304,7 +304,7 @@ pub async fn add(app: &App, url: &str, download: bool, fmt: &str, hint: Option<T
         let src = if kind == "track" { "lumen:songs".to_string() } else { format!("https://open.spotify.com/{kind}/{id}") };
         (src, if kind == "track" { "Songs".to_string() } else { title }, if kind == "album" { "album" } else { "playlist" }.to_string(), cover, tracks)
     } else {
-        let p = ytdlp::probe(app, url, Some(500)).await?;
+        let p = crate::links::probe(app, url, Some(500)).await?;
         let single = p.kind == "single";
         let artist = if single && p.uploader == "Singles" { String::new() } else { clean_artist(&p.uploader) };
         let lower = p.source_url.to_lowercase();

@@ -13,12 +13,15 @@ pub fn row2(key: &str, icon: Image, title: &str, sub: &str) -> MenuRow { MenuRow
 pub fn danger(key: &str, icon: Image, title: &str, sub: &str) -> MenuRow { MenuRow { danger: true, ..row2(key, icon, title, sub) } }
 
 /// Shows the sheet; `pick` gets the key of the row that was tapped.
-pub fn open(ui: &AppWindow, title: &str, sub: &str, rows: Vec<MenuRow>, pick: impl FnOnce(&AppWindow, &str) + 'static) {
-    if rows.is_empty() { return; }
+pub fn open(ui: &AppWindow, title: &str, sub: &str, rows: Vec<MenuRow>, pick: impl FnOnce(&AppWindow, &str) + 'static) { read(ui, title, sub, "", rows, pick) }
+/// With something to read above what you can do.
+pub fn read(ui: &AppWindow, title: &str, sub: &str, body: &str, rows: Vec<MenuRow>, pick: impl FnOnce(&AppWindow, &str) + 'static) {
+    if rows.is_empty() && body.is_empty() { return; }
     let m = ui.global::<MenuState>();
     PICK.with(|p| *p.borrow_mut() = Some(Box::new(pick)));
     m.set_title(title.into());
     m.set_sub(sub.into());
+    m.set_body(body.into());
     m.set_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
     m.set_open(true);
 }

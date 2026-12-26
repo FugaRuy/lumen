@@ -224,11 +224,25 @@ pub fn refresh(ui: &AppWindow) {
                 rs.set_loading(false);
                 // Without internet: what's on the phone.
                 let off = crate::net::off();
-                let shelves: Vec<Value> = home["shelves"].as_array().cloned().unwrap_or_default().into_iter().filter(|s| !off || s["downloaded"].as_i64().unwrap_or(0) > 0).collect();
-                let cont: Vec<Value> = home["continue"].as_array().cloned().unwrap_or_default().into_iter().filter(|i| !off || i["status"] == "done").collect();
+                let sec2 = section;
+                let mut shelves: Vec<Value> = home["shelves"].as_array().cloned().unwrap_or_default().into_iter().filter(|s| !off || s["downloaded"].as_i64().unwrap_or(0) > 0).collect();
+                let mut cont: Vec<Value> = home["continue"].as_array().cloned().unwrap_or_default().into_iter().filter(|i| !off || i["status"] == "done").collect();
+                // An audiobook is one book, in one file or in thirty: a file that stands alone is a book of its own, and of
+                // one in parts only the part you're in is under "Continue".
+                if section == 3 {
+                    let alone = |s: &Value| s["url"] == "lumen:audiobooks";
+                    let one = shelves.iter().find(|s| alone(s)).and_then(|s| s["id"].as_i64());
+                    let mut seen = std::collections::HashSet::new();
+                    cont.retain(|i| i["source_id"].as_i64() == one || seen.insert(i["source_id"].as_i64()));
+                    if let (Some(at), Some(sid)) = (shelves.iter().position(alone), one) {
+                        let l = crate::ENGINE.get().and_then(|e| e.app.db.items(&lumen::db::ItemQuery { source: Some(sid), sort: Some("title".into()), limit: Some(2000), ..Default::default() }).ok()).unwrap_or_default();
+                        let books: Vec<Value> = l.iter().filter(|i| !off || i.status == "done").map(|i| json!({ "item": i.id, "title": i.title, "author": i.uploader, "position": i.position, "duration": i.duration, "watched": i.watched, "status": i.status, "thumb": i.thumb })).collect();
+                        shelves.splice(at..=at, books);
+                    }
+                }
                 let cont_ids: Vec<i64> = cont.iter().filter_map(|i| i["id"].as_i64()).collect();
                 let recent: Vec<Value> = home["recent"].as_array().cloned().unwrap_or_default().into_iter().filter(|i| !cont_ids.contains(&i["id"].as_i64().unwrap_or(0)) && (!off || i["status"] == "done"))
-                    .take(if section == 2 { 0 } else { 20 }).collect(); // (a novel's chapters aren't titles: it's under "Your novels")
+                    .take(if section >= 2 { 0 } else { 20 }).collect(); // (a novel's chapters and the parts of an audiobook aren't titles: those are under "Your novels")
                 let item_card = |i: &Value| {
                     let d = i["duration"].as_f64().unwrap_or(0.0);
                     let p = i["position"].as_f64().unwrap_or(0.0);
@@ -238,15 +252,22 @@ pub fn refresh(ui: &AppWindow) {
                 };
                 rs.set_recent(model(recent.iter().map(item_card).collect()));
                 rs.set_library(model(shelves.iter().map(|s| {
+                    if let Some(id) = s["item"].as_i64() {
+                        let d = s["duration"].as_f64().unwrap_or(0.0);
+                        let sub = match s["author"].as_str().unwrap_or("") { "" if d > 0.0 => crate::detail::how_long(d), a => a.to_string() };
+                        let at = if d > 0.0 && s["watched"] != true { (s["position"].as_f64().unwrap_or(0.0) / d) as f32 } else { 0.0 };
+                        let mut c = card(id, s["title"].as_str().unwrap_or(""), sub, "".into(), at, s["status"] == "done");
+                        c.is_source = false;
+                        return c;
+                    }
                     let total = s["total"].as_i64().unwrap_or(0);
                     let read = s["read"].as_i64().unwrap_or(0);
-                    let sub = if total > 1 { format!("{read} of {total}") } else { s["author"].as_str().unwrap_or("").to_string() };
+                    let sub = if total > 1 && read == 0 && sec2 == 3 { format!("{total} parts") } else if total > 1 { format!("{read} of {total}") } else { s["author"].as_str().unwrap_or("").to_string() };
                     card(s["id"].as_i64().unwrap_or(0), s["title"].as_str().unwrap_or(""), sub, "".into(), 0.0, s["downloaded"].as_i64().unwrap_or(0) > 0 && s["downloaded"] == s["total"])
                 }).collect()));
                 rs.set_continue_items(model(cont.iter().map(item_card).collect()));
-                let sec2 = section;
                 let check = move |ui: &AppWindow| ui.global::<ReadState>().get_section() as usize == sec2;
-                load_cards(&ui, "library", shelves.iter().map(|s| format!("/api/cover/s/{}", s["id"].as_i64().unwrap_or(0))).collect(), check);
+                load_cards(&ui, "library", shelves.iter().map(|s| match s["item"].as_i64() { Some(i) if s["status"] == "done" => format!("/api/read/item/{i}/cover"), Some(_) => s["thumb"].as_str().unwrap_or("").to_string(), None => format!("/api/cover/s/{}", s["id"].as_i64().unwrap_or(0)) }).collect(), check);
                 let cover = |i: &Value| if i["status"] == "done" { format!("/api/read/item/{}/cover", i["id"].as_i64().unwrap_or(0)) } else { i["thumb"].as_str().unwrap_or("").to_string() };
                 load_cards(&ui, "continue", cont.iter().map(cover).collect(), check);
                 load_cards(&ui, "recent", recent.iter().map(cover).collect(), check);

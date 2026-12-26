@@ -835,7 +835,7 @@ fn load_sources(ui: &AppWindow, typ: String, vid: String, name: String, label: S
             if streams.is_empty() {
                 let (state, note) = if no_addon { ("no-addon", String::new()) }
                     else if let Err(e) = &r { ("error", lumen::words::once(&format!("Couldn't look for sources: {e}"))) }
-                    else if let Some(e) = errors.first() { ("error", format!("{} didn't answer: {}", e["addon"].as_str().unwrap_or("An add-on"), e["error"].as_str().unwrap_or(""))) }
+                    else if let Some(e) = errors.first() { ("error", format!("{} didn't answer: {}", e["addon"].as_str().unwrap_or("An add-on"), lumen::probe::plain(e["error"].as_str().unwrap_or("")))) }
                     else { ("empty", "No sources found for this yet.".to_string()) };
                 ds.set_src_state(state.into());
                 ds.set_src_note(note.into());

@@ -185,7 +185,7 @@ fn strip_tags(s: &str) -> String {
     for c in s.chars() {
         match c { '<' => inside = true, '>' => inside = false, _ if !inside => out.push(c), _ => {} }
     }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    crate::links::unescape(&out).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 // ======================= OPDS catalogs =======================
@@ -470,8 +470,8 @@ pub async fn add(app: &App, section: &str, url: &str, hint: Option<&Value>, down
             finish(app, sid, &p.title, items, download)
         }
         "audiobook" => {
-            // Anything yt-dlp can read (YouTube, podcasts hosting audiobooks…)
-            let p = crate::ytdlp::probe(app, &url, Some(2000)).await?;
+            // YouTube, podcasts hosting audiobooks, anything else yt-dlp can read
+            let p = crate::links::probe(app, &url, Some(2000)).await?;
             let sid = app.db.upsert_section_source("audiobook", &p.source_url, &p.title, "audiobook", &p.thumb, &p.uploader, "")?;
             let mut items = vec![];
             for (i, e) in p.entries.iter().enumerate() {

@@ -170,6 +170,11 @@ export global NowState {
     in-out property <string> lyrics-note;
     in-out property <int> sleep-min;     // 0 off
     in-out property <string> kind;       // "" a song · video · podcast · book: those three have their own screen (listen.slint)
+    in-out property <bool> about;        // a podcast episode with something written about it
+    callback show-about();
+    in-out property <int> chapters;      // inside this file (an audiobook in one piece)
+    in-out property <string> chapter;    // the one you're in
+    callback show-chapters();
     callback open-origin();              // the video's picture, the podcast or the audiobook it belongs to
     in-out property <bool> talk;         // a podcast or audiobook: skips and speed instead of shuffle and lyrics
     in-out property <float> speed: 1;
