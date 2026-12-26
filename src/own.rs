@@ -16,12 +16,27 @@ pub async fn add_folder(app: &App, kind: &str, dir: &Path, files: &[PathBuf]) ->
     Ok(r["added"].as_u64().unwrap_or(0) as usize)
 }
 
+/// A folder where nothing is found any more: what you deleted leaves the library. (Not when its memory card is out.)
+pub fn emptied(app: &App, dir: &Path) -> Result<usize> {
+    let card = dir.ancestors().filter(|a| a.parent().is_some_and(|p| p == Path::new("/storage"))).last();
+    if card.is_some_and(|c| !c.exists()) { return Ok(0); }
+    let gone: Vec<i64> = in_folder(app, dir)?.into_iter().filter(|x| !x.1.exists()).map(|x| x.0).collect();
+    drop_items(app, &gone)?;
+    Ok(gone.len())
+}
+
 /// Takes a folder out of the library. The files stay.
 pub fn remove_folder(app: &App, dir: &Path) -> Result<usize> {
     let ids: Vec<i64> = in_folder(app, dir)?.into_iter().map(|x| x.0).collect();
     drop_items(app, &ids)?;
     Ok(ids.len())
 }
+
+/// Whether there's anything of this folder in the library.
+pub fn has(app: &App, dir: &Path) -> bool { in_folder(app, dir).is_ok_and(|v| !v.is_empty()) }
+
+/// Something that's different once files of yours came or went.
+pub fn mark(app: &App) -> (i64, i64) { app.db.conn().query_row("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM items WHERE url LIKE 'file:%'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap_or_default() }
 
 /// Your own files that are directly in a folder: (item, file).
 fn in_folder(app: &App, dir: &Path) -> Result<Vec<(i64, PathBuf)>> {
@@ -113,6 +128,7 @@ mod tests {
         // No answer (no permission) changes nothing.
         add_folder(&app, "video", &show, &[]).await.unwrap();
         assert!(app.db.item(one).is_some());
+        assert_eq!(emptied(&app, &show).unwrap(), 0, "it's still there");
         assert_eq!(remove_folder(&app, &show).unwrap(), 1);
         assert!(f[0].exists(), "your file is never deleted");
         assert!(app.db.sources().unwrap().iter().all(|s| !s.url.starts_with("local:")));

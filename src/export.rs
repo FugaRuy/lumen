@@ -397,11 +397,16 @@ pub fn report(app: &App) -> Value {
     let items = app.db.downloaded_items();
     let mut by: std::collections::BTreeMap<&'static str, (u64, usize)> = Default::default();
     let mut list: Vec<Value> = vec![];
+    let tdir = if s.torrent_dir.is_empty() { PathBuf::from(&s.media_dir).join("Torrents") } else { PathBuf::from(&s.torrent_dir) };
+    let (mut yours, mut in_torrents) = ((0u64, 0usize), 0u64);
     let (mut watched_bytes, mut watched_n) = (0u64, 0usize);
     let (mut read_bytes, mut read_n) = (0u64, 0usize);
     for it in &items {
         let sz = file_size(&it.file);
         let label = section_label(&it.section);
+        // Your own videos and songs elsewhere on the phone aren't Lumen's: they only show up in it.
+        if !kept_here(app, &s, &it.file) { yours.0 += sz; yours.1 += 1; continue; }
+        if Path::new(&it.file).starts_with(&tdir) { in_torrents += sz; }
         let e = by.entry(label).or_default();
         e.0 += sz; e.1 += 1;
         let own = owned(app, it);
@@ -411,10 +416,9 @@ pub fn report(app: &App) -> Value {
     }
     list.sort_by_key(|v| std::cmp::Reverse(v["size"].as_u64().unwrap_or(0)));
     list.truncate(60);
-    let tdir = if s.torrent_dir.is_empty() { PathBuf::from(&s.media_dir).join("Torrents") } else { PathBuf::from(&s.torrent_dir) };
     let caches = json!([
         { "id": "manga", "name": "Manga picture cache", "hint": "Pages and covers kept for online reading", "size": dir_size(&app.data.join("mcache")) },
-        { "id": "subs", "name": "Subtitle cache", "hint": "Converted subtitles", "size": dir_size(&app.data.join("subs")) },
+        { "id": "subs", "name": "Subtitle cache", "hint": "Converted subtitles", "size": sub_cache_size(app) },
         { "id": "tmp", "name": "Temporary files", "hint": "Leftovers from conversions", "size": dir_size(&app.data.join("tmp")) },
         { "id": "converted", "name": "Opened CBR / CB7 comics", "hint": "Readable copies of RAR and 7z comics (made again when needed)", "size": dir_size(&app.data.join("converted")) },
     ]);
@@ -424,11 +428,31 @@ pub fn report(app: &App) -> Value {
         "media_dir": s.media_dir, "free": free, "total": total,
         "sections": by.iter().map(|(k, (b, n))| json!({ "name": k, "size": b, "count": n })).collect::<Vec<_>>(),
         "library": by.values().map(|x| x.0).sum::<u64>(),
-        "torrents": { "path": tdir, "size": dir_size(&tdir) },
+        "yours": { "size": yours.0, "count": yours.1 },
+        "helpers": { "ears": dir_size(&crate::ears::folder(app)), "eyes": dir_size(&crate::eyes::folder(app)) + dir_size(&app.data.join("pages-en")) },
+        // (what's in the library is counted there)
+        "torrents": { "path": tdir, "size": dir_size(&tdir).saturating_sub(in_torrents) },
         "exports": { "path": exports, "size": dir_size(&exports) },
         "caches": caches, "biggest": list,
         "cleanup": { "watched": { "count": watched_n, "size": watched_bytes }, "read_manga": { "count": read_n, "size": read_bytes } },
     })
+}
+
+/// In one of Lumen's own folders (downloaded, or copied in).
+fn kept_here(app: &App, s: &crate::db::Settings, file: &str) -> bool {
+    let f = Path::new(file);
+    f.starts_with(&s.media_dir) || f.starts_with(&app.data) || !s.torrent_dir.is_empty() && f.starts_with(&s.torrent_dir)
+}
+/// What the library takes on this phone, without your own files elsewhere on it.
+pub fn library_bytes(app: &App) -> u64 {
+    let s = app.settings();
+    app.db.downloaded_items().iter().filter(|i| kept_here(app, &s, &i.file)).map(|i| file_size(&i.file)).sum()
+}
+/// Subtitles the phone wrote itself, by listening: that takes long, so they're not a "cache".
+fn written(p: &Path) -> bool { p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("heard-")) }
+fn sub_cache_size(app: &App) -> u64 {
+    let d = app.data.join("subs");
+    dir_size(&d).saturating_sub(std::fs::read_dir(&d).into_iter().flatten().flatten().filter(|e| written(&e.path())).filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum())
 }
 
 /// Files Lumen downloaded itself (never your own imported files).
@@ -449,6 +473,7 @@ fn remove_tree(p: &Path) -> (u64, usize) {
         let path = e.path();
         match e.file_type() {
             Ok(t) if t.is_dir() => { let (f, s) = remove_tree(&path); freed += f; skipped += s; }
+            _ if written(&path) => {}
             _ => {
                 let size = e.metadata().map(|m| m.len()).unwrap_or(0);
                 if std::fs::remove_file(&path).is_ok() { freed += size; } else { skipped += 1; }
@@ -476,6 +501,9 @@ pub fn cleanup(app: &App, what: &str) -> Result<(usize, u64)> {
                 n += 1;
             }
         }
+        "caches" => for k in ["manga", "subs", "tmp", "converted"] { if let Ok((_, b)) = cleanup(app, k) { bytes += b; n = 1; } },
+        "ears" => { bytes = dir_size(&crate::ears::folder(app)); crate::ears::delete(app); n = 1; }
+        "eyes" => { bytes = dir_size(&crate::eyes::folder(app)) + dir_size(&app.data.join("pages-en")); crate::eyes::delete(app); n = 1; }
         "exports" | "manga" | "subs" | "tmp" | "converted" => {
             let d = match what { "exports" => root(app), "manga" => app.data.join("mcache"), w => app.data.join(w) };
             let (freed, skipped) = remove_tree(&d);

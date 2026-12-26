@@ -399,6 +399,7 @@ pub fn window_gone() {
 
 pub fn window_back(ui: &AppWindow) {
     if !AWAY.swap(false, Relaxed) { return; }
+    crate::own::refresh(ui.as_weak(), false);
     if NOW.lock().is_none() { return; }
     *REVIVED.lock() = None;
     *HEALTH.lock() = None;

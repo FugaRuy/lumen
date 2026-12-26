@@ -219,6 +219,8 @@ pub fn router(app: App) -> Router {
 }
 
 async fn info(State(app): State<App>) -> R {
+    let a = app.clone();
+    let kept = tokio::task::spawn_blocking(move || crate::export::library_bytes(&a)).await.unwrap_or(0);
     let s = app.settings();
     Ok(Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
@@ -228,7 +230,7 @@ async fn info(State(app): State<App>) -> R {
         "media_dir": s.media_dir,
         "tools": app.versions.lock().clone(),
         "bundled": app.tools.bundled,
-        "storage_bytes": app.db.storage_bytes(),
+        "storage_bytes": kept,
     })))
 }
 

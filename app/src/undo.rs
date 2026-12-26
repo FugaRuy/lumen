@@ -20,6 +20,18 @@ pub async fn call(w: slint::Weak<AppWindow>, method: &str, path: &str, body: Opt
     }
 }
 
+/// The same for something the app does itself.
+pub async fn around(w: slint::Weak<AppWindow>, f: impl FnOnce(&lumen::App) -> anyhow::Result<String> + Send + 'static, after: impl Fn(&AppWindow) + Clone + Send + 'static) {
+    let Some(engine) = crate::ENGINE.get().cloned() else { return };
+    let _one = ONE.lock().await;
+    lumen::undo::begin(&engine.app);
+    let e = engine.clone();
+    let r = tokio::task::spawn_blocking(move || f(&e.app)).await.unwrap_or_else(|_| Err(anyhow::anyhow!("something went wrong")));
+    let id = lumen::undo::end(&engine.app);
+    match r { Ok(m) => say(w.clone(), m, id, after.clone()), Err(e) => crate::toast(w.clone(), format!("Couldn't do that: {e}")) }
+    show(&w, after);
+}
+
 fn show(w: &slint::Weak<AppWindow>, after: impl Fn(&AppWindow) + Send + 'static) {
     let w = w.clone();
     let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { after(&ui); } });

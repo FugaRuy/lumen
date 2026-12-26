@@ -168,7 +168,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             // Rows of three, by what they're for, each with what it's set to now. The colour says which tab it's about.
             let on = |k: &str| if b(k) { "on" } else { "off" };
             let langs = st("sub_langs").split(',').map(|l| l.trim().trim_end_matches(".*").to_uppercase()).filter(|l| !l.is_empty()).fold(Vec::<String>::new(), |mut v, l| { if !v.contains(&l) { v.push(l); } v }).join(", ");
-            let kept = engine().map(|e| e.app.db.storage_bytes()).unwrap_or(0);
+            let kept = info_v["storage_bytes"].as_u64().unwrap_or(0);
             let sites = engine().and_then(|e| e.app.db.conn().query_row("SELECT (SELECT COUNT(*) FROM msources) + (SELECT COUNT(*) FROM xapks)", [], |r| r.get::<_, i64>(0)).ok()).unwrap_or(0);
             let connected: Vec<String> = track.as_array().into_iter().flatten().filter(|t| t["connected"] == true).filter_map(|t| t["name"].as_str().map(String::from)).collect();
             let alerts: Vec<&str> = [("notify_shows", "shows"), ("notify_podcasts", "podcasts"), ("notify_videos", "videos"), ("notify_chapters", "manga")].iter().filter(|k| b(k.0)).map(|k| k.1).collect();

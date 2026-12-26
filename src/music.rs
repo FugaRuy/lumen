@@ -399,7 +399,9 @@ pub async fn import_files(app: &App, root: &Path, files: &[PathBuf]) -> Result<V
         let folder_name = parent.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "Music".into());
         let album = { let a = tagv(&tags, "album"); if a.is_empty() { folder_name.clone() } else { a } };
         let artist = { let a = tagv(&tags, "album_artist"); if a.is_empty() { tagv(&tags, "artist") } else { a } };
-        let title = { let t = tagv(&tags, "title"); if t.is_empty() { f.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default() } else { t } };
+        let title = { let t = tagv(&tags, "title"); if t.is_empty() { f.file_stem().map(|x| x.to_string_lossy().replace('_', " ")).unwrap_or_default() } else { t } };
+        // Without any tags the file's name says who it is: "03 Juno Vale - Paper Boats".
+        let (artist, title) = if artist.is_empty() && tagv(&tags, "title").is_empty() { let (a, t) = guess_artist_title("", crate::re!(r"^\d{1,3}[\s.\-]+").replace(&title, "").trim()); if t.is_empty() { (artist, title) } else { (a, t) } } else { (artist, title) };
         let track = tagv(&tags, "track").split('/').next().and_then(|x| x.trim().parse::<i64>().ok());
         let src_url = format!("local:{}#{}", parent.display(), album);
         let sid = app.db.upsert_music_source(&src_url, &album, "album", "")?;

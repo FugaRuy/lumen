@@ -715,13 +715,6 @@ impl Db {
         l.sort_by_key(|i| (i.status != "downloading", i.source_id, i.season, i.idx, i.id));
         l
     }
-
-    pub fn storage_bytes(&self) -> u64 {
-        let c = self.c();
-        let mut st = match c.prepare("SELECT file FROM items WHERE status='done'") { Ok(s) => s, Err(_) => return 0 };
-        let files: Vec<String> = st.query_map([], |r| r.get(0)).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default();
-        files.iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.len()).sum()
-    }
 }
 
 #[derive(Serialize, Clone, Debug)]

@@ -263,7 +263,7 @@ pub fn episode_of(name: &str) -> (Option<i64>, Option<i64>) {
     if let Some(c) = crate::re!(r"s(\d{1,2})[ ._-]?e(\d{1,4})").captures(&n) { return (c[1].parse().ok(), c[2].parse().ok()); }
     if let Some(c) = crate::re!(r"(?:^|[^\d])(\d{1,2})x(\d{2,3})(?:[^\d]|$)").captures(&n) { return (c[1].parse().ok(), c[2].parse().ok()); }
     if let Some(c) = crate::re!(r"(?:^|[^a-z])(?:episode|ep\.?|e)[ ._-]?(\d{1,4})(?:[^\d]|$)").captures(&n) { return (None, c[1].parse().ok()); }
-    if let Some(c) = crate::re!(r" - (\d{1,4})(?: |\[|\(|v\d|$)").captures(&n) { return (None, c[1].parse().ok()); }
+    if let Some(c) = crate::re!(r" - (\d{1,4})(?: |\[|\(|v\d|$)").captures(&n) { return (None, c[1].parse().ok().filter(|e| !(1900..2100).contains(e))); } // ("Concert - 2019" is a year)
     (None, None)
 }
 
@@ -290,6 +290,35 @@ pub async fn import_folder(app: &App, folder: &str) -> Result<Value> {
     import_files(app, &root, &files).await
 }
 
+/// Made by a phone's camera or screen recorder, or sent in a chat: when, and what kind ("" = just filmed).
+pub fn filmed(stem: &str) -> Option<(String, &'static str)> {
+    let c = crate::re!(r"(?i)^(vid|pxl|img|mvi|video|screen[ _-]?recording|screenrecorder|recording|signal|telegram)?[-_ ]*(20\d\d)[-_.]?(0[1-9]|1[0-2])[-_.]?([0-2]\d|3[01])(?:[-_ ]+(\d{2})[-_.]?([0-5]\d)(?:[-_.]?[0-5]\d)?|[-_ ]+wa\d+)?(?:[-_ ].*|\d{3})?$").captures(stem)?;
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let g = |i: usize| c.get(i).map(|m| m.as_str()).unwrap_or("");
+    let day = format!("{} {} {}", g(4).trim_start_matches('0'), MONTHS[g(3).parse::<usize>().ok()? - 1], g(2));
+    let when = if g(5).is_empty() { day } else { format!("{day}, {}:{}", g(5), g(6)) };
+    let low = stem.to_lowercase();
+    Some((when, if low.contains("screen") { "Screen recording" } else if low.contains("-wa") { "WhatsApp" } else { "" }))
+}
+/// What a video on the phone is called in the library, from its file's name: "The.Lake.2019.1080p.WEB-DL" → "The Lake (2019)".
+pub fn nice_title(stem: &str, episode: Option<i64>, show: &str) -> String {
+    let plain = || stem.replace(['.', '_'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some((when, what)) = filmed(stem) { return if what.is_empty() { when } else { format!("{what}, {when}") }; }
+    if let Some(e) = episode {
+        // What comes after "S01E02", without what the file is made of; else its number.
+        let s = plain();
+        let after = crate::re!(r"(?i)(?:s\d{1,2}\s?e\d{1,4}|\b\d{1,2}x\d{2,3}|\b(?:episode|ep|e)\s?\d{1,4}| - \d{1,4})(?:v\d)?\b(.*)$").captures(&s).map(|c| c[1].to_string()).unwrap_or_default();
+        let name = crate::covers::parse_release(&format!("x {after}")).title.trim_start_matches('x').trim_matches(|c: char| c.is_whitespace() || "-–·:".contains(c)).to_string();
+        return if name.is_empty() || name.eq_ignore_ascii_case(show) { format!("Episode {e}") } else { name };
+    }
+    // Only what looks like a release; anything else keeps the name it has.
+    if crate::re!(r"(?i)\b(2160p|1080p|720p|480p|blu-?ray|bdrip|brrip|web-?dl|webrip|hdtv|dvdrip|remux|x26[45]|h\.?26[45]|hevc)\b").is_match(stem) {
+        let r = crate::covers::parse_release(stem);
+        if r.title.chars().count() > 1 { return match r.year { Some(y) => format!("{} ({y})", r.title), None => r.title }; }
+    }
+    plain()
+}
+
 /// The same for a list of files (the phone finds them itself). Ones already in the library are quick.
 pub async fn import_files(app: &App, root: &Path, files: &[PathBuf]) -> Result<Value> {
     let (mut added, mut groups) = (0usize, std::collections::HashSet::new());
@@ -298,18 +327,20 @@ pub async fn import_files(app: &App, root: &Path, files: &[PathBuf]) -> Result<V
         // "Show/Season 1/ep.mkv" groups under "Show".
         let mut group_dir = parent.to_path_buf();
         let pname = parent.file_name().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
-        if (pname.starts_with("season") || pname.starts_with("s0") || pname == "specials") && parent != root { if let Some(g) = parent.parent() { group_dir = g.to_path_buf(); } }
+        // (also when it's the season's folder that you added)
+        if pname.starts_with("season") || pname.starts_with("s0") || pname == "specials" { if let Some(g) = parent.parent() { group_dir = g.to_path_buf(); } }
         let title = group_dir.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "My videos".into());
         let sid = app.db.upsert_source(&format!("local:{}", group_dir.display()), &title, "local", "")?;
         groups.insert(sid);
         if app.db.has_url(&format!("file:{}", f.display())) { continue; }
+        if f.metadata().is_ok_and(|m| m.len() == 0) { continue; } // (a download of another app that never came)
         let stem = f.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
         let (mut season, episode) = episode_of(&stem);
         if season.is_none() && episode.is_some() {
             season = crate::re!(r"(?i)season[ ._-]?(\d{1,2})").captures(&pname).and_then(|c| c[1].parse().ok());
         }
         let duration = probe(app, &f.to_string_lossy()).await.ok().and_then(|v| v["duration"].as_f64());
-        let e = crate::db::Entry { url: format!("file:{}", f.display()), title: stem.replace(['.', '_'], " ").trim().to_string(), duration, season, episode, idx: n as i64, ..Default::default() };
+        let e = crate::db::Entry { url: format!("file:{}", f.display()), title: nice_title(&stem, episode, &title), duration, season, episode, idx: n as i64, ..Default::default() };
         let (id, new) = app.db.insert_item(sid, &e)?;
         app.db.set_local_done(id, &f.to_string_lossy());
         if new { added += 1; }
@@ -592,6 +623,18 @@ mod tests {
                 "audio": audio.iter().enumerate().map(|(n, a)| json!({ "n": n, "codec": a.0, "lang": a.1, "title": "", "default": a.2 })).collect::<Vec<_>>() })
     }
     fn caps() -> Vec<String> { ["h264", "vp9", "av1", "aac", "mp3", "opus", "flac"].map(String::from).to_vec() }
+
+    #[test]
+    fn names_of_your_own_files() {
+        for (a, b) in [("20261225_120000", "25 Dec 2026, 12:00"), ("VID_20260703_090501", "3 Jul 2026, 09:05"), ("PXL_20260703_090501123", "3 Jul 2026, 09:05"), ("VID-20261225-WA0003", "WhatsApp, 25 Dec 2026"),
+            ("Screen_Recording_20260102_101112_YouTube", "Screen recording, 2 Jan 2026, 10:11"), ("The.Lake.2019.1080p.WEB-DL.x264-GRP", "The Lake (2019)"), ("Beach (2019)", "Beach (2019)"),
+            ("My_holiday.film", "My holiday film"), ("2001 A Space Odyssey 1968 1080p", "2001 A Space Odyssey (1968)"), ("Concert - 2019", "Concert - 2019"), ("20 years later", "20 years later")] {
+            assert_eq!(nice_title(a, episode_of(a).1, "Camera"), b, "{a}");
+        }
+        for (a, b) in [("Kind Regards S01E02", "Episode 2"), ("Kind.Regards.S01E02.The.Lake.1080p.WEB", "The Lake"), ("[Group] Small Machines - 07 [1080p]", "Episode 7"), ("Kind Regards 1x04 - Salt", "Salt")] {
+            assert_eq!(nice_title(a, episode_of(a).1, "Kind Regards"), b, "{a}");
+        }
+    }
 
     #[test]
     fn decisions() {

@@ -219,6 +219,10 @@ fn source_card(s: &Source) -> CardData {
 /// What you added, not what you only streamed: that's under "Continue watching" and on its own page.
 fn added(l: Vec<Item>, most: usize) -> Vec<Item> { l.into_iter().filter(|i| i.meta_id.is_none() || matches!(i.status.as_str(), "done" | "downloading" | "queued" | "paused")).take(most).collect() }
 
+/// Folders you added in Settings → My files.
+const OWN: &str = "Your own folders";
+fn other(s: &Source) -> bool { !matches!(s.kind.as_str(), "show" | "movie" | "local") }
+
 /// Reads the shelves straight from the library. Without internet: only what's on the phone.
 pub fn fetch(engine: &lumen::Embedded) -> Vec<ShelfData> {
     if crate::net::off() { return on_phone(engine); }
@@ -240,7 +244,9 @@ pub fn fetch(engine: &lumen::Embedded) -> Vec<ShelfData> {
     if !recent.is_empty() {
         shelves.push(ShelfData { title: "Recently added".into(), kind: "video", key: "recent".into(), cards: recent.iter().map(item_card).collect() });
     }
-    let other: Vec<CardData> = sources.iter().filter(|s| s.kind != "show" && s.kind != "movie").map(source_card).collect();
+    let own: Vec<CardData> = sources.iter().filter(|s| s.kind == "local").map(source_card).collect();
+    if !own.is_empty() { shelves.push(ShelfData { title: OWN.into(), kind: "video", key: "own".into(), cards: own }); }
+    let other: Vec<CardData> = sources.iter().filter(|s| other(s)).map(source_card).collect();
     if !other.is_empty() { shelves.push(ShelfData { title: "Channels, courses & podcasts".into(), kind: "video", key: "sources".into(), cards: other }); }
     shelves
 }
@@ -258,7 +264,8 @@ fn on_phone(engine: &lumen::Embedded) -> Vec<ShelfData> {
         shelf("Shows on your phone", "poster", "shows", of(&|s| s.kind == "show")),
         shelf("Movies on your phone", "poster", "movies", of(&|s| s.kind == "movie")),
         shelf("Everything on your phone", "video", "recent", all.iter().take(40).map(item_card).collect()),
-        shelf("Channels, courses & podcasts", "video", "sources", of(&|s| s.kind != "show" && s.kind != "movie")),
+        shelf(OWN, "video", "own", of(&|s| s.kind == "local")),
+        shelf("Channels, courses & podcasts", "video", "sources", of(&other)),
     ].into_iter().filter(|s| !s.cards.is_empty()).collect()
 }
 
@@ -409,7 +416,8 @@ fn fetch_all(engine: &lumen::Embedded, key: &str) -> Option<ShelfData> {
         "recent" => ("Recently added", "video", added(db.items(&q(None, "added", 2000)).unwrap_or_default(), 1000).iter().map(item_card).collect()),
         "shows" => ("Shows", "poster", sources().iter().filter(|s| s.kind == "show").map(source_card).collect()),
         "movies" => ("Movies", "poster", sources().iter().filter(|s| s.kind == "movie").map(source_card).collect()),
-        "sources" => ("Channels, courses & podcasts", "video", sources().iter().filter(|s| s.kind != "show" && s.kind != "movie").map(source_card).collect()),
+        "own" => (OWN, "video", sources().iter().filter(|s| s.kind == "local").map(source_card).collect()),
+        "sources" => ("Channels, courses & podcasts", "video", sources().iter().filter(|s| other(s)).map(source_card).collect()),
         _ => return None,
     };
     Some(ShelfData { title: title.into(), kind, key: key.into(), cards })

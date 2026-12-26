@@ -86,16 +86,19 @@ pub fn act(ui: &AppWindow, key: &str) {
     let Some((kind, dir)) = rest.split_once(':') else { return };
     let dir = PathBuf::from(dir);
     if what == "own-add" { add(ui, kind, vec![dir]); return; }
-    let mut a = added();
-    a.retain(|x| !(x.0 == kind && x.1 == dir));
-    save_added(&a);
-    if let Some(e) = crate::ENGINE.get() {
-        match lumen::own::remove_folder(&e.app, &dir) {
-            Ok(_) => crate::toast(ui.as_weak(), "Out of your library. The files are still on your phone.".into()),
-            Err(e) => crate::toast(ui.as_weak(), format!("Couldn't remove it: {e}")),
-        }
-    }
-    shown(ui);
+    // (with "Undo": where you were in them would be gone otherwise)
+    let (w, kind) = (ui.as_weak(), kind.to_string());
+    let d = dir.clone();
+    crate::rt().spawn(async move {
+        crate::undo::around(w, move |app| lumen::own::remove_folder(app, &d).map(|_| "Out of your library. The files are still on your phone.".to_string()), move |ui| {
+            let Some(e) = crate::ENGINE.get() else { return };
+            let mut a = added();
+            a.retain(|x| !(x.0 == kind && x.1 == dir));
+            if lumen::own::has(&e.app, &dir) { a.push((kind.clone(), dir.clone())); }
+            save_added(&a);
+            shown(ui);
+        }).await;
+    });
 }
 
 fn shown(ui: &AppWindow) { crate::settings::reload(ui.as_weak()); crate::watch::refresh(ui.as_weak()); crate::music::refresh(ui); }
@@ -164,19 +167,23 @@ pub fn chosen(ui: &AppWindow, section: String, files: Vec<PathBuf>) {
     });
 }
 
-/// At start: new files in the folders you added show up by themselves.
-pub fn refresh(w: Weak<AppWindow>) {
-    if added().is_empty() { return; }
+/// At start, and when you come back to Lumen: what's new in the folders you added shows up by itself, and what you
+/// deleted goes.
+pub fn refresh(w: Weak<AppWindow>, start: bool) {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    if added().is_empty() || LAST.lock().is_some_and(|t| t.elapsed().as_secs() < 60) { return; }
+    *LAST.lock() = Some(std::time::Instant::now());
     let Some(engine) = crate::ENGINE.get().cloned() else { return };
     crate::rt().spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(8)).await;
-        let mut n = 0;
+        tokio::time::sleep(std::time::Duration::from_secs(if start { 8 } else { 1 })).await;
+        let before = lumen::own::mark(&engine.app);
         for kind in ["video", "music"] {
             let dirs: Vec<PathBuf> = added().into_iter().filter(|x| x.0 == kind).map(|x| x.1).collect();
             if dirs.is_empty() { continue; }
             let Ok(found) = tokio::task::spawn_blocking(move || scan(kind)).await else { continue };
-            for d in dirs { if let Some(f) = found.get(&d) { n += lumen::own::add_folder(&engine.app, kind, &d, f).await.unwrap_or(0); } }
+            if found.is_empty() { continue; } // (Lumen may not look any more, or there's nothing at all)
+            for d in dirs { let _ = match found.get(&d) { Some(f) => lumen::own::add_folder(&engine.app, kind, &d, f).await, None => lumen::own::emptied(&engine.app, &d) }; }
         }
-        if n > 0 { crate::watch::refresh(w); }
+        if lumen::own::mark(&engine.app) != before { let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { crate::watch::refresh(ui.as_weak()); crate::music::refresh(&ui); } }); }
     });
 }

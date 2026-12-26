@@ -3,13 +3,15 @@
 import { Boxes } from "components.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, Label, TopBar, ListHeader, ListRow, TextButton, LinearProgress, Dialog, StateLayer, Page } from "components.slint";
+import { Art, IconButton, Label, TopBar, ListHeader, ListRow, TextButton, LinearProgress, Dialog, StateLayer, Page } from "components.slint";
 
 export struct StoreRow {
     key: string,        // what the action acts on (cleanup id / item id)
     title: string,
     sub: string,
     action: string,     // button text, "" = none
+    icon: image,
+    tab: int,           // whose colour it has
 }
 
 export global StorageState {
@@ -19,6 +21,8 @@ export global StorageState {
     in-out property <string> disk-line;
     in-out property <float> disk-used;
     in-out property <float> lumen-used;
+    in-out property <string> lumen-line: "Lumen";
+    in-out property <string> own-line;
     in-out property <[StoreRow]> kinds;
     in-out property <[StoreRow]> cleanups;
     in-out property <[StoreRow]> biggest;
@@ -27,6 +31,28 @@ export global StorageState {
     callback back();
     callback clean(string);          // cleanup id
     callback remove-file(string);    // item id
+}
+
+/// One kind of thing that takes room.
+component UseTile inherits Rectangle {
+    in property <StoreRow> k;
+    border-radius: 22px;
+    background: Theme.on-surface.with-alpha(0.06);
+    VerticalLayout {
+        padding-top: 12px; padding-left: 6px; padding-right: 6px;
+        alignment: start;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 42px; height: 42px; border-radius: 14px;
+                background: Art.inks[root.k.tab].pill;
+                Image { source: root.k.icon; width: 24px; height: 24px; colorize: Art.inks[root.k.tab].ink; }
+            }
+        }
+        Rectangle { height: 6px; }
+        Label { text: root.k.title; font-size: 14px; font-weight: Type.medium; horizontal-alignment: center; overflow: elide; }
+        Label { text: root.k.sub; font-size: 11.5px; color: Theme.on-surface-variant; horizontal-alignment: center; }
+    }
 }
 
 export component StorageScreen inherits Page {
@@ -67,21 +93,24 @@ export component StorageScreen inherits Page {
                     }
                     HorizontalLayout {
                         spacing: 16px;
-                        HorizontalLayout { spacing: 6px; Rectangle { width: 10px; height: 10px; y: 4px; border-radius: 5px; background: Theme.primary; } Label { text: "Lumen"; font-size: Type.body-small; color: Theme.on-surface-variant; } }
+                        HorizontalLayout { spacing: 6px; Rectangle { width: 10px; height: 10px; y: 4px; border-radius: 5px; background: Theme.primary; } Label { text: StorageState.lumen-line; font-size: Type.body-small; color: Theme.on-surface-variant; } }
                         HorizontalLayout { spacing: 6px; Rectangle { width: 10px; height: 10px; y: 4px; border-radius: 5px; background: Theme.outline; } Label { text: "Other apps"; font-size: Type.body-small; color: Theme.on-surface-variant; } }
                         Rectangle { horizontal-stretch: 1; }
                     }
+                    if StorageState.own-line != "": Label { text: StorageState.own-line; font-size: Type.body-small; color: Theme.on-surface-variant; wrap: word-wrap; }
                     Label { text: "Saved in " + StorageState.where; font-size: Type.body-small; color: Theme.on-surface-variant; wrap: word-wrap; }
                 }
 
                 if StorageState.kinds.length > 0: ListHeader { text: "What's using it"; }
-                for k in StorageState.kinds: ListRow { headline: k.title; supporting: k.sub; tappable: false; }
-
-                if StorageState.exports.length > 0: ListHeader { text: "Export to Downloads"; }
-                for e in StorageState.exports: ListRow {
-                    headline: e.title;
-                    supporting: e.sub;
-                    clicked => { StorageState.export(e.key); }
+                for r in ceil(StorageState.kinds.length / 3): HorizontalLayout {
+                    padding-left: 16px; padding-right: 16px; padding-bottom: 10px;
+                    spacing: 10px;
+                    for c in 3: Rectangle {
+                        property <int> n: r * 3 + c;
+                        width: (root.width - 52px) / 3;
+                        height: 122px;
+                        if self.n < StorageState.kinds.length: UseTile { width: parent.width; height: parent.height; k: StorageState.kinds[parent.n]; }
+                    }
                 }
 
                 if StorageState.cleanups.length > 0: ListHeader { text: "Free up space"; }
@@ -107,6 +136,13 @@ export component StorageScreen inherits Page {
                         clicked => { root.confirm = b; root.confirm-item = true; Boxes.open = "clear-out"; }
                     }
                 }
+
+                if StorageState.exports.length > 0: ListHeader { text: "Export to Downloads"; }
+                for e in StorageState.exports: ListRow {
+                    headline: e.title;
+                    supporting: e.sub;
+                    clicked => { StorageState.export(e.key); }
+                }
             }
         }
     }
@@ -115,8 +151,8 @@ export component StorageScreen inherits Page {
         title: root.confirm-item ? "Delete this download?" : root.confirm.action + "?";
         body: root.confirm-item
             ? "“" + root.confirm.title + "” is deleted from this phone. It stays in your library, so you can download it again later."
-            : root.confirm.title + " — " + root.confirm.sub + ". This can't be undone.";
-        confirm: "Delete";
+            : root.confirm.title + ": " + root.confirm.sub + (root.confirm.key == "watched" || root.confirm.key == "read_manga" ? ". They stay in your library, so you can download them again later." : ".");
+        confirm: root.confirm-item ? "Delete" : root.confirm.action;
         confirmed => {
             if root.confirm-item { StorageState.remove-file(root.confirm.key); } else { StorageState.clean(root.confirm.key); }
             Boxes.open = "";

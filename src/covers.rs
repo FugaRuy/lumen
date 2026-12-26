@@ -67,6 +67,11 @@ pub async fn item(app: &App, it: &Item) -> Option<Cover> {
     let key = format!("i{}-{}", it.id, fingerprint(&[&it.file, &it.status, &it.thumb, &it.title, &it.artist, &it.album]));
     let own = remembered(app, &key, item_own(app, it)).await;
     if own.is_some() { return own; }
+    // Your own video without any picture: one out of the video itself.
+    if it.url.starts_with("file:") && it.section.is_empty() && !it.is_audio && Path::new(&it.file).exists() {
+        let f = remembered(app, &format!("f{key}"), async { frame(app, Path::new(&it.file), it.duration.unwrap_or(0.0)).await.map(Cover::Bytes) }).await;
+        if f.is_some() { return f; }
+    }
     // An episode or chapter without its own picture shows its show's / book's cover.
     let s = app.db.source(it.source_id?)?;
     source(app, &s).await
@@ -91,6 +96,8 @@ async fn item_own(app: &App, it: &Item) -> Option<Cover> {
         "" if it.url.starts_with("file:") || it.url.starts_with("magnet:") || it.url.contains("torrent") => {
             // Episodes take their show's poster (through the source); a movie file looks itself up.
             let name = Path::new(it.file.as_str()).file_stem().map(|x| x.to_string_lossy().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| it.title.clone());
+            // (what you filmed yourself isn't a movie, and nobody's business)
+            if it.url.starts_with("file:") && !could_be_film(&name, it.duration) { return None; }
             let r = parse_release(&name);
             if r.episode || it.episode.is_some() { return None; }
             screen_online(app, &r.title, r.year, false).await.map(Cover::Url)
@@ -129,6 +136,8 @@ pub async fn source(app: &App, s: &crate::db::Source) -> Option<Cover> {
         if app.settings().cover_lookup {
             let found = match section.as_str() {
                 "music" => music_online(app, &artist, &s.title, "").await,
+                // (a folder of the phone is only looked up when its name or what's in it says it's a movie or a show: "Camera" is also a film)
+                "" if s.url.starts_with("local:") && parse_release(&s.title).year.is_none() && !items.iter().any(|i| i.episode.is_some()) => None,
                 "" if s.url.starts_with("local:") || s.kind == "torrent" || s.kind == "show" || s.kind == "movie" => {
                     let r = parse_release(&s.title);
                     let series = s.kind == "show" || items.iter().any(|i| i.episode.is_some());
@@ -138,14 +147,35 @@ pub async fn source(app: &App, s: &crate::db::Source) -> Option<Cover> {
             };
             if found.is_some() { return found.map(Cover::Url); }
         }
-        items.iter().find(|i| !i.thumb.is_empty()).map(|i| Cover::Url(i.thumb.clone()))
+        if let Some(c) = items.iter().find(|i| !i.thumb.is_empty()).map(|i| Cover::Url(i.thumb.clone())) { return Some(c); }
+        for it in items.iter().filter(|i| i.url.starts_with("file:") && i.section.is_empty() && !i.is_audio) {
+            if let Some(b) = frame(app, Path::new(&it.file), it.duration.unwrap_or(0.0)).await { return Some(Cover::Bytes(b)); }
+        }
+        None
     }).await
+}
+
+/// Whether a video on the phone may be a film: long enough, or it says so in its name.
+fn could_be_film(name: &str, duration: Option<f64>) -> bool {
+    if crate::media::filmed(name).is_some() { return false; }
+    parse_release(name).year.is_some() || duration.is_some_and(|d| d > 45.0 * 60.0)
+}
+
+/// A picture out of a video: the best of a few, a bit after its start (the first ones are often black).
+async fn frame(app: &App, f: &Path, duration: f64) -> Option<Vec<u8>> {
+    for at in [(duration * 0.15).min(240.0), 0.0] {
+        let out = tokio::time::timeout(Duration::from_secs(25), crate::tools::cmd(&crate::media::tool(app, "ffmpeg"))
+            .args(["-v", "error", "-skip_frame", "nokey", "-ss", &format!("{at:.1}"), "-i"]).arg(f)
+            .args(["-map", "0:v:0", "-frames:v", "1", "-vf", "thumbnail=4,scale=640:640:force_original_aspect_ratio=decrease:force_divisible_by=2", "-q:v", "4", "-c:v", "mjpeg", "-f", "image2", "-"]).output()).await.ok()?.ok()?;
+        if out.status.success() && out.stdout.len() > 200 { return Some(out.stdout); }
+    }
+    None
 }
 
 // ---------------- pictures in and next to files ----------------
 
 /// The cover stored inside a file: album art, a video's cover attachment, an EPUB/comic cover.
-/// Never a frame grabbed from the video itself.
+/// (A frame out of the video is only for your own files without any other picture: `frame`.)
 pub async fn embedded(app: &App, f: &Path) -> Option<Vec<u8>> {
     match crate::reader::kind_of(f) {
         "epub" => { let p = f.to_path_buf(); return tokio::task::spawn_blocking(move || { let info = crate::reader::epub_info(&p).ok()?; crate::reader::zip_read(&p, info["cover"].as_str()?).ok() }).await.ok().flatten(); }
