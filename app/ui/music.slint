@@ -171,6 +171,10 @@ export global NowState {
     in-out property <int> lyric-line: -1;
     in-out property <string> lyrics-note;
     in-out property <int> sleep-min;     // 0 off
+    in-out property <bool> sleep-end;    // stops when this song, episode or chapter is over
+    out property <bool> sleeps: root.sleep-min > 0 || root.sleep-end;
+    /// The song, episode or chapter.
+    out property <string> unit: root.chapters > 1 ? "chapter" : root.kind == "video" ? "video" : root.kind == "book" ? "chapter" : root.talk ? "episode" : "song";
     in-out property <string> kind;       // "" a song · video · podcast · book: those three have their own screen (listen.slint)
     in-out property <bool> about;        // a podcast episode with something written about it
     callback show-about();
@@ -1207,6 +1211,28 @@ component Small inherits Rectangle {
     ta := TouchArea { clicked => { root.clicked(); } }
 }
 
+/// When the music, the podcast or the audiobook stops by itself.
+export component SleepDialog inherits Dialog {
+    callback over();
+    function to(min: int) { NowState.sleep(min); root.over(); }
+    title: "Sleep timer";
+    body: NowState.sleep-min > 0 ? "Stops in " + NowState.sleep-min + " min. The last seconds get softer." : NowState.sleep-end ? "Stops at the end of this " + NowState.unit : "Stop after…";
+    confirm: "Close";
+    dismiss: NowState.sleeps ? "Turn off" : "";
+    confirmed => { root.over(); }
+    dismissed => { root.to(0); }
+    closed => { root.over(); }
+    HorizontalLayout {
+        spacing: 8px; alignment: start;
+        for m in [15, 30, 45]: Chip { text: m + " min"; clicked => { root.to(m); } }
+    }
+    HorizontalLayout {
+        spacing: 8px; alignment: start;
+        Chip { text: "1 hour"; clicked => { root.to(60); } }
+        Chip { text: "End of the " + NowState.unit; selected: NowState.sleep-end; clicked => { root.to(-1); } }
+    }
+}
+
 /// Slowed + reverb, sped up: how the songs sound.
 component SoundSheet inherits Rectangle {
     in property <length> bottom-inset;
@@ -1457,7 +1483,7 @@ export component FullPlayer inherits Rectangle {
             if NowState.talk: Small { horizontal-stretch: 1; icon: Icons.speed; text: round(NowState.speed * 100) / 100 + "×"; on: NowState.speed != 1; clicked => { NowState.asking = "speed"; } }
             if !NowState.talk: Small { tight: root.width < 350px; horizontal-stretch: 1; icon: Icons.lyrics; text: "Lyrics"; on: NowState.view == "lyrics"; clicked => { NowState.show(NowState.view == "lyrics" ? "" : "lyrics"); } }
             if !NowState.talk: Small { width: 52px; icon: Icons.graphic-eq; on: NowState.pace != 1 || NowState.room > 0; clicked => { NowState.asking = "sound"; } }
-            Small { width: NowState.sleep-min > 0 ? 96px : 52px; icon: Icons.bedtime; text: NowState.sleep-min > 0 ? NowState.sleep-min + " min" : ""; on: NowState.sleep-min > 0; clicked => { NowState.asking = "sleep"; } }
+            Small { width: NowState.sleep-min > 0 ? 96px : 52px; icon: Icons.bedtime; text: NowState.sleep-min > 0 ? NowState.sleep-min + " min" : ""; on: NowState.sleeps; clicked => { NowState.asking = "sleep"; } }
         }
         }
     }
@@ -1476,22 +1502,7 @@ export component FullPlayer inherits Rectangle {
             for v in line: Chip { text: v + "×"; selected: abs(NowState.speed - v) < 0.01; clicked => { NowState.set-speed(v); NowState.asking = ""; } }
         }
     }
-    if NowState.asking == "sleep": Dialog {
-        title: "Sleep timer";
-        body: NowState.sleep-min > 0 ? (NowState.talk ? "Stops in " : "Music stops in ") + NowState.sleep-min + " min" : (NowState.talk ? "Stop after…" : "Stop the music after…");
-        confirm: "Close";
-        dismiss: NowState.sleep-min > 0 ? "Turn off" : "";
-        confirmed => { NowState.asking = ""; }
-        dismissed => { NowState.sleep(0); NowState.asking = ""; }
-        closed => { NowState.asking = ""; }
-        HorizontalLayout {
-            spacing: 8px;
-            Chip { text: "15 min"; clicked => { NowState.sleep(15); NowState.asking = ""; } }
-            Chip { text: "30 min"; clicked => { NowState.sleep(30); NowState.asking = ""; } }
-            Chip { text: "1 hour"; clicked => { NowState.sleep(60); NowState.asking = ""; } }
-        }
-        HorizontalLayout { alignment: start; Chip { text: NowState.talk ? "End of episode" : "End of song"; clicked => { NowState.sleep(-1); NowState.asking = ""; } } }
-    }
+    if NowState.asking == "sleep": SleepDialog { over => { NowState.asking = ""; } }
 }
 
 /// A song's title, artist, album and cover (app/src/songedit.rs).

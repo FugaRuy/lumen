@@ -226,6 +226,17 @@ fn make(db: db::Db, tools: tools::Tools, data: PathBuf, port: u16, key: String, 
     }))
 }
 
+/// Playing something doesn't download it any more: only the download button does. Once for everyone, because it used to be on by
+/// itself; whoever wants it switches it on (Settings, Playback, "Keep links you play").
+fn listening_is_no_download(app: &App) {
+    if app.db.kv("play_only_plays").is_some() { return; }
+    app.db.set_kv("play_only_plays", "1");
+    let mut s = app.settings();
+    if !s.cache_on_play { return; }
+    s.cache_on_play = false;
+    if app.db.save_settings(&s).is_ok() { *app.settings.write() = s; }
+}
+
 /// An engine with an empty library and nothing running, for tests.
 #[cfg(test)]
 pub fn test_app() -> App {
@@ -260,6 +271,7 @@ pub async fn open_light(data: PathBuf) -> Option<App> {
     manga::init(&app);
     ext::init(&app);
     yt::videos_out_of_music(&app);
+    listening_is_no_download(&app);
     news::init(&app);
     Some(app)
 }
@@ -320,6 +332,7 @@ async fn boot_at(data: PathBuf, port: u16, key: String) -> anyhow::Result<(App, 
     manga::init(&app);
     ext::init(&app);
     yt::videos_out_of_music(&app);
+    listening_is_no_download(&app);
     track::init(&app);
     app.db.tidy_orphans();
     tokio::spawn(track::sync_loop(app.clone()));

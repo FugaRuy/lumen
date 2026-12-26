@@ -5,8 +5,8 @@ import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { CastState, CastButton } from "cast.slint";
 import { ListView } from "std-widgets.slint";
-import { IconButton, Label, Lines, StateLayer, FilledButton, Dialog, Chip, LinearProgress } from "components.slint";
-import { NowState } from "music.slint";
+import { IconButton, Label, Lines, StateLayer, FilledButton, Chip, LinearProgress } from "components.slint";
+import { NowState, SleepDialog } from "music.slint";
 
 global Clock {
     pure public function text(s: float) -> string {
@@ -231,7 +231,7 @@ export component ListenScreen inherits Rectangle {
                 alignment: start;
                 if NowState.chapters > 1: Chip { text: "Chapters"; clicked => { NowState.show-chapters(); } }
                 if NowState.queue.length > 1: Chip { text: root.book ? (NowState.chapters > 1 ? "Parts" : "Chapters") : "Up next"; selected: NowState.view == "queue"; clicked => { NowState.show(NowState.view == "queue" ? "" : "queue"); } }
-                Chip { text: NowState.sleep-min > 0 ? "Stops in " + NowState.sleep-min + " min" : "Sleep timer"; selected: NowState.sleep-min > 0; clicked => { Boxes.open = "listen-sleep"; } }
+                Chip { text: NowState.sleep-min > 0 ? "Stops in " + NowState.sleep-min + " min" : NowState.sleep-end ? "Stops after this " + NowState.unit : "Sleep timer"; selected: NowState.sleeps; clicked => { Boxes.open = "listen-sleep"; } }
                 if NowState.about: Chip { text: "About"; clicked => { NowState.show-about(); } }
                 for v in [1, 1.25, 1.5, 1.75, 2, 0.8]: Chip { text: v + "×"; selected: abs(NowState.speed - v) < 0.01; clicked => { NowState.set-speed(v); } }
             }
@@ -239,20 +239,5 @@ export component ListenScreen inherits Rectangle {
         }
     }
 
-    if Boxes.open == "listen-sleep": Dialog {
-        title: "Sleep timer";
-        body: NowState.sleep-min > 0 ? "Stops in " + NowState.sleep-min + " min" : "Stop after…";
-        confirm: "Close";
-        dismiss: NowState.sleep-min > 0 ? "Turn off" : "";
-        confirmed => { Boxes.open = ""; }
-        dismissed => { NowState.sleep(0); Boxes.open = ""; }
-        closed => { Boxes.open = ""; }
-        HorizontalLayout {
-            spacing: 8px;
-            Chip { text: "15 min"; clicked => { NowState.sleep(15); Boxes.open = ""; } }
-            Chip { text: "30 min"; clicked => { NowState.sleep(30); Boxes.open = ""; } }
-            Chip { text: "1 hour"; clicked => { NowState.sleep(60); Boxes.open = ""; } }
-        }
-        HorizontalLayout { alignment: start; Chip { text: root.video ? "End of the video" : root.book ? "End of the chapter" : "End of the episode"; clicked => { NowState.sleep(-1); Boxes.open = ""; } } }
-    }
+    if Boxes.open == "listen-sleep": SleepDialog { over => { Boxes.open = ""; } }
 }

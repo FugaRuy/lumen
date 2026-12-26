@@ -171,7 +171,7 @@ impl Default for Settings {
             embed_meta: true,
             concurrency: 2,
             rate_limit: String::new(),
-            cache_on_play: true,
+            cache_on_play: false,
             wifi_only: false,
             check_hours: 6,
             notify_shows: true,

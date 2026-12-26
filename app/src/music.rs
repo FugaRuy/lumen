@@ -63,6 +63,10 @@ struct Player {
     synced: bool,
     sleep_until: Option<Instant>,
     sleep_end_of_song: bool,
+    /// The same with chapters: where the next one starts.
+    sleep_at: Option<f64>,
+    /// It's getting softer before the timer stops it.
+    soft: bool,
     focus_paused: bool,
     art_file: String,
     last_media: (bool, i64),
@@ -865,6 +869,9 @@ fn stop(ui: &AppWindow) {
     ns.set_has(false);
     ns.set_full(false);
     ns.set_playing(false);
+    ns.set_sleep_min(0);
+    ns.set_sleep_end(false);
+    if let Some(m) = AUDIO.get() { let _ = m.set("volume", "100"); }
     crate::jvm::media_stop();
     mark_current(ui);
     if video { music_back(ui); }
@@ -884,7 +891,7 @@ pub fn from_tv(ui: &AppWindow, at: f64, plays: bool) {
 /// A song there is over: the next one of the queue.
 pub fn song_ended(ui: &AppWindow) {
     let ns = ui.global::<NowState>();
-    if with(|p| std::mem::take(&mut p.sleep_end_of_song)) { ns.set_playing(false); ns.set_sleep_min(0); return; }
+    if with(|p| std::mem::take(&mut p.sleep_end_of_song)) { ns.set_playing(false); ns.set_sleep_min(0); ns.set_sleep_end(false); return; }
     step(ui, true, false);
 }
 
@@ -934,7 +941,7 @@ fn events(w: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                     }
                     if ns.get_talk() { if let Some(id) = with(|p| p.loaded) { save_place(id, at, dur, true); } }
                     if with(|p| { let s = p.sleep_end_of_song; p.sleep_end_of_song = false; s }) {
-                        pause(); ui.global::<NowState>().set_playing(false); ui.global::<NowState>().set_sleep_min(0); return;
+                        pause(); ui.global::<NowState>().set_playing(false); ui.global::<NowState>().set_sleep_min(0); ui.global::<NowState>().set_sleep_end(false); return;
                     }
                     step(&ui, true, false);
                 });
@@ -982,6 +989,9 @@ fn events(w: slint::Weak<AppWindow>, m: Arc<Mpv>) {
         }
     }).ok();
 }
+
+/// The sleep timer: this many seconds before the end it starts to get softer.
+const SOFTER: f64 = 15.0;
 
 /// Every 250 ms: position, lyrics line, notification, button presses, sleep timer.
 fn tick(ui: &AppWindow) {
@@ -1031,8 +1041,24 @@ fn tick(ui: &AppWindow) {
     let line = with(|p| if p.synced { p.lyrics.iter().rposition(|l| l.0 <= pos + 0.3).map(|i| i as i32).unwrap_or(-1) } else { -1 });
     if line != ns.get_lyric_line() { ns.set_lyric_line(line); }
     // sleep timer
-    let fire = with(|p| p.sleep_until.is_some_and(|t| Instant::now() >= t));
-    if fire { if there { lumen::cast::tell(lumen::cast::Do::Pause); } let _ = m.set("pause", "yes"); with(|p| p.sleep_until = None); ns.set_sleep_min(0); }
+    let fire = with(|p| {
+        // (with chapters: at the end of this one; the last one ends with the file. Jumping past it counts for the chapter you're in then)
+        if p.sleep_end_of_song && p.chapters.len() > 1 {
+            let next = p.chapters.iter().map(|c| c.0).find(|c| *c > pos + 0.3);
+            match p.sleep_at { Some(at) if !paused && pos >= at - 0.3 && pos < at + 1.5 => return true, _ => p.sleep_at = next }
+        }
+        p.sleep_until.is_some_and(|t| Instant::now() >= t)
+    });
+    let left = with(|p| p.sleep_until).map(|t| t.saturating_duration_since(Instant::now()).as_secs_f64()).filter(|l| *l < SOFTER && !fire);
+    if let Some(l) = left.filter(|_| !there) { let _ = m.set("volume", &format!("{:.1}", 100.0 * (l / SOFTER).max(0.05).cbrt())); with(|p| p.soft = true); }
+    if fire {
+        if there { lumen::cast::tell(lumen::cast::Do::Pause); }
+        let _ = m.set("pause", "yes");
+        with(|p| { p.sleep_until = None; p.sleep_end_of_song = false; p.sleep_at = None; });
+        ns.set_sleep_min(0);
+        ns.set_sleep_end(false);
+    }
+    if left.is_none() && with(|p| std::mem::take(&mut p.soft)) { let _ = m.set("volume", "100"); }
     if let Some(t) = with(|p| p.sleep_until) { ns.set_sleep_min(t.saturating_duration_since(Instant::now()).as_secs().div_ceil(60) as i32); }
     // notification: on play/pause changes, and every 5 s so the lock screen's bar stays right
     let send = with(|p| {
@@ -1630,10 +1656,13 @@ pub fn wire(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return };
         with(|p| {
             p.sleep_end_of_song = min < 0;
+            p.sleep_at = None;
             p.sleep_until = if min > 0 { Some(Instant::now() + Duration::from_secs(min as u64 * 60)) } else { None };
         });
-        ui.global::<NowState>().set_sleep_min(min.max(0));
-        crate::toast(ui.as_weak(), match min { 0 => "Sleep timer off".into(), m if m < 0 => "Music stops after this song".into(), m => format!("Music stops in {m} min") });
+        let ns = ui.global::<NowState>();
+        ns.set_sleep_min(min.max(0));
+        ns.set_sleep_end(min < 0);
+        crate::toast(ui.as_weak(), match min { 0 => "Sleep timer off".into(), m if m < 0 => format!("Stops at the end of this {}", ns.get_unit()), m => format!("Stops in {m} min") });
     });
     let w = ui.as_weak();
     ns.on_show_chapters(move || { if let Some(ui) = w.upgrade() { show_chapters(&ui); } });
