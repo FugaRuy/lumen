@@ -182,6 +182,10 @@ fn scroll_to(ui: &AppWindow, y: f32) {
     let rs = state(ui);
     rs.set_restore_frac(-1.0);
     let y = y.max(0.0);
+    rs.set_jumping(true);
+    thread_local! { static LET_GO: slint::Timer = slint::Timer::default(); }
+    let w = ui.as_weak();
+    LET_GO.with(|t| t.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(500), move || { if let Some(ui) = w.upgrade() { state(&ui).set_jumping(false); } }));
     rs.set_text_y(if (rs.get_text_y() - y).abs() < 0.005 { y + 0.01 } else { y });      // always a change, so it scrolls
 }
 

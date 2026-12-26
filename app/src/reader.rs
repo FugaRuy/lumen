@@ -319,7 +319,7 @@ pub fn load_chapter(ui: &AppWindow) {
     let w = ui.as_weak();
     let chapter_dir = path.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
     crate::rt().spawn(async move {
-        let html = engine.bytes(&path).await.map(|b| String::from_utf8_lossy(&b).to_string());
+        let html = engine.bytes(&path).await.map(|b| lumen::reader::text_of(&b));
         let lumen::reader::Chapter { blocks, title, anchors } = match &html { Ok(h) => lumen::reader::blocks(h, &chapter_dir, &base), Err(_) => Default::default() };
         let imgs: Vec<(usize, String)> = blocks.iter().enumerate().filter(|(_, b)| b.0 == "img").map(|(i, b)| (i, b.1.clone())).collect();
         let err = html.as_ref().err().map(|e| e.to_string());
@@ -330,6 +330,8 @@ pub fn load_chapter(ui: &AppWindow) {
             let rs = ui.global::<ReaderState>();
             rs.set_loading(false);
             if let Some(e) = err { rs.set_error(format!("Couldn't open this chapter: {}", crate::manga::plain(&e)).into()); return; }
+            // (a last chapter can be empty; a whole book that is, deserves a word)
+            if blocks.is_empty() && n == 1 { rs.set_error("There's nothing in this file.".into()); return; }
             if !title.is_empty() && n > 1 { rs.set_chapter(title.as_str().into()); }
             let restore = with(|o| std::mem::take(&mut o.restore));
             rs.set_blocks(ModelRc::from(Rc::new(VecModel::from(blocks.iter().map(|(k, t)| book::row(k, t)).collect::<Vec<_>>()))));
@@ -398,7 +400,7 @@ pub fn wire(ui: &AppWindow) {
         let rs = ui.global::<ReaderState>();
         let view = ui.window().size().height as f32 / ui.window().scale_factor();
         let max = (h - view).max(1.0);
-        let frac = (-y / max).clamp(0.0, 1.0);
+        let frac = (-y / max).clamp(0.0, 1.0) + 0.0;      // (never "-0%")
         rs.set_scroll(frac);
         with(|o| o.height = h);
         book::book(|b| b.y = -y);

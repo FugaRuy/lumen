@@ -59,7 +59,7 @@ pub fn kind_of(path: &Path) -> &'static str {
 
 fn open_zip(path: &Path) -> Result<zip::ZipArchive<std::fs::File>> {
     let f = std::fs::File::open(as_zip(path)?).with_context(|| format!("Can't open {}", path.display()))?;
-    zip::ZipArchive::new(f).context("This file is damaged or isn't a zip/EPUB")
+    zip::ZipArchive::new(f).context("This file is damaged, or isn't really a book or comic")
 }
 
 pub fn zip_read(path: &Path, name: &str) -> Result<Vec<u8>> {
@@ -115,18 +115,54 @@ pub fn parse_xml(s: &str) -> std::result::Result<roxmltree::Document<'_>, roxmlt
     roxmltree::Document::parse_with_options(s, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() })
 }
 
+/// Text of any age: UTF-8, or the way Windows used to write it.
+pub fn text_of(b: &[u8]) -> String {
+    if let Some((e, skip)) = encoding_rs::Encoding::for_bom(b) { return e.decode_without_bom_handling(&b[skip..]).0.into_owned(); }
+    match std::str::from_utf8(b) {
+        Ok(t) => t.to_string(),
+        // (what the page says about itself, else Western European. One wrong letter in a UTF-8 book stays one wrong letter.)
+        Err(e) => {
+            let said = crate::re!(r#"(?i)(?:charset|encoding)\s*=\s*["']?\s*([a-z0-9_\-]+)"#).captures(&String::from_utf8_lossy(&b[..b.len().min(2048)])).and_then(|c| encoding_rs::Encoding::for_label(c[1].as_bytes()));
+            if said == Some(encoding_rs::UTF_8) || said.is_none() && (e.valid_up_to() > 20_000 || e.error_len().is_none()) { return String::from_utf8_lossy(b).into_owned(); }
+            said.unwrap_or(encoding_rs::WINDOWS_1252).decode(b).0.into_owned()
+        }
+    }
+}
+
+/// XML that can be read. Books made by hand often have a loose "&" or "&nbsp;", which XML doesn't allow; one of those made
+/// the whole book impossible to open.
+fn readable(s: String) -> String {
+    if parse_xml(&s).is_ok() { return s; }
+    let from = s.find('<').unwrap_or(0);
+    let mut out = String::with_capacity(s.len());
+    let mut rest = &s[from..];
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i + 1..];
+        let name = rest.char_indices().take(12).find(|c| c.1 == ';').map(|c| &rest[..c.0]).filter(|n| n.chars().all(|c| c.is_ascii_alphanumeric() || c == '#'));
+        match name {
+            Some(n) if matches!(n, "amp" | "lt" | "gt" | "quot" | "apos") || n.starts_with('#') => out.push('&'),
+            Some(n) if crate::links::unescape(&format!("&{n};")) != format!("&{n};") => { out.push_str(&crate::links::unescape(&format!("&{n};"))); rest = &rest[n.len() + 1..]; }
+            _ => out.push_str("&amp;"),
+        }
+    }
+    out.push_str(rest);
+    out.retain(|c| c >= ' ' || matches!(c, '\n' | '\r' | '\t'));
+    if parse_xml(&out).is_ok() { out } else { s }
+}
+
 fn xml_text(n: roxmltree::Node) -> String {
     n.descendants().filter(|d| d.is_text()).map(|d| d.text().unwrap_or("")).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Title, author, chapters (spine), table of contents and cover of an EPUB.
 pub fn epub_info(path: &Path) -> Result<Value> {
-    let container = String::from_utf8_lossy(&zip_read(path, "META-INF/container.xml")?).to_string();
-    let cdoc = parse_xml(&container).context("Broken EPUB (container)")?;
+    let container = readable(text_of(&zip_read(path, "META-INF/container.xml")?));
+    let cdoc = parse_xml(&container).context("This book is damaged (its container can't be read)")?;
     let opf_path = cdoc.descendants().find(|n| n.has_tag_name("rootfile")).and_then(|n| n.attribute("full-path"))
-        .ok_or_else(|| anyhow!("Broken EPUB (no package file)"))?.to_string();
-    let opf = String::from_utf8_lossy(&zip_read(path, &opf_path)?).to_string();
-    let doc = parse_xml(&opf).context("Broken EPUB (package file)")?;
+        .ok_or_else(|| anyhow!("This book is damaged (it doesn't say where its pages are)"))?.to_string();
+    let opf = readable(text_of(&zip_read(path, &opf_path)?));
+    let doc = parse_xml(&opf).context("This book is damaged (its list of pages can't be read)")?;
     let base = dir_of(&opf_path);
     let meta = |tag: &str| doc.descendants().find(|n| n.tag_name().name() == tag && n.tag_name().namespace().is_some_and(|ns| ns.contains("purl.org/dc"))).map(xml_text).unwrap_or_default();
     let title = meta("title");
@@ -156,7 +192,7 @@ pub fn epub_info(path: &Path) -> Result<Value> {
     let mark = |h: &str| h.split_once('#').map(|x| percent_decode(x.1)).unwrap_or_default();
     if let Some(nav_path) = &nav {
         if let Ok(b) = zip_read(path, nav_path) {
-            let s = String::from_utf8_lossy(&b).to_string();
+            let s = readable(text_of(&b));
             if let Ok(d) = parse_xml(&s) {
                 let navs: Vec<_> = d.descendants().filter(|n| n.tag_name().name() == "nav").collect();
                 let toc_nav = navs.iter().find(|n| n.attributes().any(|a| a.name() == "type" && a.value() == "toc")).or(navs.first());
@@ -171,7 +207,7 @@ pub fn epub_info(path: &Path) -> Result<Value> {
     if toc.is_empty() {
         if let Some(ncx_path) = &ncx {
             if let Ok(b) = zip_read(path, ncx_path) {
-                let s = String::from_utf8_lossy(&b).to_string();
+                let s = readable(text_of(&b));
                 if let Ok(d) = parse_xml(&s) {
                     for np in d.descendants().filter(|n| n.tag_name().name() == "navPoint") {
                         let label = np.children().find(|n| n.tag_name().name() == "navLabel").map(xml_text).unwrap_or_default();
@@ -182,8 +218,12 @@ pub fn epub_info(path: &Path) -> Result<Value> {
             }
         }
     }
-    let toc: Vec<Value> = toc.into_iter().filter(|t| !t.0.is_empty())
-        .filter_map(|(t, h, m, deep)| spine.iter().position(|s| *s == h).map(|i| json!({ "title": t, "index": i, "mark": m, "deep": deep.min(3) }))).collect();
+    let toc: Vec<(String, String, String, usize)> = toc.into_iter().filter(|t| !t.0.is_empty() && spine.contains(&t.1)).collect();
+    let (spine, toc) = in_parts(spine, toc, |f| {
+        let mut z = open_zip(path).ok()?;
+        if z.by_name(f).ok()?.size() < LONG as u64 { return None; }
+        Some(blocks(&text_of(&zip_read(path, f).ok()?), &dir_of(f), ""))
+    });
     // Fallback cover: the first image in the book.
     let cover = cover.or_else(|| manifest.values().find(|(p, mt)| mt.starts_with("image/") && p.to_lowercase().contains("cover")).map(|x| x.0.clone()));
     Ok(json!({ "type": "epub", "title": title, "author": author, "lang": meta("language"), "spine": spine, "toc": toc, "cover": cover }))
@@ -198,6 +238,80 @@ pub struct Chapter {
     /// Marks the contents point at, and the block they stand before.
     pub anchors: Vec<(String, usize)>,
 }
+/// A chapter longer than this (in letters) is read in parts. Books from plain text are often one chapter of a whole book,
+/// and a phone needs seconds to lay out all of that at once.
+const LONG: usize = 120_000;
+/// Where the parts of a long chapter begin: at a heading when there is one, else between two paragraphs.
+fn cuts(c: &Chapter) -> Vec<usize> {
+    let mut at = vec![0];
+    if c.blocks.iter().map(|b| b.1.len()).sum::<usize>() < LONG { return at; }
+    let mut n = 0;
+    for (i, (k, t)) in c.blocks.iter().enumerate() {
+        // (a heading right after a heading, "Chapter 1" and its name, stays with it)
+        if n > 60_000 || *k == "h" && n > 6_000 && c.blocks[i - 1].0 != "h" { at.push(i); n = 0; }
+        n += t.len();
+    }
+    at
+}
+/// "book.xhtml~part2" → "book.xhtml" and 2.
+fn part_of(name: &str) -> (&str, Option<usize>) { match name.rsplit_once("~part").and_then(|(f, n)| Some((f, n.parse().ok()?))) { Some((f, n)) => (f, Some(n)), None => (name, None) } }
+/// The files of a book, the long ones in parts, and its contents pointing at the right part. A book without contents gets
+/// its headings.
+fn in_parts(spine: Vec<String>, toc: Vec<(String, String, String, usize)>, long: impl Fn(&str) -> Option<Chapter>) -> (Vec<String>, Vec<Value>) {
+    let mut out = vec![];
+    let mut first: std::collections::HashMap<String, (usize, Option<(Vec<usize>, Chapter)>)> = Default::default();
+    let mut heads: Vec<Value> = vec![];
+    for f in spine {
+        let from = out.len();
+        let c = long(&f).map(|c| (cuts(&c), c));
+        if let Some((at, c)) = &c {
+            for (i, (k, t)) in c.blocks.iter().enumerate() { if *k == "h" { if let Some(m) = c.anchors.iter().find(|a| a.1 == i).map(|a| a.0.clone()).or((at.len() > 1).then(|| format!("~h{i}"))) { heads.push(json!({ "title": t.replace('\n', " "), "index": from + at.partition_point(|x| *x <= i) - 1, "mark": m, "deep": 0 })); } } }
+            if at.len() > 1 { out.extend((0..at.len()).map(|n| format!("{f}~part{}", n + 1))); } else { out.push(f.clone()); }
+        } else { out.push(f.clone()); }
+        first.entry(f).or_insert((from, c));
+    }
+    let toc: Vec<Value> = toc.into_iter().filter_map(|(t, f, m, deep)| {
+        let (from, c) = first.get(&f)?;
+        let on = c.as_ref().filter(|c| c.0.len() > 1).and_then(|(at, c)| { let b = c.anchors.iter().find(|a| a.0 == m)?.1; Some(at.partition_point(|x| *x <= b).saturating_sub(1)) }).unwrap_or(0);
+        Some(json!({ "title": t, "index": from + on, "mark": m, "deep": deep.min(3) }))
+    }).collect();
+    let toc = if toc.len() < 2 && heads.len() > 2 { heads } else { toc };
+    (out, toc)
+}
+/// One part of a long chapter, as a page of its own.
+fn part_html(c: &Chapter, dir: &str, n: usize) -> String {
+    let at = cuts(c);
+    let (from, to) = (at.get(n.wrapping_sub(1)).copied().unwrap_or(c.blocks.len()), at.get(n).copied().unwrap_or(c.blocks.len()));
+    let up = "../".repeat(dir.split('/').filter(|x| !x.is_empty()).count());
+    let mut o = format!("<!doctype html><html><head><meta charset=\"utf-8\"><title>{}</title></head><body>", esc(&c.title));
+    for (i, (k, t)) in c.blocks.iter().enumerate().take(to).skip(from) {
+        for a in c.anchors.iter().filter(|a| a.1 == i) { o += &format!("<a id=\"{}\"></a>", esc(&a.0)); }
+        let words = esc(t).replace('\n', "<br>");
+        o += &match *k { "h" => format!("<h2 id=\"~h{i}\">{words}</h2>"), "quote" => format!("<blockquote>{words}</blockquote>"), "hr" => "<hr>".into(), "img" => format!("<img src=\"{}{}\">", if t.starts_with("http") { "" } else { &up }, esc(t)), _ => format!("<p>{words}</p>") };
+        o.push('\n');
+    }
+    o + "</body></html>"
+}
+/// What's in a book or text to read: its chapters, and its contents.
+pub fn book_info(path: &Path, title: &str) -> Result<Value> {
+    if kind_of(path) == "epub" { return epub_info(path); }
+    let (spine, toc) = in_parts(vec!["chapter".into()], vec![], |f| Some(blocks(&chapter(path, title, f).ok()?.1, "", "")));
+    Ok(json!({ "type": "html", "spine": spine, "toc": toc }))
+}
+/// A chapter (or a picture, a style) out of a book: what kind of file it is, and its text.
+pub fn chapter(path: &Path, title: &str, name: &str) -> Result<(&'static str, String)> {
+    const PAGE: &str = "text/html; charset=utf-8";
+    let (f, part) = part_of(name);
+    let whole = match kind_of(path) {
+        "epub" => (mime_of(f), text_of(&zip_read(path, f)?)),
+        "text" => (PAGE, text_to_html(title, &text_of(&std::fs::read(path)?))),
+        "html" => (PAGE, text_of(&std::fs::read(path)?)),
+        _ => bail!("Not a book"),
+    };
+    let dir = if kind_of(path) == "epub" { dir_of(f) } else { String::new() };
+    Ok(match part { Some(n) => (PAGE, part_html(&blocks(&whole.1, &dir, ""), &dir, n)), None => whole })
+}
+
 /// Turns a chapter's HTML into paragraphs, headings, quotes, pictures and breaks.
 pub fn blocks(html: &str, dir: &str, base: &str) -> Chapter {
     use scraper::{ElementRef, Html, Node, Selector};
@@ -217,6 +331,12 @@ pub fn blocks(html: &str, dir: &str, base: &str) -> Chapter {
         }
         format!("{base}{}", parts.join("/"))
     }
+    /// Small numbers above or below the line; anything else as it is.
+    fn small(name: &str, t: &str) -> String {
+        let of = if name == "sup" { "⁰¹²³⁴⁵⁶⁷⁸⁹" } else { "₀₁₂₃₄₅₆₇₈₉" };
+        let s: Option<String> = t.trim().chars().map(|c| of.chars().nth(c.to_digit(10)? as usize)).collect();
+        s.filter(|s| !s.is_empty() && s.chars().count() < 4).unwrap_or_else(|| t.to_string())
+    }
     fn inline_text(e: ElementRef, buf: &mut String) {
         for c in e.children() {
             match c.value() {
@@ -225,7 +345,10 @@ pub fn blocks(html: &str, dir: &str, base: &str) -> Chapter {
                     let name = el.name();
                     if name == "br" { buf.push('\n'); continue; }
                     if matches!(name, "script" | "style") { continue; }
-                    if let Some(ce) = ElementRef::wrap(c) { inline_text(ce, buf); }
+                    let Some(ce) = ElementRef::wrap(c) else { continue };
+                    // x² and H₂O
+                    if matches!(name, "sup" | "sub") { let mut t = String::new(); inline_text(ce, &mut t); buf.push_str(&small(name, &t)); continue; }
+                    inline_text(ce, buf);
                 }
                 _ => {}
             }
@@ -238,7 +361,7 @@ pub fn blocks(html: &str, dir: &str, base: &str) -> Chapter {
     fn note(e: &scraper::node::Element, at: usize, marks: &mut Vec<(String, usize)>) { if let Some(id) = e.attr("id").or(e.attr("name")) { marks.push((id.to_string(), at)); } }
     fn notes(e: ElementRef, at: usize, marks: &mut Vec<(String, usize)>) { for d in e.descendants() { if let Node::Element(x) = d.value() { note(x, at, marks); } } }
     fn walk(e: ElementRef, out: &mut Vec<(&'static str, String)>, marks: &mut Vec<(String, usize)>, dir: &str, base: &str) {
-        let block = |n: &str| matches!(n, "p" | "div" | "section" | "article" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" | "ul" | "ol" | "li" | "table" | "tr" | "figure" | "figcaption" | "pre" | "hr" | "img" | "image" | "svg" | "body" | "main" | "header" | "footer" | "aside" | "nav" | "dl" | "dt" | "dd");
+        let block = |n: &str| matches!(n, "p" | "div" | "section" | "article" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" | "ul" | "ol" | "li" | "table" | "tr" | "figure" | "figcaption" | "thead" | "tbody" | "tfoot" | "td" | "th" | "caption" | "pre" | "hr" | "img" | "image" | "svg" | "body" | "main" | "header" | "footer" | "aside" | "nav" | "dl" | "dt" | "dd");
         let mut buf = String::new();
         for c in e.children() {
             match c.value() {
@@ -250,6 +373,7 @@ pub fn blocks(html: &str, dir: &str, base: &str) -> Chapter {
                     if name == "br" { buf.push('\n'); continue; }
                     if !block(name) {
                         notes(ce, out.len(), marks);
+                        if matches!(name, "sup" | "sub") { let mut t = String::new(); inline_text(ce, &mut t); buf.push_str(&small(name, &t)); continue; }
                         // an inline element that holds pictures still shows them
                         if ce.select(&scraper::Selector::parse("img").unwrap()).next().is_some() { push_text(out, "p", std::mem::take(&mut buf)); walk(ce, out, marks, dir, base); } else { inline_text(ce, &mut buf); }
                         continue;
@@ -262,7 +386,18 @@ pub fn blocks(html: &str, dir: &str, base: &str) -> Chapter {
                         "hr" => out.push(("hr", String::new())),
                         "img" => { if let Some(src) = el.attr("src") { out.push(("img", resolve(dir, base, src))); } }
                         "image" => { if let Some(src) = el.attr("xlink:href").or(el.attr("href")) { out.push(("img", resolve(dir, base, src))); } }
-                        "li" => { let mut t = String::new(); inline_text(ce, &mut t); push_text(out, "p", format!("• {}", t.trim())); }
+                        // (a list in a list, or paragraphs in it: each on a line of its own)
+                        "li" => {
+                            let sign = if e.value().name() == "ol" { let n = ce.prev_siblings().filter(|x| matches!(x.value(), Node::Element(y) if y.name() == "li")).count() + 1 + e.value().attr("start").and_then(|s| s.parse::<usize>().ok()).unwrap_or(1).saturating_sub(1); format!("{n}.") } else { "•".into() };
+                            let from = out.len();
+                            walk(ce, out, marks, dir, base);
+                            match out.get_mut(from) { Some(f) if f.0 == "p" => f.1 = format!("{sign} {}", f.1), _ => {} }
+                        }
+                        // A row of a table: its cells beside each other, as far as that goes on a phone.
+                        "tr" => {
+                            let cells: Vec<String> = ce.children().filter_map(ElementRef::wrap).map(|c| { let mut t = String::new(); inline_text(c, &mut t); t.split_whitespace().collect::<Vec<_>>().join(" ") }).filter(|t| !t.is_empty()).collect();
+                            if ce.select(&Selector::parse("img, table, p + p").unwrap()).next().is_some() { walk(ce, out, marks, dir, base); } else { notes(ce, out.len(), marks); push_text(out, "p", cells.join("  ·  ")); }
+                        }
                         "pre" => { let t: String = ce.text().collect(); if !t.trim().is_empty() { out.push(("p", t)); } }
                         _ => walk(ce, out, marks, dir, base),
                     }
@@ -404,9 +539,12 @@ pub fn esc(s: &str) -> String {
 
 /// Plain text → a simple page of paragraphs.
 pub fn text_to_html(title: &str, text: &str) -> String {
-    let text = text.replace("\r\n", "\n");
-    let paras: Vec<String> = text.split("\n\n").map(|p| p.trim()).filter(|p| !p.is_empty())
-        .map(|p| format!("<p>{}</p>", esc(p).replace('\n', "<br>"))).collect();
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    // (lines cut off at 70 letters, the way typewriters and Project Gutenberg do it, run on; a poem's lines don't)
+    let cut = { let l: Vec<usize> = text.lines().map(|l| l.trim_end().chars().count()).filter(|n| *n > 0).collect(); let long = l.iter().filter(|n| (55..=85).contains(*n)).count(); l.len() > 20 && long * 10 > l.len() * 6 };
+    let head = |p: &str| p.chars().count() < 70 && !p.contains('\n') && crate::re!(r"(?i)^(chapter|part|book|hoofdstuk|deel|chapitre|kapitel|cap[ií]tulo)\s+([0-9]+|[ivxlc]+)\b|^(prologue|epilogue|proloog|epiloog)$").is_match(p);
+    let paras: Vec<String> = text.split("\n\n").map(|p| p.trim_matches('\n').trim_end()).filter(|p| !p.trim().is_empty()).enumerate()
+        .map(|(i, p)| if head(p.trim()) { format!("<h2 id=\"h{i}\">{}</h2>", esc(p.trim())) } else if cut && p.lines().all(|l| l.chars().count() <= 90) && !p.starts_with("  ") { format!("<p>{}</p>", esc(&p.lines().map(str::trim).collect::<Vec<_>>().join(" "))) } else { format!("<p>{}</p>", esc(p.trim()).replace('\n', "<br>")) }).collect();
     format!("<!doctype html><html><head><meta charset=\"utf-8\"><title>{}</title></head><body>{}</body></html>", esc(title), paras.join("\n"))
 }
 
@@ -569,6 +707,61 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_of_any_age() {
+        assert_eq!(text_of("Café".as_bytes()), "Café");
+        assert_eq!(text_of(b"Caf\xe9 \x93na\xefve\x94"), "Café “naïve”");
+        assert_eq!(text_of(b"\xff\xfeA\0b\0"), "Ab");
+        assert_eq!(text_of(b"<?xml version=\"1.0\" encoding=\"iso-8859-2\"?>\xb1"), "<?xml version=\"1.0\" encoding=\"iso-8859-2\"?>ą");
+    }
+    #[test]
+    fn sloppy_xml() {
+        let s = readable("\u{1}junk<a><b>Rich & Long&nbsp;Book &amp; more &#233;</b></a>".into());
+        assert_eq!(xml_text(parse_xml(&s).unwrap().root_element()), "Rich & Long Book & more é");
+        assert_eq!(readable("<a>fine</a>".into()), "<a>fine</a>");
+    }
+    #[test]
+    fn lists_tables_and_small_numbers() {
+        let c = blocks("<body><p>x<sup>2</sup>, H<sub>2</sub>O, 4<sup>th</sup></p><ol start='3'><li>Three</li><li><p>Four</p><p>more</p></li></ol><ul><li>One <b>bold</b><ul><li>In it</li></ul></li></ul><table><thead><tr><th>Name</th><th>Age</th></tr></thead><tr><td>Ada</td><td>31</td></tr></table></body>", "", "");
+        let t: Vec<&str> = c.blocks.iter().map(|b| b.1.as_str()).collect();
+        assert_eq!(t, ["x², H₂O, 4th", "3. Three", "4. Four", "more", "• One bold", "• In it", "Name · Age", "Ada · 31"]);
+    }
+    /// A whole book in one file is read in parts, and its headings are its contents.
+    #[test]
+    fn a_very_long_chapter() {
+        let d = std::env::temp_dir().join(format!("lumen-long-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&d);
+        let para = "The keeper walked over the bridge with a lamp in his hand and said nothing at all. ".repeat(6);
+        let text: String = (1..=30).map(|c| format!("CHAPTER {c}\n\n{}", format!("{para}\n\n").repeat(20))).collect();
+        let p = d.join("Long.txt");
+        std::fs::write(&p, &text).unwrap();
+        let i = book_info(&p, "Long").unwrap();
+        assert_eq!((i["spine"].as_array().unwrap().len(), i["toc"].as_array().unwrap().len()), (30, 30));
+        assert_eq!((i["toc"][29]["title"].as_str(), i["toc"][29]["index"].as_u64()), (Some("CHAPTER 30"), Some(29)));
+        // every word is there once, and a line of the contents leads to its heading
+        let all: Vec<Chapter> = i["spine"].as_array().unwrap().iter().map(|f| blocks(&chapter(&p, "Long", f.as_str().unwrap()).unwrap().1, "", "")).collect();
+        assert_eq!(all.iter().map(|c| c.blocks.len()).sum::<usize>(), 30 * 21);
+        let m = i["toc"][7]["mark"].as_str().unwrap();
+        assert_eq!(all[7].blocks[all[7].anchors.iter().find(|a| a.0 == m).unwrap().1].1, "CHAPTER 8");
+        // no headings at all: still in parts
+        std::fs::write(&p, format!("{para}\n\n").repeat(600)).unwrap();
+        assert_eq!(book_info(&p, "Long").unwrap()["spine"].as_array().unwrap().len(), 5);
+        // a short text stays one, and pictures keep their place
+        std::fs::write(&p, "Just this.").unwrap();
+        assert_eq!(book_info(&p, "Long").unwrap()["spine"], serde_json::json!(["chapter"]));
+        let c = Chapter { blocks: vec![("img", "OEBPS/images/a.png".into()), ("p", "x".into())], ..Default::default() };
+        assert_eq!(blocks(&part_html(&c, "OEBPS/text", 1), "OEBPS/text", "").blocks[0].1, "OEBPS/images/a.png");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+    #[test]
+    fn plain_text_books() {
+        let line = "the harbour lamp was lit again and nobody on the road could say why";
+        let t = format!("CHAPTER II.\r\n\r\n{}\r\n\r\n  A poem\r\n  of two lines\r\n", vec![line; 30].join("\r\n"));
+        let h = text_to_html("T", &t);
+        assert!(h.contains("<h2 id=\"h0\">CHAPTER II.</h2>") && h.contains(&format!("{line} {line}")) && h.contains("A poem<br>"), "{h}");
+        assert!(text_to_html("T", "Roses are red\nViolets are blue").contains("red<br>Violets"));
+    }
 
     fn crc32(b: &[u8]) -> u32 {
         let mut c = !0u32;

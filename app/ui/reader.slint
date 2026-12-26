@@ -58,6 +58,7 @@ export global ReaderState {
     in-out property <bool> has-next;
     in-out property <bool> settings-open;
     in-out property <float> restore-frac: -1;   // set by Rust after a chapter loads: where to scroll (0..1)
+    in-out property <bool> jumping;             // on the way to a place in the text
     in-out property <float> line: 1.15;          // room between the lines
     in-out property <bool> serif;                // the book letter (Literata) or the plain one
     callback held(int, length, length);          // a word in this block
@@ -258,7 +259,13 @@ export component ReaderScreen inherits Rectangle {
         content-height: tcol.preferred-height;
         changed y-asked => { self.content-y = clamp(-self.y-asked, min(0px, self.height - self.content-height), 0px); }
         changed content-y => { ReaderState.scrolled(self.content-y, self.content-height); }
-        changed content-height => { if ReaderState.restore-frac >= 0 { self.content-y = -ReaderState.restore-frac * max(0, self.content-height - self.height); } }
+        // The text gets its real height a moment after a chapter is put in: go to the asked place again then,
+        // and count how far you are with the right height.
+        changed content-height => {
+            if ReaderState.restore-frac >= 0 { self.content-y = -ReaderState.restore-frac * max(0, self.content-height - self.height); }
+            else if ReaderState.jumping { self.content-y = clamp(-self.y-asked, min(0px, self.height - self.content-height), 0px); }
+            ReaderState.scrolled(self.content-y, self.content-height);
+        }
         Rolling { at: tf.content-y; end: tf.height - tf.content-height; move(y) => { tf.content-y = y; } }
         TouchArea { clicked => { ReaderState.tapped(-1, 0px, 0px); } }
         tcol := VerticalLayout {
@@ -320,8 +327,8 @@ export component ReaderScreen inherits Rectangle {
             HorizontalLayout {
                 alignment: center;
                 spacing: 8px;
-                TextButton { text: "Close"; clicked => { ReaderState.close(); } }
-                if ReaderState.check == "": TextButton { text: "Try again"; clicked => { ReaderState.try-again(); } }
+                TextButton { text: "Close"; ink: root.kind-error-color(); clicked => { ReaderState.close(); } }
+                if ReaderState.check == "": TextButton { text: "Try again"; ink: root.kind-error-color(); clicked => { ReaderState.try-again(); } }
                 if ReaderState.check != "": TextButton { text: "Open the site"; clicked => { ReaderState.open-site(); } }
             }
         }

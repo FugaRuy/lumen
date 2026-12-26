@@ -4579,6 +4579,7 @@ dependencies = [
  "bytes",
  "cc",
  "chrono",
+ "encoding_rs",
  "flate2",
  "fs4",
  "futures",

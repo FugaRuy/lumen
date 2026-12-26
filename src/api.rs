@@ -1749,9 +1749,8 @@ async fn read_info(State(app): State<App>, Path(id): Path<i64>) -> R {
     let (it, p) = item_path(&app, id).ok_or_else(|| anyhow::anyhow!("Download this first — it isn't saved yet"))?;
     let kind = crate::reader::kind_of(&p);
     let mut v = match kind {
-        "epub" => { let p2 = p.clone(); tokio::task::spawn_blocking(move || crate::reader::epub_info(&p2)).await?? }
+        "epub" | "text" | "html" => { let (p2, t) = (p.clone(), it.title.clone()); tokio::task::spawn_blocking(move || crate::reader::book_info(&p2, &t)).await?? }
         "images" => { let p2 = p.clone(); json!({ "type": "images", "pages": tokio::task::spawn_blocking(move || crate::reader::image_list(&p2)).await?? }) }
-        "text" | "html" => json!({ "type": "html", "spine": ["chapter"] }),
         "pdf" => json!({ "type": "pdf", "src": format!("/media/{id}") }),
         "audio" => json!({ "type": "audio" }),
         _ => return Err(anyhow::anyhow!("Lumen can't open this kind of file").into()),
@@ -1785,8 +1784,9 @@ async fn read_file(State(app): State<App>, Path((id, path)): Path<(i64, String)>
     let path = crate::reader::percent_decode(&path);
     let res: anyhow::Result<(String, Vec<u8>)> = tokio::task::spawn_blocking(move || {
         match crate::reader::kind_of(&p) {
+            "text" => { let c = crate::reader::chapter(&p, &it.title, &path)?; Ok((c.0.to_string(), c.1.into_bytes())) }
+            _ if path.contains("~part") => { let c = crate::reader::chapter(&p, &it.title, &path)?; Ok((c.0.to_string(), c.1.into_bytes())) }
             "epub" => Ok((crate::reader::mime_of(&path).to_string(), crate::reader::zip_read(&p, &path)?)),
-            "text" => Ok(("text/html; charset=utf-8".into(), crate::reader::text_to_html(&it.title, &String::from_utf8_lossy(&std::fs::read(&p)?)).into_bytes())),
             "html" => Ok(("text/html; charset=utf-8".into(), std::fs::read(&p)?)),
             _ => anyhow::bail!("no"),
         }

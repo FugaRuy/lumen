@@ -57,15 +57,11 @@ pub fn places(text: &str, what: &str) -> Vec<(usize, usize)> {
 
 /// Every place in a book, with the words around it (300 at most).
 pub fn find(path: &std::path::Path, title: &str, what: &str) -> anyhow::Result<Vec<Value>> {
-    let kind = crate::reader::kind_of(path);
-    let (spine, toc): (Vec<String>, Vec<Value>) = if kind == "epub" { let i = crate::reader::epub_info(path)?; (serde_json::from_value(i["spine"].clone())?, i["toc"].as_array().cloned().unwrap_or_default()) } else { (vec![String::new()], vec![]) };
+    let i = crate::reader::book_info(path, title)?;
+    let (spine, toc): (Vec<String>, Vec<Value>) = (serde_json::from_value(i["spine"].clone())?, i["toc"].as_array().cloned().unwrap_or_default());
     let mut out = vec![];
     for (ch, f) in spine.iter().enumerate() {
-        let html = match kind {
-            "epub" => String::from_utf8_lossy(&crate::reader::zip_read(path, f).unwrap_or_default()).into_owned(),
-            "text" => crate::reader::text_to_html(title, &String::from_utf8_lossy(&std::fs::read(path)?)),
-            _ => String::from_utf8_lossy(&std::fs::read(path)?).into_owned(),
-        };
+        let html = crate::reader::chapter(path, title, f).map(|c| c.1).unwrap_or_default();
         let c = crate::reader::blocks(&html, "", "");
         // Where each line of the contents begins, to say in which part a place is.
         let parts: Vec<((usize, usize), &str)> = toc.iter().filter_map(|t| { let i = t["index"].as_u64()? as usize; let m = t["mark"].as_str().unwrap_or(""); Some(((i, if i == ch && !m.is_empty() { c.anchors.iter().find(|a| a.0 == m).map(|a| a.1).unwrap_or(0) } else { 0 }), t["title"].as_str()?)) }).collect();
