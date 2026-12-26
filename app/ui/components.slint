@@ -613,7 +613,7 @@ export component GetButton inherits Rectangle {
             MoveTo { x: 50; y: 5; }
             ArcTo { x: 50 + 45 * sin(root.a); y: 50 - 45 * cos(root.a); radius-x: 45; radius-y: 45; sweep: true; large-arc: root.a > 180deg; }
         }
-        if root.busy: Label { text: root.status == "queued" ? "…" : root.status == "paused" ? "II" : Math.round(root.pct * 100) + "%"; font-size: 12px; font-weight: Type.medium; color: Theme.primary; horizontal-alignment: center; vertical-alignment: center; }
+        if root.busy: Label { text: root.status == "queued" ? "…" : root.status == "paused" ? "II" : Math.floor(root.pct * 100 + 0.01) + "%"; width: parent.width; font-size: 12px; font-weight: Type.medium; color: Theme.primary; horizontal-alignment: center; vertical-alignment: center; }
         if !root.busy: Image {
             source: root.status == "done" ? Icons.download-done : root.status == "error" ? Icons.refresh : Icons.download;
             width: root.size * 0.6; height: self.width;

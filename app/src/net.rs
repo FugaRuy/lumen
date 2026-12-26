@@ -37,6 +37,7 @@ fn changed(ui: &AppWindow) {
     }
     crate::youtube::forget_feed(ui);
     crate::discover::popular_again(ui);
+    if !off() { crate::detail::back_online(ui); }
     crate::show_tab(ui, ui.get_tab());
 }
 pub fn show(ui: &AppWindow) { ui.global::<Net>().set_off(off()); if off() { ui.global::<Net>().set_back(false); } }

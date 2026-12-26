@@ -46,6 +46,9 @@ public class Playback extends Service {
     // What's playing (kept so the service can show it when it starts).
     private static String title = "", artist = "", album = "", artPath = "";
     private static boolean playing;
+    /** Without the phone's own media card, and so without its button for other devices (Settings → Playback). */
+    private static boolean plain;
+    public static void plain(Context c, boolean on) { MAIN.post(() -> { if (plain != on) { plain = on; if (running != null) running.post(); } }); }
     /** A podcast or audiobook: 10 seconds back and 30 on, instead of the song before and after. */
     private static boolean talk;
     private static long pos, dur;
@@ -161,7 +164,8 @@ public class Playback extends Service {
                 .addAction(talk ? action(R.drawable.ic_back10, "10 seconds back", "skip:-10", 4) : action(android.R.drawable.ic_media_previous, "Previous", "previous", 1))
                 .addAction(playing ? action(android.R.drawable.ic_media_pause, "Pause", "pause", 2) : action(android.R.drawable.ic_media_play, "Play", "play", 2))
                 .addAction(talk ? action(R.drawable.ic_forward30, "30 seconds on", "skip:30", 5) : action(android.R.drawable.ic_media_next, "Next", "next", 3))
-                .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
+                .setStyle(plain ? new Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2) : new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
+        if (plain) b.setOnlyAlertOnce(true).setShowWhen(false);
         if (art != null) b.setLargeIcon(art);
         return b.build();
     }

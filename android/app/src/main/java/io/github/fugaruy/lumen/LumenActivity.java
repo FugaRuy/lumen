@@ -31,6 +31,19 @@ public class LumenActivity extends NativeActivity {
         Sys.listen(this, false);
     }
 
+    /** Home or another app while a video plays (Android 12 and later do it by themselves). */
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        Sys.leaving(this);
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean small, android.content.res.Configuration c) {
+        super.onPictureInPictureModeChanged(small, c);
+        Sys.small = small;
+    }
+
     /** A file was chosen in Android's file picker (Sys.pickFile). */
     @Override
     protected void onActivityResult(int request, int result, Intent data) {

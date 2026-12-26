@@ -1,0 +1,194 @@
+// The player's panels: beside the picture when the phone is sideways, from the bottom when it's upright. What's in them
+// comes from app/src/playmenu.rs, one `Track` for each row, so a new choice is a few lines there and nothing here.
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, Label, StateLayer, Switch } from "components.slint";
+
+export struct Track {
+    id: int,
+    // "" and most others: a row you choose. "tile" (three beside each other) | "head" | "open" (leads on) | "switch" |
+    // "step" (− and +) | "chips" (`options`) | "episode" | "note" | "device" | "info"
+    kind: string,
+    title: string,
+    detail: string,    // "English · 5.1 · DTS"
+    selected: bool,
+    icon: image,
+    options: [string],
+    chosen: int,
+    cols: int,         // how many of those beside each other
+    picture: image,
+    has-picture: bool,
+    pct: float,        // how far you are in an episode
+}
+
+/// The panel that's open, and what you do in it.
+export global PanelState {
+    in-out property <string> title;
+    in-out property <bool> nested;          // there's one to go back to
+    in-out property <[string]> tabs;        // "Subtitles", "Sound"
+    in-out property <int> tab;
+    in-out property <[Track]> rows;
+    in-out property <length> wide;          // the room it takes, for when the picture moves over
+    in-out property <length> high;
+    callback pick(Track);
+    callback step(Track, bool);
+    callback choose(Track, int);
+    callback to-tab(int);
+    callback back();
+    callback close();
+}
+
+component RoundStep inherits Rectangle {
+    in property <image> icon;
+    callback clicked;
+    width: 44px; height: 44px; border-radius: 22px;
+    background: Theme.surface-container-highest;
+    StateLayer { border-radius: 22px; pressed: a.pressed; }
+    Image { source: root.icon; width: 22px; height: 22px; colorize: Theme.on-surface; }
+    a := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Tile inherits Rectangle {
+    in property <Track> t;
+    callback clicked;
+    Rectangle {
+        x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
+        border-radius: 22px;
+        background: root.t.selected ? Theme.primary-container : Theme.surface-container-high;
+        animate background { duration: Theme.short; }
+        StateLayer { border-radius: 22px; pressed: a.pressed; }
+        VerticalLayout {
+            alignment: center; spacing: 3px; padding-left: 4px; padding-right: 4px;
+            Image { source: root.t.icon; height: 24px; colorize: root.t.selected ? Theme.on-primary-container : Theme.primary; }
+            Rectangle { height: 2px; }
+            Label { text: root.t.title; font-size: 13px; font-weight: Type.medium; horizontal-alignment: center; overflow: elide; color: root.t.selected ? Theme.on-primary-container : Theme.on-surface; }
+            if root.t.detail != "": Label { text: root.t.detail; font-size: 11px; horizontal-alignment: center; overflow: elide; color: root.t.selected ? Theme.on-primary-container.with-alpha(0.8) : Theme.on-surface-variant; }
+        }
+    }
+    a := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Row inherits Rectangle {
+    in property <Track> t;
+    property <int> cols: max(1, root.t.cols);
+    property <int> lines: ceil(root.t.options.length / root.cols);
+    height: t.kind == "head" ? 34px : t.kind == "chips" ? (t.title != "" ? 30px : 4px) + lines * 48px + 6px : t.kind == "episode" ? 76px : t.kind == "note" ? note.preferred-height + 12px : t.detail != "" ? 62px : 52px;
+    // chosen
+    if t.selected && t.kind != "switch" && t.kind != "info": Rectangle { x: 10px; width: parent.width - 20px; y: 2px; height: parent.height - 4px; border-radius: 18px; background: Theme.primary-container; }
+    if t.kind != "chips" && t.kind != "step" && t.kind != "head" && t.kind != "note" && t.kind != "info": Rectangle {
+        x: 10px; width: parent.width - 20px; y: 2px; height: parent.height - 4px;
+        StateLayer { border-radius: 18px; pressed: tap.pressed; }
+        tap := TouchArea { clicked => { PanelState.pick(root.t); } }
+    }
+    if t.kind == "head": Label { x: 24px; y: 12px; text: t.title; font-size: Type.label-medium; font-weight: Type.medium; color: Theme.primary; }
+    note := Text {
+        visible: root.t.kind == "note"; x: 24px; y: 4px; width: root.width - 48px;
+        text: root.t.kind == "note" ? root.t.title : ""; font-family: Theme.font; font-size: 13px; color: Theme.on-surface-variant; wrap: word-wrap;
+    }
+    if t.kind != "chips" && t.kind != "head" && t.kind != "note": HorizontalLayout {
+        padding-left: t.kind == "episode" ? 20px : 26px; padding-right: 22px; spacing: 14px;
+        if t.kind == "device" || t.kind == "open" || t.kind == "ears": Image { source: t.icon; width: 24px; colorize: t.selected ? Theme.on-primary-container : Theme.primary; }
+        if t.kind == "episode": Rectangle {
+            width: 102px;
+            Rectangle {
+                height: 58px; border-radius: 12px; clip: true; background: Theme.surface-container-highest;
+                if t.has-picture: Image { width: 100%; height: 100%; source: t.picture; image-fit: cover; }
+                if !t.has-picture: Label { text: t.chosen > 0 ? t.chosen : ""; font-family: Theme.display; font-weight: Type.bold; font-size: 22px; color: Theme.on-surface-variant; horizontal-alignment: center; }
+                if t.pct > 0: Rectangle { y: parent.height - 4px; height: 4px; background: #00000080; Rectangle { x: 0; width: parent.width * min(1, t.pct); background: Theme.primary; } }
+            }
+        }
+        VerticalLayout {
+            alignment: center; horizontal-stretch: 1; spacing: 1px;
+            Label { text: t.title; font-size: 15px; font-weight: t.selected ? Type.medium : Type.regular; color: t.selected && t.kind != "switch" ? Theme.on-primary-container : Theme.on-surface; overflow: elide; }
+            if t.detail != "": Label { text: t.detail; font-size: 12px; color: t.selected && t.kind != "switch" ? Theme.on-primary-container.with-alpha(0.8) : Theme.on-surface-variant; overflow: elide; }
+        }
+        if t.kind == "open": Image { source: Icons.chevron-right; width: 22px; colorize: Theme.on-surface-variant; }
+        if t.kind == "switch": VerticalLayout { alignment: center; Switch { checked: t.selected; toggled => { PanelState.pick(root.t); } } }
+        if t.kind == "step": VerticalLayout { alignment: center; HorizontalLayout { spacing: 8px;
+            RoundStep { icon: Icons.remove; clicked => { PanelState.step(root.t, false); } }
+            RoundStep { icon: Icons.add; clicked => { PanelState.step(root.t, true); } }
+        } }
+        if t.selected && (t.kind != "switch" && t.kind != "step" && t.kind != "episode" && t.kind != "open" && t.kind != "info"): Image { source: Icons.check; width: 22px; colorize: Theme.on-primary-container; }
+    }
+    if t.kind == "chips" && t.title != "": Label { x: 24px; y: 8px; text: t.title; font-size: 13px; color: Theme.on-surface-variant; }
+    if t.kind == "chips": Rectangle {
+        property <length> w: (root.width - 40px) / root.cols;
+        x: 20px; width: root.width - 40px; y: t.title != "" ? 30px : 4px; height: root.lines * 48px;
+        for o[i] in t.options: Rectangle {
+            x: Math.mod(i, root.cols) * parent.w + 3px; y: floor(i / root.cols) * 48px + 3px; width: parent.w - 6px; height: 42px;
+            border-radius: i == t.chosen ? 21px : 14px;
+            background: i == t.chosen ? Theme.primary : Theme.surface-container-high;
+            animate border-radius, background { duration: 200ms; easing: ease-out; }
+            StateLayer { border-radius: parent.border-radius; pressed: c.pressed; }
+            Label { text: o; font-size: 14px; font-weight: Type.medium; color: i == t.chosen ? Theme.on-primary : Theme.on-surface; horizontal-alignment: center; overflow: elide; }
+            c := TouchArea { clicked => { PanelState.choose(root.t, i); } }
+        }
+    }
+}
+
+export component PlayPanel inherits Rectangle {
+    in property <bool> beside;
+    in property <length> bottom-inset;
+    in property <length> side-inset;
+    property <float> there: 0;
+    property <bool> tiles: PanelState.rows.length > 0 && PanelState.rows[0].kind == "tile";
+    property <length> card-w: root.beside ? min(392px, root.width * 0.52) : min(root.width, 560px);
+    property <length> tile-h: 88px;
+    property <length> wants: 68px + root.bottom-inset + 12px + (root.tiles ? ceil(PanelState.rows.length / 3) * root.tile-h : list.preferred-height);
+    init => { root.there = 1; }
+    animate there { duration: 260ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+    background: black.with-alpha((root.beside ? 0.25 : 0.5) * root.there);
+    TouchArea { clicked => { PanelState.close(); } scroll-event(e) => { accept } }
+
+    card := Rectangle {
+        width: root.card-w;
+        height: root.beside ? root.height - 16px : min(root.height * 0.74, root.wants);
+        x: root.beside ? root.width - (self.width + 8px + root.side-inset) * root.there : (root.width - self.width) / 2;
+        y: root.beside ? 8px : root.height - self.height * root.there;
+        animate height { duration: 200ms; easing: ease-out; }
+        border-radius: 30px;
+        border-bottom-left-radius: root.beside ? 30px : 0px;
+        border-bottom-right-radius: root.beside ? 30px : 0px;
+        background: Theme.surface-container;
+        clip: true;
+        TouchArea { }   // (a tap in it isn't a tap beside it)
+        init => { PanelState.wide = root.beside ? self.width + 16px + root.side-inset : 0px; PanelState.high = root.beside ? 0px : self.height; }
+        changed height => { PanelState.high = root.beside ? 0px : self.height; }
+
+        HorizontalLayout {
+            y: 8px; height: 52px; padding-left: PanelState.nested ? 8px : 24px; padding-right: 8px; spacing: 4px;
+            if PanelState.nested: VerticalLayout { alignment: center; IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { PanelState.back(); } } }
+            if PanelState.tabs.length == 0: Label { text: PanelState.title; font-family: Theme.display; font-weight: Type.bold; font-size: 21px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            if PanelState.tabs.length > 0: Rectangle {
+                horizontal-stretch: 1;
+                Rectangle {
+                    x: -8px; width: min(parent.width, 250px); height: 44px; border-radius: 22px; background: Theme.surface-container-highest;
+                    property <length> one: (self.width - 8px) / max(1, PanelState.tabs.length);
+                    Rectangle { x: 4px + PanelState.tab * parent.one; y: 4px; width: parent.one; height: 36px; border-radius: 18px; background: Theme.primary; animate x { duration: 220ms; easing: cubic-bezier(0.2, 0, 0, 1); } }
+                    for name[i] in PanelState.tabs: Rectangle {
+                        x: 4px + i * parent.one; width: parent.one;
+                        Label { text: name; font-size: 14px; font-weight: Type.medium; horizontal-alignment: center; color: i == PanelState.tab ? Theme.on-primary : Theme.on-surface; }
+                        TouchArea { clicked => { PanelState.to-tab(i); } }
+                    }
+                }
+            }
+            VerticalLayout { alignment: center; IconButton { icon: Icons.close; clicked => { PanelState.close(); } } }
+        }
+        Flickable {
+            y: 64px; height: parent.height - 64px;
+            content-height: (root.tiles ? ceil(PanelState.rows.length / 3) * root.tile-h : list.preferred-height) + root.bottom-inset + 12px;
+            if root.tiles: Rectangle {
+                x: 10px; y: 0; width: root.card-w - 20px;
+                for t[i] in PanelState.rows: Tile {
+                    t: t;
+                    x: Math.mod(i, 3) * parent.width / 3; y: floor(i / 3) * root.tile-h; width: parent.width / 3; height: root.tile-h;
+                    clicked => { PanelState.pick(t); }
+                }
+            }
+            list := VerticalLayout {
+                y: 0; width: root.card-w; alignment: start;
+                if !root.tiles: VerticalLayout { for t in PanelState.rows: Row { t: t; } }
+            }
+        }
+    }
+}

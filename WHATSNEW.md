@@ -1,5 +1,11 @@
 What's new in Lumen, for the screen after an update and for the download page. One line each, newest version only.
 
+- The sources are back on the page of a movie or show from your library, with the filters. The library had a page of its own without them; now there is one page, however you open it
+- A new video player: one big play button in the colour of the tab, a thicker bar cut in chapters, the title, the time and your battery at the top, when it ends, and rounded groups of buttons within reach of your thumbs
+- New in the player: previous and next episode, a list of the episodes, a sleep timer that fades the sound out, repeat, screenshots (Downloads/Lumen/Screenshots), brightness, contrast and colour, sound up to 300 %, and the size, colour and place of subtitles
+- Leave Lumen while a video plays and it goes on in a small window, with its own buttons. Headphone buttons work for videos too. Settings → Playback turns the small window off
+- The speaker and TV button that your phone puts on the music card can go: Settings → Playback. The card gets smaller then, without the time bar
+- The percentage in a download circle is no longer cut off
 - Downloads from YouTube, of songs and of links that are a file start within a second or two instead of 15 to 20: Lumen gets them itself now, in four pieces at once. Pausing keeps everything that came in, also when Lumen closes. The percentage counts picture and sound together
 - Watching: the phone's status bar stays away while a video plays. It came back with your first tap and stayed
 - Fit, Fill and Stretch go by the movie itself. Many movies have black bars inside the video: those counted too, so the movie stayed small in Fit and kept black edges in Fill and Stretch. Settings → Playback → Black bars in a movie

@@ -96,6 +96,7 @@ impl Surface {
                 BRIGHTEST.store(best as u32, std::sync::atomic::Ordering::Relaxed);
             }
             crate::fit::look(ui, gl, prev_fb, self.size);
+            if SHOOT.swap(false, std::sync::atomic::Ordering::Relaxed) { shoot(ui, gl, prev_fb, self.size); }
             if std::env::var("LUMEN_VIDEO_DEBUG").is_ok() {
                 let mut px = [0u8; 4];
                 gl.read_pixels((self.size.0 / 4) as i32, (self.size.1 / 2) as i32, 1, 1, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px)));
@@ -144,6 +145,16 @@ fn renderer(ui: &AppWindow, mpv: &Mpv, get_proc_address: &dyn Fn(&std::ffi::CStr
         }
         Err(e) => { eprintln!("video renderer: {e:#}"); None }
     }
+}
+
+/// "Screenshot": the next picture that's drawn is kept (before the buttons are drawn over it).
+pub static SHOOT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+unsafe fn shoot(ui: &AppWindow, gl: &glow::Context, fb: i32, size: (u32, u32)) {
+    let (x, y, w, h) = crate::fit::seen(size);
+    if w < 16 || h < 16 { return; }
+    let mut px = vec![0u8; (w * h * 4) as usize];
+    gl.read_pixels(x as i32, if fb == 0 { (size.1 - y - h) as i32 } else { y as i32 }, w as i32, h as i32, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px)));
+    crate::player::keep_shot(ui.as_weak(), px, w, h, fb == 0);
 }
 
 /// Hooks the player's picture into the window's rendering. Call once, after the window exists.

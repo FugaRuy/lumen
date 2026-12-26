@@ -398,7 +398,8 @@ pub fn split_video_id(id: &str) -> (String, Option<i64>, Option<i64>) {
     let num = |s: &str| s.parse::<i64>().ok();
     match parts.as_slice() {
         [base] => (base.to_string(), None, None),
-        [base, s, e] if base.starts_with("tt") => (base.to_string(), num(s), num(e)),
+        // (a name of a site has no numbers in it, an id has: "zz12:1:2" is a show, "mal:20:3" the third episode of number 20)
+        [base, s, e] if base.contains(|c: char| c.is_ascii_digit()) => (base.to_string(), num(s), num(e)),
         [prefix, base, e] => (format!("{prefix}:{base}"), Some(1), num(e)),
         [prefix, base, s, e] => (format!("{prefix}:{base}"), num(s), num(e)),
         [base, e] => (base.to_string(), Some(1), num(e)),
@@ -622,8 +623,7 @@ pub fn bulk(app: &App, typ: String, id: String, season: Option<i64>, episodes: V
 
 /// While you watch an episode, fetch the next one in advance.
 pub async fn get_next_ahead(app: &App, typ: &str, vid: &str) -> Result<Option<String>> {
-    let show_id = vid.split(':').next().unwrap_or(vid);
-    let m = meta(app, typ, show_id).await?;
+    let m = meta(app, typ, &split_video_id(vid).0).await?;
     let mut eps: Vec<Value> = m["videos"].as_array().cloned().unwrap_or_default().into_iter()
         .filter(|v| v["season"].as_i64().unwrap_or(0) > 0 && aired(v, None)).collect();
     eps.sort_by_key(|v| (v["season"].as_i64().unwrap_or(0), v["episode"].as_i64().unwrap_or(0)));
@@ -701,6 +701,9 @@ mod tests {
         assert_eq!(split_video_id("tt0944947:2:5"), ("tt0944947".into(), Some(2), Some(5)));
         assert_eq!(split_video_id("tt0111161"), ("tt0111161".into(), None, None));
         assert_eq!(split_video_id("kitsu:1376:12"), ("kitsu:1376".into(), Some(1), Some(12)));
+        assert_eq!(split_video_id("mal:20:3"), ("mal:20".into(), Some(1), Some(3)));
+        assert_eq!(split_video_id("tmdb:123:2:4"), ("tmdb:123".into(), Some(2), Some(4)));
+        assert_eq!(split_video_id("zz12:1:2"), ("zz12".into(), Some(1), Some(2)));
     }
 
     #[test]

@@ -385,7 +385,8 @@ async fn run(app: App, id: u64) {
         }),
         Ok(()) => {}
         Err(e) => {
-            let msg = crate::words::clear(&crate::ytdlp::friendly(&e.to_string()));
+            let mut msg = crate::words::clear(&crate::ytdlp::friendly(&e.to_string()));
+            if msg.starts_with("The site gave something else") { msg += "; if it keeps failing, Settings → Advanced → yt-dlp → Update often fixes it"; }
             if let Some(item) = job.item_id {
                 if cancelled {
                     crate::fetch::clean(&app, item);

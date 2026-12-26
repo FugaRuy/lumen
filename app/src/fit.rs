@@ -119,6 +119,17 @@ pub fn apply(ui: &AppWindow, m: &Mpv) {
     });
 }
 
+/// Where the picture is on the screen, without its black bars: x, y, width, height.
+pub fn seen(size: (u32, u32)) -> (u32, u32, u32, u32) {
+    S.with_borrow(|s| {
+        let (f, r) = (s.frame, s.room);
+        let (bx, by) = (f.w * s.bars.0, f.h * s.bars.1);
+        let (x0, y0) = ((f.x + bx).max(r.x).max(0.0).ceil(), (f.y + by).max(r.y).max(0.0).ceil());
+        let (x1, y1) = ((f.x + f.w - bx).min(r.x + r.w).min(size.0 as f32).floor(), (f.y + f.h - by).min(r.y + r.h).min(size.1 as f32).floor());
+        if x1 <= x0 || y1 <= y0 { (0, 0, 0, 0) } else { (x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32) }
+    })
+}
+
 /// How far subtitles have to go up, in hundredths of the frame's height. Pictures (from discs) sit in the frame: when its
 /// bottom is off the screen. Text that goes by the frame: out of the black bar, into the movie.
 pub fn lift(m: &Mpv) -> u8 {

@@ -256,7 +256,7 @@ pub fn friendly(msg: &str) -> String {
     if l.contains("could not copy") && l.contains("cookie") {
         return "Couldn't read your browser's cookies — close that browser completely and try again, or pick Firefox / a cookies.txt file in Advanced → Downloads & formats.".to_string();
     }
-    if l.contains("player response") || l.contains("unable to extract") || l.contains("unable to download api page") { return "The site gave something else than a video. Try again in a while; if it keeps failing, Settings → Advanced → yt-dlp → Update often fixes it".into(); }
+    if l.contains("player response") || l.contains("unable to extract") || l.contains("unable to download api page") { return "The site gave something else than a video. Try again in a while".into(); }
     if l.contains("video unavailable") || l.contains("has been removed") { return "This video isn't there any more".into(); }
     if l.contains("private video") { return "This video is private".into(); }
     if l.contains("no space left") { return "The phone is full. Make room in Settings → Storage and try again".into(); }

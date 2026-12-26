@@ -20,7 +20,7 @@ pub fn row(tracks: &Value) -> Option<Track> {
         if subs().any(|t| t["lang"].as_str().is_some_and(|l| l.starts_with("en"))) { return None; }
         ("Write English subtitles".into(), if lumen::ears::ready(&e.app) { "By listening. They won't be perfect".to_string() } else { format!("By listening. It gets {} MB for that, only once", lumen::ears::size() / 1_000_000) })
     };
-    Some(Track { id: 0, kind: "ears".into(), title: title.into(), detail: detail.into(), selected: false })
+    Some(Track { id: 0, kind: "ears".into(), title: title.into(), detail: detail.into(), ..Default::default() })
 }
 
 pub fn tap(ui: &AppWindow) {

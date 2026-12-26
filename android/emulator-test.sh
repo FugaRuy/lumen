@@ -309,6 +309,10 @@ if command -v aria2c >/dev/null; then
   shot 18-movie
   picture 18-movie || fail "no picture in a 10-bit HEVC movie"
   timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 6
+  # (since run 103 it goes on in a small window over the home screen)
+  shot 18b-small-window
+  PIP=$(timeout 30 adb shell dumpsys activity activities | grep -A40 "Lumen" | grep -c "pinned")
+  [ "${PIP:-0}" -gt 0 ] && ok "a video goes on in a small window when you leave" || echo "::warning::no small window after leaving a video (see screenshot 18b)"
   timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 5
   shot 19-movie-after-home
   picture 19-movie-after-home || fail "no picture after going to another app and back"
@@ -321,19 +325,25 @@ if command -v aria2c >/dev/null; then
   # Two pictures 1.5 s apart, once the controls are gone: how different is the middle?
   moving() {
     timeout 30 adb exec-out screencap -p > /tmp/mv1.png ; sleep 1.5 ; timeout 30 adb exec-out screencap -p > /tmp/mv2.png
-    D=$(ffmpeg -loglevel error -i /tmp/mv1.png -i /tmp/mv2.png -filter_complex "[0]format=gray[a];[1]format=gray[b];[a][b]blend=all_mode=difference,crop=iw:iw*9/16:0:(ih-iw*9/16)/2,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-" -f null - 2>/dev/null | sed -n 's/.*YAVG=\([0-9.]*\).*/\1/p' | head -1)
+    D=$(ffmpeg -loglevel error -i /tmp/mv1.png -i /tmp/mv2.png -filter_complex "[0]format=gray[a];[1]format=gray[b];[a][b]blend=all_mode=difference,${PART:-crop=iw:iw*9/16:0:(ih-iw*9/16)/2},signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-" -f null - 2>/dev/null | sed -n 's/.*YAVG=\([0-9.]*\).*/\1/p' | head -1)
     echo "difference $1: ${D:-?}"; awk "BEGIN { exit !(${D:-0} > 0.4) }"
   }
   # +10 s: the button right of the middle (the controls show after a tap)
   jump() { tap $((W / 2)) $((H / 5)) ; sleep 0.6 ; tap $((W / 2 + $(DP $1))) $((H / 2)) ; sleep 6 ; }
   sleep 4
   moving "before a jump" || echo "::warning::the movie wasn't moving before the jump"
-  jump 91 ; shot 21-movie-after-jump
+  jump 77 ; shot 21-movie-after-jump
   moving "after a jump" || fail "the picture stands still after jumping forward"
-  jump -91 ; jump -91
+  jump -77 ; jump -77
   moving "after jumping back" || fail "the picture stands still after jumping back"
   timeout 30 adb logcat -d -s Lumen:* | grep -iE "player:|mpv" | tail -12
   ok "the picture goes on after jumping"
+
+  # The small window: the video moves there too, and is big again afterwards.
+  timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 4
+  PART="crop=iw:ih*7/10:0:ih*2/10" moving "in the small window" && ok "the video plays in the small window" || { shot 21b-small-window ; echo "::warning::the video stands still in the small window (see screenshot 21b)"; }
+  timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 4
+  moving "big again" || fail "the picture stands still after the small window"
 
   # Nothing stays on the screen: the phone's status bar came back with the first tap and stayed, and the little picture of the
   # slider stayed after letting go. The top 64 dp has to be black again once the buttons are gone.
@@ -343,7 +353,7 @@ if command -v aria2c >/dev/null; then
   gone "after the buttons faded" || { shot 22b-bar-stays; fail "the phone's status bar stays over a movie"; }
   tap $((W / 2)) $((H / 5)) ; sleep 1 ; shot 22c-movie-buttons
   t=$(top 8); echo "brightest spot of the first 8 dp with the buttons: ${t:-?}"
-  SY=$((H - $(DP 81)))
+  SY=$((H - $(DP 128)))
   finger() { timeout 30 adb shell input touchscreen motionevent $1 $(DP $2) $SY; }
   finger DOWN 100 ; for x in 120 140 160 180; do finger MOVE $x ; done ; sleep 2 ; shot 22d-sliding ; finger UP 180
   sleep 6 ; shot 22e-after-sliding
@@ -361,9 +371,9 @@ print(next((i['id'] for i in l if 'holiday' in json.dumps(i)), ''))" 2>/dev/null
   play "$HID" ; sleep 12
   shot 24-chip
   moving "chip, before a jump" || echo "::warning::the chip's video wasn't moving before the jump"
-  jump 91 ; shot 25-chip-after-jump
+  jump 77 ; shot 25-chip-after-jump
   moving "chip, after a jump" || fail "the picture stands still after jumping forward (video chip)"
-  jump -91 ; jump -91
+  jump -77 ; jump -77
   moving "chip, after jumping back" || fail "the picture stands still after jumping back (video chip)"
   timeout 30 adb logcat -d -s Lumen:* | grep "player:" | tail -8
   timeout 30 adb shell cat $MPVLOG | grep -iE "hwdec|mediacodec|hardware|Failed|error" | cut -c1-200 | awk '!seen[substr($0,20)]++' | tail -50
@@ -384,14 +394,32 @@ print(next((i['id'] for i in l if 'Mine/wide' in json.dumps(i)), ''))" 2>/dev/nu
   echo "the wide movie is item '$WID'"
   play "$WID" ; sleep 12 ; shot 25b-wide
   if timeout 30 adb logcat -d -s Lumen:* | grep -q "black bars in the video: 0.0 % at the sides, 12.[5-9] % above and below"; then ok "the black bars inside a movie are found"; else echo "::warning::the black bars inside the movie weren't found"; fi
-  tap $((W / 2)) $((H / 5)) ; sleep 0.6 ; tap $(DP 174) $((H - $(DP 32))) ; sleep 6 ; shot 25c-wide-sideways
+  tap $((W / 2)) $((H / 5)) ; sleep 0.6 ; tap $((W - $(DP 38))) $((H - $(DP 41))) ; sleep 6 ; shot 25c-wide-sideways
   # (sideways: H across, W down)
-  next() { tap $((H / 2)) $((W / 4)) ; sleep 0.6 ; tap $(DP 104) $((W - $(DP 32))) ; sleep 6 ; }
+  next() { tap $((H / 2)) $((W / 4)) ; sleep 0.6 ; tap $(DP 94) $((W - $(DP 37))) ; sleep 6 ; }
   next ; shot 25d-wide-fill ; next ; shot 25e-wide-stretch ; next
   timeout 30 adb logcat -d -s Lumen:* | grep "player:" | tail -5
   timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 2
   timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 2
 fi
+
+# The page of a movie you already started, opened from the library, has every source to choose from. That list went missing
+# there twice (the library had a page of its own without it), so this stops the build. With a pretend add-on: tests/catmock.py.
+CAT_AT=http://10.0.2.2:9974 python3 tests/catmock.py </dev/null >/tmp/cat.log 2>&1 & CATM=$!
+sleep 2 ; timeout 30 adb logcat -c
+curl -s -m 60 -X POST $B/api/addons -H 'content-type: application/json' -d '{"url":"http://10.0.2.2:9974/manifest.json"}' | head -c 200 ; echo
+curl -s -m 90 -X POST $B/api/discover/take -H 'content-type: application/json' -d '{"title":"The Lantern Keeper","download":false,"meta_type":"movie","meta_id":"zzm0","stream":{"kind":"direct","url":"http://10.0.2.2:9960/clip.mp4"}}' -o /tmp/lib.json
+S=$(python3 -c "
+import json, urllib.request
+i = json.load(open('/tmp/lib.json'))['item']
+print(next(x['source_id'] for x in json.load(urllib.request.urlopen('$B/api/items?limit=200')) if x['id'] == i))" 2>/dev/null)
+timeout 60 adb shell "am start -W -n $MAIN -a news --es news '{\"to\":\"source\",\"id\":${S:-0}}'" >/dev/null ; sleep 12
+shot 25f-library-movie
+timeout 30 adb logcat -d -s Lumen:* | grep "page:" | tail -3
+timeout 30 adb logcat -d -s Lumen:* | grep -q "page: [1-9][0-9]* sources to choose from for zzm0" || fail "the page of a movie from the library has no sources to choose from"
+ok "a movie opened from the library has its sources to choose from"
+timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
+kill $CATM 2>/dev/null || true
 
 # The window is closed (Back on Watch) while the app keeps running for downloads, then opened again: same process.
 warn() { echo "::warning::$*"; timeout 60 adb logcat -d -s Lumen:* AndroidRuntime:E DEBUG:* libc:* | tail -40; }

@@ -1,72 +1,125 @@
-// Full-screen video player (android/DESIGN.md §7). The picture comes from mpv (Rust side);
-// touches go to Rust, which recognises taps, double taps, swipes and long presses.
+// The video player. The picture comes from mpv (Rust side) and is drawn under this; touches on it go to Rust, which knows
+// taps, double taps, swipes and long presses (player.rs).
+//
+// How it looks: a dimmed picture with the title at the top, one big button in the tab's colour in the middle, and a thick
+// bar in pieces, one for each chapter. Buttons that belong together share a dark pill. Everything else opens in a panel
+// (playpanel.slint).
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { IconButton, Label, StateLayer } from "components.slint";
 import { ClipState, ClipPanel } from "clip.slint";
+import { PlayPanel, PanelState, Track } from "playpanel.slint";
 
-export struct Track {
-    id: int,
-    kind: string,      // "audio" | "sub" | … ("step": with − and +)
-    title: string,
-    detail: string,    // "English · 5.1 · DTS"
-    selected: bool,
+/// A chapter on the bar: from where to where (0..1).
+export struct Piece { a: float, b: float }
+
+/// A dark pill with buttons in it.
+component Pill inherits Rectangle {
+    height: 46px;
+    border-radius: 23px;
+    background: #0d0b10b8;
+    width: row.preferred-width;
+    row := HorizontalLayout { padding-left: 3px; padding-right: 3px; @children }
 }
-
-/// Round translucent button in the middle of the screen.
-component CenterButton inherits Rectangle {
+component PillButton inherits Rectangle {
     in property <image> icon;
-    in property <length> size: 56px;
-    in property <length> icon-size: 32px;
+    in property <string> text;
+    in property <bool> on;
     callback clicked;
-    width: size;
-    height: size;
-    border-radius: size / 2;
-    background: #00000066;
-    StateLayer { border-radius: parent.border-radius; pressed: ta.pressed; tint: #ffffff; }
-    Image { source: root.icon; width: root.icon-size; height: root.icon-size; colorize: #ffffff; }
-    ta := TouchArea { clicked => { root.clicked(); } }
+    width: root.text != "" ? max(46px, word.preferred-width + 24px) : 46px;
+    Rectangle { width: parent.width - 4px; height: 40px; border-radius: 20px; background: root.on ? Theme.primary : transparent; StateLayer { border-radius: 20px; pressed: a.pressed; tint: #ffffff; } }
+    if root.text == "": Image { source: root.icon; width: 23px; height: 23px; colorize: root.on ? Theme.on-primary : #ffffff; }
+    word := Text { visible: root.text != ""; text: root.text; font-family: Theme.font; font-size: 14px; font-weight: Type.medium; color: root.on ? Theme.on-primary : #ffffff; }
+    a := TouchArea { clicked => { root.clicked(); } }
 }
 
-/// Thin seek bar that grows while you touch it; shows what is buffered.
+/// A big sign in the middle, without a circle around it.
+component Sign inherits Rectangle {
+    in property <image> icon;
+    in property <length> size: 38px;
+    callback clicked;
+    width: root.size + 18px; height: root.size + 18px;
+    Rectangle { width: parent.width; height: parent.height; border-radius: self.width / 2; background: a.pressed ? #ffffff30 : transparent; animate background { duration: 120ms; } }
+    Image { source: root.icon; width: root.size; height: root.size; colorize: #ffffff; }
+    a := TouchArea { clicked => { root.clicked(); } }
+}
+
+/// The big button: round when it waits for you, softly square while it plays.
+component PlayButton inherits Rectangle {
+    in property <bool> paused;
+    in property <bool> again;
+    in property <length> size: 76px;
+    callback clicked;
+    width: root.size; height: root.size;
+    Rectangle {
+        width: a.pressed ? root.size * 0.92 : root.size; height: self.width;
+        border-radius: root.paused ? self.width / 2 : self.width * 0.32;
+        background: Theme.primary;
+        animate width { duration: 120ms; }
+        animate border-radius { duration: 280ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+        Image { source: root.again ? Icons.replay : root.paused ? Icons.play-arrow-fill : Icons.pause-fill; width: root.size * 0.54; height: self.width; colorize: Theme.on-primary; }
+    }
+    a := TouchArea { clicked => { root.clicked(); } }
+}
+
+/// Going round while there's nothing to see yet.
+component Turning inherits Rectangle {
+    property <float> t: Math.mod(animation-tick() / 1ms, 1100) / 1100;
+    property <angle> from: root.t * 360deg;
+    property <angle> long: 60deg + 200deg * abs(sin(Math.mod(animation-tick() / 1ms, 2600) / 2600 * 180deg));
+    Path {
+        width: 100%; height: 100%;
+        viewbox-width: 100; viewbox-height: 100;
+        stroke: Theme.primary; stroke-width: 5px; stroke-line-cap: round; fill: transparent;
+        MoveTo { x: 50 + 45 * cos(root.from); y: 50 + 45 * sin(root.from); }
+        ArcTo { radius-x: 45; radius-y: 45; x: 50 + 45 * cos(root.from + root.long); y: 50 + 45 * sin(root.from + root.long); sweep: true; large-arc: root.long > 180deg; }
+    }
+}
+
+/// The bar: a piece for each chapter, what's ready, how far you are. Thicker while you hold it.
 component SeekBar inherits Rectangle {
     in property <float> position;   // seconds
     in property <float> duration;
     in property <float> buffered;   // seconds ahead that are ready
-    callback seeking(float);         // while dragging (seconds)
-    callback seek(float);            // released (seconds)
-    callback let-go();               // the phone took the finger away (a call, the home gesture): nothing happens
-    height: 32px;
-    property <bool> active: ta.pressed;
-    property <float> frac: duration > 0 ? clamp((active ? drag : position) / duration, 0, 1) : 0;
+    in property <[Piece]> pieces;
+    in property <[float]> marks;    // what's skipped by itself (SponsorBlock)
+    in property <bool> slim;
+    in property <float> held: -1;   // where a swipe over the picture is
+    callback seeking(float);        // while dragging (seconds)
+    callback seek(float);           // released (seconds)
+    callback let-go();              // the phone took the finger away (a call, the home gesture): nothing happens
+    height: 40px;
+    property <bool> active: ta.pressed || root.held >= 0;
+    property <float> frac: duration > 0 ? clamp((ta.pressed ? drag : root.held >= 0 ? root.held : position) / duration, 0, 1) : 0;
+    property <float> ready: duration > 0 ? clamp((position + buffered) / duration, 0, 1) : 0;
     property <float> drag;
-    Rectangle {
-        y: (parent.height - self.height) / 2;
-        height: active ? 8px : 4px;
-        border-radius: self.height / 2;
-        background: #ffffff40;
-        animate height { duration: Theme.short; }
-        Rectangle {   // buffered
-            x: 0;
-            width: root.duration > 0 ? parent.width * clamp((root.position + root.buffered) / root.duration, 0, 1) : 0;
-            border-radius: parent.border-radius;
-            background: #ffffff66;
-        }
-        Rectangle {   // played
-            x: 0;
-            width: parent.width * root.frac;
-            border-radius: parent.border-radius;
-            background: Theme.primary;
-        }
+    property <length> thick: root.active ? 14px : root.slim ? 6px : 9px;
+    animate thick { duration: 160ms; easing: ease-out; }
+    for p[i] in root.pieces: Rectangle {
+        property <length> from: p.a * root.width + (i == 0 ? 0px : 1.5px);
+        x: self.from;
+        width: max(2px, p.b * root.width - (i == root.pieces.length - 1 ? 0px : 1.5px) - self.from);
+        height: root.thick;
+        border-radius: root.pieces.length == 1 ? root.thick / 2 : min(root.thick / 2, 3.5px);
+        clip: true;
+        background: #ffffff42;
+        Rectangle { x: 0; width: clamp(root.ready * root.width - parent.from, 0px, parent.width); background: #ffffff5c; }
+        Rectangle { x: 0; width: clamp(root.frac * root.width - parent.from, 0px, parent.width); background: Theme.primary; }
     }
-    Rectangle {       // handle
-        x: parent.width * root.frac - self.width / 2;
-        y: (parent.height - self.height) / 2;
-        width: active ? 20px : 14px;
-        height: self.width;
-        border-radius: self.width / 2;
-        background: Theme.primary;
-        animate width { duration: Theme.short; }
+    for m[i] in root.marks: Rectangle {
+        visible: Math.mod(i, 2) == 0 && i + 1 < root.marks.length;
+        x: parent.width * m;
+        width: max(3px, parent.width * ((i + 1 < root.marks.length ? root.marks[i + 1] : m) - m));
+        height: 4px; border-radius: 2px;
+        background: #7be0a0;
+    }
+    Rectangle {   // where you are: a line of light
+        x: clamp(root.frac * root.width - self.width / 2, 0px, root.width - self.width);
+        width: 5px;
+        height: root.active ? 32px : root.slim ? 16px : 22px;
+        border-radius: 2.5px;
+        background: #ffffff;
+        animate height { duration: 160ms; easing: ease-out; }
     }
     ta := TouchArea {
         pointer-event(e) => {
@@ -82,81 +135,35 @@ component SeekBar inherits Rectangle {
     }
 }
 
-/// Bottom sheet listing audio or subtitle tracks (or speeds).
-export component TrackSheet inherits Rectangle {
-    in property <string> title;
-    in property <[Track]> tracks;
-    in property <length> bottom-inset;
-    callback pick(Track);
-    callback close();
-    callback step(int, bool);      // which, more
-    background: Theme.scrim;
-    TouchArea { clicked => { root.close(); } }
+/// What a swipe does: how loud, how bright. The bar is the pill itself.
+component Level inherits Rectangle {
+    in property <float> level;
+    in property <image> icon;
+    in property <string> text;
+    width: 232px; height: 50px; border-radius: 25px; clip: true;
+    background: #0d0b10b8;
+    // (the words are there twice: white where the bar isn't, dark where it is)
+    white := Text { x: parent.width - self.width - 18px; text: root.text; font-family: Theme.font; font-size: 15px; font-weight: Type.medium; color: #ffffff; }
     Rectangle {
-        y: parent.height - self.height;
-        height: min(parent.height * 0.7, list.preferred-height + 64px + root.bottom-inset);
-        width: min(parent.width, 640px);
-        x: (parent.width - self.width) / 2;
-        background: Theme.surface-container-high;
-        border-top-left-radius: Theme.corner-xl;
-        border-top-right-radius: Theme.corner-xl;
-        TouchArea {}   // swallow taps on the sheet itself
-        VerticalLayout {
-            padding-bottom: root.bottom-inset;
-            Rectangle {   // drag handle
-                height: 24px;
-                Rectangle { width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant.with-alpha(0.4); }
-            }
-            HorizontalLayout { padding-left: 24px; Label {
-                text: root.title;
-                font-size: Type.title-medium;
-                font-weight: Type.medium;
-                height: 40px;
-                vertical-alignment: center;
-            } }
-            Flickable {
-                content-height: list.preferred-height;
-                list := VerticalLayout {
-                    for t in root.tracks: Rectangle {
-                        height: t.detail != "" ? 64px : 52px;
-                        StateLayer { pressed: rta.pressed; }
-                        HorizontalLayout {
-                            padding-left: 24px;
-                            padding-right: 24px;
-                            spacing: 16px;
-                            Rectangle {
-                                width: 24px;
-                                if t.selected: Image { source: Icons.check; width: 24px; height: 24px; colorize: Theme.primary; }
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                horizontal-stretch: 1;
-                                Label { text: t.title; font-size: Type.body-large; color: t.selected ? Theme.primary : Theme.on-surface; overflow: elide; }
-                                if t.detail != "": Label { text: t.detail; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
-                            }
-                        }
-                        rta := TouchArea { enabled: t.kind != "step"; clicked => { root.pick(t); } }
-                        if t.kind == "step": HorizontalLayout {
-                            alignment: end;
-                            padding-right: 16px;
-                            spacing: 8px;
-                            for more in [false, true]: Rectangle {
-                                width: 48px;
-                                Rectangle { width: 40px; height: 40px; border-radius: 20px; background: Theme.surface-container-highest; Image { source: more ? Icons.add : Icons.remove; width: 22px; height: 22px; colorize: Theme.on-surface; } StateLayer { border-radius: 20px; pressed: sta.pressed; } }
-                                sta := TouchArea { clicked => { root.step(t.id, more); } }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        x: 0; width: max(50px, parent.width * clamp(root.level, 0, 1)); background: #ffffff; border-radius: 25px; clip: true;
+        Image { x: 14px; source: root.icon; width: 23px; height: 23px; colorize: #16121a; }
+        Text { x: white.x; y: white.y; text: root.text; font-family: Theme.font; font-size: 15px; font-weight: Type.medium; color: #16121a; }
     }
 }
 
+component Answer inherits Rectangle {
+    in property <string> text;
+    in property <bool> strong;
+    callback clicked;
+    width: w.preferred-width + 40px; height: 48px; border-radius: 24px;
+    background: root.strong ? Theme.primary : Theme.secondary-container;
+    StateLayer { border-radius: 24px; pressed: a.pressed; }
+    w := Text { text: root.text; font-family: Theme.font; font-size: 15px; font-weight: Type.medium; color: root.strong ? Theme.on-primary : Theme.on-secondary-container; }
+    a := TouchArea { clicked => { root.clicked(); } }
+}
+
 component Player inherits Rectangle {
-    property <bool> narrow: root.width < 440px;   // upright: everything in the bottom row has to fit
-    // picture & state (set by Rust)
-    in property <image> frame;
+    // ---- what Rust says ----
     in property <string> title;
     in property <string> subtitle;
     in property <string> loading-text: "Loading…";
@@ -169,27 +176,26 @@ component Player inherits Rectangle {
     in property <string> error;
     in property <bool> controls: true;
     in property <bool> locked;
-    in property <string> hud;           // big centre text while swiping ("+1:20", "Volume 60 %")
-    in property <float> hud-level: -1;  // 0..1 shows a level bar (volume / brightness)
+    in property <string> hud;           // big text while swiping ("+1:20", "60 %")
+    in property <float> hud-level: -1;  // 0..1 shows a level (volume / brightness)
     in property <string> hud-icon: "";  // "volume" | "brightness" | "speed"
     in property <int> ripple-side;      // -1 left, 1 right, 0 none (double-tap skip)
     in property <string> ripple-text;
     in property <string> speed-label: "1×";
     in property <string> quality-label;  // "720p" (YouTube, where there's a choice)
     in property <bool> has-next;
+    in property <bool> has-prev;
     in property <string> next-title;
     in property <bool> show-next-card;
-    in property <[Track]> sheet-tracks;
-    in property <string> sheet: "";      // "" | "audio" | "sub" | "speed" | "more"
-    in property <string> aspect-label: "Fit";
     in property <length> top-inset;
     in property <length> bottom-inset;
     in property <length> side-inset;
     in-out property <float> seek-preview: -1;
     /// The small player at the top of a YouTube watch page.
     in property <bool> compact;
-    /// Marks on the seek bar (SponsorBlock parts that are skipped), as fractions 0..1: [start, end, …]
-    in property <[float]> marks;
+    in property <bool> can-retry;
+    in property <string> elsewhere;       // a link that opens it in another app (YouTube)
+    in property <bool> can-sign-in;       // signing in to YouTube would help
 
     callback touch(string, length, length);   // "down" | "move" | "up" | "cancel", x, y
     callback pinch(float);                    // scale while pinching; -1 when the fingers lift
@@ -197,20 +203,29 @@ component Player inherits Rectangle {
     callback skip(float);
     callback seek(float);
     callback close();
-    callback open-sheet(string);
-    callback pick(Track);
+    callback open(string);
     callback toggle-lock();
     callback cycle-aspect();
     callback pip();
     callback next();
+    callback prev();
     callback rotate();
     callback fullscreen();
     callback retry();
-    in property <bool> can-retry;
-    in property <string> elsewhere;       // a link that opens it in another app (YouTube)
-    in property <bool> can-sign-in;       // signing in to YouTube would help
     callback sign-in();
     callback open-elsewhere();
+
+    property <bool> wide: root.width > root.height && !root.compact;
+    /// The small window over other apps: only the picture.
+    property <bool> tiny: !root.compact && (root.height < 230px || root.width < 230px);
+    property <length> edge: (root.compact ? 12px : root.wide ? 28px : 18px) + root.side-inset;
+    property <bool> sliding: root.seek-preview >= 0;
+    property <bool> show: root.controls && PlayerState.sheet == "" && !root.locked && root.error == "" && !root.tiny;
+    // (they come and go softly)
+    property <float> seen: root.show ? 1 : 0;
+    animate seen { duration: 170ms; easing: ease-in-out; }
+    /// The space the bar and the buttons under it take, from the bottom.
+    property <length> foot: root.bottom-inset + (root.compact ? 58px : root.wide ? 116px : 152px);
 
     // The picture is drawn underneath by mpv (whole window), so the player itself is see-through.
     background: transparent;
@@ -232,69 +247,182 @@ component Player inherits Rectangle {
         }
     }
 
-    // Double-tap ripple: "+10 s" on the side that was tapped.
-    if root.ripple-side != 0: Rectangle {
-        x: root.ripple-side < 0 ? 0 : parent.width * 0.6;
-        width: parent.width * 0.4;
-        height: parent.height;
-        background: #ffffff14;
-        border-top-right-radius: root.ripple-side < 0 ? parent.height / 2 : 0;
-        border-bottom-right-radius: root.ripple-side < 0 ? parent.height / 2 : 0;
-        border-top-left-radius: root.ripple-side > 0 ? parent.height / 2 : 0;
-        border-bottom-left-radius: root.ripple-side > 0 ? parent.height / 2 : 0;
+    // On a TV: the picture is there, this is the remote.
+    if PlayerState.cast-name != "" && !root.tiny: Rectangle {
+        background: #0b090d;
+        if PlayerState.has-art: Image { width: 100%; height: 100%; source: PlayerState.art; image-fit: cover; opacity: 0.28; }
         VerticalLayout {
-            alignment: center;
-            spacing: 4px;
-            Image { source: root.ripple-side < 0 ? Icons.replay-10 : Icons.forward-10; height: 32px; colorize: #ffffff; }
-            Label { text: root.ripple-text; color: #ffffff; font-size: Type.label-large; horizontal-alignment: center; }
+            y: root.compact ? 40px : root.wide ? 78px : root.height * 0.2; height: 60px; alignment: center; spacing: 4px;
+            Image { source: Icons.cast-connected; height: 26px; colorize: Theme.primary; }
+            Label { text: PlayerState.cast-name; color: #ffffff; font-size: 15px; font-weight: Type.medium; horizontal-alignment: center; overflow: elide; }
+        }
+        TouchArea { }
+    }
+
+    // Double-tap: "+10 s" on the side that was tapped.
+    if root.ripple-side != 0: Rectangle {
+        x: root.ripple-side < 0 ? -parent.width * 0.08 : parent.width * 0.66;
+        width: parent.width * 0.42;
+        y: -parent.height * 0.1;
+        height: parent.height * 1.2;
+        background: #ffffff1c;
+        border-radius: self.height / 2;
+        VerticalLayout {
+            alignment: center; spacing: 6px;
+            Image { source: root.ripple-side < 0 ? Icons.replay-10 : Icons.forward-10; height: 40px; colorize: #ffffff; }
+            Label { text: root.ripple-text; color: #ffffff; font-size: 16px; font-weight: Type.medium; horizontal-alignment: center; }
         }
     }
 
-    // Swipe feedback (seek / volume / brightness / 2× speed).
-    if root.hud != "": Rectangle {
-        width: hud-col.preferred-width + 40px;
-        height: hud-col.preferred-height + 24px;
-        x: (parent.width - self.width) / 2;
-        y: root.top-inset + 72px;
-        border-radius: Theme.corner-l;
-        background: #000000a8;
-        hud-col := VerticalLayout {
-            alignment: center;
-            spacing: 8px;
-            HorizontalLayout {
-                alignment: center;
-                spacing: 8px;
-                if root.hud-icon != "": Image {
-                    source: root.hud-icon == "volume" ? Icons.volume-up : root.hud-icon == "brightness" ? Icons.brightness-medium : Icons.fast-forward;
-                    width: 24px; height: 24px; colorize: #ffffff;
-                }
-                Label { text: root.hud; color: #ffffff; font-size: Type.title-medium; font-weight: Type.medium; }
-            }
-            if root.hud-level >= 0: Rectangle {
-                width: 160px;
-                height: 4px;
-                border-radius: 2px;
-                background: #ffffff40;
-                Rectangle { x: 0; width: parent.width * root.hud-level; border-radius: 2px; background: Theme.primary; }
-            }
-        }
-    }
+    // ---------------- controls ----------------
+    if root.seen > 0: Rectangle {
+        opacity: root.seen;
+        // A dimmed picture, darker where something is written.
+        Rectangle { background: #00000052; }
+        Rectangle { y: 0; height: min(parent.height * 0.5, root.top-inset + 120px); background: @linear-gradient(180deg, #0000008c 0%, #00000000 100%); }
+        Rectangle { y: parent.height - self.height; height: min(parent.height * 0.6, root.foot + 60px); background: @linear-gradient(0deg, #000000a8 0%, #00000000 100%); }
+        if !root.sliding: Rectangle { width: 460px; height: 460px; background: @radial-gradient(circle, #00000066 0%, #00000000 68%); }
 
-    // Loading spinner substitute: "Loading…" pill (no animation needed to be clear).
-    if root.loading && root.error == "": Rectangle {
-        width: max(120px, lt.preferred-width + 40px);
-        height: 40px;
-        border-radius: 20px;
-        background: #000000a0;
-        lt := Label { text: root.loading-text; color: #ffffff; horizontal-alignment: center; }
-    }
-    if root.loading && root.loading-slow && root.error == "": VerticalLayout {
-        y: parent.height / 2 + 36px;
-        height: self.preferred-height;
-        padding-left: 32px; padding-right: 32px;
-        spacing: 14px;
-        Label { text: "Hardly anyone is sharing this one right now. Another source is probably faster."; color: #ffffff; wrap: word-wrap; horizontal-alignment: center; }
+        // The time and the battery, now that the phone's own bar is away.
+        if !root.compact && !root.wide && root.top-inset >= 18px: HorizontalLayout {
+            y: (root.top-inset - 18px) / 2 + 2px; height: 18px; padding-left: 26px; padding-right: 26px;
+            Label { text: PlayerState.clock; color: #ffffff; font-size: 13px; font-weight: Type.medium; }
+            Rectangle { }
+            Label { text: PlayerState.battery; color: #ffffff; font-size: 13px; font-weight: Type.medium; }
+        }
+
+        // ---- the top ----
         HorizontalLayout {
+            y: root.top-inset + (root.compact ? 6px : root.wide ? 14px : 8px);
+            height: 48px;
+            padding-left: root.edge - 12px;
+            padding-right: root.edge - (root.compact ? 2px : 6px);
+            spacing: 4px;
+            IconButton { icon: root.compact ? Icons.keyboard-arrow-down : Icons.arrow-back-ios-new; icon-size: root.compact ? 28px : 22px; ink: #ffffff; clicked => { root.close(); } }
+            if root.compact: Rectangle { }
+            if !root.compact: VerticalLayout {
+                horizontal-stretch: 1; alignment: center;
+                Label { text: root.title; color: #ffffff; font-family: Theme.display; font-weight: Type.bold; font-size: root.wide ? 20px : 18px; overflow: elide; }
+                if root.subtitle != "": Label { text: root.subtitle; color: #ffffffb8; font-size: 13px; overflow: elide; }
+            }
+            if root.wide: VerticalLayout {
+                alignment: center; padding-right: 14px; padding-left: 12px;
+                Label { text: PlayerState.clock + "   " + PlayerState.battery; color: #ffffffd0; font-size: 13px; font-weight: Type.medium; }
+            }
+            VerticalLayout { alignment: center; Pill {
+                if PlayerState.can-cast: PillButton { icon: PlayerState.cast-name != "" ? Icons.cast-connected : Icons.cast; on: PlayerState.cast-name != ""; clicked => { root.open("cast"); } }
+                if root.quality-label != "": PillButton { text: root.quality-label; clicked => { root.open("quality"); } }
+                PillButton { icon: Icons.subtitles; clicked => { root.open("sub"); } }
+                PillButton { icon: Icons.tune; clicked => { root.open("more"); } }
+            } }
+        }
+
+        // ---- the middle ----
+        if !root.sliding: HorizontalLayout {
+            // (sideways a little higher: two lines of subtitles fit between these and the bar)
+            y: (parent.height - self.height) / 2 - (root.wide ? 26px : root.compact ? 4px : 0px);
+            height: 84px;
+            alignment: center;
+            spacing: root.wide ? 34px : root.compact ? 24px : 10px;
+            if !root.compact && (root.has-prev || root.has-next): VerticalLayout { alignment: center; Sign { opacity: root.has-prev ? 1 : 0.3; size: 34px; icon: Icons.skip-previous-fill; clicked => { if root.has-prev { root.prev(); } } } }
+            VerticalLayout { alignment: center; Sign { size: root.compact ? 32px : 38px; icon: Icons.replay-10; clicked => { root.skip(-10); } } }
+            VerticalLayout { alignment: center; Rectangle {
+                width: root.compact ? 60px : 78px; height: self.width;
+                if !root.loading: PlayButton { size: parent.width; paused: root.paused; again: PlayerState.ended; clicked => { root.toggle-play(); } }
+            } }
+            VerticalLayout { alignment: center; Sign { size: root.compact ? 32px : 38px; icon: Icons.forward-10; clicked => { root.skip(10); } } }
+            if !root.compact && (root.has-prev || root.has-next): VerticalLayout { alignment: center; Sign { opacity: root.show-next-card && root.wide ? 0 : root.has-next ? 1 : 0.3; size: 34px; icon: Icons.skip-next-fill; clicked => { if root.has-next { root.next(); } } } }
+        }
+
+        // ---- the bottom ----
+        // The chapter you're in, and when it's over.
+        if !root.compact && !root.sliding && (root.wide || !(root.show-next-card && root.has-next)): HorizontalLayout {   // (upright, "Up next" lies there)
+            y: parent.height - root.foot - 26px; height: 34px;
+            padding-left: root.edge - 2px; padding-right: root.edge;
+            spacing: 12px;
+            if PlayerState.has-chapters: Rectangle {
+                width: min(ch.preferred-width, root.width * 0.5);
+                border-radius: 17px;
+                ch := HorizontalLayout {
+                    padding-left: 2px; spacing: 2px; alignment: start;
+                    Label { text: PlayerState.chapter != "" ? PlayerState.chapter : "Chapters"; color: #ffffff; font-size: 14px; font-weight: Type.medium; max-width: root.width * 0.42; overflow: elide; }
+                    Image { source: Icons.chevron-right; width: 20px; colorize: #ffffffb0; }
+                }
+                TouchArea { clicked => { root.open("chapters"); } }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Label { text: PlayerState.skip-label == "" && !(root.show-next-card && root.has-next) ? PlayerState.ends : ""; color: #ffffffb8; font-size: 13px; }
+        }
+        // The bar, with the time on both sides of it (upright: under it).
+        HorizontalLayout {
+            y: parent.height - (root.compact ? root.bottom-inset + 36px : root.foot + (root.wide ? 2px : 4px) - 8px);
+            height: 40px;
+            padding-left: root.edge; padding-right: root.edge;
+            spacing: 14px;
+            if root.wide: Label { text: root.fmt(root.sliding ? root.seek-preview : root.position); color: #ffffff; font-size: 14px; font-weight: Type.medium; min-width: 48px; vertical-alignment: center; }
+            SeekBar {
+                horizontal-stretch: 1;
+                position: root.position; duration: root.duration; buffered: root.buffered;
+                pieces: PlayerState.pieces; marks: PlayerState.marks; slim: root.compact; held: root.seek-preview;
+                seeking(t) => { root.seek-preview = t; }
+                seek(t) => { root.seek-preview = -1; root.seek(t); }
+                let-go => { root.seek-preview = -1; }
+            }
+            if root.wide: Label { text: root.left(); color: #ffffff; font-size: 14px; font-weight: Type.medium; min-width: 54px; horizontal-alignment: right; vertical-alignment: center; }
+        }
+        if !root.wide: HorizontalLayout {
+            y: parent.height - (root.compact ? root.bottom-inset + 56px : root.foot - 32px);
+            height: 24px;
+            padding-left: root.edge; padding-right: root.edge;
+            Label { text: root.fmt(root.sliding ? root.seek-preview : root.position) + (root.compact ? "  /  " + root.fmt(root.duration) : ""); color: #ffffff; font-size: 13px; font-weight: Type.medium; vertical-alignment: center; }
+            if root.compact && PlayerState.has-chapters: Rectangle { horizontal-stretch: 1; Label { x: 0; width: parent.width - 48px; text: "  ·  " + PlayerState.chapter; color: #ffffffc0; font-size: 13px; overflow: elide; } TouchArea { clicked => { root.open("chapters"); } } }
+            if !(root.compact && PlayerState.has-chapters): Rectangle { horizontal-stretch: 1; }
+            if !root.compact: Label { text: root.left(); color: #ffffff; font-size: 13px; font-weight: Type.medium; vertical-alignment: center; }
+        }
+        if root.compact: IconButton { x: parent.width - self.width - 4px; y: parent.height - root.bottom-inset - 70px; icon: Icons.fullscreen; icon-size: 28px; ink: #ffffff; clicked => { root.fullscreen(); } }
+        if !root.compact: HorizontalLayout {
+            y: parent.height - root.bottom-inset - (root.wide ? 14px : 18px) - 46px;
+            height: 46px;
+            padding-left: root.edge - 6px; padding-right: root.edge - 6px;
+            Pill {
+                PillButton { icon: Icons.lock-open; clicked => { root.toggle-lock(); } }
+                PillButton { icon: Icons.fit-screen; clicked => { root.cycle-aspect(); } }
+                PillButton { text: root.speed-label; clicked => { root.open("speed"); } }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Pill {
+                if PlayerState.has-episodes: PillButton { icon: Icons.video-library; clicked => { root.open("episodes"); } }
+                PillButton { icon: Icons.pip; clicked => { root.pip(); } }
+                if !PlayerState.can-shrink: PillButton { icon: Icons.screen-rotation; clicked => { root.rotate(); } }
+                if PlayerState.can-shrink: PillButton { icon: Icons.fullscreen-exit; clicked => { root.fullscreen(); } }
+            }
+        }
+    }
+
+    // Swiping, holding, and short messages ("Fill").
+    if root.hud != "" && !root.tiny: Rectangle {
+        y: root.compact ? 14px : root.top-inset + (root.wide ? 30px : 84px);
+        height: 50px;
+        if root.hud-level >= 0: Level { level: root.hud-level; text: root.hud; icon: root.hud-icon == "volume" ? (root.hud-level < 0.4 ? Icons.volume-down : Icons.volume-up) : Icons.brightness-medium; }
+        if root.hud-level < 0: Rectangle {
+            width: said.preferred-width; height: 44px; border-radius: 22px; background: #0d0b10b8;
+            said := HorizontalLayout {
+                padding-left: 20px; padding-right: 20px; spacing: 8px;
+                if root.hud-icon != "": Image { source: root.hud-icon == "volume" ? Icons.volume-up : root.hud-icon == "brightness" ? Icons.brightness-medium : root.hud-icon == "photo" ? Icons.photo-camera : root.hud-icon == "sleep" ? Icons.bedtime : root.hud-icon == "repeat" ? Icons.repeat : Icons.fast-forward; width: 22px; colorize: #ffffff; }
+                Label { text: root.hud; color: #ffffff; font-size: 15px; font-weight: Type.medium; vertical-alignment: center; }
+            }
+        }
+    }
+
+    // Nothing to see yet.
+    if root.loading && root.error == "" && !root.tiny: VerticalLayout {
+        property <length> up: root.wide ? 26px : root.compact ? 4px : 0px;
+        y: root.height / 2 - 34px - self.up; height: self.preferred-height; spacing: 12px;
+        padding-left: 32px; padding-right: 32px;
+        HorizontalLayout { alignment: center; Turning { width: root.compact ? 52px : 68px; height: self.width; } }
+        Label { text: root.loading-text; color: #ffffff; font-size: 14px; font-weight: Type.medium; horizontal-alignment: center; wrap: word-wrap; }
+        if root.loading-slow: Label { text: "Hardly anyone is sharing this one right now. Another source is probably faster."; color: #ffffffd0; wrap: word-wrap; horizontal-alignment: center; }
+        if root.loading-slow: HorizontalLayout {
             alignment: center;
             Rectangle {
                 width: 220px; height: 48px; border-radius: 24px; background: Theme.primary;
@@ -304,160 +432,26 @@ component Player inherits Rectangle {
         }
     }
 
-    if root.error != "": VerticalLayout {
-        alignment: center;
-        padding: root.compact ? 12px : 32px;
-        spacing: root.compact ? 10px : 16px;
-        if !root.compact: Image { source: Icons.error; height: 40px; colorize: Theme.error; }
-        Label { text: root.error; color: #ffffff; wrap: word-wrap; horizontal-alignment: center; font-size: root.compact ? Type.body-medium : Type.body-large; }
-        HorizontalLayout {
-            alignment: center;
-            spacing: root.compact ? 8px : 12px;
-            Rectangle {
-                width: root.elsewhere != "" ? 80px : 120px; height: 48px; border-radius: 24px; background: root.can-retry ? Theme.secondary-container : Theme.primary;
-                Label { text: "Close"; color: root.can-retry ? Theme.on-secondary-container : Theme.on-primary; font-weight: Type.medium; }
-                TouchArea { clicked => { root.close(); } }
-            }
-            if root.elsewhere != "" && !root.can-sign-in: Rectangle {
-                width: root.compact ? 96px : 128px; height: 48px; border-radius: 24px; background: Theme.secondary-container;
-                Label { text: root.compact ? "YouTube" : "YouTube app"; color: Theme.on-secondary-container; font-weight: Type.medium; }
-                TouchArea { clicked => { root.open-elsewhere(); } }
-            }
-            if root.can-retry: Rectangle {
-                width: root.elsewhere != "" ? 104px : 120px; height: 48px; border-radius: 24px; background: root.can-sign-in ? Theme.secondary-container : Theme.primary;
-                Label { text: "Try again"; color: root.can-sign-in ? Theme.on-secondary-container : Theme.on-primary; font-weight: Type.medium; }
-                TouchArea { clicked => { root.retry(); } }
-            }
-            if root.can-sign-in: Rectangle {
-                width: 104px; height: 48px; border-radius: 24px; background: Theme.primary;
-                Label { text: "Sign in"; color: Theme.on-primary; font-weight: Type.medium; }
-                TouchArea { clicked => { root.sign-in(); } }
-            }
-        }
-    }
-
-    // ---------------- controls ----------------
-    if root.controls && !root.locked && root.error == "": Rectangle {
-        // top scrim + bar
+    if root.error != "" && !root.tiny: Rectangle {
+        background: #000000a0;
+        TouchArea { }
         Rectangle {
-            y: 0;
-            height: root.top-inset + (root.compact ? 56px : 96px);
-            background: @linear-gradient(180deg, #000000b0 0%, #00000000 100%);
-        }
-        Rectangle {
-            y: parent.height - self.height;
-            height: root.bottom-inset + (root.compact ? 64px : 150px);
-            background: @linear-gradient(0deg, #000000c0 0%, #00000000 100%);
-        }
-        HorizontalLayout {
-            y: root.top-inset;
-            height: 48px;
-            padding-left: 4px + root.side-inset;
-            padding-right: 4px + root.side-inset;
-            IconButton { icon: root.compact ? Icons.keyboard-arrow-down : Icons.arrow-back; ink: #ffffff; clicked => { root.close(); } }
-            if root.compact: Rectangle { horizontal-stretch: 1; }
-            if !root.compact: VerticalLayout {
-                horizontal-stretch: 1;
+            width: min(parent.width - (root.compact ? 0px : 40px), 480px);
+            height: root.compact ? parent.height : trouble.preferred-height;
+            border-radius: root.compact ? 0px : 28px;
+            background: root.compact ? transparent : Theme.surface-container;
+            trouble := VerticalLayout {
                 alignment: center;
-                padding-left: 4px;
-                Label { text: root.title; color: #ffffff; font-size: Type.title-medium; font-weight: Type.medium; overflow: elide; }
-                if root.subtitle != "": Label { text: root.subtitle; color: #ffffffb0; font-size: Type.body-small; overflow: elide; }
-            }
-            if root.quality-label != "": Rectangle {
-                width: 60px;
-                Label { y: 0; height: 48px; vertical-alignment: center; text: root.quality-label; color: #ffffff; font-size: Type.label-large; font-weight: Type.medium; }
-                TouchArea { clicked => { root.open-sheet("quality"); } }
-            }
-            IconButton { icon: Icons.subtitles; ink: #ffffff; clicked => { root.open-sheet("sub"); } }
-            IconButton { icon: Icons.graphic-eq; ink: #ffffff; clicked => { root.open-sheet("audio"); } }
-            IconButton { icon: Icons.more-vert; ink: #ffffff; clicked => { root.open-sheet("more"); } }
-        }
-
-        // centre: −10 · play/pause · +10 (the loading message takes this place while loading)
-        if !root.loading && !(root.seek-preview >= 0 && PlayerState.has-peek): HorizontalLayout {
-            // (sideways a little higher: two lines of subtitles fit between these and the slider)
-            y: (parent.height - 72px) / 2 - (!root.compact && root.height < 480px ? 16px : 0px);
-            height: 72px;
-            alignment: center;
-            spacing: root.compact ? 40px : 28px;
-            VerticalLayout { alignment: center; CenterButton { icon: Icons.replay-10; clicked => { root.skip(-10); } } }
-            CenterButton {
-                icon: root.paused ? Icons.play-arrow-fill : Icons.pause-fill;
-                size: 72px;
-                icon-size: 40px;
-                clicked => { root.toggle-play(); }
-            }
-            VerticalLayout { alignment: center; CenterButton { icon: Icons.forward-10; clicked => { root.skip(10); } } }
-        }
-
-        // bottom: time · seek bar · time; then the action row
-        VerticalLayout {
-            y: parent.height - self.height - root.bottom-inset;
-            height: root.compact ? 44px : 104px;
-            padding-left: (root.compact ? 12px : 16px) + root.side-inset;
-            padding-right: (root.compact ? 4px : 16px) + root.side-inset;
-            HorizontalLayout {
-                spacing: 12px;
-                Label {
-                    text: root.fmt(root.seek-preview >= 0 ? root.seek-preview : root.position);
-                    color: #ffffff; font-size: Type.label-large; vertical-alignment: center; min-width: 44px;
-                }
-                Rectangle {
-                    horizontal-stretch: 1;
-                    SeekBar {
-                        width: parent.width;
-                        height: parent.height;
-                        position: root.position;
-                        duration: root.duration;
-                        buffered: root.buffered;
-                        seeking(t) => { root.seek-preview = t; }
-                        seek(t) => { root.seek-preview = -1; root.seek(t); }
-                        let-go => { root.seek-preview = -1; }
-                    }
-                    // where a chapter begins: a gap in the bar
-                    for c in PlayerState.chapters: Rectangle { visible: abs(c - root.position / max(1, root.duration)) * parent.width > 10px; x: parent.width * c - 1.5px; width: 3px; y: (parent.height - 6px) / 2; height: 6px; background: #000000d0; }
-                    // SponsorBlock parts (skipped automatically)
-                    for m[i] in root.marks: Rectangle {
-                        visible: Math.mod(i, 2) == 0 && i + 1 < root.marks.length;
-                        x: parent.width * m;
-                        width: max(2px, parent.width * ((i + 1 < root.marks.length ? root.marks[i + 1] : m) - m));
-                        y: (parent.height - 4px) / 2;
-                        height: 4px;
-                        background: #00d400;
-                    }
-                }
-                Label {
-                    text: root.duration > 0 ? "-" + root.fmt(max(0, root.duration - (root.seek-preview >= 0 ? root.seek-preview : root.position))) : "";
-                    color: #ffffff; font-size: Type.label-large; vertical-alignment: center; min-width: 52px; horizontal-alignment: right;
-                }
-                if root.compact: IconButton { icon: Icons.fullscreen; ink: #ffffff; y: (parent.height - self.height) / 2; clicked => { root.fullscreen(); } }
-            }
-            if !root.compact: HorizontalLayout {
-                height: 56px;
-                spacing: root.narrow ? 0px : 4px;
-                IconButton { width: root.narrow ? 42px : 48px; icon: Icons.lock-open; ink: #ffffff; clicked => { root.toggle-lock(); } }
-                IconButton { width: root.narrow ? 42px : 48px; icon: Icons.aspect-ratio; ink: #ffffff; clicked => { root.cycle-aspect(); } }
-                Rectangle {
-                    width: root.narrow ? 48px : 56px;
-                    Label { text: root.speed-label; color: #ffffff; font-size: Type.label-large; font-weight: Type.medium; }
-                    TouchArea { clicked => { root.open-sheet("speed"); } }
-                }
-                IconButton { width: root.narrow ? 42px : 48px; icon: Icons.screen-rotation; ink: #ffffff; clicked => { root.rotate(); } }
-                if PlayerState.can-shrink: IconButton { width: root.narrow ? 42px : 48px; icon: Icons.fullscreen-exit; ink: #ffffff; clicked => { root.fullscreen(); } }
-                IconButton { width: root.narrow ? 42px : 48px; icon: Icons.picture-in-picture-alt; ink: #ffffff; clicked => { root.pip(); } }
-                Rectangle { horizontal-stretch: 1; }
-                if root.has-next: Rectangle {
-                    width: root.narrow ? 48px : next-row.preferred-width + 24px;
-                    height: 40px;
-                    y: 8px;
-                    border-radius: 20px;
-                    background: #ffffff26;
-                    next-row := HorizontalLayout {
-                        padding-left: 12px; padding-right: 12px; spacing: 4px; alignment: center;
-                        if root.width > 480px: Label { text: "Next"; color: #ffffff; font-weight: Type.medium; vertical-alignment: center; }
-                        Image { source: Icons.skip-next-fill; width: 20px; height: 20px; colorize: #ffffff; y: (parent.height - 20px) / 2; }
-                    }
-                    TouchArea { clicked => { root.next(); } }
+                padding: root.compact ? 14px : 26px;
+                spacing: root.compact ? 12px : 18px;
+                Text { text: root.error; font-family: Theme.font; color: #ffffff; wrap: word-wrap; horizontal-alignment: center; font-size: root.compact ? 14px : 16px; }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    Answer { text: "Close"; strong: !root.can-retry; clicked => { root.close(); } }
+                    if root.elsewhere != "" && !root.can-sign-in: Answer { text: root.compact ? "YouTube" : "YouTube app"; clicked => { root.open-elsewhere(); } }
+                    if root.can-retry: Answer { text: "Try again"; strong: !root.can-sign-in; clicked => { root.retry(); } }
+                    if root.can-sign-in: Answer { text: "Sign in"; strong: true; clicked => { root.sign-in(); } }
                 }
             }
         }
@@ -465,101 +459,82 @@ component Player inherits Rectangle {
 
     // Dragging: the picture at that place, above your finger.
     property <float> peek-frac: root.duration > 0 ? clamp(root.seek-preview / root.duration, 0, 1) : 0;
-    if root.seek-preview >= 0 && PlayerState.has-peek && root.error == "": Rectangle {
-        property <length> bar-x: (root.compact ? 12px : 16px) + root.side-inset + 56px;
-        property <length> bar-w: root.width - 2 * self.bar-x - (root.compact ? 48px : 8px);
-        width: root.compact ? 144px : 176px;
-        height: self.width * PlayerState.peek-h / max(1, PlayerState.peek-w);
+    if root.sliding && root.error == "" && !root.tiny: Rectangle {
+        property <length> bar-x: root.edge + (root.wide ? 62px : 0px);
+        property <length> bar-w: root.width - 2 * self.bar-x;
+        property <bool> pic: PlayerState.has-peek;
+        width: self.pic ? (root.compact ? 150px : root.wide ? 216px : 196px) : max(84px, at.preferred-width + 32px);
+        height: self.pic ? pic-h + 34px : 40px;
+        property <length> pic-h: (self.width - 8px) * PlayerState.peek-h / max(1, PlayerState.peek-w);
         x: clamp(self.bar-x + self.bar-w * root.peek-frac - self.width / 2, 8px + root.side-inset, root.width - self.width - 8px - root.side-inset);
-        y: parent.height - root.bottom-inset - (root.compact ? 50px : 116px) - self.height;
-        border-radius: 12px;
-        clip: true;
-        background: #000000;
-        Image {
-            width: parent.width; height: parent.height;
-            source: PlayerState.peek;
-            source-clip-x: PlayerState.peek-x; source-clip-y: PlayerState.peek-y; source-clip-width: PlayerState.peek-w; source-clip-height: PlayerState.peek-h;
-            image-fit: cover;
+        y: parent.height - (root.compact ? root.bottom-inset + 44px : root.foot + 8px) - self.height;
+        border-radius: 20px;
+        background: #0d0b10e0;
+        if self.pic: Rectangle {
+            y: 4px; width: parent.width - 8px; height: parent.pic-h; border-radius: 16px; clip: true;
+            Image {
+                width: 100%; height: 100%; source: PlayerState.peek; image-fit: cover;
+                source-clip-x: PlayerState.peek-x; source-clip-y: PlayerState.peek-y; source-clip-width: PlayerState.peek-w; source-clip-height: PlayerState.peek-h;
+            }
         }
-        Rectangle { border-width: 1.5px; border-color: #ffffffa0; border-radius: 12px; }
-        Rectangle { y: parent.height - 24px; height: 24px; background: #000000a0; Label { text: root.fmt(root.seek-preview) + (PlayerState.chapter != "" ? "  " + PlayerState.chapter : ""); color: #ffffff; font-size: Type.label-medium; horizontal-alignment: center; overflow: elide; width: parent.width - 12px; } }
-    }
-
-    // The chapter you're in: tap for all of them.
-    if !(root.seek-preview >= 0 && PlayerState.has-peek) && root.controls && !root.locked && !root.compact && PlayerState.has-chapters && root.error == "": Rectangle {
-        x: 16px + root.side-inset;
-        y: parent.height - root.bottom-inset - 104px - self.height - 4px;
-        height: 36px;
-        width: min(ch-row.preferred-width, parent.width - 32px - 2 * root.side-inset - (PlayerState.skip-label != "" ? 180px : 0px));
-        border-radius: 18px;
-        background: #00000080;
-        clip: true;
-        ch-row := HorizontalLayout {
-            padding-left: 12px; padding-right: 14px; spacing: 8px; alignment: start;
-            Image { source: Icons.toc; width: 20px; height: 20px; colorize: #ffffff; y: 8px; }
-            Label { text: PlayerState.chapter != "" ? PlayerState.chapter : "Chapters"; color: #ffffff; font-size: Type.body-medium; vertical-alignment: center; }
+        at := Text {
+            y: parent.height - (parent.pic ? 17px : 20px) - self.height / 2; width: parent.pic ? parent.width - 20px : self.preferred-width;
+            text: root.fmt(root.seek-preview) + (PlayerState.chapter != "" ? "  " + PlayerState.chapter : "");
+            font-family: Theme.font; font-size: 14px; font-weight: Type.medium; color: #ffffff; horizontal-alignment: center; overflow: elide;
         }
-        TouchArea { clicked => { root.open-sheet("chapters"); } }
     }
 
     // "Skip intro": there for ten seconds, and with the controls as long as the part lasts.
-    if PlayerState.skip-label != "" && (PlayerState.skip-fresh || root.controls) && !root.locked && !(root.show-next-card && root.has-next && !root.compact): Rectangle {
-        x: parent.width - self.width - 16px - root.side-inset;
-        y: parent.height - root.bottom-inset - (root.compact ? 52px : 112px) - self.height;
+    if PlayerState.skip-label != "" && (PlayerState.skip-fresh || root.controls) && !root.locked && !root.tiny && !(root.show-next-card && root.has-next && !root.compact): Rectangle {
+        x: parent.width - self.width - root.edge;
+        y: parent.height - root.foot - (root.compact ? 0px : 4px) - self.height + (root.show ? 0px : root.wide ? 60px : 40px);
+        animate y { duration: 200ms; easing: ease-out; }
         width: sk-row.preferred-width;
-        height: 44px;
-        border-radius: 22px;
+        height: 48px;
+        border-radius: 24px;
         background: ska.pressed ? #d8d8d8 : #ffffff;
         sk-row := HorizontalLayout {
-            padding-left: 18px; padding-right: 14px; spacing: 6px; alignment: start;
-            Label { text: PlayerState.skip-label; color: #101010; font-size: Type.label-large; font-weight: Type.bold; vertical-alignment: center; }
-            Image { source: Icons.skip-next-fill; width: 22px; height: 22px; colorize: #101010; y: 11px; }
+            padding-left: 20px; padding-right: 16px; spacing: 6px; alignment: start;
+            Label { text: PlayerState.skip-label; color: #131016; font-size: 15px; font-weight: Type.medium; vertical-alignment: center; }
+            Image { source: Icons.skip-next-fill; width: 22px; colorize: #131016; }
         }
         ska := TouchArea { clicked => { PlayerState.skip-part(); } }
     }
 
-    // Lock mode: only an unlock button.
-    if root.locked && root.controls: Rectangle {
-        x: 16px + root.side-inset;
-        y: parent.height - root.bottom-inset - 72px;
-        width: 56px;
-        height: 56px;
-        border-radius: 28px;
-        background: #000000a0;
-        Image { source: Icons.lock; width: 24px; height: 24px; colorize: #ffffff; }
+    // Lock mode: only this.
+    if root.locked && root.controls && !root.tiny: Rectangle {
+        y: parent.height - root.bottom-inset - 84px;
+        width: un.preferred-width; height: 50px; border-radius: 25px;
+        background: #0d0b10b8;
+        un := HorizontalLayout { padding-left: 18px; padding-right: 22px; spacing: 10px; Image { source: Icons.lock-fill; width: 22px; colorize: #ffffff; } Label { text: "Unlock"; color: #ffffff; font-size: 15px; font-weight: Type.medium; vertical-alignment: center; } }
         TouchArea { clicked => { root.toggle-lock(); } }
     }
 
-    // "Up next" card in the last 30 seconds. (Not in the small player: it lay over its buttons, and the next one is right below.)
-    if root.show-next-card && root.has-next && !root.locked && !root.compact: Rectangle {
-        x: parent.width - self.width - 16px - root.side-inset;
-        y: parent.height - root.bottom-inset - 120px - self.height;
-        width: 260px;
-        height: 72px;
-        border-radius: Theme.corner-m;
-        background: Theme.surface-container-high;
-        HorizontalLayout {
-            padding: 12px;
-            spacing: 12px;
-            Image { source: Icons.skip-next-fill; width: 24px; height: 24px; colorize: Theme.primary; y: 12px; }
-            VerticalLayout {
-                alignment: center;
-                Label { text: "Up next"; font-size: Type.label-medium; color: Theme.on-surface-variant; }
-                Label { text: root.next-title; font-size: Type.title-small; font-weight: Type.medium; overflow: elide; }
-            }
-        }
+    // "Up next" in the last 30 seconds. (Not in the small player: it lay over its buttons, and the next one is right below.)
+    if root.show-next-card && root.has-next && !root.locked && !root.compact && !root.tiny && !root.sliding: Rectangle {
+        x: parent.width - self.width - root.edge + 6px;
+        y: parent.height - self.height - (root.show ? root.foot + 6px : root.bottom-inset + 22px);
+        animate y { duration: 200ms; easing: ease-out; }
+        width: min(root.wide && root.show ? (PlayerState.has-next-picture ? 300px : 252px) : 330px, parent.width - 2 * root.edge + 12px);   // (beside the buttons in the middle)
+        height: 84px;
+        border-radius: 26px; clip: true;
+        background: Theme.surface-container;
+        Rectangle { x: 0; width: parent.width * clamp(1 - PlayerState.next-in / 30, 0, 1); background: Theme.primary-container; animate width { duration: 1s; } }
         TouchArea { clicked => { root.next(); } }
+        HorizontalLayout {
+            padding: 10px; padding-right: 4px; spacing: 12px;
+            if PlayerState.has-next-picture: Rectangle { width: 108px; border-radius: 16px; clip: true; Image { width: 100%; height: 100%; source: PlayerState.next-picture; image-fit: cover; } }
+            if !PlayerState.has-next-picture: Image { width: 34px; source: Icons.skip-next-fill; colorize: Theme.primary; }
+            VerticalLayout {
+                alignment: center; horizontal-stretch: 1; spacing: 2px;
+                Label { text: PlayerState.next-in > 0 ? "Next in " + PlayerState.next-in + " s" : "Up next"; font-size: 12px; color: Theme.on-surface-variant; }
+                Label { text: root.next-title; font-size: 15px; font-weight: Type.medium; overflow: elide; }
+            }
+            VerticalLayout { alignment: center; IconButton { icon: Icons.close; clicked => { PlayerState.stay(); } } }
+        }
     }
 
-    if root.sheet != "" && !root.compact: TrackSheet {
-        title: root.sheet == "audio" ? "Audio" : root.sheet == "sub" ? "Subtitles" : root.sheet == "speed" ? "Playback speed" : root.sheet == "quality" ? "Quality" : root.sheet == "info" ? "Video info" : PlayerState.sheet == "chapters" ? "Chapters" : "More";
-        tracks: root.sheet-tracks;
-        bottom-inset: root.bottom-inset;
-        pick(t) => { root.pick(t); }
-        step(i, more) => { PlayerState.step(i, more); }
-        close => { root.open-sheet(""); }
-    }
-
+    pure function left() -> string { root.duration > 0 ? "−" + root.fmt(max(0, root.duration - (root.sliding ? root.seek-preview : root.position))) : "" }
     pure function fmt(t: float) -> string {
         if t < 0 { return "0:00"; }
         let s = Math.floor(t);
@@ -575,7 +550,6 @@ component Player inherits Rectangle {
 /// Everything the player shows and every action it reports; Rust sets and handles these.
 export global PlayerState {
     in-out property <bool> open;
-    in-out property <image> frame;
     in-out property <string> title;
     in-out property <string> loading-text: "Loading…";
     in-out property <bool> loading-slow;
@@ -604,9 +578,7 @@ export global PlayerState {
     in-out property <bool> has-next;
     in-out property <string> next-title;
     in-out property <bool> show-next-card;
-    in-out property <[Track]> sheet-tracks;
     in-out property <string> sheet: "";
-    in-out property <string> aspect-label: "Fit";
     in-out property <length> top-inset;
     in-out property <length> bottom-inset;
     in-out property <length> side-inset;
@@ -617,7 +589,7 @@ export global PlayerState {
     in-out property <bool> can-shrink;
     in-out property <[float]> marks;
     /// Where the chapters begin (0..1), the one at this moment, and the button for an intro or ending.
-    in-out property <[float]> chapters;
+    in-out property <[Piece]> pieces: [{ a: 0, b: 1 }];
     in-out property <bool> has-chapters;
     /// The picture at the place you drag to: a piece of a sheet with many.
     in-out property <image> peek;
@@ -637,7 +609,6 @@ export global PlayerState {
     in-out property <bool> sync-heard;       // one of the two taps was done
     in-out property <bool> sync-read-first;
     callback sync-add(float);
-    callback step(int, bool);
     callback sync-tap(bool);
     callback fullscreen();
     callback touch(string, length, length);
@@ -647,11 +618,28 @@ export global PlayerState {
     callback seek(float);
     callback close();
     callback open-sheet(string);
-    callback pick(Track);
     callback toggle-lock();
     callback cycle-aspect();
     callback pip();
     callback next();
+    callback prev();
+    in-out property <bool> ended;        // it's over and waits: the big button plays it again
+    in-out property <bool> has-prev;
+    in-out property <bool> has-episodes;
+    /// The card at the end: how many seconds yet, its picture, and "not this time".
+    in-out property <int> next-in;
+    in-out property <image> next-picture;
+    in-out property <bool> has-next-picture;
+    callback stay();
+    /// The phone's own bar is away while you watch.
+    in-out property <string> clock;
+    in-out property <string> battery;
+    in-out property <string> ends;       // "Ends at 01:24"
+    /// Casting (cast.rs): is there a button for it, and where it plays now ("" = here).
+    in-out property <bool> can-cast;
+    in-out property <string> cast-name;
+    in-out property <image> art;
+    in-out property <bool> has-art;
     callback rotate();
 }
 
@@ -710,9 +698,6 @@ export component PlayerScreen inherits Rectangle {
         width: root.width;
         height: PlayerState.page ? root.width * 9 / 16 : root.height;
         compact: PlayerState.page;
-        marks: PlayerState.marks;
-        fullscreen => { PlayerState.fullscreen(); }
-        frame: PlayerState.frame;
         title: PlayerState.title;
         subtitle: PlayerState.subtitle;
         loading-text: PlayerState.loading-text;
@@ -733,17 +718,12 @@ export component PlayerScreen inherits Rectangle {
         speed-label: PlayerState.speed-label;
         quality-label: PlayerState.quality-label;
         can-retry: PlayerState.can-retry;
-        retry => { PlayerState.retry(); }
         elsewhere: PlayerState.elsewhere;
         can-sign-in: PlayerState.can-sign-in;
-        sign-in => { PlayerState.sign-in(); }
-        open-elsewhere => { PlayerState.open-elsewhere(PlayerState.elsewhere); }
         has-next: PlayerState.has-next;
+        has-prev: PlayerState.has-prev;
         next-title: PlayerState.next-title;
         show-next-card: PlayerState.show-next-card;
-        sheet-tracks: PlayerState.sheet-tracks;
-        sheet: PlayerState.sheet;
-        aspect-label: PlayerState.aspect-label;
         seek-preview <=> PlayerState.seek-preview;
         changed seek-preview => { if self.seek-preview >= 0 { PlayerState.peek-at(self.seek-preview); } }
         touch(a0, a1, a2) => { PlayerState.touch(a0, a1, a2); }
@@ -752,13 +732,17 @@ export component PlayerScreen inherits Rectangle {
         skip(a0) => { PlayerState.skip(a0); }
         seek(a0) => { PlayerState.seek(a0); }
         close => { PlayerState.close(); }
-        open-sheet(a0) => { PlayerState.open-sheet(a0); }
-        pick(a0) => { PlayerState.pick(a0); }
+        open(a0) => { PlayerState.open-sheet(a0); }
         toggle-lock => { PlayerState.toggle-lock(); }
         cycle-aspect => { PlayerState.cycle-aspect(); }
         pip => { PlayerState.pip(); }
         next => { PlayerState.next(); }
+        prev => { PlayerState.prev(); }
         rotate => { PlayerState.rotate(); }
+        fullscreen => { PlayerState.fullscreen(); }
+        retry => { PlayerState.retry(); }
+        sign-in => { PlayerState.sign-in(); }
+        open-elsewhere => { PlayerState.open-elsewhere(PlayerState.elsewhere); }
         top-inset: PlayerState.page ? 0 : root.top-inset;
         bottom-inset: PlayerState.page ? 0 : root.bottom-inset;
         side-inset: PlayerState.page ? 0 : root.side-inset;
@@ -780,13 +764,5 @@ export component PlayerScreen inherits Rectangle {
         changed width => { ClipState.wide = self.width; }
         init => { ClipState.high = self.height; ClipState.wide = self.width; }
     }
-    // track sheets over the whole screen on a watch page
-    if PlayerState.page && PlayerState.sheet != "": TrackSheet {
-        title: PlayerState.sheet == "audio" ? "Audio" : PlayerState.sheet == "sub" ? "Subtitles" : PlayerState.sheet == "speed" ? "Playback speed" : PlayerState.sheet == "quality" ? "Quality" : PlayerState.sheet == "info" ? "Video info" : PlayerState.sheet == "chapters" ? "Chapters" : "More";
-        tracks: PlayerState.sheet-tracks;
-        bottom-inset: root.bottom-inset;
-        pick(t) => { PlayerState.pick(t); }
-        step(i, more) => { PlayerState.step(i, more); }
-        close => { PlayerState.open-sheet(""); }
-    }
+    if PlayerState.sheet != "": PlayPanel { width: 100%; height: 100%; beside: root.width > root.height; bottom-inset: root.bottom-inset; side-inset: root.side-inset; }
 }

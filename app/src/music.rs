@@ -1169,6 +1169,7 @@ fn open_remote(ui: &AppWindow, id: String, title: String, thumb: String) {
 
 pub fn wire(ui: &AppWindow) {
     if let Some(m) = audio() { events(ui.as_weak(), m); }
+    if crate::settings::local()["output_button"] == false { crate::jvm::media_plain(true); }
     let t = slint::Timer::default();
     let w = ui.as_weak();
     t.start(slint::TimerMode::Repeated, Duration::from_millis(250), move || { if let Some(ui) = w.upgrade() { tick(&ui); } });

@@ -56,6 +56,39 @@ fn episode(it: &Item, now: &mut crate::get::States, old: Option<&Episode>) -> Ep
 
 /// Opens the page for a source (a show, a channel…).
 pub fn open(ui: &AppWindow, source: i64) {
+    // A movie or show that an add-on knows has one page, however you get there: with every source to choose from. (There were
+    // two, and the one from the library had only what you had started. Ruy, 26 Dec: "the torrent selection is gone again".)
+    match title_of(source).filter(|_| !crate::net::off()) {
+        Some((typ, id, name)) => crate::discover::open_from_library(ui, source, typ, id, name),
+        None => open_library(ui, source),
+    }
+}
+
+/// What add-ons call this, when everything in it belongs to one movie or show: kind, id, name.
+fn title_of(source: i64) -> Option<(String, String, String)> {
+    let engine = crate::ENGINE.get()?;
+    let src = engine.app.db.source(source)?;
+    let items = engine.app.db.items(&ItemQuery { source: Some(source), limit: Some(2000), ..Default::default() }).ok()?;
+    let (typ, id) = one_title(items.iter().map(|i| (i.meta_type.as_deref(), i.meta_id.as_deref())))?;
+    Some((typ, id, src.title))
+}
+
+/// (kind, id) that all of these belong to. A file that came along without an id doesn't make it something else.
+fn one_title<'a>(items: impl Iterator<Item = (Option<&'a str>, Option<&'a str>)>) -> Option<(String, String)> {
+    let mut all = items.filter_map(|(t, m)| Some((t.filter(|t| !t.is_empty())?.to_string(), lumen::addons::split_video_id(m.filter(|m| !m.is_empty())?).0)));
+    let first = all.next()?;
+    all.all(|o| o == first).then_some(first)
+}
+
+/// The internet is back while the page of what's on the phone is open: now it can have its sources too.
+pub fn back_online(ui: &AppWindow) {
+    if !ui.global::<DetailState>().get_open() || is_title() { return; }
+    let source = PAGE.with(|p| p.borrow().as_ref().map(|p| p.source));
+    if let Some(s) = source.filter(|s| title_of(*s).is_some()) { open(ui, s); }
+}
+
+/// The page of what's in the library, without asking anyone: your own files, podcasts, playlists, and everything without internet.
+pub fn open_library(ui: &AppWindow, source: i64) {
     let Some(engine) = crate::ENGINE.get().cloned() else { return };
     let ds = ui.global::<DetailState>();
     let Some(src) = engine.app.db.source(source) else { return };
@@ -106,6 +139,7 @@ pub fn open(ui: &AppWindow, source: i64) {
     crate::look::page(ui, "title", None);
     crate::story::load(ui, format!("/api/story-of/{source}"));
     ds.set_open(true);
+    ds.set_opened(ds.get_opened() + 1);
 
     let timer = slint::Timer::default();
     let w = ui.as_weak();
@@ -217,6 +251,16 @@ fn update(ui: &AppWindow) {
     ds.set_any_offline(PAGE.with(|p| p.borrow().as_ref().is_some_and(|p| p.items.iter().any(|i| i.status == "done"))));
 }
 
+/// What's in the library of the title on screen (played, followed or downloaded): the sources that are only about it.
+pub fn in_library() -> Vec<i64> {
+    let Some(engine) = crate::ENGINE.get() else { return vec![] };
+    let mut v: Vec<i64> = with_title(|t| engine.app.db.items_for_title(&t.id)).unwrap_or_default().iter().filter_map(|i| i.source_id).collect();
+    v.sort();
+    v.dedup();
+    v.retain(|s| title_of(*s).is_some());
+    v
+}
+
 fn is_title() -> bool { PAGE.with(|p| p.borrow().as_ref().is_some_and(|p| p.title.is_some())) }
 
 /// Opens the page for a Discover title (the page's look and actions are shared).
@@ -230,6 +274,7 @@ pub fn open_title(ui: &AppWindow, title: crate::discover::Title) {
     ui.global::<DetailState>().set_can_move(false);
     ui.global::<DetailState>().set_removing(false);
     ui.global::<DetailState>().set_open(true);
+    ui.global::<DetailState>().set_opened(ui.global::<DetailState>().get_opened() + 1);
 }
 
 /// What the open page is about went to the other library.
@@ -386,7 +431,10 @@ pub fn wire(ui: &AppWindow) {
     ds.on_remove(move || {
         let Some(ui) = w.upgrade() else { return };
         let Some(engine) = crate::ENGINE.get().cloned() else { return };
-        let Some((source, items)) = PAGE.with(|p| p.borrow().as_ref().map(|p| (p.source, p.items.iter().map(|i| i.id).collect::<Vec<_>>()))) else { return };
+        let sources = if is_title() { in_library() } else { PAGE.with(|p| p.borrow().as_ref().map(|p| vec![p.source]).unwrap_or_default()) };
+        if sources.is_empty() { return; }
+        let all: Vec<Item> = sources.iter().flat_map(|s| engine.app.db.items(&ItemQuery { source: Some(*s), section: Some("*".into()), limit: Some(100_000), ..Default::default() }).unwrap_or_default()).collect();
+        let items: Vec<i64> = all.iter().map(|i| i.id).collect();
         // Downloads that are still going stop first, so nothing is left behind.
         for j in engine.app.jobs.snapshot() {
             if j.finished == 0 && j.item_id.is_some_and(|i| items.contains(&i)) { engine.app.jobs.cancel(j.id); }
@@ -397,8 +445,11 @@ pub fn wire(ui: &AppWindow) {
         ui.global::<DetailState>().set_open(false);
         let w = ui.as_weak();
         // (A torrent can't be put back: those were asked about, and that's it.)
-        let torrent = engine.app.db.torrent_for_source(source).is_some() || engine.app.db.items(&ItemQuery { source: Some(source), section: Some("*".into()), limit: Some(100_000), ..Default::default() }).is_ok_and(|l| l.iter().any(|i| i.url.starts_with("torrent:")));
+        let torrent = sources.iter().any(|s| engine.app.db.torrent_for_source(*s).is_some()) || all.iter().any(|i| i.url.starts_with("torrent:"));
         crate::rt().spawn(async move {
+            // (one can be put back; of several, all go)
+            for source in &sources[1..] { if let Err(e) = engine.call("DELETE", &format!("/api/sources/{source}?files=true"), None).await { eprintln!("remove: {e:#}"); } }
+            let source = sources[0];
             if !torrent { crate::undo::call(w, "DELETE", &format!("/api/sources/{source}?files=true"), None, move |_| format!("Removed “{name}”"), |ui| crate::watch::refresh(ui.as_weak())).await; return; }
             match engine.call("DELETE", &format!("/api/sources/{source}?files=true"), None).await {
                 Ok(_) => crate::toast(w.clone(), format!("Removed “{name}”")),
@@ -409,10 +460,10 @@ pub fn wire(ui: &AppWindow) {
     });
     let w = ui.as_weak();
     ds.on_to_private(move || {
-        let (Some(ui), Some(engine)) = (w.upgrade(), crate::ENGINE.get()) else { return };
+        let Some(ui) = w.upgrade() else { return };
         let name = ui.global::<DetailState>().get_title();
         // A title from an add-on: what's in the library of it (played, followed or downloaded).
-        let sources = if is_title() { with_title(|t| { let mut v: Vec<i64> = t.have.values().filter_map(|h| h["id"].as_i64()).filter_map(|i| engine.app.db.item(i)).filter_map(|i| i.source_id).collect(); v.sort(); v.dedup(); v }).unwrap_or_default() }
+        let sources = if is_title() { in_library() }
             else { PAGE.with(|p| p.borrow().as_ref().map(|p| vec![p.source]).unwrap_or_default()) };
         crate::space::move_ask(&ui, sources, &name);
     });
@@ -467,4 +518,23 @@ pub fn wire(ui: &AppWindow) {
             crate::toast(w2, if follow { crate::discover::following().into() } else { "Not following any more".into() });
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::one_title;
+    /// The page of a movie from the library has to be the one with the sources: that's decided here.
+    #[test]
+    fn what_the_library_has_leads_to_its_title() {
+        let t = |v: &[(Option<&str>, Option<&str>)]| one_title(v.iter().copied());
+        let movie = |s: &str| Some(("movie".to_string(), s.to_string()));
+        assert_eq!(t(&[(Some("movie"), Some("tt1"))]), movie("tt1"));
+        assert_eq!(t(&[(Some("movie"), Some("tt1")), (None, None), (Some(""), Some(""))]), movie("tt1"));
+        assert_eq!(t(&[(Some("series"), Some("tt9:1:2")), (Some("series"), Some("tt9:2:5"))]), Some(("series".into(), "tt9".into())));
+        assert_eq!(t(&[(Some("series"), Some("kitsu:5:1")), (Some("series"), Some("kitsu:5:2"))]), Some(("series".into(), "kitsu:5".into())));
+        // your own files, and a list of several movies
+        assert_eq!(t(&[(None, None)]), None);
+        assert_eq!(t(&[]), None);
+        assert_eq!(t(&[(Some("movie"), Some("tt1")), (Some("movie"), Some("tt2"))]), None);
+    }
 }

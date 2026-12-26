@@ -309,8 +309,13 @@ fn season_label(s: i64) -> String { if s == 0 { "Specials".into() } else { forma
 
 /// A show's page, from a notification.
 pub fn open_show(ui: &AppWindow, typ: String, id: String, name: String, poster: String) { open_title(ui, Meta { typ, id, name, poster, sub: String::new() }); }
+/// The same page for something that's in the library (`source`): when no add-on answers, there's still what you have.
+pub fn open_from_library(ui: &AppWindow, source: i64, typ: String, id: String, name: String) {
+    open_page(ui, Meta { typ, id, name, poster: format!("/api/cover/s/{source}"), sub: String::new() }, Some(source));
+}
+fn open_title(ui: &AppWindow, m: Meta) { open_page(ui, m, None) }
 
-fn open_title(ui: &AppWindow, m: Meta) {
+fn open_page(ui: &AppWindow, m: Meta, from: Option<i64>) {
     let Some(engine) = engine() else { return };
     ui.invoke_focus_keys(); // closes the keyboard; Back goes to the page
     let ds = ui.global::<DetailState>();
@@ -342,6 +347,12 @@ fn open_title(ui: &AppWindow, m: Meta) {
         let have = engine.call("GET", &format!("/api/discover/have/{}", enc(&m.id)), None).await.unwrap_or(json!({}));
         let follows = if m.typ != "movie" { engine.call("GET", "/api/discover/follow", None).await.unwrap_or(json!([])) } else { json!([]) };
         let following = follows.as_array().into_iter().flatten().any(|f| f["id"] == m.id.as_str());
+        // No add-on describes it (or it didn't answer): a movie still has its sources, a show what you have of it.
+        let meta = if from.is_some() && m.typ == "movie" { Ok(meta.unwrap_or(json!({}))) } else { meta };
+        if let (Some(source), true) = (from.filter(|_| m.typ != "movie"), meta.as_ref().map_or(true, |v| v["id"].is_null() && v["name"].is_null())) {
+            let _ = w.upgrade_in_event_loop(move |ui| if crate::detail::with_title(|t| t.id == m.id) == Some(true) { crate::detail::open_library(&ui, source); });
+            return;
+        }
         let meta = match meta { Ok(v) => v, Err(e) => { crate::toast(w.clone(), format!("Couldn't load this title: {e}")); json!({}) } };
         let poster = meta["poster"].as_str().unwrap_or(&m.poster).to_string();
         let background = meta["background"].as_str().unwrap_or("").to_string();
@@ -360,6 +371,7 @@ fn open_title(ui: &AppWindow, m: Meta) {
             if let Some(r) = meta["runtime"].as_str() { sub.push(r.to_string()); }
             if let Some(r) = meta["imdbRating"].as_str() { sub.push(format!("★ {r}")); }
             if !sub.is_empty() { ds.set_sub(sub.join(" · ").into()); }
+            if let Some(n) = meta["name"].as_str().filter(|n| from.is_some() && !n.trim().is_empty()) { ds.set_title(n.into()); }
             ds.set_summary(meta["description"].as_str().unwrap_or("").into());
             ds.set_follow(following);
             let videos: Vec<Value> = meta["videos"].as_array().cloned().unwrap_or_default();
@@ -474,10 +486,12 @@ fn refresh_labels(ui: &AppWindow) {
         let ids: Vec<String> = if t.shown.is_empty() { vec![t.id.clone()] } else { t.shown.iter().filter_map(|n| t.videos[*n]["id"].as_str().map(String::from)).collect() };
         ids.iter().map(|id| ep_status(id, t.have.get(id), &mut now)).filter(|s| matches!(s.0, "queued" | "downloading" | "paused")).map(|s| s.1).collect()
     }).unwrap_or_default();
-    ds.set_getting(if going.is_empty() { "".into() } else { format!("{:.0} %", going.iter().sum::<f32>() / going.len() as f32 * 100.0).into() });
+    ds.set_getting(if going.is_empty() { "".into() } else { format!("{:.0} %", (going.iter().sum::<f32>() / going.len() as f32 * 100.0 + 0.01).floor()).into() });
     ds.set_all_offline(all_done);
     ds.set_any_offline(!downloaded(None).is_empty());
-    ds.set_can_move(crate::detail::with_title(|t| !t.have.is_empty()).unwrap_or(false));
+    let mine = !crate::detail::in_library().is_empty();
+    ds.set_can_move(mine);
+    ds.set_can_remove(mine);
 }
 
 /// The episode to continue with: one you started, else the first you haven't watched (aired ones first).
@@ -542,7 +556,7 @@ pub fn play_resume(ui: &AppWindow) {
 }
 
 /// Finds the best stream (your preferred quality and size), adds it and plays it.
-fn play_best(ui: &AppWindow, typ: String, vid: String, title: String) {
+pub fn play_best(ui: &AppWindow, typ: String, vid: String, title: String) {
     let Some(engine) = engine() else { return };
     let turn = crate::player::show_loading(ui, &title, "Finding the best stream…");
     let w = ui.as_weak();
@@ -828,6 +842,7 @@ fn load_sources(ui: &AppWindow, typ: String, vid: String, name: String, label: S
             SRC.with(|s| { let mut s = s.borrow_mut(); s.all = streams; s.best = best; s.filters = filters; });
             ds.set_src_state("ready".into());
             show_sources(&ui);
+            println!("page: {} sources to choose from for {vid}", ds.get_src_total()); // (the phone test looks for this)
         });
     });
 }

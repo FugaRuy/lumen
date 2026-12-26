@@ -347,7 +347,30 @@ pub fn orientation(mode: &str) {
         Ok(())
     });
 }
-pub fn picture_in_picture() { sys("pictureInPicture", "(Landroid/app/Activity;II)V", &[JValue::Int(16), JValue::Int(9)]); }
+pub fn picture_in_picture(shape: (i32, i32)) { sys("pictureInPicture", "(Landroid/app/Activity;II)V", &[JValue::Int(shape.0), JValue::Int(shape.1)]); }
+/// Going to another app turns a video that plays into a small window over it (or not).
+pub fn small_window(on: bool, shape: (i32, i32)) { sys("smallWindow", "(Landroid/app/Activity;ZII)V", &[JValue::Bool(on as u8), JValue::Int(shape.0), JValue::Int(shape.1)]); }
+/// Desktop preview: while the file in LUMEN_SMALL is there.
+pub fn in_small_window() -> bool {
+    if !cfg!(target_os = "android") { return std::env::var("LUMEN_SMALL").is_ok_and(|p| Path::new(&p).exists()); }
+    sys("inSmallWindow", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).is_some_and(|f| f > 0.5)
+}
+/// How full the battery is, in percent.
+pub fn battery() -> Option<i32> {
+    if !cfg!(target_os = "android") { return Some(47); }
+    sys("battery", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).map(|f| (f * 100.0).round() as i32).filter(|b| *b >= 0)
+}
+/// For the buttons on headphones and in a car: what plays, and where it is.
+pub fn watching_now(title: &str, sub: &str, playing: bool, pos: f64, dur: f64) {
+    if !cfg!(target_os = "android") { return; }
+    let r = with_activity(|env, act| {
+        let cls = app_class(env, act, "Watching")?;
+        let (t, s) = (env.new_string(title)?, env.new_string(sub)?);
+        env.call_static_method(&cls, "now", "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;ZJJ)V", &[JValue::Object(act), JValue::Object(&t), JValue::Object(&s), JValue::Bool(playing as u8), JValue::Long((pos * 1000.0) as i64), JValue::Long((dur * 1000.0) as i64)])?;
+        Ok(())
+    });
+    if let Err(e) = r { eprintln!("video buttons: {e:#}"); }
+}
 pub fn volume() -> Option<f64> { sys("volume", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).map(|f| f as f64) }
 /// Is the phone on mobile data (or a hotspot that counts data)? Desktop preview: when the file in LUMEN_METERED exists.
 pub fn metered() -> bool {
@@ -487,6 +510,16 @@ pub fn media_stop() {
     let _ = with_activity(|env, act| {
         let cls = app_class(env, act, "Playback")?;
         env.call_static_method(&cls, "stop", "(Landroid/content/Context;)V", &[JValue::Object(act)])?;
+        Ok(())
+    });
+}
+
+/// The music card with or without the phone's own button for other devices (it comes with the big card).
+pub fn media_plain(on: bool) {
+    if !cfg!(target_os = "android") { return; }
+    let _ = with_activity(|env, act| {
+        let cls = app_class(env, act, "Playback")?;
+        env.call_static_method(&cls, "plain", "(Landroid/content/Context;Z)V", &[JValue::Object(act), JValue::Bool(on as u8)])?;
         Ok(())
     });
 }

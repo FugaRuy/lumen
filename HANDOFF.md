@@ -69,6 +69,7 @@ manga, books and novels, with everything playable offline.
 | `android/sources`: `Gate.kt`, `BoxService.kt`, `Outside.kt`, `Kept.kt` | The closed boxes: a source's file runs in an isolated process and only gets lines to servers and its own small notes, both through the gate |
 | `app/src/tester.rs` | My sources: tests every source (movies, manga, books, stores), says how fast or what's wrong |
 | `app/src/welcome.rs`, `src/update.rs`, `WHATSNEW.md` | First start (backup back or fresh), "Welcome back", the card about a newer Lumen. WHATSNEW: one line per new thing, newest version only; it's in the app and on the download page |
+| `app/src/playmenu.rs`, `app/ui/playpanel.slint` | The panels in the video player (sleep timer, speed, picture, subtitles, episodes, …) |
 | `app/src/menu.rs`, `undo.rs`, `past.rs`, `net.rs`, `report.rs` | The sheet after holding something, Undo in the message at the bottom, past searches, no internet, the report with a picture of the screen |
 | `app/src/night.rs`, `Night.java`, `KeepAlive.java` | Big downloads only at night: an alarm starts the engine without a window |
 | `app/src/check.rs`, `SiteCheck.kt` | A site that wants to see a person: errors end with `[check:URL]`, the screen offers "Open the site" |
@@ -560,3 +561,31 @@ He said some of his own sources "dont work" but hasn't sent which: ask for the l
 - The queue wakes up at once (`Jobs::wake`) instead of looking every 0.6 s.
 - yt-dlp and gallery-dl are unpacked once per version (`tools::unpack`, `yt-dlp.d` next to the .pyz): Python then keeps its translation and starts in less than half the time.
 - **Tests:** `python3 tests/fetch_e2e.py target/debug/lumen` (a pretend YouTube: quality, chapters, cut, tags, covers, a new network halfway, pause + restart, cancel, plain files, nothing left behind). The phone test runs the same pretend YouTube (`--serve`, `debug.lumen.ytapi`) and fails when a download takes more than 5 s to begin.
+
+## 26 Dec, night: the sources list "gone again", and a new player
+
+**The sources list** (Ruy, 00:21: "the bunch of torrent selection is gone again! How do previous bugs keep coming back!"). There were two pages for one
+movie: `discover::open_title` (from search and Discover: sources, filters) and `detail::open` (from the library, Downloads, notifications: only what you
+had started). Now `detail::open` looks whether everything in that source belongs to one title (`title_of`/`one_title`, by `meta_type`/`meta_id`) and opens
+the title's page (`discover::open_from_library`). What was only on the other page came along: trash (`detail::in_library`: every source of that title), move
+to the private space, progress. A movie that no add-on describes still gets its sources. A show that no add-on describes, your own files, and everything
+without internet use `detail::open_library`; `net::changed` opens the full page once the internet is back.
+**Guards**: `detail::tests::what_the_library_has_leads_to_its_title`, and the phone test opens a movie from the library with a pretend add-on
+(`tests/catmock.py`) and **stops the build** when `page: N sources to choose from for zzm0` isn't in the log.
+Found on the way: `addons::split_video_id` took "zz12:1:2" for number 1 of the site "zz12"; "download the next episode" asked add-ons for "kitsu" instead of "kitsu:1376".
+
+**The player** (23:52: "its ugly and just so 2010 and its missing some key features"). `app/ui/player.slint` is new, the panels are in `app/ui/playpanel.slint`
+(beside the picture sideways, from the bottom upright: tiles, chips, steps, switches, episodes) and `app/src/playmenu.rs` (`player::menu`: what's in them
+and what they do). Places, upright: middle of the bar H−128 dp, groups at the bottom H−41 dp (lock x 38, fit 84, turn W−38), ±10 s 77 dp left and right of the
+middle; sideways: groups H−37 dp, lock x 48, fit 94. The phone test taps there.
+- New: previous/next (also from the add-on's list of episodes: `menu::around`, `go`), sleep timer (`nap`), repeat, screenshot (`video::SHOOT`, `player::keep_shot`),
+  picture, louder (mpv `volume` up to 300), subtitle look, "Ends at", clock and battery, small window by itself (`Sys.smallWindow`, `small_window` in the local settings,
+  not in the private space), headphone buttons (`Watching.now`), replay at the end.
+- mpv `keep-open-pause=no`: its own pause at the end was sometimes still there in the next episode, which then stood still at 0:00. The end is handled once
+  (`NOW.loaded = false` right after asking for the next one), or every tick starts the search for the next one again.
+- **The button for speakers and TVs on the music card is Android's**, drawn on every media card with a MediaSession; an app can't take only that button away.
+  Settings → Playback → "Speaker and TV button on the music card" (`output_button`, off = `Playback.plain`: an ordinary notification with the same buttons).
+
+**Next: casting** (`app/src/cast.rs` is a stub, `PlayerState.can-cast` stays false, so there is no button). Plan: Chromecast (mDNS `_googlecast._tcp`, CASTV2 over TLS on 8009,
+default receiver) and TVs over DLNA (SSDP, AVTransport), a small server on the Wi-Fi with random addresses for only that file, a switch in Settings → Playback that is
+**off by default** (no button anywhere), tested with pretend devices.

@@ -103,15 +103,40 @@ public final class Sys {
         });
     }
 
+    // ---------------- the small window over other apps ----------------
+
+    /** A video plays: leaving Lumen makes it small. Below Android 12, LumenActivity.onUserLeaveHint does it. */
+    static volatile boolean smallOnLeave;
+    static volatile boolean small;
+    private static int shapeW = 16, shapeH = 9;
+
+    private static PictureInPictureParams small(Activity a, int w, int h) {
+        Rational r = new Rational(Math.max(w, 1), Math.max(h, 1));
+        float f = r.floatValue();
+        if (f > 2.39f) r = new Rational(239, 100); else if (f < 0.42f) r = new Rational(42, 100);
+        PictureInPictureParams.Builder b = new PictureInPictureParams.Builder().setAspectRatio(r).setActions(Watching.actions(a));
+        if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(smallOnLeave);
+        return b.build();
+    }
     public static void pictureInPicture(Activity a, int w, int h) {
-        a.runOnUiThread(() -> {
-            try {
-                Rational r = new Rational(Math.max(w, 1), Math.max(h, 1));
-                float f = r.floatValue();
-                if (f > 2.39f) r = new Rational(239, 100); else if (f < 0.42f) r = new Rational(42, 100);
-                a.enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(r).build());
-            } catch (Exception ignored) { }
-        });
+        shapeW = w; shapeH = h;
+        a.runOnUiThread(() -> { try { a.enterPictureInPictureMode(small(a, w, h)); } catch (Exception ignored) { } });
+    }
+    public static void smallWindow(Activity a, boolean on, int w, int h) {
+        smallOnLeave = on;
+        if (w > 0 && h > 0) { shapeW = w; shapeH = h; }
+        refreshSmall(a);
+    }
+    /** Other buttons in it (play became pause). */
+    static void refreshSmall(Activity a) { a.runOnUiThread(() -> { try { a.setPictureInPictureParams(small(a, shapeW, shapeH)); } catch (Exception ignored) { } }); }
+    static void leaving(Activity a) { if (Build.VERSION.SDK_INT < 31 && smallOnLeave && !small) pictureInPicture(a, shapeW, shapeH); }
+    public static float inSmallWindow(Activity a) { return small ? 1f : 0f; }
+
+    /** How full the battery is (0 to 1), below 0 = can't say. */
+    public static float battery(Activity a) {
+        android.os.BatteryManager b = (android.os.BatteryManager) a.getSystemService(Context.BATTERY_SERVICE);
+        int n = b == null ? -1 : b.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        return n < 0 || n > 100 ? -1f : n / 100f;
     }
 
     /** Media volume, 0..1. */

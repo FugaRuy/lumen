@@ -33,6 +33,7 @@ export struct SrcItem {
 /// Everything the page shows; Rust fills it and handles the actions.
 export global DetailState {
     in-out property <bool> open;
+    in-out property <int> opened;               // counts the pages opened: each starts at the top
     in-out property <bool> loading;
     in-out property <string> title;
     in-out property <string> sub;        // "Show · 3 seasons · 12 offline"
@@ -229,8 +230,10 @@ export component DetailScreen inherits Page {
     light: 0;   // the title's own picture is at the top
     property <length> header: 220px + root.top-inset;
     TouchArea { } // nothing under this page reacts
+    property <int> opened: DetailState.opened;
+    changed opened => { fl.content-y = 0; }
 
-    Flickable {
+    fl := Flickable {
         content-height: col.preferred-height;
         content-width: self.width;
         col := VerticalLayout {

@@ -2,7 +2,7 @@
 import http.server,json,os,sys
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import covers
 from urllib.parse import unquote
-B="http://127.0.0.1:9974"
+B=os.environ.get("CAT_AT","http://127.0.0.1:9974")
 M=["The Lantern Keeper","Salt & Static","Harbor of Glass","Nine Quiet Miles","Paper Kingdom","Winter Signal","The Last Orchard","Copper Moon","Small Gods of June","Driftwood"]
 S=["Northern Line","Tide Tables","The Understudies","Hollow Creek","Night Bakery","Signal Lost","Marrow Street","Low Orbit","The Cartographer","Kind Regards"]
 def m(t,i): n=(M if t=='movie' else S)[i]; return {"id":f"zz{t[0]}{i}","type":t,"name":n,"poster":f"{B}/poster/{n}"}

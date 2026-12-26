@@ -83,6 +83,9 @@ pub fn open(ui: &AppWindow) {
 pub fn taken(ui: &AppWindow) -> (f32, f32) {
     let (cs, size, sf) = (ui.global::<ClipState>(), ui.window().size(), ui.window().scale_factor());
     let (w, h) = (size.width as f32, size.height as f32);
+    let ps = ui.global::<PlayerState>();
+    // (what you change about the subtitles or the picture has to be seen)
+    if matches!(ps.get_sheet().as_str(), "look" | "picture") && !ps.get_page() && w > 1.0 { let p = ui.global::<crate::PanelState>(); return (p.get_wide() * sf / w, p.get_high() * sf / h); }
     if !cs.get_open() || ui.global::<PlayerState>().get_page() || w < 1.0 { (0.0, 0.0) } else if w > h { (cs.get_wide() * sf / w, 0.0) } else { (0.0, cs.get_high() * sf / h) }
 }
 

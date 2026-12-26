@@ -195,8 +195,11 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(choice("black_bars", "Black bars in a movie", "Many movies have them inside the video. Cut off, the movie itself gets as big as your screen allows.", crate::fit::BARS.iter().find(|x| Some(x.0) == l["black_bars"].as_str()).unwrap_or(&crate::fit::BARS[0]).1, &crate::fit::BARS.map(|x| x.1)));
             v.push(choice("ahead", "Load movies and shows ahead", "Only this much is fetched past where you are, and what you've watched stays on the phone. More helps on a shaky connection, less saves data.", l["ahead"].as_str().unwrap_or(ahead[1]), &ahead));
             v.push(switch("cache_on_play", "Keep links you play", "Videos and podcasts from other sites are saved while they play, for offline next time. Not YouTube, movies or shows: those only with the download button.", b("cache_on_play")));
+            v.push(switch("small_window", "Small window when you leave", "Go to your home screen or another app while a video plays, and it goes on in a corner", l["small_window"] != false));
             let names: Vec<&str> = crate::player::DECODING.iter().map(|d| d.1).collect();
             v.push(choice("decoding", "Video decoding", "If videos stutter or the phone gets hot, try Direct: less work for the phone. No picture? Go back to Standard.", l["decoding"].as_str().unwrap_or(names[0]), &names));
+            v.push(header("Playing on other devices"));
+            v.push(switch("output_button", "Speaker and TV button on the music card", "Your phone puts it on the card in your notifications, to play on something else. Off: a smaller card, without that button and without the time bar.", l["output_button"] != false));
             "Playback"
         }
         "sources" => {
@@ -444,6 +447,12 @@ pub fn wire(ui: &AppWindow) {
     ss.on_set_switch(move |k, on| {
         let Some(ui) = w.upgrade() else { return };
         if crate::space::set(&k, on) { load(&ui); return; }
+        if k == "small_window" || k == "output_button" {
+            let mut l = local(); l[k.as_str()] = json!(on); save_local(&l);
+            if k == "output_button" { crate::jvm::media_plain(!on); }
+            load(&ui);
+            return;
+        }
         if k == "oled" {
             let mut l = local(); l["oled"] = json!(on); save_local(&l);
             ui.global::<crate::Theme>().set_oled(on);
