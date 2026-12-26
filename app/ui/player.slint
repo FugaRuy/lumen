@@ -247,6 +247,14 @@ component Player inherits Rectangle {
         }
     }
 
+    // Only sound in it: not a black screen without a word.
+    if PlayerState.only-sound && PlayerState.cast-name == "" && root.error == "": VerticalLayout {
+        y: root.wide || root.compact || root.tiny ? 0 : root.height * 0.24; height: root.wide || root.compact || root.tiny ? root.height : 90px; alignment: center; spacing: 8px;
+        opacity: (root.wide || root.compact) && root.seen > 0 ? 0 : 1;
+        Image { source: Icons.music-note; height: root.tiny ? 32px : 44px; colorize: Theme.primary; }
+        if !root.tiny: Label { text: "Only sound, no picture"; color: #ffffffb8; font-size: 14px; horizontal-alignment: center; }
+    }
+
     // On a TV: the picture is there, this is the remote.
     if PlayerState.cast-name != "" && !root.tiny: Rectangle {
         background: #0b090d;
@@ -600,6 +608,7 @@ export global PlayerState {
     /// Where the chapters begin (0..1), the one at this moment, and the button for an intro or ending.
     in-out property <[Piece]> pieces: [{ a: 0, b: 1 }];
     in-out property <bool> has-chapters;
+    in-out property <bool> only-sound;   // there's no picture in it
     /// The picture at the place you drag to: a piece of a sheet with many.
     in-out property <image> peek;
     in-out property <bool> has-peek;

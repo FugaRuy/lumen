@@ -502,6 +502,10 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
         still_there(&app, &it.url, &d).await?;
         extra = json!({ "headers": d["headers"], "with": d["subs"] });
         it.url.clone()
+    } else if it.url.starts_with("file:") {
+        // (nothing is forgotten: it may be on a card that's out for a moment)
+        let name = it.file.rsplit('/').next().unwrap_or("").to_string();
+        return Err(anyhow::anyhow!("{} isn't on your phone any more. It was moved, renamed or deleted.", if name.is_empty() { "this file".into() } else { format!("“{name}”") }).into());
     } else {
         if it.status == "done" { app.db.clear_file(id); }
         let u = stream_url(&app, id, &it.url, it.is_audio, false).await?;
@@ -565,9 +569,7 @@ fn prefetch_next(app: &App, id: i64) {
             if n.status != "done" {
                 if let Some(vid) = crate::yt::video_id(&n.url) { let _ = crate::yt::stream(&app, &vid, n.is_audio || n.section == "music").await; return; }
             }
-            if n.status != "done" && !n.url.starts_with("torrent:") && crate::addons::direct(&app, n.id).is_none() && !app.streams.lock().contains_key(&n.id) {
-                let _ = stream_url(&app, n.id, &n.url, n.is_audio, false).await;
-            }
+            // (Other sites need yt-dlp for it: that never runs by itself, only once you play or download.)
         }
     });
 }

@@ -454,6 +454,7 @@ pub fn fail_turn(ui: slint::Weak<AppWindow>, msg: String, turn: u64) { if is_tur
 /// Another video than the last one: nothing of that one stays on the screen (its chapters, its episodes, its end).
 fn another(ui: &AppWindow) {
     let ps = ui.global::<PlayerState>();
+    ps.set_only_sound(false);
     ps.set_has_chapters(false);
     forget_peeks(ui);
     whole_bar(&ps);
@@ -859,6 +860,8 @@ fn events_thread(ui: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                 let list: serde_json::Value = m.get_string("track-list").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
                 let there: Vec<&str> = list.as_array().into_iter().flatten().filter_map(|t| t["external-filename"].as_str()).collect();
                 for s in subs.iter().filter(|s| !there.contains(&s.as_str())) { m.command_async(&["sub-add", s, "auto"]); }
+                let sound = !list.as_array().into_iter().flatten().any(|t| t["type"] == "video");
+                let _ = ui.upgrade_in_event_loop(move |ui| ui.global::<PlayerState>().set_only_sound(sound));
                 let _ = m.set("start", "none");
                 crate::ears::loaded(ui.clone());
                 look_for_parts(ui.clone(), m.clone());
@@ -881,6 +884,11 @@ fn events_thread(ui: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                     let _ = slint::invoke_from_event_loop(move || {
                         let Some(ui) = ui.upgrade() else { return };
                         let Some((id, youtube, loaded)) = NOW.lock().as_ref().map(|n| (n.id, n.youtube, n.loaded)) else { return show_error(&ui, &plainly(&msg)) };
+                        // A file on the phone: the internet has nothing to do with it.
+                        if let Some(it) = crate::ENGINE.get().and_then(|e| e.app.db.item(id)).filter(|i| i.status == "done" && !youtube) {
+                            let own = it.url.starts_with("file:") || it.preset == "file";
+                            return show_error(&ui, if own { "this file is damaged, or it isn't a video or a song." } else { "the download is damaged. Delete it and download it again." });
+                        }
                         // YouTube's links sometimes stop working: get new ones and go on, once, without bothering you.
                         if let Some(v) = youtube_id(id).filter(|_| youtube && AGAIN.swap(id, Relaxed) != id) {
                             lumen::yt::forget(&v);
