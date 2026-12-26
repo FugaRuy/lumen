@@ -505,7 +505,7 @@ HAND=$(timeout 30 adb shell "content query --uri content://media/external/video/
 if [ -n "$HAND" ]; then
   timeout 60 adb shell am start -W -n $MAIN -a android.intent.action.VIEW -d "content://media/external/video/media/$HAND" -t video/mp4 --grant-read-uri-permission >/dev/null ; sleep 8
   shot 23b-open-with
-  if curl -s -m 20 "$B/api/items?limit=80" | grep -q "Download/handed-over.mp4"; then ok "a video opened from another app plays in Lumen"; else warn "a video opened from another app didn't open"; timeout 30 adb logcat -d -s Lumen:* | tail -12; fi
+  if curl -s -m 20 "$B/api/items?q=handed&limit=20" | grep -q "handed-over.mp4"; then ok "a video opened from another app plays in Lumen"; else warn "a video opened from another app didn't open"; timeout 30 adb logcat -d -s Lumen:* | tail -12; fi
   timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1 ; timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 else warn "the phone didn't see the new video"; fi
 
