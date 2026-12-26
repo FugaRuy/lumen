@@ -1,6 +1,8 @@
 What's new in Lumen, for the screen after an update and for the download page. One line each, newest version only.
 
 - The sources are back on the page of a movie or show from your library, with the filters. The library had a page of its own without them; now there is one page, however you open it
+- Pick for me no longer stays on top of a video you open from it, nor in the small window. No page can any more
+- Chapters called "00:00:00.000" are now Chapter 1, 2, 3
 - A new video player: one big play button in the colour of the tab, a thicker bar cut in chapters, the title, the time and your battery at the top, when it ends, and rounded groups of buttons within reach of your thumbs
 - New in the player: previous and next episode, a list of the episodes, a sleep timer that fades the sound out, repeat, screenshots (Downloads/Lumen/Screenshots), brightness, contrast and colour, sound up to 300 %, and the size, colour and place of subtitles
 - Leave Lumen while a video plays and it goes on in a small window, with its own buttons. Headphone buttons work for videos too. Settings → Playback turns the small window off

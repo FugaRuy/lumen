@@ -781,12 +781,18 @@ fn lang_list(first: &str, then: &str) -> String {
 
 /// Reads mpv's events (file loaded, ended, errors) on a thread of its own.
 /// The file is open: its own chapters, and where the intro and the ending are (asked for by the title's number).
+/// Many movies have chapters that are called "00:12:30.000", or nothing at all: that's no name.
+fn chapter_name(title: &str, i: usize) -> String {
+    let t = title.trim();
+    if t.chars().any(|c| !c.is_ascii_digit() && !matches!(c, ':' | '.' | ',' | ' ' | '-')) { t.to_string() } else { format!("Chapter {}", i + 1) }
+}
+
 fn look_for_parts(ui: slint::Weak<AppWindow>, m: Arc<Mpv>) {
     let Some((id, video)) = NOW.lock().as_ref().map(|n| (n.id, n.video.clone())) else { return };
     if let Some(v) = video { let ch = { let p = PAGE.lock(); if p.0 == v { p.1.clone() } else { vec![] } }; chapters(&ui, id, ch); return; }
     let list: serde_json::Value = m.get_string("chapter-list").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let dur = m.get_f64("duration").unwrap_or(0.0);
-    let ch: Vec<(f64, String)> = list.as_array().into_iter().flatten().filter_map(|c| Some((c["time"].as_f64()?, c["title"].as_str().unwrap_or("").to_string()))).collect();
+    let ch: Vec<(f64, String)> = list.as_array().into_iter().flatten().enumerate().filter_map(|(i, c)| Some((c["time"].as_f64()?, chapter_name(c["title"].as_str().unwrap_or(""), i)))).collect();
     let named = parts_in(&ch, dur);
     if let Some(n) = NOW.lock().as_mut().filter(|n| n.id == id) { n.parts = named.clone(); }
     chapters(&ui, id, ch);
@@ -1689,6 +1695,14 @@ fn touch(ui: &AppWindow, kind: &str, x: f32, y: f32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn chapter_names() {
+        assert_eq!(super::chapter_name("00:00:00.000", 0), "Chapter 1");
+        assert_eq!(super::chapter_name("", 4), "Chapter 5");
+        assert_eq!(super::chapter_name("12", 11), "Chapter 12");
+        assert_eq!(super::chapter_name(" The storm ", 2), "The storm");
+        assert_eq!(super::chapter_name("第1章", 0), "第1章");
+    }
     #[test]
     fn hwdec_spelling() {
         use super::same_but_different as f;

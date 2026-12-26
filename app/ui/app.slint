@@ -224,155 +224,161 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Search & Discover over the tabs (kept alive under a title page so its results and scroll stay).
-    if SearchState.open: SearchScreen {
-        width: parent.width;
-        height: parent.height;
-        top-inset: root.top;
-        bottom-inset: root.bottom;
-        visible: !PlayerState.open && !DetailState.open;
-    }
+    // Every page goes in here, so none can lie over a video: the player is see-through, the picture is drawn underneath it.
+    // ("Pick for me" was forgotten once, and covered the movie. The test in app/src/lib.rs looks for pages outside of it.)
+    Rectangle {
+        width: parent.width; height: parent.height;
+        visible: !PlayerState.open;
+        // Search & Discover over the tabs (kept alive under a title page so its results and scroll stay).
+        if SearchState.open: SearchScreen {
+            width: parent.width;
+            height: parent.height;
+            top-inset: root.top;
+            bottom-inset: root.bottom;
+            visible: !PlayerState.open && !DetailState.open;
+        }
 
-    // "See all" for one shelf.
-    if GridState.open: GridScreen {
-        width: parent.width;
-        height: parent.height;
-        top-inset: root.top;
-        bottom-inset: root.bottom;
-        visible: !PlayerState.open && !DetailState.open;
-    }
+        // "See all" for one shelf.
+        if GridState.open: GridScreen {
+            width: parent.width;
+            height: parent.height;
+            top-inset: root.top;
+            bottom-inset: root.bottom;
+            visible: !PlayerState.open && !DetailState.open;
+        }
 
-    // Full-screen pages over the tabs.
-    if DownloadsState.open-page: DownloadsScreen {
-        width: parent.width; height: parent.height;
-        top-inset: root.top; bottom-inset: root.bottom;
-        visible: !PlayerState.open && !DetailState.open;
-    }
-    if StorageState.open: StorageScreen {
-        width: parent.width; height: parent.height;
-        top-inset: root.top; bottom-inset: root.bottom;
-        visible: !PlayerState.open && !DetailState.open;
-    }
-    if PickState.open: PickScreen { width: parent.width; height: parent.height; top-inset: root.top; bottom-inset: root.bottom; }
-    if AddState.open: AddScreen {
-        width: parent.width; height: parent.height;
-        top-inset: root.top; bottom-inset: root.bottom;
-        visible: !PlayerState.open && !DetailState.open;
-    }
-    if StoreState.open: StoreScreen {
-        width: parent.width; height: parent.height;
-        top-inset: root.top; bottom-inset: root.bottom;
-        visible: !PlayerState.open && (StoreState.on-top || !SettingsState.open) && !ConnectState.open;
-    }
-    if SettingsState.open: SettingsScreen {
-        width: parent.width; height: parent.height;
-        top-inset: root.top; bottom-inset: root.bottom;
-        visible: !PlayerState.open && !(StoreState.open && StoreState.on-top);
-    }
+        // Full-screen pages over the tabs.
+        if DownloadsState.open-page: DownloadsScreen {
+            width: parent.width; height: parent.height;
+            top-inset: root.top; bottom-inset: root.bottom;
+            visible: !PlayerState.open && !DetailState.open;
+        }
+        if StorageState.open: StorageScreen {
+            width: parent.width; height: parent.height;
+            top-inset: root.top; bottom-inset: root.bottom;
+            visible: !PlayerState.open && !DetailState.open;
+        }
+        if PickState.open: PickScreen { width: parent.width; height: parent.height; top-inset: root.top; bottom-inset: root.bottom; visible: !DetailState.open; }
+        if AddState.open: AddScreen {
+            width: parent.width; height: parent.height;
+            top-inset: root.top; bottom-inset: root.bottom;
+            visible: !PlayerState.open && !DetailState.open;
+        }
+        if StoreState.open: StoreScreen {
+            width: parent.width; height: parent.height;
+            top-inset: root.top; bottom-inset: root.bottom;
+            visible: !PlayerState.open && (StoreState.on-top || !SettingsState.open) && !ConnectState.open;
+        }
+        if SettingsState.open: SettingsScreen {
+            width: parent.width; height: parent.height;
+            top-inset: root.top; bottom-inset: root.bottom;
+            visible: !PlayerState.open && !(StoreState.open && StoreState.on-top);
+        }
 
-    if TestState.open: TesterScreen {
-        width: parent.width; height: parent.height;
-        top-inset: root.top; bottom-inset: root.bottom;
-        visible: !PlayerState.open && !(SettingsState.open && !StoreState.on-top);
-    }
+        if TestState.open: TesterScreen {
+            width: parent.width; height: parent.height;
+            top-inset: root.top; bottom-inset: root.bottom;
+            visible: !PlayerState.open && !(SettingsState.open && !StoreState.on-top);
+        }
 
-    // A show / movie / channel page over the tabs.
-    if YtPage.open: YtPageScreen {
-        width: parent.width; height: parent.height;
-        top-inset: root.top; bottom-inset: root.bottom;
-        visible: !PlayerState.open && !NowState.full && !ReaderState.open;
-    }
-    if CatalogState.open: CatalogScreen {
-        width: parent.width; height: parent.height;
-        top-inset: root.top; bottom-inset: root.bottom;
-        visible: !PlayerState.open && !PageState.open && !ReaderState.open && !NowState.full;
-    }
-    if BrowseState.open: BrowseScreen {
-        width: parent.width; height: parent.height;
-        top-inset: root.top; bottom-inset: root.bottom;
-        visible: !PlayerState.open && !PageState.open && !ReaderState.open && !NowState.full;
-    }
-    if BookSearchState.open: BookSearchScreen {
-        width: parent.width; height: parent.height;
-        top-inset: root.top; bottom-inset: root.bottom;
-        visible: !PlayerState.open && !PageState.open && !ReaderState.open && !NowState.full;
-    }
-    if PageState.open: ReadPageScreen {
-        width: parent.width; height: parent.height;
-        top-inset: root.top; bottom-inset: root.bottom;
-        visible: !PlayerState.open && !ReaderState.open && !NowState.full;
-    }
-    if FindState.open: FindScreen {
-        width: parent.width; height: parent.height;
-        top-inset: root.top; bottom-inset: root.bottom;
-        visible: !PlayerState.open && (FindState.moving || !PageState.open) && !ReaderState.open && !NowState.full;
-    }
-    if MusicSearchState.open: MusicSearchScreen {
-        x: 0; y: 0;
-        width: parent.width; height: parent.height - (root.bar ? 68px + root.bottom : 0);
-        top-inset: root.top; bottom-inset: root.bar ? 0 : root.bottom;
-        visible: !PlayerState.open && !ListState.open && !MusicPage.open && !NowState.full;
-    }
-    if MusicPage.open: MusicPageScreen {
-        x: 0; y: 0;
-        width: parent.width; height: parent.height - (root.bar ? 68px + root.bottom : 0);
-        top-inset: root.top; bottom-inset: root.bar ? 0 : root.bottom;
-        visible: !PlayerState.open && !ListState.open && !NowState.full;
-    }
-    if ListState.open: ListScreen {
-        x: 0; y: 0;
-        width: parent.width; height: parent.height - (root.bar ? 68px + root.bottom : 0);
-        top-inset: root.top; bottom-inset: 0;
-        visible: !PlayerState.open && !NowState.full;
-    }
-    if (ListState.open || MusicPage.open || MusicSearchState.open) && root.bar && !PlayerState.open: Rectangle {
-        y: parent.height - self.height;
-        height: 68px + root.bottom;
-        background: Theme.surface-container;
-        if !root.tv-bar: MiniPlayer { y: 2px; }
-        if root.tv-bar: CastBar { y: 2px; }
-    }
-    if DetailState.open && !PlayerState.open: DetailScreen {
-        x: 0; y: 0;
-        width: parent.width;
-        height: parent.height - (root.bar ? 68px + root.bottom : 0);
-        // (from here to its manga, book or music, and back)
-        visible: !NowState.full && !FindState.open && !BookSearchState.open && !PageState.open && !ListState.open && !MusicPage.open;
-        top-inset: root.top;
-        bottom-inset: root.bar ? 0 : root.bottom;
-    }
-    if DetailState.open && root.bar && !PlayerState.open && !FindState.open && !BookSearchState.open && !PageState.open && !ListState.open && !MusicPage.open: Rectangle {
-        y: parent.height - self.height;
-        height: 68px + root.bottom;
-        background: Theme.surface-container;
-        if !root.tv-bar: MiniPlayer { y: 2px; }
-        if root.tv-bar: CastBar { y: 2px; }
-    }
-    if NowState.full && NowState.kind != "" && !PlayerState.open: ListenScreen {
-        width: parent.width; height: parent.height;
-        top-inset: root.top; bottom-inset: root.bottom;
-    }
-    if NowState.full && NowState.kind == "" && !PlayerState.open: FullPlayer {
-        width: parent.width; height: parent.height;
-        top-inset: root.top; bottom-inset: root.bottom;
-    }
-    if ReaderState.open && !PlayerState.open && !NowState.full: ReaderScreen {
-        width: parent.width; height: parent.height;
-        top-inset: root.top; bottom-inset: root.bottom;
-    }
-    if SongEdit.open: SongEditScreen { width: parent.width; height: parent.height; top-inset: root.top; bottom-inset: root.bottom; }
-    if SongMenu.open: SongSheet { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
+        // A show / movie / channel page over the tabs.
+        if YtPage.open: YtPageScreen {
+            width: parent.width; height: parent.height;
+            top-inset: root.top; bottom-inset: root.bottom;
+            visible: !PlayerState.open && !NowState.full && !ReaderState.open;
+        }
+        if CatalogState.open: CatalogScreen {
+            width: parent.width; height: parent.height;
+            top-inset: root.top; bottom-inset: root.bottom;
+            visible: !PlayerState.open && !PageState.open && !ReaderState.open && !NowState.full;
+        }
+        if BrowseState.open: BrowseScreen {
+            width: parent.width; height: parent.height;
+            top-inset: root.top; bottom-inset: root.bottom;
+            visible: !PlayerState.open && !PageState.open && !ReaderState.open && !NowState.full;
+        }
+        if BookSearchState.open: BookSearchScreen {
+            width: parent.width; height: parent.height;
+            top-inset: root.top; bottom-inset: root.bottom;
+            visible: !PlayerState.open && !PageState.open && !ReaderState.open && !NowState.full;
+        }
+        if PageState.open: ReadPageScreen {
+            width: parent.width; height: parent.height;
+            top-inset: root.top; bottom-inset: root.bottom;
+            visible: !PlayerState.open && !ReaderState.open && !NowState.full;
+        }
+        if FindState.open: FindScreen {
+            width: parent.width; height: parent.height;
+            top-inset: root.top; bottom-inset: root.bottom;
+            visible: !PlayerState.open && (FindState.moving || !PageState.open) && !ReaderState.open && !NowState.full;
+        }
+        if MusicSearchState.open: MusicSearchScreen {
+            x: 0; y: 0;
+            width: parent.width; height: parent.height - (root.bar ? 68px + root.bottom : 0);
+            top-inset: root.top; bottom-inset: root.bar ? 0 : root.bottom;
+            visible: !PlayerState.open && !ListState.open && !MusicPage.open && !NowState.full;
+        }
+        if MusicPage.open: MusicPageScreen {
+            x: 0; y: 0;
+            width: parent.width; height: parent.height - (root.bar ? 68px + root.bottom : 0);
+            top-inset: root.top; bottom-inset: root.bar ? 0 : root.bottom;
+            visible: !PlayerState.open && !ListState.open && !NowState.full;
+        }
+        if ListState.open: ListScreen {
+            x: 0; y: 0;
+            width: parent.width; height: parent.height - (root.bar ? 68px + root.bottom : 0);
+            top-inset: root.top; bottom-inset: 0;
+            visible: !PlayerState.open && !NowState.full;
+        }
+        if (ListState.open || MusicPage.open || MusicSearchState.open) && root.bar && !PlayerState.open: Rectangle {
+            y: parent.height - self.height;
+            height: 68px + root.bottom;
+            background: Theme.surface-container;
+            if !root.tv-bar: MiniPlayer { y: 2px; }
+            if root.tv-bar: CastBar { y: 2px; }
+        }
+        if DetailState.open && !PlayerState.open: DetailScreen {
+            x: 0; y: 0;
+            width: parent.width;
+            height: parent.height - (root.bar ? 68px + root.bottom : 0);
+            // (from here to its manga, book or music, and back)
+            visible: !NowState.full && !FindState.open && !BookSearchState.open && !PageState.open && !ListState.open && !MusicPage.open;
+            top-inset: root.top;
+            bottom-inset: root.bar ? 0 : root.bottom;
+        }
+        if DetailState.open && root.bar && !PlayerState.open && !FindState.open && !BookSearchState.open && !PageState.open && !ListState.open && !MusicPage.open: Rectangle {
+            y: parent.height - self.height;
+            height: 68px + root.bottom;
+            background: Theme.surface-container;
+            if !root.tv-bar: MiniPlayer { y: 2px; }
+            if root.tv-bar: CastBar { y: 2px; }
+        }
+        if NowState.full && NowState.kind != "" && !PlayerState.open: ListenScreen {
+            width: parent.width; height: parent.height;
+            top-inset: root.top; bottom-inset: root.bottom;
+        }
+        if NowState.full && NowState.kind == "" && !PlayerState.open: FullPlayer {
+            width: parent.width; height: parent.height;
+            top-inset: root.top; bottom-inset: root.bottom;
+        }
+        if ReaderState.open && !PlayerState.open && !NowState.full: ReaderScreen {
+            width: parent.width; height: parent.height;
+            top-inset: root.top; bottom-inset: root.bottom;
+        }
+        if SongEdit.open: SongEditScreen { width: parent.width; height: parent.height; top-inset: root.top; bottom-inset: root.bottom; }
+        if SongMenu.open: SongSheet { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
 
 
-    if ExportState.open && !PlayerState.open: ExportSheet {
-        width: parent.width; height: parent.height;
-        top-inset: root.top; bottom-inset: root.bottom;
-    }
+        if ExportState.open && !PlayerState.open: ExportSheet {
+            width: parent.width; height: parent.height;
+            top-inset: root.top; bottom-inset: root.bottom;
+        }
 
-    if FilterState.open && BrowseState.open && !PageState.open: FilterSheet { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
-    if ConnectState.open && !PlayerState.open: ConnectScreen {
-        width: parent.width; height: parent.height;
-        top-inset: root.top; bottom-inset: root.bottom;
+        if FilterState.open && BrowseState.open && !PageState.open: FilterSheet { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
+        if ConnectState.open && !PlayerState.open: ConnectScreen {
+            width: parent.width; height: parent.height;
+            top-inset: root.top; bottom-inset: root.bottom;
+        }
     }
 
     // The video player covers everything while open.
@@ -413,7 +419,7 @@ export component AppWindow inherits Window {
     if MenuState.open: MenuSheet { width: parent.width; height: parent.height; bottom-inset: root.bottom; }
 
     // Snackbar
-    if root.toast != "": Rectangle {
+    if root.toast != "" && root.height > 260px: Rectangle {   // (not in the small window)
         x: 16px;
         width: parent.width - 32px;
         y: parent.height - root.bottom - 64px - 8px - self.height;

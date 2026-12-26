@@ -422,6 +422,18 @@ ok "a movie opened from the library has its sources to choose from"
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 kill $CATM 2>/dev/null || true
 
+# No page lies over a video: "Pick for me" stayed on top of the movie, also in the small window (Ruy, 26 Dec).
+if [ -n "${HID:-}" ]; then
+  timeout 60 adb shell "am start -W -n $MAIN -a news --es news '{\"to\":\"pick\"}'" >/dev/null ; sleep 4 ; shot 25h-pick
+  timeout 60 adb shell "am start -W -n $MAIN -a news --es news '{\"to\":\"play\",\"id\":$HID,\"over\":true}'" >/dev/null ; sleep 12 ; shot 25i-over-pick
+  gone "with Pick for me underneath" && moving "a video opened from Pick for me" || fail "a page lies over the video"
+  timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 4 ; shot 25j-small-over-pick
+  PART="crop=iw:ih*7/10:0:ih*2/10" moving "that video in the small window" || fail "a page lies over the video in the small window"
+  timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 3
+  timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 2 ; timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 2
+  ok "no page lies over a video"
+fi
+
 # Casting (there's no TV here: that it looks around without trouble, and that its button is only there when it's switched on).
 L=$(curl -s -m 30 -X POST $B/api/cast/look -H 'content-type: application/json' -d '{}') ; echo "looking for TVs: $L"
 case "$L" in *'"devices"'*) ok "looks for TVs and speakers" ;; *) fail "looking for TVs doesn't work" ;; esac

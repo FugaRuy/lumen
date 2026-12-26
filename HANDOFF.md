@@ -603,3 +603,9 @@ or speaker" (`casting` in the local settings), **off by default**: no button any
 - **Tests**: `python3 tests/cast_e2e.py target/debug/lumen` (pretend Chromecast, speaker and TV in `tests/cast_mock.py`; also in every build). By hand: `LUMEN_CAST_HERE=1
   LUMEN_CAST_MDNS=9853 LUMEN_CAST_SSDP=9819` for the preview, with `python3 tests/cast_mock.py` running.
 - Settings on this phone (`settings::local()`) can only be read once the engine runs: apply them next to `apply_look` in lib.rs, not in a `wire`.
+
+### 26 Dec, 02:27: "Pick for me" over the movie
+The player is see-through (the picture is drawn underneath it), so every page has to be hidden while it's open. Each did that by itself, and `PickScreen` didn't. Now all
+pages are in **one box** in `app.slint` with `visible: !PlayerState.open`; a new page goes in there. Guards: the test `no_page_lies_over_a_video` (app/src/lib.rs) and the
+phone test (a video over Pick for me, big and in the small window). For tests: `{"to":"pick"}`, `{"to":"play","id":…,"over":true}` (leaves what's open open), `{"to":"panel","page":"cast"}`.
+Chapter names that are only a time: `player::chapter_name`.

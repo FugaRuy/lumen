@@ -420,3 +420,24 @@ pub fn fmt_duration(secs: f64) -> String {
     let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
 }
+
+#[cfg(test)]
+mod tests {
+    /// The player is see-through: the picture is drawn underneath it. A page that isn't in the box for pages (app.slint) lies over the
+    /// movie, as "Pick for me" did. Only these may be outside of it.
+    #[test]
+    fn no_page_lies_over_a_video() {
+        const MAY: [&str; 12] = ["PlayerScreen", "YtFilterSheet", "AccountSheet", "SignInQuestion", "Dialog", "WelcomeScreen", "ReportScreen", "PlayPanel", "MenuSheet", "Rectangle", "SpaceScreen", "Glow"];
+        let ui = include_str!("../ui/app.slint");
+        let from = ui.find("    // Every page goes in here").expect("the box for pages");
+        let len = ui[from..].find("\n    }\n").expect("its end");
+        assert!(ui[from..from + len].contains("visible: !PlayerState.open;"));
+        assert!(ui[from..from + len].contains("PickScreen {"));
+        for line in ui[from + len..].lines().filter(|l| l.starts_with("    if ")) {
+            let what = line.rsplit_once(": ").filter(|x| x.1.trim_end().ends_with('{')).map(|x| x.1).or_else(|| line.split_once(": ").map(|x| x.1)).unwrap_or("");
+            let what = line.split(": ").find(|p| p.chars().next().is_some_and(|c| c.is_ascii_uppercase()) && p.contains('{')).unwrap_or(what);
+            let what = what.split([' ', '{']).next().unwrap_or("");
+            assert!(MAY.contains(&what), "{what} isn't in the box for pages in app.slint: it would lie over a video");
+        }
+    }
+}

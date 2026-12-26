@@ -113,7 +113,8 @@ pub fn tapped() -> Option<Value> { engine()?; serde_json::from_str(&crate::jvm::
 pub fn follow(ui: &AppWindow, v: Value) {
     if v["to"] == "panel" { crate::player::menu::open_panel(ui, v["page"].as_str().unwrap_or("more")); return; } // (for tests: over what's open)
     // Out of whatever is open (the same steps as Back, until there's nothing left to close).
-    for _ in 0..20 { if !ui.invoke_back() { break; } }
+    // ("over": tests, that look whether what's open stays underneath)
+    if v["over"] != true { for _ in 0..20 { if !ui.invoke_back() { break; } } }
     go(ui, &v, true);
 }
 
@@ -124,6 +125,7 @@ fn go(ui: &AppWindow, o: &Value, tapped: bool) {
     let to = o["to"].as_str().unwrap_or("news");
     if to == "news" { crate::settings::open_page(ui, "news"); return; }
     if to == "settings" { tab(crate::TAB_SETTINGS); crate::settings::open_page(ui, o["page"].as_str().unwrap_or("")); return; } // (for tests)
+    if to == "pick" { crate::pick::open(ui, 0); return; } // (for tests)
     let id = o["id"].as_i64().unwrap_or(0);
     // It may have been removed since.
     if matches!(to, "source" | "manga" | "page") && e.app.db.source(id).is_none() { crate::toast(ui.as_weak(), "That isn't in your library any more".into()); return; }
