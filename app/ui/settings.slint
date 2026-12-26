@@ -292,7 +292,7 @@ export component SettingsScreen inherits Page {
         title: SettingsState.confirm-title;
         body: SettingsState.confirm-body;
         confirm: SettingsState.confirm-yes;
-        dismiss: SettingsState.confirm-yes == "OK" ? "" : "Cancel";
+        dismiss: SettingsState.confirm-yes == "OK" ? "" : SettingsState.confirm-yes == "Look there" || SettingsState.confirm-yes == "Install" ? "Not now" : "Cancel";
         confirmed => { SettingsState.action(SettingsState.confirm-key); SettingsState.confirm-key = ""; }
         dismissed => { SettingsState.confirm-key = ""; }
     }

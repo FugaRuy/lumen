@@ -74,7 +74,7 @@ impl<'a> Msg<'a> {
 // ---------------- the backup ----------------
 
 #[derive(Debug, Default, Clone)]
-pub struct Chapter { pub url: String, pub name: String, pub scanlator: String, pub read: bool, pub bookmark: bool, pub last_page: i64, pub date_upload: i64, pub number: f32, pub order: i64 }
+pub struct Chapter { pub url: String, pub name: String, pub scanlator: String, pub read: bool, pub bookmark: bool, pub last_page: i64, pub date_upload: i64, pub number: f32, pub order: i64, pub memo: String }
 #[derive(Debug, Default, Clone)]
 pub struct Track { pub service: i64, pub media_id: i64, pub url: String, pub title: String, pub last_read: f32, pub total: i64, pub score: f32, pub status: i64 }
 #[derive(Debug, Default, Clone)]
@@ -82,9 +82,13 @@ pub struct Manga {
     pub source: i64, pub url: String, pub title: String, pub artist: String, pub author: String, pub description: String,
     pub genres: Vec<String>, pub status: i64, pub cover: String, pub added: i64, pub chapters: Vec<Chapter>,
     pub categories: Vec<i64>, pub tracks: Vec<Track>, pub favorite: bool, pub history: Vec<(String, i64)>,
+    /// What its source wants to remember about it.
+    pub memo: String,
 }
 #[derive(Debug, Default)]
-pub struct Backup { pub manga: Vec<Manga>, pub categories: Vec<(String, i64)>, pub sources: HashMap<i64, String> }
+pub struct Backup { pub manga: Vec<Manga>, pub categories: Vec<(String, i64)>, pub sources: HashMap<i64, String>,
+    /// The stores your sources came from: link and name.
+    pub stores: Vec<(String, String)> }
 
 pub fn parse(data: &[u8]) -> Result<Backup> {
     let raw = if data.starts_with(&[0x1f, 0x8b]) {
@@ -97,10 +101,15 @@ pub fn parse(data: &[u8]) -> Result<Backup> {
     let mut b = Backup::default();
     for c in top.msgs(2) { b.categories.push((c.str(1), c.int(2))); }
     for s in top.msgs(101) { b.sources.insert(s.int(2), s.str(1)); }
+    for s in top.msgs(106) {
+        // (older backups only have the folder the list is in)
+        let l = s.str(1);
+        if l.starts_with("http") { b.stores.push((if l.ends_with(".json") || l.ends_with(".pb") { l } else { format!("{}/index.min.json", l.trim_end_matches('/')) }, s.str(2))); }
+    }
     for m in top.msgs(1) {
         let chapters = m.msgs(16).iter().map(|c| Chapter {
             url: c.str(1), name: c.str(2), scanlator: c.str(3), read: c.bool(4), bookmark: c.bool(5), last_page: c.int(6),
-            date_upload: c.int(8), number: c.float(9), order: c.int(10),
+            date_upload: c.int(8), number: c.float(9), order: c.int(10), memo: note(c.str(13)),
         }).collect();
         let tracks = m.msgs(18).iter().map(|t| Track {
             service: t.int(1), media_id: { let x = t.int(100); if x > 0 { x } else { t.int(3) } }, url: t.str(4), title: t.str(5),
@@ -111,12 +120,15 @@ pub fn parse(data: &[u8]) -> Result<Backup> {
             source: m.int(1), url: m.str(2), title: m.str(3), artist: m.str(4), author: m.str(5), description: m.str(6),
             genres: m.strs(7), status: m.int(8), cover: m.str(9), added: m.int(13), chapters, categories: m.ints(17), tracks,
             // Older backups don't write "favorite" (it defaulted to true).
-            favorite: if m.all(100).next().is_some() { m.bool(100) } else { true }, history,
+            favorite: if m.all(100).next().is_some() { m.bool(100) } else { true }, history, memo: note(m.str(112)),
         });
     }
     if b.manga.is_empty() && b.categories.is_empty() { bail!("That doesn't look like a Mihon / Tachiyomi backup"); }
     Ok(b)
 }
+
+/// (an empty one is written as "{}")
+fn note(s: String) -> String { if s.trim() == "{}" { String::new() } else { s } }
 
 fn norm(s: &str) -> String {
     let s = s.to_lowercase();
@@ -131,7 +143,9 @@ pub fn status_word(n: i64) -> &'static str {
 
 /// Put the backup into the library. Manga from a site Lumen has a source for work right away;
 /// the rest are added with their chapters and read marks, ready to be moved (Migrate) once you add that site.
-pub fn import(app: &App, data: &[u8]) -> Result<Value> {
+pub fn import(app: &App, data: &[u8]) -> Result<Value> { import_telling(app, data, |_, _| {}) }
+/// `tell`: how many manga are in, of how many.
+pub fn import_telling(app: &App, data: &[u8], tell: impl Fn(usize, usize)) -> Result<Value> {
     let b = parse(data)?;
     let srcs = crate::manga::all_sources(app);
     let by_name: HashMap<String, (String, String)> = srcs.iter().filter(|s| !s.base.is_empty() && !crate::ext::is(s)).map(|s| (norm(&s.name), (s.id.clone(), s.base.clone()))).collect();
@@ -152,7 +166,9 @@ pub fn import(app: &App, data: &[u8]) -> Result<Value> {
     }
     let (mut added, mut matched, mut chapters, mut read, mut links) = (0, 0, 0, 0, 0);
     let mut unmatched: HashMap<String, usize> = HashMap::new();
-    for m in b.manga.iter().filter(|m| m.favorite) {
+    let all = b.manga.iter().filter(|m| m.favorite).count();
+    for (at, m) in b.manga.iter().filter(|m| m.favorite).enumerate() {
+        tell(at, all);
         let sname = b.sources.get(&m.source).cloned().unwrap_or_else(|| if m.source == 0 { "Local source".into() } else { format!("Source {}", m.source) });
         // An installed source made for Mihon has the very number from the backup; otherwise Lumen's own source of that name.
         let own = format!("x{}", m.source);
@@ -172,6 +188,8 @@ pub fn import(app: &App, data: &[u8]) -> Result<Value> {
         let c = app.db.conn();
         // Waits for its source: once that's installed, it works by itself (src/ext.rs, adopt).
         if hit.is_none() && m.source != 0 { let _ = c.execute("INSERT OR REPLACE INTO xmemo(url, memo) VALUES(?1, ?2)", params![url, m.source.to_string()]); }
+        let keep = |u: &str, memo: &str| if !memo.is_empty() && (apk || hit.is_none() && m.source != 0) { let _ = c.execute("INSERT OR IGNORE INTO xmemo(url, memo) VALUES(?1, ?2)", params![u, memo]); };
+        keep(&if apk { url.clone() } else { crate::ext::later(&url) }, &m.memo);
         let was_in: i64 = c.query_row("SELECT in_library FROM sources WHERE id=?1", params![id], |r| r.get(0)).unwrap_or(0);
         if was_in == 0 { added += 1; }
         if hit.is_some() { matched += 1; }
@@ -188,6 +206,7 @@ pub fn import(app: &App, data: &[u8]) -> Result<Value> {
         let tx = c.unchecked_transaction()?;
         for (i, ch) in chs.iter().enumerate() {
             let u = abs(&ch.url);
+            keep(&u, &ch.memo);
             let num: Option<f64> = (ch.number >= 0.0).then_some(ch.number as f64);
             let last = hist.get(&ch.url).copied().unwrap_or(0) / 1000;
             let existing: Option<i64> = tx.query_row("SELECT id FROM items WHERE url=?1", params![u], |r| r.get(0)).optional()?;
@@ -213,9 +232,11 @@ pub fn import(app: &App, data: &[u8]) -> Result<Value> {
             // Mihon's status numbers differ a little between the two.
             let st = match (svc, t.status) { (_, 1) => "current", (_, 2) => "completed", (_, 3) => "paused", (_, 4) => "dropped",
                 ("anilist", 5) | ("mal", 6) => "planning", ("anilist", 6) | ("mal", 7) => "repeating", _ => "" };
+            // (Mihon keeps AniList's score as 0 to 100, MyAnimeList's as 0 to 10; Lumen both as 0 to 10)
+            let score = (t.score as f64 / if svc == "anilist" { 10.0 } else { 1.0 }).clamp(0.0, 10.0);
             tx.execute("INSERT OR IGNORE INTO track_links(source_id, season, service, kind, remote_id, title, url, total, status, progress, score, dirty)
                         VALUES(?1, -1, ?2, 'manga', ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1)",
-                params![id, svc, t.media_id, t.title, t.url, t.total, st, t.last_read as f64, t.score as f64])?;
+                params![id, svc, t.media_id, t.title, t.url, t.total, st, t.last_read as f64, score])?;
             links += 1;
         }
         tx.commit()?;
@@ -223,7 +244,7 @@ pub fn import(app: &App, data: &[u8]) -> Result<Value> {
     let mut un: Vec<Value> = unmatched.into_iter().map(|(k, v)| json!({ "source": k, "count": v })).collect();
     un.sort_by_key(|v| std::cmp::Reverse(v["count"].as_u64().unwrap_or(0)));
     Ok(json!({ "manga": b.manga.iter().filter(|m| m.favorite).count(), "added": added, "matched": matched, "chapters": chapters, "read": read,
-               "categories": cat_ids.len(), "links": links, "unmatched": un }))
+               "categories": cat_ids.len(), "links": links, "unmatched": un, "stores": crate::ext::unknown_stores(app, &b.stores) }))
 }
 
 #[cfg(test)]
@@ -255,6 +276,29 @@ pub mod tests {
         use std::io::Write;
         gz.write_all(&top).unwrap();
         gz.finish().unwrap()
+    }
+
+    /// A backup from Mihon itself, with its stores and what the sources remember: nothing is lost while a manga waits for its source.
+    #[test]
+    fn brings_everything() {
+        let app = crate::test_app();
+        let mut ch = vec![]; f_bytes(1, b"/m/a/1", &mut ch); f_bytes(2, b"Chapter 1", &mut ch); f_f32(9, 1.0, &mut ch); f_bytes(13, br#"{"key":"k1"}"#, &mut ch);
+        let mut tr = vec![]; f_var(1, 2, &mut tr); f_f32(8, 85.0, &mut tr); f_var(100, 7, &mut tr);
+        let mut tm = vec![]; f_var(1, 1, &mut tm); f_f32(8, 9.0, &mut tm); f_var(100, 8, &mut tm);
+        let mut m = vec![]; f_var(1, 42, &mut m); f_bytes(2, b"/m/a", &mut m); f_bytes(3, b"A", &mut m); f_bytes(16, &ch, &mut m); f_bytes(18, &tr, &mut m); f_bytes(18, &tm, &mut m); f_bytes(112, br#"{"own":1}"#, &mut m);
+        let mut s = vec![]; f_bytes(1, b"Somewhere", &mut s); f_var(2, 42, &mut s);
+        let mut old = vec![]; f_bytes(1, b"https://a.example/repo", &mut old); f_bytes(2, b"Old", &mut old);
+        let mut new = vec![]; f_bytes(1, b"https://b.example/index.pb", &mut new); f_bytes(2, b"New", &mut new);
+        let mut top = vec![]; f_bytes(1, &m, &mut top); f_bytes(101, &s, &mut top); f_bytes(106, &old, &mut top); f_bytes(106, &new, &mut top);
+        assert_eq!(parse(&top).unwrap().stores.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["https://a.example/repo/index.min.json", "https://b.example/index.pb"]);
+        import(&app, &top).unwrap();
+        import(&app, &top).unwrap(); // (twice is the same as once)
+        let score = |svc: &str| -> f64 { app.db.conn().query_row("SELECT score FROM track_links WHERE service=?1", params![svc], |r| r.get(0)).unwrap() };
+        assert_eq!((score("anilist"), score("mal")), (8.5, 9.0));
+        assert_eq!(crate::ext::adopt(&app, &[json!({ "id": "42", "name": "Somewhere" })]), 1);
+        let memo = |u: &str| -> Option<String> { app.db.conn().query_row("SELECT memo FROM xmemo WHERE url=?1", params![u], |r| r.get(0)).optional().unwrap() };
+        assert_eq!((memo("x42:/m/a").as_deref(), memo("x42:/m/a/1").as_deref()), (Some(r#"{"own":1}"#), Some(r#"{"key":"k1"}"#)));
+        assert_eq!(app.db.conn().query_row::<i64, _, _>("SELECT COUNT(*) FROM items WHERE url='x42:/m/a/1'", [], |r| r.get(0)).unwrap(), 1);
     }
 
     #[test]

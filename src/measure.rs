@@ -1,5 +1,10 @@
 //! Sizes, speeds, counts and lengths, written the same way everywhere.
 
+/// Every digit, in threes: "90,000".
+pub fn exact(n: u64) -> String {
+    let d = n.to_string();
+    d.bytes().enumerate().fold(String::new(), |mut o, (i, c)| { if i > 0 && (d.len() - i) % 3 == 0 { o.push(','); } o.push(c as char); o })
+}
 /// "1.2 GB", "348 MB", "12 KB". (What would round to "1000 MB" is a GB.)
 pub fn size(b: u64) -> String {
     let f = b as f64;

@@ -170,6 +170,8 @@ fn look_at_site(ui: &AppWindow, url: String) {
 
 pub fn act(ui: &AppWindow, key: &str) {
     if key == "manga-mihon" { crate::jvm::pick_files("mihon", false); return; }
+    if key == "manga-stores-yes" { return add_stores(ui); }
+    if key == "manga-sources-yes" { return get_sources(ui); }
     if key == "manga-site-yes" {
         let def = SITE.with(|x| std::mem::take(&mut *x.borrow_mut()));
         go(ui, "POST", "/api/manga/sites/add".into(), json!({ "def": def }), |v| format!("Added {}: see Read → Browse", v["name"].as_str().unwrap_or("it")));
@@ -196,9 +198,12 @@ pub fn mihon(ui: &AppWindow, file: PathBuf) {
     crate::toast(ui.as_weak(), "Reading the backup…".into());
     let w = ui.as_weak();
     crate::rt().spawn(async move {
-        let app = engine.app.clone();
+        let (app, say) = (engine.app.clone(), w.clone());
         let r = tokio::task::spawn_blocking(move || {
-            let r = std::fs::read(&file).map_err(anyhow::Error::from).and_then(|b| lumen::mihon::import(&app, &b));
+            // (a big library takes a while: it says how far it is)
+            let last = std::cell::Cell::new(std::time::Instant::now());
+            let tell = |at: usize, all: usize| if last.get().elapsed().as_millis() > 2000 { last.set(std::time::Instant::now()); crate::toast(say.clone(), format!("Bringing in your manga: {} of {}", lumen::measure::exact(at as u64), lumen::measure::exact(all as u64))); };
+            let r = std::fs::read(&file).map_err(anyhow::Error::from).and_then(|b| lumen::mihon::import_telling(&app, &b, tell));
             if cfg!(target_os = "android") { let _ = std::fs::remove_file(&file); }
             r
         }).await.map_err(anyhow::Error::from).and_then(|r| r);
@@ -207,14 +212,85 @@ pub fn mihon(ui: &AppWindow, file: PathBuf) {
             match r {
                 Ok(v) => {
                     let un: Vec<String> = v["unmatched"].as_array().into_iter().flatten().map(|u| format!("{} ({})", s(u, "source"), u["count"])).collect();
-                    let mut body = format!("{} manga, {} read chapters and {}.", v["manga"], v["read"], if v["categories"] == 1 { "1 category".to_string() } else { format!("{} categories", v["categories"]) });
-                    if !un.is_empty() { body += &format!("\n\nThese came from sites Lumen doesn't have: {}. Add the site, or open a manga and tap the three dots → Move to another source. What you've read comes along.", un.join(", ")); }
-                    crate::backup::ask(&ui, "manga-done", "Your Mihon library is here", &body, "OK");
+                    let n = |k: &str| lumen::measure::exact(v[k].as_u64().unwrap_or(0));
+                    let mut body = format!("{} manga, {} read chapters{}.", n("manga"), n("read"), match v["categories"].as_i64() { None | Some(0) => String::new(), Some(1) => " and 1 category".into(), Some(c) => format!(" and {c} categories") });
+                    let stores: Vec<(String, String)> = v["stores"].as_array().into_iter().flatten().map(|x| (s(x, "url").to_string(), s(x, "name").to_string())).collect();
+                    let names = stores.iter().map(|x| x.1.as_str()).collect::<Vec<_>>().join(", ");
+                    if !stores.is_empty() && !un.is_empty() {
+                        body += &format!("\n\nTo read on, they need their sources: {}.\n\nYour backup says where you got those: {names}. Lumen can look there. It asks before it installs anything.", un.join(", "));
+                        STORES.with(|x| *x.borrow_mut() = stores);
+                        crate::backup::ask(&ui, "manga-stores-yes", "Your Mihon library is here", &body, "Look there");
+                    } else {
+                        if !un.is_empty() { body += &format!("\n\nTo read on, they need their sources: {}. Install one and its manga work right away. Or open a manga and tap the three dots → Move to another source; what you've read comes along.", un.join(", ")); }
+                        crate::backup::ask(&ui, "manga-done", "Your Mihon library is here", &body, "OK");
+                        if !un.is_empty() { offer_sources(ui.as_weak(), &body); }
+                    }
                     crate::read::refresh(&ui);
                 }
                 Err(e) => crate::toast(ui.as_weak(), format!("Couldn't read it: {e}")),
             }
             crate::settings::reload(ui.as_weak());
+        });
+    });
+}
+
+thread_local! {
+    /// The stores from the backup, and the sources that wait for a yes: (store, package, name).
+    static STORES: RefCell<Vec<(String, String)>> = const { RefCell::new(vec![]) };
+    static WANTED: RefCell<Vec<(String, String, String)>> = const { RefCell::new(vec![]) };
+}
+fn add_stores(ui: &AppWindow) {
+    let Some(engine) = engine() else { return };
+    let l = STORES.with(|x| std::mem::take(&mut *x.borrow_mut()));
+    let w = ui.as_weak();
+    crate::toast(w.clone(), "Looking at what's there…".into());
+    crate::rt().spawn(async move {
+        let mut no = vec![];
+        for (url, name) in &l { if let Err(e) = engine.call("POST", "/api/ext/stores", Some(json!({ "url": url }))).await { no.push(format!("{name}: {}", lumen::words::once(&e.to_string()))); } }
+        if !no.is_empty() { crate::toast(w.clone(), no.join(". ")); }
+        crate::settings::reload(w.clone());
+        if no.len() < l.len() { offer_sources(w, ""); }
+    });
+}
+/// Manga that wait for a source that's in one of your stores: shall Lumen install it?
+/// `body`: what's on the screen already when there are none.
+pub fn offer_sources(w: slint::Weak<AppWindow>, body: &str) {
+    let Some(engine) = engine() else { return };
+    let quiet = !body.is_empty();
+    crate::rt().spawn(async move {
+        let Ok(v) = engine.call("GET", "/api/ext/waiting", None).await else { return };
+        let l: Vec<Value> = v["sources"].as_array().cloned().unwrap_or_default();
+        if v["manga"] == 0 { return; }
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = w.upgrade() else { return };
+            if l.is_empty() { if !quiet { crate::toast(ui.as_weak(), "The sources your manga need aren't there any more, or not for this version".into()); } return; }
+            let names: Vec<String> = l.iter().take(8).map(|x| format!("{} ({} manga)", s(x, "name"), x["manga"])).collect();
+            let more = if l.len() > 8 { format!(" and {} more", l.len() - 8) } else { String::new() };
+            let got: i64 = l.iter().filter_map(|x| x["manga"].as_i64()).sum();
+            WANTED.with(|x| *x.borrow_mut() = l.iter().map(|x| (s(x, "store").to_string(), s(x, "pkg").to_string(), s(x, "name").to_string())).collect());
+            crate::backup::ask(&ui, "manga-sources-yes", &if l.len() == 1 { "Install this source?".to_string() } else { format!("Install these {} sources?", l.len()) },
+                &format!("{}{more}.\n\nThen {got} of the {} manga that wait can be read. Sources are small programs, written by the people behind the store. Lumen runs each one in a closed box: it can't open your files, your library or your sign-ins.", names.join(", "), v["manga"]), "Install");
+        });
+    });
+}
+fn get_sources(ui: &AppWindow) {
+    let Some(engine) = engine() else { return };
+    let l = WANTED.with(|x| std::mem::take(&mut *x.borrow_mut()));
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        let (mut done, mut no, mut came) = (0, vec![], 0);
+        for (i, (store, pkg, name)) in l.iter().enumerate() {
+            crate::toast(w.clone(), format!("Installing {name}{}…", if l.len() > 1 { format!(" ({} of {})", i + 1, l.len()) } else { String::new() }));
+            match engine.call("POST", "/api/ext/install", Some(json!({ "store": store, "pkg": pkg }))).await {
+                Ok(v) => { done += 1; came += v["from_backup"].as_i64().unwrap_or(0); }
+                Err(e) => no.push(format!("{name}: {}", lumen::words::once(&e.to_string()))),
+            }
+        }
+        crate::settings::reload(w.clone());
+        let _ = w.upgrade_in_event_loop(move |ui| {
+            crate::read::refresh(&ui);
+            let ok = format!("{} installed. {came} manga work now", if done == 1 { "1 source".to_string() } else { format!("{done} sources") });
+            if no.is_empty() { crate::toast(ui.as_weak(), ok); } else { crate::backup::ask(&ui, "manga-done", "Not all of them worked", &format!("{ok}.\n\n{}", no.join("\n")), "OK"); }
         });
     });
 }

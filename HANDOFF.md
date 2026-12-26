@@ -671,3 +671,8 @@ What to keep to from now on:
 - **Size** (`app/src/size.rs`): one factor for everything, on top of the phone's density. It follows Android's text size, or the choice
   in Settings → Colours, size (local key `size`). `patches/android/zoom.rs` + `patches/slint.py` put it in Slint's Android part. Pages
   have to work from 300 dp wide: `BASE=3.75 python3 r41.py 4.6875` (the test script) shows them all at the biggest size.
+- **Playing isn't downloading**: `cache_on_play` is off by default, and was put off once for everybody (`kv:play_only_plays`).
+- **Mihon backups** (`src/mihon.rs`): the format is Mihon's own (`data/backup/models` in its code). AniList's score is 0 to 100 there.
+  The stores in it are only added after a yes, and so are the sources (`/api/ext/waiting`, `manga::offer_sources`).
+- **Casting**: `Now.picture` says whether there's a screen; a video opened while a speaker plays, plays here (`cast::makes_way`).
+

@@ -80,6 +80,18 @@ pub async fn ensure_catalog(app: &App) -> Option<String> {
     }
 }
 
+/// Without internet the first time: again when there is, or searching for movies wouldn't work until Lumen is started anew.
+pub async fn ensure_catalog_later(app: App) {
+    let there = |app: &App| app.settings().cinemeta_removed || app.db.addons().iter().any(|a| has_catalogs(&a.manifest));
+    let mut waits = 15;
+    while !there(&app) {
+        tokio::time::sleep(Duration::from_secs(waits)).await;
+        if crate::jobs::NO_NET.load(std::sync::atomic::Ordering::Relaxed) { continue; }
+        ensure_catalog(&app).await;
+        waits = (waits * 2).min(900);
+    }
+}
+
 /// Remembered for an hour.
 pub async fn cached(app: &App, url: &str) -> Result<Value> { get_json(app, url, Duration::from_secs(3600)).await }
 /// Straight from the add-on, nothing remembered (the sources tester).

@@ -114,7 +114,7 @@ fn add(ui: &AppWindow) {
                     ui.invoke_focus_keys();
                     crate::toast(ui.as_weak(), s(&o, "said").to_string());
                     refresh(&ui);
-                    if let Some(u) = o["store"].as_str() { crate::stores::open(&ui, u); }
+                    if let Some(u) = o["store"].as_str() { crate::stores::open(&ui, u); crate::manga::offer_sources(ui.as_weak(), "-"); }   // (manga from a Mihon backup may wait for one of them)
                     else if let Some(u) = o["catalog"].as_str() { crate::catalogs::open(&ui, u, s(&o, "name")); }
                     else if kind == "site" || kind == "rules" { crate::read::show_browse(&ui); }
                 }

@@ -21,3 +21,6 @@ What's new in Lumen, for the screen after an update and for the download page. O
 - With the phone on its side, the tabs stand at the left, so more fits
 - Battery: Lumen rests when nothing plays and when it's not on the screen
 - Text and buttons follow the text size of your phone, or the size you choose (Settings, Colours and size)
+- Playing a podcast or a link doesn't download it any more. Only the download button does
+- Sleep timer: stops at the end of the chapter too, gets softer at the end, and you see that it's on
+- A Mihon backup brings its sources along: Lumen shows which ones your manga need, and installs them when you say so

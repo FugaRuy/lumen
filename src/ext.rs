@@ -470,8 +470,31 @@ async fn place(app: &App, from: &FsPath, key: Option<&str>, pkg: Option<&str>, s
     Ok(json!({ "name": name, "pkg": p, "version": t("version"), "sources": list, "updated": old.is_some(), "from_backup": came }))
 }
 
+/// Of the stores in a Mihon backup: those Lumen doesn't have.
+pub fn unknown_stores(app: &App, l: &[(String, String)]) -> Value {
+    let have = stores(app);
+    json!(l.iter().filter(|s| supported() && !have.iter().any(|h| h.0.url == s.0 || h.0.name == s.1)).map(|s| json!({ "url": s.0, "name": s.1 })).collect::<Vec<_>>())
+}
+/// Where the memo of a manga is that waits for its source (under its own address is the source's number).
+pub fn later(url: &str) -> String { format!("later {url}") }
+/// Manga from a Mihon backup that wait, and the sources in your stores that would make them work:
+/// {"sources": [{"pkg", "store", "name", "manga"}], "manga": how many wait}.
+async fn waiting(State(app): State<App>) -> R {
+    let numbers = q_rows(&app, "SELECT x.memo, COUNT(*) FROM sources s JOIN xmemo x ON x.url=s.url WHERE s.url LIKE 'mihon:%' AND s.in_library=1 GROUP BY x.memo", &[], |r| Ok(json!([r.get::<_, String>(0)?, r.get::<_, i64>(1)?])));
+    let have = installed(&app);
+    let mut l: Vec<Value> = vec![];
+    for (s, _) in stores(&app) {
+        for e in s.list.iter().filter(|e| e["lib"] == LIB && !have.contains_key(e["pkg"].as_str().unwrap_or(""))) {
+            let n: i64 = numbers.iter().filter(|w| e["sources"].as_array().into_iter().flatten().any(|x| x["id"] == w[0])).filter_map(|w| w[1].as_i64()).sum();
+            if n > 0 && !l.iter().any(|x| x["pkg"] == e["pkg"]) { l.push(json!({ "pkg": e["pkg"], "store": s.url, "store_name": s.name, "name": e["name"], "manga": n })); }
+        }
+    }
+    l.sort_by_key(|x| std::cmp::Reverse(x["manga"].as_i64()));
+    Ok(Json(json!({ "sources": if supported() { l } else { vec![] }, "manga": numbers.iter().filter_map(|w| w[1].as_i64()).sum::<i64>() })))
+}
+
 /// Manga from a Mihon backup that waited for this source: they work from now on.
-fn adopt(app: &App, list: &[Value]) -> usize {
+pub(crate) fn adopt(app: &App, list: &[Value]) -> usize {
     let mut n = 0;
     let waiting = q_rows(app, "SELECT id, url FROM sources WHERE url LIKE 'mihon:%'", &[], |r| Ok(json!([r.get::<_, i64>(0)?, r.get::<_, String>(1)?])));
     if waiting.is_empty() { return 0; }
@@ -484,6 +507,10 @@ fn adopt(app: &App, list: &[Value]) -> usize {
         let (from, to) = (format!("mihon:{site}:"), format!("x{}:", s["id"].as_str().unwrap_or("")));
         let new = format!("{to}{}", &url[from.len()..]);
         if one::<i64>(app, "SELECT id FROM sources WHERE url=?1", &[&new]).is_some() { continue; }
+        // What the source remembers about it and its chapters comes along.
+        exec(app, "UPDATE OR REPLACE xmemo SET url=?3 || substr(url, ?4) WHERE url IN (SELECT url FROM items WHERE source_id=?1 AND substr(url, 1, ?4 - 1)=?2)", &[&id, &from, &to, &(from.chars().count() as i64 + 1)]);
+        exec(app, "DELETE FROM xmemo WHERE url=?1", &[&url]);
+        exec(app, "UPDATE OR REPLACE xmemo SET url=?2 WHERE url=?1", &[&later(&url), &new]);
         exec(app, "UPDATE sources SET url=?2, msrc=?3, fetched_at=0 WHERE id=?1", &[&id, &new, &to.trim_end_matches(':')]);
         exec(app, "UPDATE OR IGNORE items SET url=?3 || substr(url, ?4) WHERE source_id=?1 AND substr(url, 1, ?4 - 1)=?2", &[&id, &from, &to, &(from.chars().count() as i64 + 1)]);
         n += 1;
@@ -566,6 +593,7 @@ pub fn routes() -> Router<App> {
         .route("/api/ext/stores", post(store_add).delete(store_remove))
         .route("/api/ext/refresh", post(refresh))
         .route("/api/ext/list", get(list))
+        .route("/api/ext/waiting", get(waiting))
         .route("/api/ext/install", post(install_h))
         .route("/api/ext/update", post(update_all))
         .route("/api/ext/file", post(from_file))

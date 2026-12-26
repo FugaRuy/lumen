@@ -19,7 +19,11 @@ shot() {
 fail() { echo "FAIL: $*"; shot failure; echo "----- app process -----"; timeout 30 adb shell "ps -A | grep -i lumen"; echo "----- app log -----"; timeout 60 adb logcat -d -s Lumen:* AndroidRuntime:E DEBUG:* libc:* RustStdoutStderr:* slint:* | tail -300; exit 1; }
 echo "emulator: $(timeout 30 adb shell getprop ro.build.version.release) / $(timeout 30 adb shell getprop ro.product.cpu.abi)"
 ok() { echo "PASS: $*"; }
+warn() { echo "::warning::$*"; timeout 60 adb logcat -d -s Lumen:* AndroidRuntime:E DEBUG:* libc:* | tail -40; }
 
+# (sometimes the pretend phone has no network yet when it says it's ready)
+for i in $(seq 1 60); do timeout 10 adb shell ping -c 1 -W 2 10.0.2.2 >/dev/null 2>&1 && break ; [ $i = 10 ] && timeout 20 adb shell "svc wifi enable; svc data enable" ; sleep 2 ; done
+[ $i -lt 60 ] || warn "the pretend phone has no network"
 timeout 300 adb install -r -g "$APK" || fail "install"
 timeout 30 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null
 timeout 30 adb logcat -c
@@ -441,7 +445,6 @@ case "$L" in *'"devices"'*) ok "looks for TVs and speakers" ;; *) fail "looking 
 settings playback ; sleep 3 ; timeout 30 adb shell input swipe $((W / 2)) $((H * 8 / 10)) $((W / 2)) $((H * 1 / 10)) 200 ; sleep 3 ; shot 25g-casting-off
 
 # The window is closed (Back on Watch) while the app keeps running for downloads, then opened again: same process.
-warn() { echo "::warning::$*"; timeout 60 adb logcat -d -s Lumen:* AndroidRuntime:E DEBUG:* libc:* | tail -40; }
 timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 2
 tap $((W / 10)) $NAVY ; sleep 2
 P1=$(timeout 30 adb shell pidof $PKG | tr -d '\r')

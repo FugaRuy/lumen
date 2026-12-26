@@ -598,7 +598,7 @@ export component ReadPageScreen inherits Page {
                 }
                 GetButton { width: 56px; size: 48px; clicked => { PageState.menu("get", -1); } }
             }
-            if PageState.warning != "": HorizontalLayout { padding-left: 16px; padding-right: 16px; Label { text: PageState.warning; color: Theme.error; wrap: word-wrap; font-size: Type.body-small; } }
+            if PageState.warning != "": HorizontalLayout { padding-left: 16px; padding-right: 16px; padding-bottom: 12px; Label { text: PageState.warning; color: Theme.error; wrap: word-wrap; font-size: Type.body-small; } }
             if PageState.check != "": HorizontalLayout { padding: 16px; alignment: start; FilledButton { text: "Open the site"; icon: Icons.public; clicked => { PageState.open-check(); } } }
             if PageState.summary != "": VerticalLayout {
                 padding-left: 16px;

@@ -244,6 +244,7 @@ pub fn test_app() -> App {
     app.db.init_reading();
     manga::init(&app);
     ext::init(&app);
+    track::init(&app);
     app
 }
 #[cfg(test)]
@@ -310,7 +311,7 @@ async fn boot_at(data: PathBuf, port: u16, key: String) -> anyhow::Result<(App, 
         // First run: install Cinemeta (Stremio's official movie & series catalog), like Stremio does.
         books::ensure_catalogs(&app);
         let app = app.clone();
-        tokio::spawn(async move { addons::ensure_catalog(&app).await; addons::regroup_old(&app).await; });
+        tokio::spawn(async move { addons::ensure_catalog(&app).await; addons::regroup_old(&app).await; addons::ensure_catalog_later(app).await; });
     }
 
     app.db.tidy_names();
