@@ -694,3 +694,31 @@ What to keep to from now on:
 - **Building here**: rustc for the app needs almost 6 GB, more than there is room for. `codegen-units=256`, no overflow checks and no
   debug info get it through. The generated Slint code is 44 MB: a component used in many places makes it bigger everywhere.
 
+## 26 and 27 Dec: rounds 61 to 80 (version after 111)
+
+What each round was about, what it changed, and what to know when you touch it again. Checks are in `tests/` and `tests/ui/`.
+
+- **61** "Still" when Android's animations are off (`Reduced`), touch areas of at least 44 dp.
+- **62 Lists in and out** (`src/lists.rs`, `app/src/lists.rs`): CSV, M3U, text, ZIP, Spotify and YouTube Music links. A song that isn't YouTube's
+  has the address `spotify:<id>|<artist> - <title>` until `real()` finds it on YouTube Music: when played, or one by one (`later`, not on mobile data).
+- **63 Podcasts**: Find, Not heard, On this phone, Oldest first, several at once, chapters, OPML in and out.
+- **64 The small video** (`player::make_small/make_big`, `PlayerState.small`): Back on a YouTube page keeps it playing in the bar. Setting `yt_small`.
+- **65** A backup is compared row by row; `addons::new_link` when a film's link has run out (`tests/new_link.py`).
+- **66 Slow add-ons** (`addons::all_of`, `?quick=1`): 2.5 s patience once one has answered; the rest comes as "5 more found". `get_json` asks one address once.
+- **67 Tracking** (`src/track.rs`): one refresh of a token at a time, only what changed is sent (dirty bits 1 progress, 2 score), `everything` = Sync now.
+  `tests/track_e2e.sh`, `tests/ui/tracking.py`.
+- **68 Downloads under pressure**: one job per item at work, `made.txt` in the item's desk says what it is about to make, `stop_for`, `settled`.
+  `tests/many_downloads.py` (random, with a seed).
+- **69 The page reader**: `pager.zoom-to`, `sharpen`, comics by their content (`packed`, `repack`), odd pictures through Android (`OTHER_PICTURES`, Pdf.java).
+- **70 Novels** (`src/webnovel.rs`): list in pages and in any order (`in_order`), a chapter as clean XHTML, drawings beside it. `tests/ui/novels.py`.
+- **71 Clocks** (`clock::ago`: a moment in the future is long ago; `db.no_future`), and a lost connection is tried again after half an hour.
+- **72 Casting and YouTube**: the page and what comes next stay while the TV plays (`youtube::page_on_tv`, `next_on_tv`). Lists that change while you look
+  are changed row by row (`downloads::update_rows`): a new list loses the tap that's under your finger. `tests/ui/cast_youtube.py`.
+- **73 Settings**: search (`settings::find`, other words in `ALSO`), `mobile_quality` (`Settings::lines`), `delete_read_days`. `tests/ui/find_setting.py`.
+- **74 Speed**: `tests/ui/scroll_cost.py` (work per picture), `tests/ui/at_rest.py` (nothing may keep moving). `read::follow_check` follows the check for new chapters.
+- **75 Memory**: `tests/ui/leak.py`. glibc looks like a leak (a pool per thread); it sets one pool.
+- **76 Late answers**: `detail::number()` is the page that's open; an answer for another one is thrown away. Do this for every new page. `tests/ui/late_answer.py`.
+- **77 Private space**: `space::is_private(&app.data)` in the engine; a TV and a clip only get "Lumen". `tests/ui/private_new.py`. No titles in `println!`.
+- **78 Offline**: `net::off()` in the app, `jobs::NO_NET` in the engine; say it at once, don't wait for a timeout. `tests/ui/offline_new.py`.
+- **79** `crate::model(vec)` makes a list for the screen.
+- **80** Everything once more, and the version.
