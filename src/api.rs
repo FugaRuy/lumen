@@ -10,7 +10,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{collections::HashMap, time::{Duration, Instant}};
+use std::{collections::HashMap, time::Duration};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
@@ -582,7 +582,7 @@ async fn stream_url(app: &App, id: i64, url: &str, audio: bool, refresh: bool) -
         }
     }
     let u = ytdlp::resolve(app, &crate::music::stream_target(url), audio).await?;
-    app.streams.lock().insert(id, (u.clone(), Instant::now()));
+    app.streams.lock().insert(id, (u.clone(), crate::clock::Since::now()));
     Ok(u)
 }
 

@@ -61,7 +61,7 @@ pub mod ytmore;
 pub mod ytjs;
 
 use parking_lot::{Mutex, RwLock};
-use std::{collections::HashMap, net::SocketAddr, path::PathBuf, sync::Arc, time::Instant};
+use std::{collections::HashMap, net::SocketAddr, path::PathBuf, sync::Arc};
 
 pub struct Inner {
     pub db: db::Db,
@@ -72,7 +72,7 @@ pub struct Inner {
     /// What goes in front of the addresses of Lumen's own server inside the Android app: "/" and a long random word.
     pub key: String,
     pub settings: RwLock<db::Settings>,
-    pub streams: Mutex<HashMap<i64, (String, Instant)>>,
+    pub streams: Mutex<HashMap<i64, (String, clock::Since)>>,
     pub versions: Mutex<serde_json::Value>,
     pub http: reqwest::Client,
     pub torrents: torrent::Torrents,

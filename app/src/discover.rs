@@ -129,7 +129,7 @@ thread_local! {
     /// Watch's own rows from the catalogs, the one on the big card, and when they were read.
     static POPULAR: RefCell<Vec<Meta>> = const { RefCell::new(Vec::new()) };
     static TOP: RefCell<Option<Meta>> = const { RefCell::new(None) };
-    static READ_AT: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    static READ_AT: std::cell::Cell<Option<lumen::clock::Since>> = const { std::cell::Cell::new(None) };
 }
 
 pub fn open_popular(ui: &AppWindow, i: usize) { if let Some(m) = POPULAR.with(|p| p.borrow().get(i).cloned()) { open_title(ui, m); } }
@@ -147,7 +147,7 @@ pub fn popular(ui: &AppWindow) {
     let Some(engine) = engine() else { return };
     if crate::net::off() { return; }
     if READ_AT.get().is_some_and(|t| t.elapsed() < Duration::from_secs(3600)) && (!crate::watch::hero_free() || ui.get_has_watch_hero() || TOP.with(|t| t.borrow().is_none())) { return; }
-    READ_AT.set(Some(std::time::Instant::now()));
+    READ_AT.set(Some(lumen::clock::Since::now()));
     let w = ui.as_weak();
     let scale = ui.window().scale_factor();
     let big = crate::watch::hero_px(ui);
@@ -427,7 +427,7 @@ fn ep_status(vid: &str, have: Option<&Value>, now: &mut Option<crate::get::State
 pub fn not_asked(ids: &[&str]) { ASKED_FOR.with(|p| { let mut p = p.borrow_mut(); for i in ids { p.remove(*i); } }); }
 thread_local! {
     /// Episodes and movies you just asked to download: finding a stream takes a moment, and the button shows it.
-    static ASKED_FOR: RefCell<HashMap<String, std::time::Instant>> = RefCell::new(HashMap::new());
+    static ASKED_FOR: RefCell<HashMap<String, lumen::clock::Since>> = RefCell::new(HashMap::new());
 }
 
 /// Episodes of season index `i` (the movie itself shows no list).
@@ -590,8 +590,8 @@ pub fn play_resume(ui: &AppWindow) {
 }
 
 /// Links that didn't work a moment ago: not those again.
-static DEAD: parking_lot::Mutex<Vec<(String, std::time::Instant)>> = parking_lot::const_mutex(vec![]);
-pub fn skip_link(url: &str) { let mut d = DEAD.lock(); d.retain(|x| x.1.elapsed() < Duration::from_secs(600)); d.push((url.into(), std::time::Instant::now())); }
+static DEAD: parking_lot::Mutex<Vec<(String, lumen::clock::Since)>> = parking_lot::const_mutex(vec![]);
+pub fn skip_link(url: &str) { let mut d = DEAD.lock(); d.retain(|x| x.1.elapsed() < Duration::from_secs(600)); d.push((url.into(), lumen::clock::Since::now())); }
 fn dead(st: &Value) -> bool { st["url"].as_str().is_some_and(|u| DEAD.lock().iter().any(|d| d.0 == u && d.1.elapsed() < Duration::from_secs(600))) }
 
 /// Finds the best stream (your preferred quality and size), adds it and plays it.
@@ -695,7 +695,7 @@ fn fetch(ui: &AppWindow, n: Option<usize>, episodes: Vec<String>) {
         Some(l) => l.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
         None => crate::detail::with_title(|t| if t.shown.is_empty() { vec![t.id.clone()] } else { t.shown.iter().filter_map(|n| t.videos[*n]["id"].as_str().map(String::from)).collect() }).unwrap_or_default(),
     };
-    ASKED_FOR.with(|p| { let mut p = p.borrow_mut(); for a in asked { p.insert(a, std::time::Instant::now()); } });
+    ASKED_FOR.with(|p| { let mut p = p.borrow_mut(); for a in asked { p.insert(a, lumen::clock::Since::now()); } });
     update(ui);
     let mut body = body;
     body["type"] = json!(typ);

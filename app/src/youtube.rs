@@ -186,7 +186,10 @@ fn pictures(ui: &AppWindow, w: Which, first: usize) {
 // ---------------------------------------------------------------- feeds
 
 pub fn show(ui: &AppWindow) {
-    if ui.global::<YtState>().get_feed().row_count() == 0 { load_feed(ui, false); }
+    // (an hour old: other videos, unless you're halfway down the list; from this morning: always)
+    let age = FEED_AT.lock().map(|t| t.elapsed().as_secs()).unwrap_or(0);
+    let old = age > 3 * 3600 || age > 3600 && ui.global::<crate::Tops>().get_at();
+    if old || ui.global::<YtState>().get_feed().row_count() == 0 { load_feed(ui, false); }
 }
 
 pub fn page_again(ui: &AppWindow) { load_page(ui, false); }
@@ -216,7 +219,10 @@ fn load_channels(ui: &AppWindow) {
     });
 }
 
+/// When the list on the YouTube tab was asked for.
+static FEED_AT: parking_lot::Mutex<Option<lumen::clock::Since>> = parking_lot::Mutex::new(None);
 fn load_feed(ui: &AppWindow, more: bool) {
+    if !more { *FEED_AT.lock() = Some(lumen::clock::Since::now()); }
     let Some(engine) = engine() else { return };
     let ys = ui.global::<YtState>();
     let view = ys.get_view();

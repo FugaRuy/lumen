@@ -272,8 +272,9 @@ pub fn friendly(msg: &str) -> String {
 /// video's own language and English). Remembered for a few hours per video.
 pub async fn subtitles(app: &App, it: &crate::db::Item) -> Result<Vec<Value>> {
     use parking_lot::Mutex;
-    use std::{collections::HashMap, sync::OnceLock, time::Instant};
-    static CACHE: OnceLock<Mutex<HashMap<i64, (Vec<Value>, Instant)>>> = OnceLock::new();
+    use std::{collections::HashMap, sync::OnceLock};
+    use crate::clock::Since;
+    static CACHE: OnceLock<Mutex<HashMap<i64, (Vec<Value>, Since)>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     if let Some((v, t)) = cache.lock().get(&it.id) {
         if t.elapsed() < Duration::from_secs(3 * 3600) { return Ok(v.clone()); }
@@ -300,6 +301,6 @@ pub async fn subtitles(app: &App, it: &crate::db::Item) -> Result<Vec<Value>> {
     };
     let mut list = pick(&v["subtitles"], false);
     list.extend(pick(&v["automatic_captions"], true));
-    cache.lock().insert(it.id, (list.clone(), Instant::now()));
+    cache.lock().insert(it.id, (list.clone(), Since::now()));
     Ok(list)
 }

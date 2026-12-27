@@ -8,14 +8,14 @@ use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How long you can be away before the code is asked again.
 const AWAY: Duration = Duration::from_secs(60);
 const MARK: &str = "open-private";
 
 static INSIDE: AtomicBool = AtomicBool::new(false);
-static LEFT: parking_lot::Mutex<Option<Instant>> = parking_lot::Mutex::new(None);
+static LEFT: parking_lot::Mutex<Option<lumen::clock::Since>> = parking_lot::Mutex::new(None);
 thread_local! {
     static CODE: RefCell<String> = const { RefCell::new(String::new()) };
     /// The new code, typed once.
@@ -132,7 +132,7 @@ fn done(ui: &AppWindow) {
 pub fn left() {
     if !inside() { return; }
     let mut l = LEFT.lock();
-    if l.is_none() { *l = Some(Instant::now()); }
+    if l.is_none() { *l = Some(lumen::clock::Since::now()); }
     crate::in_window(|ui| { if !ui.global::<SpaceState>().get_open() { ask(ui, "code", ""); ui.global::<SpaceState>().set_covered(true); } });
 }
 pub fn returned() {

@@ -7,12 +7,12 @@ use crate::{db::Item, tools::cmd, App};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use parking_lot::Mutex;
-use std::{collections::HashMap, path::{Path, PathBuf}, process::Stdio, time::{Duration, Instant}};
+use std::{collections::HashMap, path::{Path, PathBuf}, process::Stdio, time::Duration};
 use tokio::sync::OnceCell;
 
 #[derive(Default)]
 pub struct Media {
-    probes: Mutex<HashMap<String, (Value, Instant)>>,
+    probes: Mutex<HashMap<String, (Value, crate::clock::Since)>>,
     nvenc: OnceCell<bool>,
     pub hw264: OnceCell<Option<&'static str>>,
 }
@@ -53,7 +53,7 @@ pub async fn probe(app: &App, input: &str) -> Result<Value> {
     }
     let raw: Value = serde_json::from_slice(&out.stdout)?;
     let v = summarize(&raw);
-    app.media.probes.lock().insert(input.to_string(), (v.clone(), Instant::now()));
+    app.media.probes.lock().insert(input.to_string(), (v.clone(), crate::clock::Since::now()));
     Ok(v)
 }
 

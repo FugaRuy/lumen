@@ -6,13 +6,13 @@ use crate::{db::{now, Entry}, jobs, protect, torrent, App};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use parking_lot::Mutex;
-use std::{collections::HashMap, time::{Duration, Instant}};
+use std::{collections::HashMap, time::Duration};
 #[allow(unused_imports)]
 use crate::db::Settings;
 
 #[derive(Default)]
 pub struct Addons {
-    cache: Mutex<HashMap<String, (Value, Instant)>>,
+    cache: Mutex<HashMap<String, (Value, crate::clock::Since)>>,
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -118,9 +118,9 @@ async fn get_json(app: &App, url: &str, ttl: Duration) -> Result<Value> {
     }
     let v: Value = r.json().await.map_err(|_| anyhow!("The add-on sent something Lumen can't read"))?;
     let mut c = app.addons.cache.lock();
-    c.insert(url.to_string(), (v.clone(), Instant::now()));
+    c.insert(url.to_string(), (v.clone(), crate::clock::Since::now()));
     // (a list of a thousand episodes is a lot to remember: the oldest ones go)
-    if c.len() > 80 { let mut t: Vec<Instant> = c.values().map(|x| x.1).collect(); t.sort(); let cut = t[20]; c.retain(|_, x| x.1 > cut); }
+    if c.len() > 80 { let mut t: Vec<crate::clock::Since> = c.values().map(|x| x.1).collect(); t.sort(); let cut = t[20]; c.retain(|_, x| x.1 > cut); }
     Ok(v)
 }
 /// The links found for this a moment ago don't work (any more): next time the add-ons are asked again.

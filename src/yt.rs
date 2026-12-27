@@ -15,6 +15,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use parking_lot::Mutex;
+use crate::clock::Since;
 use std::time::{Duration, Instant};
 
 const WEB_VERSION: &str = "2.20251212.01.00";
@@ -54,8 +55,8 @@ const PLAYER_CLIENTS: &[PlayerClient] = &[
 ];
 
 /// Resolved streams are kept for a while, so going back to a video is instant.
-static STREAMS: Mutex<Vec<(String, bool, Instant, Value)>> = Mutex::new(Vec::new());
-static SPONSOR: Mutex<Vec<(String, Instant, Value)>> = Mutex::new(Vec::new());
+static STREAMS: Mutex<Vec<(String, bool, Since, Value)>> = Mutex::new(Vec::new());
+static SPONSOR: Mutex<Vec<(String, Since, Value)>> = Mutex::new(Vec::new());
 
 // ------------------------------------------------------------------ requests
 
@@ -570,8 +571,8 @@ pub async fn resolve_url(app: &App, url: &str) -> Result<Value> {
 // ------------------------------------------------------------------ streams
 
 /// Kinds of client YouTube refused just now. They're left alone for a while: asking again and again only makes it worse.
-static RESTING: Mutex<[Option<Instant>; PLAYER_CLIENTS.len()]> = Mutex::new([None; PLAYER_CLIENTS.len()]);
-fn rest(n: usize) { RESTING.lock()[n] = Some(Instant::now()); }
+static RESTING: Mutex<[Option<Since>; PLAYER_CLIENTS.len()]> = Mutex::new([None; PLAYER_CLIENTS.len()]);
+fn rest(n: usize) { RESTING.lock()[n] = Some(Since::now()); }
 fn resting(n: usize) -> bool { RESTING.lock()[n].is_some_and(|t| t.elapsed() < Duration::from_secs(600)) }
 pub fn is_robot(e: &str) -> bool { let l = e.to_lowercase(); l.contains("not a bot") || l.contains("sign in to confirm") && !l.contains("age") }
 
@@ -611,7 +612,7 @@ pub async fn stream(app: &App, id: &str, audio_only: bool) -> Result<Value> {
     { let mut f = FAILED.lock(); f.retain(|x| x.1.elapsed() < Duration::from_secs(1)); if let Some(x) = f.iter().find(|x| x.0 == id) { bail!("{}", x.2); } }
     let r = find_stream(app, id, audio_only).await;
     LOOKING.lock().remove(&(id.to_string(), audio_only));
-    if let Ok(v) = &r { STREAMS.lock().push((id.to_string(), audio_only, Instant::now(), v.clone())); }
+    if let Ok(v) = &r { STREAMS.lock().push((id.to_string(), audio_only, Since::now(), v.clone())); }
     if let Err(e) = &r { FAILED.lock().push((id.to_string(), Instant::now(), e.to_string())); }
     r
 }
@@ -1020,7 +1021,7 @@ pub async fn sponsor_segments(app: &App, id: &str) -> Value {
         .filter_map(|s| Some(json!({ "start": s["segment"][0].as_f64()?, "end": s["segment"][1].as_f64()?, "category": s["category"], "of": s["videoDuration"] })))
         .collect();
     let out = Value::Array(segs);
-    SPONSOR.lock().push((id.to_string(), Instant::now(), out.clone()));
+    SPONSOR.lock().push((id.to_string(), Since::now(), out.clone()));
     out
 }
 
@@ -1550,7 +1551,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lumen-relay-{}", std::process::id()));
         let (app, _) = crate::boot(dir, 0).await.expect("engine");
         let tok = "t".repeat(32);
-        PROXY.lock().insert(tok.clone(), Proxied { url: format!("http://127.0.0.1:{port}/v?clen={}&mime=video%2Fmp4", data.len()), ua: "x".into(), made: std::time::Instant::now(), of: None });
+        PROXY.lock().insert(tok.clone(), Proxied { url: format!("http://127.0.0.1:{port}/v?clen={}&mime=video%2Fmp4", data.len()), ua: "x".into(), made: Since::now(), of: None });
         async fn body(r: axum::response::Response) -> Vec<u8> { axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap().to_vec() }
         let whole = proxy_serve(&app, &tok, None).await;
         assert_eq!(whole.status(), StatusCode::OK);
@@ -1566,7 +1567,7 @@ mod tests {
         assert_eq!(proxy_serve(&app, "nope", None).await.status(), StatusCode::NOT_FOUND);
         // A refused link is an error for the player, not an empty file.
         let no = "n".repeat(32);
-        PROXY.lock().insert(no.clone(), Proxied { url: format!("http://127.0.0.1:{port}/gone?clen=5000"), ua: "x".into(), made: std::time::Instant::now(), of: None });
+        PROXY.lock().insert(no.clone(), Proxied { url: format!("http://127.0.0.1:{port}/gone?clen=5000"), ua: "x".into(), made: Since::now(), of: None });
         assert_eq!(proxy_serve(&app, &no, Some("bytes=0-")).await.status(), StatusCode::BAD_GATEWAY);
         // A link counts as working when it gives a real file, from the start and from the middle.
         let link = |u: String| json!({ "audio": u, "live": false });
@@ -1704,7 +1705,7 @@ mod tests {
 // loopback address. Only links the engine made are served: each gets a random token.
 
 struct Proxied {
-    url: String, ua: String, made: std::time::Instant,
+    url: String, ua: String, made: Since,
     /// The video, and whether it was looked up for sound only and is its sound: to get a new link when this one is
     /// refused (links only work on the network that asked for them, e.g. not after going from Wi-Fi to mobile data).
     of: Option<(String, bool, bool)>,
@@ -1731,7 +1732,7 @@ pub fn proxied(app: &App, url: &str, ua: &str, of: Option<(String, bool, bool)>)
     let token: String = seed.iter().map(|b| format!("{b:02x}")).collect();
     let mut m = PROXY.lock();
     m.retain(|_, p| p.made.elapsed() < Duration::from_secs(6 * 3600));
-    m.insert(token.clone(), Proxied { url: url.to_string(), ua: ua.to_string(), made: std::time::Instant::now(), of });
+    m.insert(token.clone(), Proxied { url: url.to_string(), ua: ua.to_string(), made: Since::now(), of });
     app.here(&format!("/stream/yt/{token}"))
 }
 

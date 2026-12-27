@@ -24,7 +24,12 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     s.on_sign_in(move |of| { if let Some(ui) = w.upgrade() { sign_in(&ui, &of); } });
     let w = ui.as_weak();
-    s.on_later(move || { ASKED.with(|a| a.set(true)); if let Some(ui) = w.upgrade() { ui.global::<AccountState>().set_ask("".into()); } });
+    s.on_later(move || {
+        ASKED.with(|a| a.set(true));
+        // (every time you open Lumen would be a nuisance; when YouTube refuses something, ask_now still asks)
+        crate::settings::keep("yt_ask_after", json!(lumen::db::now() + 7 * 86400));
+        if let Some(ui) = w.upgrade() { ui.global::<AccountState>().set_ask("".into()); }
+    });
     let w = ui.as_weak();
     s.on_never(move || {
         let Some(ui) = w.upgrade() else { return };
@@ -114,6 +119,7 @@ pub fn maybe_ask(ui: &AppWindow, of: &str) {
     let s = ui.global::<AccountState>();
     let me = if of == "music" { s.get_music() } else { s.get_youtube() };
     if !me.id.is_empty() || ASKED.with(|a| a.get()) || WAITING.with(|w| w.borrow().is_some()) || crate::settings::local()["yt_no_ask"] == true { return; }
+    if crate::jvm::came_back() || crate::settings::local()["yt_ask_after"].as_i64().is_some_and(|t| lumen::db::now() < t) { return; }
     if crate::jvm::test_switch("debug.lumen.ask").as_deref() == Some("no") { return; }
     // Someone who chose "No account" on purpose isn't asked.
     if slint::Model::row_count(&s.get_accounts()) > 0 && !slint::Model::iter(&s.get_accounts()).any(|a| a.ended) { return; }

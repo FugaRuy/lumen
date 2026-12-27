@@ -8,6 +8,27 @@ pub const DAY: i64 = 86_400;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct When { pub year: i64, pub month: i64, pub day: i64, pub hour: i64, pub minute: i64, pub second: i64 }
 
+/// A stopwatch that runs on while the phone sleeps. (`Instant` stands still then: a link of last night was "a minute old" in
+/// the morning, and the private space thought you had been away for a moment.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Since(std::time::Duration);
+impl Since {
+    pub fn now() -> Self { Since(awake_or_not()) }
+    pub fn elapsed(&self) -> std::time::Duration { awake_or_not().saturating_sub(self.0) }
+}
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn awake_or_not() -> std::time::Duration {
+    let mut t: libc::timespec = unsafe { std::mem::zeroed() };
+    // SAFETY: only writes into the value given to it.
+    unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut t); }
+    std::time::Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+}
+#[cfg(not(any(target_os = "android", target_os = "linux")))]
+fn awake_or_not() -> std::time::Duration {
+    static FROM: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+    FROM.elapsed()
+}
+
 /// The number of a day (0 = 1 January 1970), and back (Howard Hinnant's "days from civil").
 pub fn number(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
@@ -88,6 +109,14 @@ pub fn comes(t: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_stopwatch_runs() {
+        let t = Since::now();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let e = t.elapsed();
+        assert!(e >= std::time::Duration::from_millis(30) && e < std::time::Duration::from_secs(5), "{e:?}");
+        assert!(Since::now() > t);
+    }
     #[test]
     fn days() {
         assert_eq!((day(0), day(1_797_724_800)), ("1 Jan 1970".into(), "20 Dec 2026".into()));

@@ -7,7 +7,7 @@ use anyhow::{anyhow, Result};
 use axum::{extract::{Path, Query, State}, routing::get, Json, Router};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
-use std::{collections::HashMap, time::{Duration, Instant}};
+use std::{collections::HashMap, time::Duration};
 
 // ---------------------------------------------------------------- comments
 
@@ -126,7 +126,7 @@ fn calm_from(b: &Value, id: &str, title: &str) -> Value {
 pub async fn calm(app: &App, id: &str, title: &str) -> Value {
     if !app.settings().calm_titles || crate::yt::video_id(&format!("https://youtu.be/{id}")).is_none() { return json!({}); }
     // Asked by the start of a scrambled number, so the service can't see which video it's about.
-    static KNOWN: Mutex<Vec<(String, Instant, Value)>> = Mutex::new(Vec::new());
+    static KNOWN: Mutex<Vec<(String, crate::clock::Since, Value)>> = Mutex::new(Vec::new());
     let h = hash4(id);
     let had = { let mut k = KNOWN.lock(); k.retain(|x| x.1.elapsed() < Duration::from_secs(3600)); k.iter().find(|x| x.0 == h).map(|x| x.2.clone()) };
     let all = match had {
@@ -139,7 +139,7 @@ pub async fn calm(app: &App, id: &str, title: &str) -> Value {
                 Ok(r) => (json!({}), r.status().as_u16() == 404),
                 Err(_) => (json!({}), false),
             };
-            if sure { let mut k = KNOWN.lock(); if k.len() > 500 { k.remove(0); } k.push((h, Instant::now(), v.clone())); }
+            if sure { let mut k = KNOWN.lock(); if k.len() > 500 { k.remove(0); } k.push((h, crate::clock::Since::now(), v.clone())); }
             v
         }
     };

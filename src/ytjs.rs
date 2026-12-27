@@ -109,7 +109,7 @@ fn stamp_in(script: &str) -> Option<u64> {
 
 /// The player script, boiled down; the first time per version that takes a while.
 pub async fn player(app: &App, edition: Edition) -> Result<Player> {
-    static ONE: tokio::sync::Mutex<Option<(Instant, String)>> = tokio::sync::Mutex::const_new(None);
+    static ONE: tokio::sync::Mutex<Option<(crate::clock::Since, String)>> = tokio::sync::Mutex::const_new(None);
     if !possible(app) { bail!("no JavaScript engine"); }
     let id = current(app).await?;
     let dir = app.data.join("ytplayer");
@@ -140,7 +140,7 @@ pub async fn player(app: &App, edition: Edition) -> Result<Player> {
         println!("  YouTube's player script {id} ({edition:?}) is ready ({:.1} s)", t.elapsed().as_secs_f32());
         anyhow::Ok(Player { sts, file })
     }.await;
-    *failed = made.as_ref().err().map(|e| (Instant::now(), e.to_string()));
+    *failed = made.as_ref().err().map(|e| (crate::clock::Since::now(), e.to_string()));
     made
 }
 

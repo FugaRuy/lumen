@@ -255,8 +255,8 @@ struct Req {
 }
 
 /// Short-lived cache, so a manga page read for its details isn't fetched again for its chapters.
-fn cache() -> &'static Mutex<Vec<(String, Instant, String, String)>> {
-    static C: OnceLock<Mutex<Vec<(String, Instant, String, String)>>> = OnceLock::new();
+fn cache() -> &'static Mutex<Vec<(String, crate::clock::Since, String, String)>> {
+    static C: OnceLock<Mutex<Vec<(String, crate::clock::Since, String, String)>>> = OnceLock::new();
     C.get_or_init(Default::default)
 }
 
@@ -306,7 +306,7 @@ async fn fetch(src: &Src, r: &Req) -> Result<(String, String)> {
         bail!("{host} answered with an error ({status})");
     }
     let mut c = cache().lock();
-    c.push((key, Instant::now(), final_url.clone(), text.clone()));
+    c.push((key, crate::clock::Since::now(), final_url.clone(), text.clone()));
     if c.len() > 40 { c.remove(0); }
     Ok((final_url, text))
 }
