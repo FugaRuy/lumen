@@ -98,12 +98,47 @@ pub async fn cached(app: &App, url: &str) -> Result<Value> { get_json(app, url, 
 /// Straight from the add-on, nothing remembered (the sources tester).
 pub async fn fresh(app: &App, url: &str) -> Result<Value> { get_json(app, url, Duration::ZERO).await }
 
-async fn get_json(app: &App, url: &str, ttl: Duration) -> Result<Value> {
-    if let Some((v, t)) = app.addons.cache.lock().get(url) {
-        if t.elapsed() < ttl {
-            return Ok(v.clone());
+/// How long the slow ones get once a quick one has answered.
+const PATIENCE: Duration = Duration::from_millis(2500);
+type Asked<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send>>;
+/// Asks all of them at the same time; the answers in the order they were asked. `quick`: doesn't wait for one that takes half
+/// a minute when others have something (`good`) already. True: some are still busy. They go on, and are remembered when they come.
+async fn all_of<T: Send + 'static>(list: Vec<Asked<T>>, quick: bool, good: fn(&T) -> bool) -> (Vec<T>, bool) {
+    let n = list.len();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    for (i, f) in list.into_iter().enumerate() { let tx = tx.clone(); tokio::spawn(async move { let _ = tx.send((i, f.await)); }); }
+    drop(tx);
+    let mut got: Vec<Option<T>> = (0..n).map(|_| None).collect();
+    let (mut until, mut have) = (None, 0);
+    loop {
+        let next = match until { Some(t) => tokio::time::timeout_at(t, rx.recv()).await, None => Ok(rx.recv().await) };
+        match next {
+            Ok(Some((i, v))) => { have += 1; if quick && until.is_none() && good(&v) { until = Some(tokio::time::Instant::now() + PATIENCE); } got[i] = Some(v); }
+            Ok(None) | Err(_) => break,
         }
     }
+    (got.into_iter().flatten().collect(), have < n)
+}
+
+async fn get_json(app: &App, url: &str, ttl: Duration) -> Result<Value> {
+    let known = || app.addons.cache.lock().get(url).filter(|x| x.1.elapsed() < ttl).map(|x| x.0.clone());
+    if let Some(v) = known() { return Ok(v); }
+    // Already being asked: that answer is for this one too (or what went wrong).
+    type Wrong = std::sync::Arc<tokio::sync::Mutex<Option<String>>>;
+    static BUSY: parking_lot::Mutex<Vec<(String, Wrong)>> = parking_lot::Mutex::new(Vec::new());
+    let one = {
+        let mut b = BUSY.lock();
+        b.retain(|x| std::sync::Arc::strong_count(&x.1) > 1);
+        match b.iter().find(|x| x.0 == url) { Some(x) => x.1.clone(), None => { let m = Wrong::default(); b.push((url.to_string(), m.clone())); m } }
+    };
+    let mut wrong = one.lock().await;
+    if let Some(v) = known() { return Ok(v); }
+    if let Some(e) = wrong.as_ref() { bail!("{e}"); }
+    let r = ask_json(app, url).await;
+    if let Err(e) = &r { *wrong = Some(e.to_string()); }
+    r
+}
+async fn ask_json(app: &App, url: &str) -> Result<Value> {
     let r = app.http.get(url).header(reqwest::header::USER_AGENT, UA).timeout(Duration::from_secs(25)).again().await
         .map_err(|e| anyhow!("Couldn't reach {}: {e}", url.split('/').nth(2).unwrap_or(url)))?;
     if !r.status().is_success() {
@@ -179,8 +214,9 @@ fn compact_meta(m: &Value) -> Value {
 }
 
 /// All browsable catalogs (those that don't require extra input), with their first page.
-pub async fn discover(app: &App) -> Value {
-    let mut tasks = vec![];
+/// The lists of every add-on. `quick`: see `all_of`; the second value says whether there's more to come.
+pub async fn discover(app: &App, quick: bool) -> (Value, bool) {
+    let mut tasks: Vec<Asked<Option<Value>>> = vec![];
     for a in app.db.addons() {
         let all = a.manifest["catalogs"].as_array().cloned().unwrap_or_default();
         let required = |c: &Value| c["extra"].as_array().into_iter().flatten().any(|e| e["isRequired"] == true) || c["extraRequired"].as_array().is_some_and(|r| !r.is_empty());
@@ -197,22 +233,19 @@ pub async fn discover(app: &App) -> Value {
             let url = at(&a.base, &format!("catalog/{}/{}{more}.json", enc(&s(&c, "type")), enc(&s(&c, "id"))));
             let (app, name, addon) = (app.clone(), s(&c, "name"), s(&a.manifest, "name"));
             let typ = s(&c, "type");
-            tasks.push(tokio::spawn(async move {
+            tasks.push(Box::pin(async move {
                 let v = get_json(&app, &url, Duration::from_secs(1800)).await.ok()?;
                 let metas: Vec<Value> = v["metas"].as_array()?.iter().take(40).map(compact_meta).collect();
                 (!metas.is_empty()).then(|| json!({ "addon": addon, "name": name, "type": typ, "metas": metas }))
             }));
         }
     }
-    let mut rows = vec![];
-    for t in tasks {
-        if let Ok(Some(r)) = t.await { rows.push(r); }
-    }
-    Value::Array(rows)
+    let (rows, late) = all_of(tasks, quick, Option::is_some).await;
+    (Value::Array(rows.into_iter().flatten().collect()), late)
 }
 
-pub async fn search(app: &App, q: &str) -> Value {
-    let mut tasks = vec![];
+pub async fn search(app: &App, q: &str, quick: bool) -> (Value, bool) {
+    let mut tasks: Vec<Asked<Option<Value>>> = vec![];
     for a in app.db.addons() {
         for c in a.manifest["catalogs"].as_array().cloned().unwrap_or_default() {
             let searchable = c["extra"].as_array().into_iter().flatten().any(|e| s(e, "name") == "search")
@@ -221,18 +254,22 @@ pub async fn search(app: &App, q: &str) -> Value {
             let url = at(&a.base, &format!("catalog/{}/{}/search={}.json", enc(&s(&c, "type")), enc(&s(&c, "id")), enc(q)));
             let (app, name, typ) = (app.clone(), s(&c, "name"), s(&c, "type"));
             let addon = s(&a.manifest, "name");
-            tasks.push(tokio::spawn(async move {
+            tasks.push(Box::pin(async move {
                 let v = get_json(&app, &url, Duration::from_secs(600)).await.ok()?;
                 let metas: Vec<Value> = v["metas"].as_array()?.iter().take(40).map(compact_meta).collect();
                 (!metas.is_empty()).then(|| json!({ "addon": addon, "name": format!("{name} — results"), "type": typ, "metas": metas }))
             }));
         }
     }
-    let mut rows = vec![];
-    for t in tasks {
-        if let Ok(Some(r)) = t.await { rows.push(r); }
-    }
-    Value::Array(rows)
+    let (rows, late) = all_of(tasks, quick, Option::is_some).await;
+    (Value::Array(rows.into_iter().flatten().collect()), late)
+}
+
+/// What an add-on says about a title, as words to read: no pieces of a web page, no line breaks in a name.
+fn tidy(m: &mut Value) {
+    if let Some(n) = m["name"].as_str() { m["name"] = json!(crate::links::one_line(n)); }
+    if let Some(d) = m["description"].as_str().filter(|d| d.contains(['<', '&']) || d.len() > 3000) { m["description"] = json!(crate::links::words(d, 3000)); }
+    for v in m["videos"].as_array_mut().into_iter().flatten() { for k in ["name", "title"] { if let Some(t) = v[k].as_str() { let c = crate::links::one_line(t); if c != t { v[k] = json!(c); } } } }
 }
 
 /// Addons don't all number episodes the same way: some use "number", some leave out the season
@@ -258,35 +295,44 @@ pub fn normalize_videos(m: &mut Value) {
 pub async fn meta(app: &App, typ: &str, id: &str) -> Result<Value> { meta_newer(app, typ, id, 3600).await }
 /// `secs`: how old remembered details may be.
 async fn meta_newer(app: &App, typ: &str, id: &str, secs: u64) -> Result<Value> {
-    for a in app.db.addons() {
-        if !supports(&a.manifest, "meta", typ, Some(id)) { continue; }
-        let url = at(&a.base, &format!("meta/{}/{}.json", enc(typ), enc(id)));
-        if let Ok(v) = get_json(app, &url, Duration::from_secs(secs)).await {
-            if v["meta"].is_object() {
-                let mut m = v["meta"].clone();
-                normalize_videos(&mut m);
-                return Ok(m);
-            }
+    let list: Vec<String> = app.db.addons().iter().filter(|a| supports(&a.manifest, "meta", typ, Some(id))).map(|a| at(&a.base, &format!("meta/{}/{}.json", enc(typ), enc(id)))).collect();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    // The first of your add-ons that knows it. One that's slow, or has nothing, doesn't hold up the next.
+    let (mut next, mut busy) = (0, 0);
+    loop {
+        if let Some(url) = list.get(next) {
+            let (app, url, tx) = (app.clone(), url.clone(), tx.clone());
+            tokio::spawn(async move { let _ = tx.send(get_json(&app, &url, Duration::from_secs(secs)).await.ok().map(|v| v["meta"].clone()).filter(Value::is_object)); });
+            next += 1;
+            busy += 1;
+        } else if busy == 0 { break; }
+        match tokio::time::timeout(if next < list.len() { PATIENCE } else { Duration::from_secs(60) }, rx.recv()).await {
+            Ok(Some(Some(mut m))) => { normalize_videos(&mut m); tidy(&mut m); return Ok(m); }
+            Ok(Some(None)) => busy -= 1,
+            Ok(None) => break,
+            Err(_) => if next >= list.len() { break },
         }
     }
     bail!("None of your add-ons knows this title. Add one with descriptions, like Cinemeta, in Settings → Add-ons")
 }
 
-pub async fn streams(app: &App, typ: &str, id: &str) -> Value {
-    let mut tasks = vec![];
+pub async fn streams(app: &App, typ: &str, id: &str) -> Value { streams_quick(app, typ, id, false).await }
+/// `quick`: without waiting for the slow add-ons ("late" in the answer says whether there are any).
+pub async fn streams_quick(app: &App, typ: &str, id: &str, quick: bool) -> Value {
+    let mut tasks: Vec<Asked<(String, Result<Value>)>> = vec![];
     for a in app.db.addons() {
         if !supports(&a.manifest, "stream", typ, Some(id)) { continue; }
         let url = at(&a.base, &format!("stream/{}/{}.json", enc(typ), enc(id)));
         let (app, addon) = (app.clone(), s(&a.manifest, "name"));
-        tasks.push(tokio::spawn(async move {
+        tasks.push(Box::pin(async move {
             let v = get_json(&app, &url, Duration::from_secs(600)).await;
             (addon, v)
         }));
     }
     let mut out = vec![];
     let mut errors = vec![];
-    for t in tasks {
-        let Ok((addon, v)) = t.await else { continue };
+    let (got, late) = all_of(tasks, quick, |x: &(String, Result<Value>)| x.1.as_ref().is_ok_and(|v| v["streams"].as_array().is_some_and(|l| !l.is_empty()))).await;
+    for (addon, v) in got {
         match v {
             Ok(v) => {
                 for st in v["streams"].as_array().cloned().unwrap_or_default() {
@@ -307,7 +353,7 @@ pub async fn streams(app: &App, typ: &str, id: &str) -> Value {
         }
     }
     out.sort_by(|a, b| b["score"].as_f64().unwrap_or(0.0).total_cmp(&a["score"].as_f64().unwrap_or(0.0)));
-    json!({ "streams": out, "errors": errors })
+    json!({ "streams": out, "errors": errors, "late": late })
 }
 
 /// Subtitles for a title from every subtitle addon (OpenSubtitles by default), as they order them. `said`: what's known about
@@ -724,6 +770,18 @@ pub async fn check_follows(app: &App, hours: i64, how: crate::news::How) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The list came only when the slowest add-on had answered (25 s, with one that hung).
+    #[tokio::test]
+    async fn slow_ones_dont_hold_up_the_quick() {
+        let ask = |secs: u64, v: i32| -> Asked<i32> { Box::pin(async move { tokio::time::sleep(Duration::from_millis(secs * 200)).await; v }) };
+        let t = tokio::time::Instant::now();
+        assert_eq!(all_of(vec![ask(25, 1), ask(1, 2), ask(2, 3)], true, |v| *v > 0).await, (vec![2, 3], true));
+        assert!(t.elapsed() < Duration::from_secs(4) && PATIENCE < Duration::from_secs(3));
+        // (nothing good yet: then it does wait)
+        assert_eq!(all_of(vec![ask(9, 1), ask(1, 0)], true, |v| *v > 0).await, (vec![1, 0], false));
+        assert_eq!(all_of(vec![ask(9, 1), ask(1, 2)], false, |v| *v > 0).await, (vec![1, 2], false));
+        assert_eq!(all_of(vec![], true, |v: &i32| *v > 0).await, (vec![], false));
+    }
 
     #[test]
     fn normalize_eps() {

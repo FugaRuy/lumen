@@ -841,9 +841,14 @@ impl Db {
         let Ok(mut st) = c.prepare("SELECT id,url,base,manifest FROM addons ORDER BY id") else { return vec![] };
         st.query_map([], |r| {
             let m: String = r.get(3)?;
-            Ok(AddonRow { id: r.get(0)?, url: r.get(1)?, base: r.get(2)?, manifest: serde_json::from_str(&m).unwrap_or(Value::Null) })
+            let mut manifest: Value = serde_json::from_str(&m).unwrap_or(Value::Null);
+            // (a name is one line of words)
+            if let Some(n) = manifest["name"].as_str() { let c: String = crate::links::one_line(n).chars().take(60).collect(); if c != n { manifest["name"] = serde_json::json!(c); } }
+            Ok(AddonRow { id: r.get(0)?, url: r.get(1)?, base: r.get(2)?, manifest })
         }).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
     }
+    /// Which add-ons there are, to notice that one came or went.
+    pub fn addon_ids(&self) -> String { self.c().query_row("SELECT COALESCE(group_concat(id||url),'') FROM (SELECT id,url FROM addons ORDER BY id)", [], |r| r.get(0)).unwrap_or_default() }
     pub fn addon_remove(&self, id: i64) {
         let _ = self.c().execute("DELETE FROM addons WHERE id=?1", params![id]);
     }

@@ -1177,20 +1177,25 @@ async fn addons_remove(State(app): State<App>, Extension(Local(local)): Extensio
     Ok(Json(json!({ "ok": true })))
 }
 
-async fn discover(State(app): State<App>) -> R {
-    Ok(Json(addons::discover(&app).await))
+/// `quick=1`: { rows, late } without waiting for a slow add-on; asked again without it, you get all of them.
+async fn discover(State(app): State<App>, q: Q) -> R {
+    let quick = qs(&q, "quick").is_some();
+    let (rows, late) = addons::discover(&app, quick).await;
+    Ok(Json(if quick { json!({ "rows": rows, "late": late }) } else { rows }))
 }
 
-async fn discover_search(State(app): State<App>, Query(q): Query<SearchQ>) -> R {
-    Ok(Json(addons::search(&app, q.q.trim()).await))
+async fn discover_search(State(app): State<App>, q: Q) -> R {
+    let quick = qs(&q, "quick").is_some();
+    let (rows, late) = addons::search(&app, qs(&q, "q").unwrap_or("").trim(), quick).await;
+    Ok(Json(if quick { json!({ "rows": rows, "late": late }) } else { rows }))
 }
 
 async fn discover_meta(State(app): State<App>, Path((typ, id)): Path<(String, String)>) -> R {
     Ok(Json(addons::meta(&app, &typ, &id).await?))
 }
 
-async fn discover_streams(State(app): State<App>, Path((typ, id)): Path<(String, String)>) -> R {
-    Ok(Json(addons::streams(&app, &typ, &id).await))
+async fn discover_streams(State(app): State<App>, Path((typ, id)): Path<(String, String)>, q: Q) -> R {
+    Ok(Json(addons::streams_quick(&app, &typ, &id, qs(&q, "quick").is_some()).await))
 }
 
 #[derive(Deserialize)]

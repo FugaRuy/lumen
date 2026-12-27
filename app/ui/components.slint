@@ -197,6 +197,7 @@ export component Lines inherits Rectangle {
     in property <string> font-family: Theme.font;
     in property <color> ink: Theme.on-surface;
     in property <TextHorizontalAlignment> horizontal-alignment: left;
+    out property <bool> cut: t.preferred-height > root.most + 1px;
     height: min(root.most, t.preferred-height);
     clip: true;
     t := Text {

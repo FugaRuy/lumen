@@ -327,7 +327,7 @@ pub fn pick_screen(metas: &[Value], title: &str, year: Option<i64>, series: bool
 
 async fn screen_online(app: &App, title: &str, year: Option<i64>, series: bool) -> Option<String> {
     if title.trim().len() < 2 { return None; }
-    let rows = crate::addons::search(app, title).await;
+    let rows = crate::addons::search(app, title, false).await.0;
     let metas: Vec<Value> = rows.as_array()?.iter().flat_map(|r| r["metas"].as_array().cloned().unwrap_or_default()).collect();
     pick_screen(&metas, title, year, series)
 }

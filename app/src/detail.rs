@@ -177,6 +177,7 @@ fn show_library(ui: &AppWindow, src: lumen::db::Source, inside: Inside) {
     ds.set_title(src.title.as_str().into());
     ds.set_sub(sub.join(" · ").into());
     ds.set_summary("".into());
+    ds.set_summary_open(false);
     ds.set_has_cover(false);
     ds.set_has_backdrop(false);
     let names: Vec<SharedString> = if groups.is_empty() { seasons.iter().map(|s| SharedString::from(season_name(*s))).collect() } else { groups.iter().map(|g| g.0.as_str().into()).collect() };
@@ -212,6 +213,7 @@ fn show_library(ui: &AppWindow, src: lumen::db::Source, inside: Inside) {
     crate::look::page(ui, "title", None);
     crate::story::load(ui, format!("/api/story-of/{source}"));
     ds.set_open(true);
+    crate::places::forget("title");
     ds.set_opened(ds.get_opened() + 1);
 
     let timer = slint::Timer::default();
@@ -380,6 +382,7 @@ pub fn open_title(ui: &AppWindow, title: crate::discover::Title) {
     ui.global::<DetailState>().set_can_move(false);
     ui.global::<DetailState>().set_removing(false);
     ui.global::<DetailState>().set_open(true);
+    crate::places::forget("title");
     ui.global::<DetailState>().set_opened(ui.global::<DetailState>().get_opened() + 1);
 }
 
@@ -560,6 +563,8 @@ pub fn wire(ui: &AppWindow) {
     ds.on_play_source(move |i| { if let Some(ui) = w.upgrade() { crate::discover::play_source(&ui, i as usize); } });
     let w = ui.as_weak();
     ds.on_download_source(move |i| { if let Some(ui) = w.upgrade() { crate::discover::download_source(&ui, i as usize); } });
+    let w = ui.as_weak();
+    ds.on_more_sources(move || { if let Some(ui) = w.upgrade() { crate::discover::more_sources(&ui); } });
     let w = ui.as_weak();
     ds.on_pick_src_filter(move |i| { if let Some(ui) = w.upgrade() { crate::discover::pick_src_filter(&ui, i); } });
     let w = ui.as_weak();

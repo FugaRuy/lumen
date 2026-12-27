@@ -240,7 +240,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             if addon_list.is_empty() { v.push(empty(ic.get_extension_fill(), "No add-ons yet", "They bring movies and shows, their details and subtitles.")); } else { v.push(header("Your add-ons")); }
             if !addon_list.is_empty() { v.push(action("test-addons", "Do they work?", "Tests each one and says how fast it is, or why it doesn't work", "Test", false)); }
             for a in &addon_list {
-                let res: Vec<String> = a["resources"].as_array().into_iter().flatten().filter_map(|r| r.as_str()).map(|r| match r { "stream" => "sources", "catalog" => "browse", "meta" => "details", "subtitles" => "subtitles", x => x }.to_string()).collect();
+                let res: Vec<String> = a["resources"].as_array().into_iter().flatten().filter_map(|r| r.as_str()).filter(|r| !r.trim().is_empty()).map(|r| match r { "stream" => "sources", "catalog" => "browse", "meta" => "details", "subtitles" => "subtitles", x => x }.to_string()).collect();
                 let sub = if res.is_empty() { String::new() } else { format!("Gives {}", res.join(", ")) };
                 v.push(action(&format!("addon-remove:{}", a["id"]), a["name"].as_str().unwrap_or("Add-on"), &sub, "Remove", true));
             }

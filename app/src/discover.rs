@@ -130,6 +130,8 @@ thread_local! {
     static POPULAR: RefCell<Vec<Meta>> = const { RefCell::new(Vec::new()) };
     static TOP: RefCell<Option<Meta>> = const { RefCell::new(None) };
     static READ_AT: std::cell::Cell<Option<lumen::clock::Since>> = const { std::cell::Cell::new(None) };
+    /// The add-ons they came from, and which reading it was.
+    static READ_OF: RefCell<(String, u64)> = const { RefCell::new((String::new(), 0)) };
 }
 
 pub fn open_popular(ui: &AppWindow, i: usize) { if let Some(m) = POPULAR.with(|p| p.borrow().get(i).cloned()) { open_title(ui, m); } }
@@ -146,34 +148,44 @@ pub fn popular_again(ui: &AppWindow) {
 pub fn popular(ui: &AppWindow) {
     let Some(engine) = engine() else { return };
     if crate::net::off() { return; }
+    // (an add-on you added or removed counts right away)
+    let of = engine.app.db.addon_ids();
+    if READ_OF.with(|r| r.borrow().0 != of) {
+        let had = READ_OF.with(|r| { let mut r = r.borrow_mut(); let had = !r.0.is_empty(); *r = (of.clone(), r.1 + 1); had });
+        READ_AT.set(None);
+        if had && of.is_empty() { ui.set_watch_popular(ModelRc::default()); if crate::watch::hero_free() { ui.set_has_watch_hero(false); TOP.with(|t| *t.borrow_mut() = None); } }
+    }
+    if of.is_empty() { return; }
+    let nr = READ_OF.with(|r| r.borrow().1);
     if READ_AT.get().is_some_and(|t| t.elapsed() < Duration::from_secs(3600)) && (!crate::watch::hero_free() || ui.get_has_watch_hero() || TOP.with(|t| t.borrow().is_none())) { return; }
     READ_AT.set(Some(lumen::clock::Since::now()));
     let w = ui.as_weak();
     let scale = ui.window().scale_factor();
     let big = crate::watch::hero_px(ui);
     crate::rt().spawn(async move {
-        let groups = engine.call("GET", "/api/discover", None).await.map(|v| group(&v, true)).unwrap_or_default();
+        // (the quick add-ons first: one that takes half a minute doesn't keep the rest away)
+        let v = engine.call("GET", "/api/discover?quick=1", None).await.unwrap_or(Value::Null);
+        let mut late = v["late"] == true;
+        let mut groups = group(&v["rows"], true);
+        if groups.is_empty() && late { groups = engine.call("GET", "/api/discover", None).await.map(|v| group(&v, true)).unwrap_or_default(); late = false; }
         if groups.is_empty() { let _ = slint::invoke_from_event_loop(|| READ_AT.set(None)); return; }
-        let groups: Vec<(String, Vec<Meta>)> = groups.into_iter().take(6).map(|(l, m)| (l, m.into_iter().take(20).collect())).collect();
+        let few = |g: Vec<(String, Vec<Meta>)>| -> Vec<(String, Vec<Meta>)> { g.into_iter().take(6).map(|(l, m)| (l, m.into_iter().take(20).collect())).collect() };
+        let groups = few(groups);
         // One of the first films, another one each time.
         let first: Vec<Meta> = groups.iter().find(|g| g.1.iter().any(|m| m.typ == "movie")).or(groups.first()).map(|g| g.1.iter().take(8).cloned().collect()).unwrap_or_default();
         let top = first.get(crate::music::random(first.len())).cloned();
-        let (g2, w2, t2) = (groups.clone(), w.clone(), top.clone());
-        let _ = slint::invoke_from_event_loop(move || {
-            let Some(ui) = w2.upgrade() else { return };
-            let mut all = vec![];
-            let rows: Vec<Shelf> = g2.iter().map(|(label, metas)| Shelf {
-                title: label.as_str().into(), kind: "poster".into(), key: "".into(),
-                cards: ModelRc::from(Rc::new(VecModel::from(metas.iter().map(|m| { all.push(m.clone()); Card { id: all.len() as i32 - 1, title: m.name.as_str().into(), sub: m.sub.as_str().into(), ..Default::default() } }).collect::<Vec<_>>()))),
-            }).collect();
-            POPULAR.with(|p| *p.borrow_mut() = all);
-            ui.set_watch_popular(ModelRc::from(Rc::new(VecModel::from(rows))));
+        let t2 = top.clone();
+        let want = on_screen(&w, move |ui| {
+            if READ_OF.with(|r| r.borrow().1) != nr { return None; } // (other add-ons by now)
+            let want = show_popular(ui, &groups, false);
             TOP.with(|t| *t.borrow_mut() = t2.clone());
             if let Some(m) = t2.filter(|_| crate::watch::hero_free()) {
                 ui.set_watch_hero(crate::HeroCard { label: "Popular now".into(), title: m.name.as_str().into(), sub: "".into(), progress: 0.0, image: Default::default(), has_image: false });
                 ui.set_has_watch_hero(true);
             }
-        });
+            Some(want)
+        }).await.flatten();
+        let Some(want) = want else { return };
         if let Some(m) = top {
             let meta = engine.call("GET", &format!("/api/discover/meta/{}/{}", enc(&m.typ), enc(&m.id)), None).await.unwrap_or(Value::Null);
             let genres: Vec<&str> = meta["genres"].as_array().into_iter().flatten().filter_map(|g| g.as_str()).take(2).collect();
@@ -190,14 +202,68 @@ pub fn popular(ui: &AppWindow) {
                 ui.set_watch_hero(c);
             });
         }
-        let (pw, ph, slot) = crate::watch::slot_px("poster", scale);
-        let l = groups.iter().enumerate().flat_map(|(si, (_, metas))| metas.iter().enumerate().map(move |(ci, m)| ((si, ci), m.poster.clone(), (pw, ph), slot))).collect();
-        images::several(&engine, &w, l, |ui, (si, ci), img| {
-            let Some(r) = ui.get_watch_popular().row_data(si) else { return false };
-            if let Some(mut c) = r.cards.row_data(ci) { c.image = img; c.has_image = true; r.cards.set_row_data(ci, c); }
-            true
-        }).await;
+        let rest = async {
+            if !late { return; }
+            let groups = few(engine.call("GET", "/api/discover", None).await.map(|v| group(&v, true)).unwrap_or_default());
+            let want = on_screen(&w, move |ui| { if READ_OF.with(|r| r.borrow().1) != nr { return vec![]; } let mut g = groups; let has: Vec<String> = ui.get_watch_popular().iter().map(|r| r.title.to_string()).collect(); let mut room = 6usize.saturating_sub(has.len()); g.retain(|x| has.contains(&x.0) || { let r = room > 0; room = room.saturating_sub(1); r }); show_popular(ui, &g, true) }).await.unwrap_or_default();
+            pictures(&engine, &w, scale, want, |ui| Some(ui.get_watch_popular())).await;
+        };
+        tokio::join!(pictures(&engine, &w, scale, want, |ui| Some(ui.get_watch_popular())), rest);
     });
+}
+
+/// A card that wants its picture: the row it's in, its number, the picture, and whether it's a square one.
+type Want = (String, i32, String, bool);
+
+/// Puts titles into rows: at the end of the row of that name, or in a new row below. What's there already stays where it is.
+fn put_rows(rows: &ModelRc<Shelf>, all: &mut Vec<Meta>, groups: &[(String, Vec<Meta>)]) -> Vec<Want> {
+    let Some(rows) = rows.as_any().downcast_ref::<VecModel<Shelf>>() else { return vec![] };
+    let mut want = vec![];
+    for (label, metas) in groups {
+        let square = label == PODCASTS;
+        let row = rows.iter().find(|r| r.title == label.as_str()).unwrap_or_else(|| {
+            let r = Shelf { title: label.as_str().into(), kind: if square { "square" } else { "poster" }.into(), key: if label == YOURS { "yours" } else { "" }.into(), cards: ModelRc::from(Rc::new(VecModel::<Card>::default())) };
+            rows.push(r.clone());
+            r
+        });
+        let Some(cards) = row.cards.as_any().downcast_ref::<VecModel<Card>>() else { continue };
+        for m in metas {
+            if cards.iter().any(|c| all.get(c.id as usize).is_some_and(|x| x.id == m.id && x.typ == m.typ)) { continue; }
+            let id = all.len() as i32;
+            all.push(m.clone());
+            cards.push(Card { id, title: m.name.as_str().into(), sub: m.sub.as_str().into(), ..Default::default() });
+            want.push((label.clone(), id, m.poster.clone(), square));
+        }
+    }
+    want
+}
+
+/// Loads the pictures of those cards. `rows`: where they are now, or nothing when something else is on the screen.
+async fn pictures(engine: &std::sync::Arc<lumen::Embedded>, w: &slint::Weak<AppWindow>, scale: f32, want: Vec<Want>, rows: impl Fn(&AppWindow) -> Option<ModelRc<Shelf>> + Send + Sync + 'static) {
+    let l = want.into_iter().map(|(label, id, poster, square)| { let (pw, ph, slot) = crate::watch::slot_px(if square { "square" } else { "poster" }, scale); ((label, id), poster, (pw, ph), slot) }).collect();
+    images::several(engine, w, l, move |ui, (label, id): (String, i32), img| {
+        let Some(rows) = rows(ui) else { return false };
+        let Some(r) = rows.iter().find(|r| r.title == label.as_str()) else { return false };
+        let at = r.cards.iter().position(|c| c.id == id);
+        if let Some((ci, mut c)) = at.and_then(|ci| Some((ci, r.cards.row_data(ci)?))) { c.image = img; c.has_image = true; r.cards.set_row_data(ci, c); }
+        true
+    }).await;
+}
+
+/// On the screen's own thread: `f`, and what it gives back.
+async fn on_screen<T: Send + 'static>(w: &slint::Weak<AppWindow>, f: impl FnOnce(&AppWindow) -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    w.upgrade_in_event_loop(move |ui| { let _ = tx.send(f(&ui)); }).ok()?;
+    rx.await.ok()
+}
+
+/// The rows of the catalogs under your own shelves. `more`: from the slow add-ons, so what's there stays.
+fn show_popular(ui: &AppWindow, groups: &[(String, Vec<Meta>)], more: bool) -> Vec<Want> {
+    POPULAR.with(|p| {
+        let mut all = p.borrow_mut();
+        if !more || ui.get_watch_popular().row_count() == 0 { all.clear(); ui.set_watch_popular(ModelRc::from(Rc::new(VecModel::<Shelf>::default()))); }
+        put_rows(&ui.get_watch_popular(), &mut all, groups)
+    })
 }
 
 /// Something of yours changed while its search is still open.
@@ -215,58 +281,70 @@ fn search(ui: &AppWindow, q: String) {
     let scale = ui.window().scale_factor();
     crate::rt().spawn(async move {
         let q = q.trim().to_string();
-        let path = if q.is_empty() { "/api/discover".to_string() } else { format!("/api/discover/search?q={}", enc(&q)) };
-        let pods = async { if q.is_empty() { Ok(Value::Null) } else { engine.call("GET", &format!("/api/podcasts?q={}", enc(&q)), None).await } };
-        // What you already have comes first, without waiting for the rest.
+        let path = |quick: bool| match (q.is_empty(), quick) { (true, true) => "/api/discover?quick=1".to_string(), (true, false) => "/api/discover".to_string(), (false, true) => format!("/api/discover/search?quick=1&q={}", enc(&q)), (false, false) => format!("/api/discover/search?q={}", enc(&q)) };
+        // What you already have comes first, then whoever answers first. Nobody waits for the slow ones.
         let mine: Vec<Meta> = if q.is_empty() { vec![] } else { crate::watch::yours(&engine, &q).into_iter().map(|c| Meta { typ: if c.is_source { "your-source" } else { "your-video" }.into(), id: c.id.to_string(), name: c.title, poster: c.cover, sub: c.sub }).collect() };
-        if !mine.is_empty() { show_found(&w, n, vec![(YOURS.into(), mine.clone())], String::new(), false); }
-        let (res, pods) = tokio::join!(engine.call("GET", &path, None), pods);
-        // group rows by type: "Movies", "Series" (search) or catalog name (home)
-        let mut groups: Vec<(String, Vec<Meta>)> = Vec::new();
-        let mut note = String::new();
-        match res {
-            Ok(v) => {
-                groups = group(&v, q.is_empty());
-                podcasts(&mut groups, &pods);
-                if groups.is_empty() { note = if q.is_empty() { NONE.into() } else { format!("Nothing found for “{q}”{}", if pods.is_err() { ". Podcasts couldn't be searched just now." } else { "" }) }; }
-            }
-            Err(e) => { podcasts(&mut groups, &pods); if groups.is_empty() { note = if crate::net::off() { "No internet".into() } else { lumen::words::once(&format!("Couldn't search: {e}")) }; } }
-        }
-        if !mine.is_empty() { groups.insert(0, (YOURS.into(), mine)); note.clear(); }
-        show_found(&w, n, groups.clone(), note, true);
-        // posters
-        let l = groups.iter().enumerate().flat_map(|(si, (label, metas))| {
-            let (pw, ph, slot) = crate::watch::slot_px(if label == PODCASTS { "square" } else { "poster" }, scale);
-            metas.iter().enumerate().map(move |(ci, m)| ((si, ci), m.poster.clone(), (pw, ph), slot))
-        }).collect();
-        images::several(&engine, &w, l, move |ui, (si, ci), img| {
-            if SEARCH_N.with(|s| *s.borrow()) != n { return false; }
-            let Some(r) = ui.global::<SearchState>().get_rows().row_data(si) else { return false };
-            if let Some(mut c) = r.cards.row_data(ci) { c.image = img; c.has_image = true; r.cards.set_row_data(ci, c); }
-            true
+        if !add_found(&engine, &w, n, scale, vec![(YOURS.into(), mine)], true).await { return; }
+        let first = tokio::sync::Notify::new(); // (movies and shows stand above podcasts, unless they take long)
+        let films = async {
+            let r = engine.call("GET", &path(true), None).await;
+            let Ok(v) = r else { first.notify_one(); return r.err() };
+            add_found(&engine, &w, n, scale, group(&v["rows"], q.is_empty()), false).await;
+            first.notify_one();
+            if v["late"] != true { return None; }
+            match engine.call("GET", &path(false), None).await { Ok(v) => { add_found(&engine, &w, n, scale, group(&v, q.is_empty()), false).await; None } Err(e) => Some(e) }
+        };
+        let pods = async {
+            if q.is_empty() { return None; }
+            let r = engine.call("GET", &format!("/api/podcasts?q={}", enc(&q)), None).await;
+            let mut g = vec![];
+            podcasts(&mut g, &r);
+            let _ = tokio::time::timeout(Duration::from_secs(3), first.notified()).await;
+            add_found(&engine, &w, n, scale, g, false).await;
+            r.err()
+        };
+        let (films, pods) = tokio::join!(films, pods);
+        let note = match films {
+            _ if q.is_empty() && films.is_none() => NONE.to_string(),
+            None => format!("Nothing found for “{q}”{}", if pods.is_some() { ". Podcasts couldn't be searched just now." } else { "" }),
+            Some(_) if crate::net::off() => "No internet".into(),
+            Some(e) => lumen::words::once(&format!("Couldn't search: {e}")),
+        };
+        on_screen(&w, move |ui| {
+            if SEARCH_N.with(|s| *s.borrow()) != n { return; }
+            let ss = ui.global::<SearchState>();
+            if FRESH.replace(false) { ss.set_rows(ModelRc::default()); } // (nothing at all)
+            let empty = ss.get_rows().row_count() == 0;
+            ss.set_busy(false);
+            ss.set_none(empty && note == NONE);
+            ss.set_note(if empty { note } else { String::new() }.into());
         }).await;
     });
 }
 
-/// Puts what was found on the screen. `done`: nothing more is coming.
-fn show_found(w: &slint::Weak<AppWindow>, n: u64, groups: Vec<(String, Vec<Meta>)>, note: String, done: bool) {
-    let w = w.clone();
-    let _ = slint::invoke_from_event_loop(move || {
-        let Some(ui) = w.upgrade() else { return };
-        if SEARCH_N.with(|s| *s.borrow()) != n { return; } // a newer search is under way
+/// Adds what was found to the rows of the search, with its pictures. `first`: instead of what was there. False: a newer search is under way.
+async fn add_found(engine: &std::sync::Arc<lumen::Embedded>, w: &slint::Weak<AppWindow>, n: u64, scale: f32, groups: Vec<(String, Vec<Meta>)>, first: bool) -> bool {
+    let groups: Vec<(String, Vec<Meta>)> = groups.into_iter().filter(|g| !g.1.is_empty()).collect();
+    let want = on_screen(w, move |ui| {
+        if SEARCH_N.with(|s| *s.borrow()) != n { return None; }
         let ss = ui.global::<SearchState>();
-        let mut all = Vec::new();
-        let rows: Vec<Shelf> = groups.iter().map(|(label, metas)| {
-            let cards: Vec<Card> = metas.iter().map(|m| { all.push(m.clone()); Card { id: all.len() as i32 - 1, title: m.name.as_str().into(), sub: m.sub.as_str().into(), ..Default::default() } }).collect();
-            Shelf { title: label.as_str().into(), kind: if label == PODCASTS { "square" } else { "poster" }.into(), key: if label == YOURS { "yours" } else { "" }.into(), cards: ModelRc::from(Rc::new(VecModel::from(cards))) }
-        }).collect();
-        CARDS.with(|c| *c.borrow_mut() = all);
-        ss.set_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
-        ss.set_busy(!done);
-        ss.set_none(note == NONE);
-        ss.set_note(note.into());
-    });
+        CARDS.with(|c| {
+            let mut all = c.borrow_mut();
+            // (the rows of the search before stay until there's something new to show)
+            if first { FRESH.set(true); }
+            if groups.is_empty() { return Some(vec![]); }
+            if FRESH.replace(false) { all.clear(); ss.set_rows(ModelRc::from(Rc::new(VecModel::<Shelf>::default()))); }
+            Some(put_rows(&ss.get_rows(), &mut all, &groups))
+        })
+    }).await.flatten();
+    let Some(want) = want else { return false };
+    if want.is_empty() { return true; }
+    let (engine, w) = (engine.clone(), w.clone());
+    tokio::spawn(async move { pictures(&engine, &w, scale, want, move |ui| (SEARCH_N.with(|s| *s.borrow()) == n).then(|| ui.global::<SearchState>().get_rows())).await });
+    true
 }
+thread_local! { /// The next thing found replaces what the last search had.
+    static FRESH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 /// No add-on yet: the page says so, with a button to add one.
 const NONE: &str = "none";
 
@@ -333,6 +411,7 @@ fn open_page(ui: &AppWindow, m: Meta, from: Option<i64>) {
     ds.set_title(m.name.as_str().into());
     ds.set_sub(if m.typ == "movie" { "Movie".into() } else { "Series".into() });
     ds.set_summary("".into());
+    ds.set_summary_open(false);
     ds.set_has_cover(false);
     ds.set_has_backdrop(false);
     crate::look::page(ui, "title", None);
@@ -381,7 +460,7 @@ fn open_page(ui: &AppWindow, m: Meta, from: Option<i64>) {
             if let Some(r) = meta["runtime"].as_str() { sub.push(r.to_string()); }
             if let Some(r) = meta["imdbRating"].as_str() { sub.push(format!("★ {r}")); }
             if !sub.is_empty() { ds.set_sub(sub.join(" · ").into()); }
-            if let Some(n) = meta["name"].as_str().filter(|n| from.is_some() && !n.trim().is_empty()) { ds.set_title(n.into()); }
+            if let Some(n) = meta["name"].as_str().filter(|n| (from.is_some() || ds.get_title().is_empty()) && !n.trim().is_empty()) { ds.set_title(n.into()); }
             ds.set_summary(meta["description"].as_str().unwrap_or("").into());
             ds.set_follow(following);
             let videos: Vec<Value> = meta["videos"].as_array().cloned().unwrap_or_default();
@@ -600,12 +679,16 @@ pub fn play_best(ui: &AppWindow, typ: String, vid: String, title: String) {
     let turn = crate::player::show_loading(ui, &title, "Finding the best stream…");
     let w = ui.as_weak();
     crate::rt().spawn(async move {
-        let r = engine.call("GET", &format!("/api/discover/streams/{}/{}", enc(&typ), enc(&vid)), None).await;
+        // (the add-ons that answer quickly; the slow ones only count when those have nothing that plays)
+        let path = format!("/api/discover/streams/{}/{}", enc(&typ), enc(&vid));
+        let good = |s: &Value| s["kind"] != "external" && s["attrs"]["cam"] != true && s["attrs"]["seeders"] != 0 && !dead(s);
+        let mut r = engine.call("GET", &format!("{path}?quick=1"), None).await;
+        if r.as_ref().is_ok_and(|v| v["late"] == true && !v["streams"].as_array().is_some_and(|l| l.iter().any(good))) { r = engine.call("GET", &path, None).await; }
         let streams = r.as_ref().ok().and_then(|v| v["streams"].as_array().cloned()).unwrap_or_default();
         let streams_dead = streams.iter().any(dead);
         // The best few, best first. Someone has to answer for one before it can play: if that takes long, the next
         // one is asked as well, and the first that answers is played.
-        let mut few: std::collections::VecDeque<Value> = streams.into_iter().filter(|s| s["kind"] != "external" && s["attrs"]["cam"] != true && s["attrs"]["seeders"] != 0 && !dead(s)).take(5).collect();
+        let mut few: std::collections::VecDeque<Value> = streams.into_iter().filter(good).take(5).collect();
         if few.is_empty() {
             let msg = match r { Err(e) => format!("Couldn't look for streams: {e}"), Ok(_) if streams_dead => "The links for this don't work any more, and there's no other one right now. Try again later, or look under Sources on its page.".into(), Ok(_) => "No playable stream found for this.".into() };
             crate::player::fail_turn(w, msg, turn);
@@ -796,6 +879,8 @@ struct Src {
     /// What the player shows while it starts.
     label: String,
     best: Option<usize>,
+    /// The whole list once the slow add-ons answered too, until you ask to see it.
+    late: Vec<Value>,
     n: u64,
 }
 
@@ -917,6 +1002,7 @@ fn load_sources(ui: &AppWindow, typ: String, vid: String, name: String, label: S
     ds.set_sources(ModelRc::default());
     ds.set_src_filters(ModelRc::default());
     ds.set_src_total(0);
+    ds.set_src_more("".into());
     let n = SRC.with(|s| {
         let mut s = s.borrow_mut();
         let n = s.n + 1;
@@ -925,7 +1011,10 @@ fn load_sources(ui: &AppWindow, typ: String, vid: String, name: String, label: S
     });
     let w = ui.as_weak();
     crate::rt().spawn(async move {
-        let r = engine.call("GET", &format!("/api/discover/streams/{}/{}", enc(&typ), enc(&vid)), None).await;
+        let path = format!("/api/discover/streams/{}/{}", enc(&typ), enc(&vid));
+        let mut r = engine.call("GET", &format!("{path}?quick=1"), None).await;
+        if r.as_ref().is_ok_and(|v| v["late"] == true && v["streams"].as_array().into_iter().flatten().all(|s| s["kind"] == "external")) { r = engine.call("GET", &path, None).await; }
+        let late = r.as_ref().is_ok_and(|v| v["late"] == true);
         let (streams, errors) = match &r {
             Ok(v) => (v["streams"].as_array().cloned().unwrap_or_default(), v["errors"].as_array().cloned().unwrap_or_default()),
             Err(_) => (vec![], vec![]),
@@ -936,8 +1025,7 @@ fn load_sources(ui: &AppWindow, typ: String, vid: String, name: String, label: S
             let a = engine.call("GET", "/api/addons", None).await.unwrap_or(json!([]));
             !a.as_array().into_iter().flatten().any(|x| x["resources"].as_array().is_some_and(|r| r.iter().any(|y| y == "stream")))
         };
-        let _ = slint::invoke_from_event_loop(move || {
-            let Some(ui) = w.upgrade() else { return };
+        let _ = w.upgrade_in_event_loop(move |ui| {
             if SRC.with(|s| s.borrow().n) != n { return; }
             let ds = ui.global::<DetailState>();
             if streams.is_empty() {
@@ -949,19 +1037,49 @@ fn load_sources(ui: &AppWindow, typ: String, vid: String, name: String, label: S
                 ds.set_src_note(note.into());
                 return;
             }
-            let best = streams.iter().position(|s| s["attrs"]["cam"] != true && s["attrs"]["seeders"] != 0);
-            let mut filters = vec!["All".to_string()];
-            for q in ["4K", "1440p", "1080p", "720p", "SD"] {
-                if streams.iter().any(|s| matches(s, q)) { filters.push(q.into()); }
-            }
-            if streams.iter().any(|s| s["attrs"]["dual"] == true) { filters.push("Dual audio".into()); }
-            if filters.len() == 2 { filters.truncate(1); } // one quality only: no point filtering
-            SRC.with(|s| { let mut s = s.borrow_mut(); s.all = streams; s.best = best; s.filters = filters; });
+            list_of(streams);
+            if late { ds.set_src_more("wait".into()); }
             ds.set_src_state("ready".into());
             show_sources(&ui);
             println!("page: {} sources to choose from for {vid}", ds.get_src_total()); // (the phone test looks for this)
         });
+        if !late { return; }
+        // The slow ones: what they have waits behind a button, so the list doesn't jump under your finger.
+        let all: Vec<Value> = engine.call("GET", &path, None).await.ok().and_then(|v| v["streams"].as_array().cloned()).unwrap_or_default().into_iter().filter(|s| s["kind"] != "external").collect();
+        on_screen(&w, move |ui| {
+            let more = SRC.with(|s| {
+                let mut s = s.borrow_mut();
+                if s.n != n { return None; }
+                let more = all.len().saturating_sub(s.all.len());
+                s.late = all;
+                Some(more)
+            });
+            if let Some(more) = more { ui.global::<DetailState>().set_src_more(if more == 0 { "".into() } else { format!("{more} more found") }.into()); }
+        }).await;
     });
+}
+
+/// Remembers these as the sources on the page, with the filters that make sense for them.
+fn list_of(streams: Vec<Value>) {
+    let best = streams.iter().position(|s| s["attrs"]["cam"] != true && s["attrs"]["seeders"] != 0);
+    let mut filters = vec!["All".to_string()];
+    for q in ["4K", "1440p", "1080p", "720p", "SD"] {
+        if streams.iter().any(|s| matches(s, q)) { filters.push(q.into()); }
+    }
+    if streams.iter().any(|s| s["attrs"]["dual"] == true) { filters.push("Dual audio".into()); }
+    if filters.len() == 2 { filters.truncate(1); } // one quality only: no point filtering
+    SRC.with(|s| { let mut s = s.borrow_mut(); s.all = streams; s.best = best; s.filters = filters; });
+}
+
+/// Puts the ones that came late between the others. The filter you picked stays.
+pub fn more_sources(ui: &AppWindow) {
+    let ds = ui.global::<DetailState>();
+    let (late, was) = SRC.with(|s| { let mut s = s.borrow_mut(); let was = s.filters.get(ds.get_src_filter() as usize).cloned(); (std::mem::take(&mut s.late), was) });
+    ds.set_src_more("".into());
+    if late.is_empty() { return; }
+    list_of(late);
+    ds.set_src_filter(SRC.with(|s| s.borrow().filters.iter().position(|f| Some(f) == was.as_ref())).unwrap_or(0) as i32);
+    show_sources(ui);
 }
 
 fn src_take(ui: &AppWindow, row: usize, download: bool) {
