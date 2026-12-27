@@ -605,6 +605,39 @@ pub fn play_next(ui: &AppWindow, by_user: bool) -> bool {
     true
 }
 
+/// It plays on the TV, and its page was closed here: that page again (from the bar at the bottom). False = it isn't YouTube's.
+pub fn page_on_tv(ui: &AppWindow, item: i64) -> bool {
+    if !is(item) { return false; }
+    let v = with(|s| s.current.clone());
+    if v["id"].as_str() != Some(ui.global::<YtWatch>().get_id().as_str()) { begin(ui, v, None); return true; } // (another one by now)
+    let ps = ui.global::<PlayerState>();
+    ps.set_page(true);
+    ps.set_can_shrink(false);
+    crate::player::remote(ui, item);
+    crate::player::layout(ui);
+    update_next(ui);
+    true
+}
+/// The next one on the TV while its page is closed: nothing opens here.
+pub fn next_on_tv(ui: &AppWindow) -> bool {
+    if !crate::settings::yt_autoplay() { return false; }
+    let (Some(v), Some(engine)) = (next_video(), engine()) else { return false };
+    let id = v["id"].as_str().unwrap_or("").to_string();
+    with(|s| { if !s.queue.is_empty() { s.queue.remove(0); } s.current = v.clone(); s.played.retain(|p| *p != id); s.played.push(id.clone()); });
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        let body = json!({ "id": id, "title": v["title"], "channel": v["channel"], "thumb": v["thumb"], "duration": v["duration"] });
+        let Some(item) = engine.call("POST", "/api/yt/open", Some(body)).await.ok().and_then(|o| o["item"].as_i64()) else { return };
+        let _ = w.upgrade_in_event_loop(move |ui| if with(|s| s.current["id"].as_str() == Some(id.as_str())) { crate::cast::send_quietly(&ui, item); });
+    });
+    true
+}
+/// Is this item the video that's open?
+pub fn is(item: i64) -> bool {
+    let Some(id) = with(|s| s.current["id"].as_str().map(String::from)) else { return false };
+    engine().and_then(|e| e.app.db.item(item)).and_then(|i| lumen::yt::video_id(&i.url)).is_some_and(|v| v == id)
+}
+
 /// Is a YouTube video open on a watch page (or full screen from one)?
 pub fn active() -> bool { with(|s| s.current["id"].is_string()) }
 

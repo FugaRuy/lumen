@@ -74,10 +74,10 @@ component Row inherits Rectangle {
     in property <Track> t;
     property <int> cols: max(1, root.t.cols);
     property <int> lines: ceil(root.t.options.length / root.cols);
-    height: t.kind == "head" ? 34px : t.kind == "chips" ? (t.title != "" ? 30px : 4px) + lines * 48px + 6px : t.kind == "episode" ? 76px : t.kind == "note" ? note.preferred-height + 12px : t.detail != "" ? 62px : 52px;
+    height: t.kind == "head" ? 34px : t.kind == "chips" ? (t.title != "" ? 30px : 4px) + lines * 48px + 6px : t.kind == "episode" ? 76px : t.kind == "note" ? note.preferred-height + 12px : t.kind == "space" ? t.id * 1px : t.detail != "" ? 62px : 52px;
     // chosen
     if t.selected && t.kind != "switch" && t.kind != "info": Rectangle { x: 10px; width: parent.width - 20px; y: 2px; height: parent.height - 4px; border-radius: 18px; background: Theme.primary-container; }
-    if t.kind != "chips" && t.kind != "step" && t.kind != "head" && t.kind != "note" && t.kind != "info": Rectangle {
+    if t.kind != "chips" && t.kind != "step" && t.kind != "head" && t.kind != "note" && t.kind != "info" && t.kind != "space": Rectangle {
         x: 10px; width: parent.width - 20px; y: 2px; height: parent.height - 4px;
         StateLayer { border-radius: 18px; pressed: tap.pressed; }
         tap := TouchArea { clicked => { PanelState.pick(root.t); } }
@@ -87,7 +87,7 @@ component Row inherits Rectangle {
         visible: root.t.kind == "note"; x: 24px; y: 4px; width: root.width - 48px;
         text: root.t.kind == "note" ? root.t.title : ""; font-family: Theme.font; font-size: 13px; color: Theme.on-surface-variant; wrap: word-wrap;
     }
-    if t.kind != "chips" && t.kind != "head" && t.kind != "note": HorizontalLayout {
+    if t.kind != "chips" && t.kind != "head" && t.kind != "note" && t.kind != "space": HorizontalLayout {
         padding-left: t.kind == "episode" ? 20px : 26px; padding-right: 22px; spacing: 14px;
         if t.kind == "device" || t.kind == "open" || t.kind == "ears": Image { source: t.icon; width: 24px; colorize: t.selected ? Theme.on-primary-container : Theme.primary; }
         if t.kind == "episode": Rectangle {

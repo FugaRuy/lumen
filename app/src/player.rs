@@ -647,6 +647,7 @@ pub fn remote(ui: &AppWindow, id: i64) {
     POLL.with(|p| *p.borrow_mut() = None);
     LAST.store(id, Relaxed);
     let ps = ui.global::<PlayerState>();
+    if crate::youtube::active() && !crate::youtube::is(id) { crate::youtube::closed(); ps.set_page(false); }
     menu::shut(ui);
     menu::forget();
     let same = ps.get_open();
@@ -1362,7 +1363,8 @@ pub fn close(ui: &AppWindow) {
     ps.set_sync(false);
     crate::clip::shut(ui, false);
     layout(ui);
-    crate::youtube::closed();
+    // (on the TV it goes on, and so does what comes after it)
+    if !crate::cast::video_on() { crate::youtube::closed(); }
     hide_bars(false);
     crate::jvm::keep_screen_on(false);
     TOLD.store(0, Relaxed);

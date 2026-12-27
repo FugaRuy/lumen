@@ -102,7 +102,7 @@ class Chromecast:
             log('cast: load', m['contentType'], f.get('format_name'), vc, ac, 'from', round(v.get('currentTime', 0), 1), 'subs:', (subs[0].split('-->')[0].split('\n')[-1].strip() if subs else None), 'ok' if ok else 'REFUSED')
             s.id += 1; s.media = m
             if not ok: d.set('broken', 0); return s.say(k, dst, M, {'type': 'LOAD_FAILED', 'requestId': n})
-            d.dur = float(m.get('duration') or 0)  # (it only knows how long what's made on the way is when it's told)
+            d.dur = float(m.get('duration') or os.environ.get('MOCK_LONG') or 0)  # (it only knows how long what's made on the way is when it's told)
             d.set('on', v.get('currentTime', 0)); return s.say(k, dst, M, s.status(n))
         if t == 'PAUSE': d.set('paused'); log('cast: pause')
         if t == 'PLAY': d.set('on'); log('cast: play')

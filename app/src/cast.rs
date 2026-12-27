@@ -42,7 +42,7 @@ pub fn wire(ui: &AppWindow) {
     c.on_toggle(toggle);
     c.on_stop(stop);
     let w = ui.as_weak();
-    c.on_open(move || if let (Some(ui), Some(n)) = (w.upgrade(), cast::now()) { send(&ui, n.item, None); });
+    c.on_open(move || if let (Some(ui), Some(n)) = (w.upgrade(), cast::now()) { if n.over || !crate::youtube::page_on_tv(&ui, n.item) { send(&ui, n.item, None); } else { picture(&ui, n.item); } });
     let w = ui.as_weak();
     c.on_pick(move || if let Some(ui) = w.upgrade() { player::menu::open_panel(&ui, "cast"); });
 }
@@ -89,6 +89,9 @@ pub fn rows(ui: &AppWindow) -> Vec<Track> {
     else if !l.over { v.push(row("note", 0, "Looking on your Wi-Fi…", "")); }
     else if l.found.is_empty() { v.push(row("note", 0, "Nothing found. The TV or speaker has to be on, and on the same Wi-Fi as your phone. With a VPN on, your phone often can't see it.", "")); }
     else { v.push(row("note", 0, "Not in the list? It has to be on, and on the same Wi-Fi as your phone.", "")); }
+    // Room for two, so what's in the list doesn't move under your finger when another TV answers.
+    let devices = v.iter().filter(|t| t.kind == "device").count() as i32 - 1;
+    if !(l.over && devices == 0) { v.push(row("space", (2 - devices).max(0) * 62, "", "")); }
     v
 }
 
@@ -155,16 +158,25 @@ pub fn makes_way() -> bool {
     stop();
     true
 }
+/// It goes to the TV, with subtitles in your languages unless you switched them off there.
+fn onto(n: &cast::Now, item: i64, from: Option<f64>) {
+    let subs = if n.sub_on.is_empty() && !n.subs.is_empty() { vec![] } else { crate::ENGINE.get().map(|e| e.app.settings().sub_langs).unwrap_or_default().split(',').map(|l| l.trim().trim_end_matches(".*").to_string()).collect() };
+    cast::tell(Do::Item(Wish { item, from, subs, sound: String::new(), only_sound: false }));
+    ENDED.store(false, Relaxed);
+    SHOWN.store(item, Relaxed);
+}
+/// The next one, while the player is closed here: only the bar at the bottom shows it.
+pub fn send_quietly(ui: &AppWindow, item: i64) {
+    let Some(n) = cast::now().filter(|n| !n.over) else { return };
+    onto(&n, item, None);
+    if ui.global::<PlayerState>().get_open() { player::remote(ui, item); }
+    picture(ui, item);
+}
 /// Another video or episode was opened while a TV is playing: it goes there.
 pub fn send(ui: &AppWindow, item: i64, from: Option<f64>) {
     let Some(n) = cast::now() else { return };
     let was_sound = SOUND.swap(false, Relaxed);
-    if n.item != item || was_sound || n.ended || n.over {
-        let subs = if n.sub_on.is_empty() && !n.subs.is_empty() { vec![] } else { crate::ENGINE.get().map(|e| e.app.settings().sub_langs).unwrap_or_default().split(',').map(|l| l.trim().trim_end_matches(".*").to_string()).collect() };
-        cast::tell(Do::Item(Wish { item, from, subs, sound: String::new(), only_sound: false }));
-        ENDED.store(false, Relaxed);
-        SHOWN.store(item, Relaxed);
-    }
+    if n.item != item || was_sound || n.ended || n.over { onto(&n, item, from); }
     player::remote(ui, item);
     picture(ui, item);
 }
@@ -273,7 +285,7 @@ fn tick(ui: &AppWindow) {
     if LOUD.swap(v, Relaxed) != v || !TOLD.swap(true, Relaxed) { jvm::media_tv(Some(v as f64 / 100.0)); }
     if n.ended && !ENDED.swap(true, Relaxed) {
         if sound { music::song_ended(ui); }
-        else if player::menu::goes_on(crate::youtube::active()) && (crate::youtube::active() && crate::youtube::play_next(ui, false) || player::menu::go(ui, 1)) { }
+        else if player::menu::goes_on(crate::youtube::active()) && (crate::youtube::active() && if ps.get_open() { crate::youtube::play_next(ui, false) } else { crate::youtube::next_on_tv(ui) } || player::menu::go(ui, 1)) { }
     }
 }
 static TOLD: AtomicBool = AtomicBool::new(false);
@@ -293,7 +305,9 @@ fn over(ui: &AppWindow, n: cast::Now) {
     if sound { music::from_tv(ui, n.pos, here); return; }
     jvm::media_stop();
     // The player that was its remote control has the video itself again: going on when you asked for that, else waiting at the same place.
-    if ps.get_open() || here { player::back_from_tv(ui, n.item, n.pos, here); }
+    // (a YouTube video whose page is closed gets that back too)
+    let page = here && !ps.get_open() && crate::youtube::page_on_tv(ui, n.item);
+    if ps.get_open() || here { player::back_from_tv(ui, n.item, n.pos, here); if page { ps.set_page(true); } } else { crate::youtube::closed(); }
 }
 
 /// The cover behind the buttons, and for the card in the notifications (item, file).
