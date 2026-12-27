@@ -318,6 +318,7 @@ public final class Sys {
     public static float soundSession(Activity a, int who) { return Sound.session(a, who); }
     public static float soundNight(Activity a, int who, int on) { return Sound.night(a, who, on != 0) ? 1 : 0; }
     public static float soundRoom(Activity a, int who, int level) { return Sound.room(a, who, level) ? 1 : 0; }
+    public static float soundTones(Activity a, int who, int b1, int b2, int b3, int b4, int b5) { return Sound.tones(a, who, new int[] { b1, b2, b3, b4, b5 }) ? 1 : 0; }
 
     // ---------------- the private space ----------------
 

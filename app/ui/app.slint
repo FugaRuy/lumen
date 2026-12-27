@@ -470,7 +470,8 @@ export component AppWindow inherits Window {
     if root.toast != "" && root.height > 260px: Rectangle {   // (not in the small window)
         x: 16px;
         width: parent.width - 32px;
-        y: parent.height - root.bottom - 64px - 8px - self.height;
+        // (in the music player it stands above the title: the buttons stay free)
+        y: NowState.full && !PlayerState.open && NowState.kind == "" && NowState.low-top > 0px && !SongMenu.open ? NowState.low-top + 8px - self.height : parent.height - root.bottom - 64px - 8px - self.height;
         height: max(48px, tl.preferred-height + 28px);
         border-radius: Theme.corner-l;
         background: Theme.inverse-surface;

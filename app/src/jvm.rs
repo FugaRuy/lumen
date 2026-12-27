@@ -420,6 +420,12 @@ pub fn sound_session(who: i32) -> i32 { sound("soundSession", "(Landroid/app/Act
 pub fn sound_night(who: i32, on: bool) -> bool { sound("soundNight", "(Landroid/app/Activity;II)F", &[JValue::Int(who), JValue::Int(on as i32)]) > 0 }
 /// A big room around the sound: 0 (off) to 100.
 pub fn sound_room(who: i32, level: i32) -> bool { sound("soundRoom", "(Landroid/app/Activity;II)F", &[JValue::Int(who), JValue::Int(level)]) > 0 }
+/// The equalizer: louder or softer per height (60, 230, 910, 3600 and 14000 Hz), in dB.
+pub fn sound_tones(who: i32, db: [i32; 5]) -> bool {
+    let mut args = vec![JValue::Int(who)];
+    args.extend(db.map(JValue::Int));
+    sound("soundTones", "(Landroid/app/Activity;IIIIII)F", &args) > 0
+}
 /// Android's share sheet with some words.
 /// Android's share sheet with a file in Downloads/Lumen ("Clips/x.mp4").
 pub fn share_saved(file: &str) -> bool { if !cfg!(target_os = "android") { return false; } sys_text("shareSaved", file); true }

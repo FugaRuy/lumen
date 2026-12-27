@@ -501,7 +501,8 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
     // (a song from another list: the one on YouTube Music, looked up now if that didn't happen yet)
     let mut it = app.db.item(id).ok_or_else(|| anyhow::anyhow!("Not found"))?;
     if media::input_for(&app, &it).is_none() { it = crate::lists::real(&app, it).await?; }
-    app.db.touch_played(id);
+    // "ahead": it only follows in a moment, so that there's no gap between two songs. It hasn't been played yet.
+    if body.as_ref().is_none_or(|b| b["ahead"] != true) { app.db.touch_played(id); }
     let dur = it.duration.unwrap_or(0.0);
     // (Watched, but stopped before the end: also there it goes on where you were.)
     let start = if it.position > 10.0 && (dur <= 0.0 || it.position < dur - 30.0) && !(it.watched && dur > 0.0 && it.position > dur * 0.95) { it.position } else { 0.0 };

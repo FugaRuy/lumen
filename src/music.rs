@@ -371,12 +371,15 @@ fn tagv(tags: &Value, k: &str) -> String {
 async fn read_tags(app: &App, file: &Path) -> (Value, Option<f64>) {
     let out = tokio::time::timeout(Duration::from_secs(20),
         crate::tools::cmd(&crate::media::tool(app, "ffprobe"))
-            .args(["-v", "error", "-print_format", "json", "-show_format"]).arg(file).output()).await;
+            .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"]).arg(file).output()).await;
     match out {
         Ok(Ok(o)) if o.status.success() => {
             let v: Value = serde_json::from_slice(&o.stdout).unwrap_or(Value::Null);
             let d = v["format"]["duration"].as_str().and_then(|x| x.parse().ok());
-            (v["format"]["tags"].clone(), d)
+            // (.ogg and .opus keep them with the sound, the others with the file)
+            let mut tags = v["format"]["tags"].as_object().cloned().unwrap_or_default();
+            for (k, t) in v["streams"].as_array().into_iter().flatten().filter(|s| s["codec_type"] == "audio").flat_map(|s| s["tags"].as_object().cloned().unwrap_or_default()) { tags.entry(k).or_insert(t); }
+            (if tags.is_empty() { Value::Null } else { Value::Object(tags) }, d)
         }
         _ => (Value::Null, None),
     }
@@ -448,6 +451,7 @@ async fn extract_cover(app: &App, file: &str) -> Option<Vec<u8>> {
 
 pub async fn lyrics(app: &App, id: i64) -> Result<Value> {
     let it = app.db.item(id).ok_or_else(|| anyhow!("No such song"))?;
+    if it.status == "done" && !it.file.is_empty() { if let Some(own) = own_lyrics(app, Path::new(&it.file)).await { return Ok(own); } }
     let cache = app.data.join("lyrics").join(format!("{id}.json"));
     if let Ok(s) = std::fs::read_to_string(&cache) {
         if let Ok(v) = serde_json::from_str::<Value>(&s) { return Ok(v); }
@@ -457,16 +461,16 @@ pub async fn lyrics(app: &App, id: i64) -> Result<Value> {
     let mut url = format!("https://lrclib.net/api/get?artist_name={}&track_name={}", enc(&artist), enc(&title));
     if !it.album.is_empty() { url += &format!("&album_name={}", enc(&it.album)); }
     if let Some(d) = it.duration { url += &format!("&duration={}", d.round() as i64); }
-    let mut hit: Option<Value> = None;
+    let (mut hit, mut answered): (Option<Value>, bool) = (None, false);
     if let Ok(r) = app.http.get(&url).header("User-Agent", ua).again().await {
+        answered = true;
         if r.status().is_success() { hit = r.json::<Value>().await.ok(); }
     }
     if hit.is_none() {
         let q = format!("https://lrclib.net/api/search?q={}", enc(&format!("{artist} {title}")));
         if let Ok(r) = app.http.get(&q).header("User-Agent", ua).again().await {
-            if let Ok(Value::Array(list)) = r.json::<Value>().await {
-                hit = list.into_iter().find(|x| x["syncedLyrics"].is_string() || x["plainLyrics"].is_string());
-            }
+            answered = true;
+            if let Ok(Value::Array(list)) = r.json::<Value>().await { hit = same_version(list, it.duration); }
         }
     }
     let v = match hit {
@@ -474,7 +478,7 @@ pub async fn lyrics(app: &App, id: i64) -> Result<Value> {
             "found": true, "synced": h["syncedLyrics"], "plain": h["plainLyrics"],
             "instrumental": h["instrumental"].as_bool().unwrap_or(false),
         }),
-        None => json!({ "found": false }),
+        None => json!({ "found": false, "unreachable": !answered }),
     };
     if v["found"].as_bool() == Some(true) {
         let _ = std::fs::create_dir_all(cache.parent().unwrap());
@@ -483,12 +487,35 @@ pub async fn lyrics(app: &App, id: i64) -> Result<Value> {
     Ok(v)
 }
 
+/// Lyrics that came with the song: an .lrc file next to it, or written in the file itself.
+async fn own_lyrics(app: &App, file: &Path) -> Option<Value> {
+    let beside = std::fs::read(file.with_extension("lrc")).ok().map(|b| String::from_utf8_lossy(&b).trim_start_matches('\u{feff}').to_string());
+    let words = match beside.filter(|t| !t.trim().is_empty()) {
+        Some(t) => t,
+        None => read_tags(app, file).await.0.as_object()?.iter().filter(|(k, _)| { let k = k.to_lowercase(); k.starts_with("lyrics") || k.ends_with("syncedlyrics") }).filter_map(|(_, v)| v.as_str()).map(String::from).max_by_key(|t| (has_times(t), t.len())).filter(|t| !t.trim().is_empty())?,
+    };
+    Some(if has_times(&words) { json!({ "found": true, "synced": words, "plain": null }) } else { json!({ "found": true, "synced": null, "plain": words }) })
+}
+fn has_times(t: &str) -> bool { t.lines().filter(|l| crate::re!(r"^\s*\[\d{1,3}:\d{1,2}").is_match(l)).count() > 1 }
+
+/// Of what a search gave: lyrics whose times fit this recording. When only another version is there (live, longer), its words
+/// without the times.
+fn same_version(list: Vec<Value>, long: Option<f64>) -> Option<Value> {
+    let has = |v: &Value, k: &str| v[k].as_str().is_some_and(|t| !t.trim().is_empty());
+    let off = |v: &Value| match (long, v["duration"].as_f64()) { (Some(a), Some(b)) => (a - b).abs(), _ => 0.0 };
+    let mut l: Vec<Value> = list.into_iter().filter(|v| has(v, "syncedLyrics") || has(v, "plainLyrics")).collect();
+    l.sort_by_key(|v| (off(v) > 4.0, !has(v, "syncedLyrics"))); // (else in the order they came: the best match first)
+    let mut v = l.into_iter().next()?;
+    if off(&v) > 4.0 { if has(&v, "plainLyrics") { v["syncedLyrics"] = Value::Null; } else { return None; } }
+    Some(v)
+}
+
 /// Video titles often look like "Artist - Song (Official Video)".
 pub fn guess_artist_title(artist: &str, title: &str) -> (String, String) {
     let mut t = title.to_string();
     for junk in ["(Official Video)", "(Official Music Video)", "(Official Audio)", "(Lyrics)", "(Lyric Video)", "[Official Video]",
                  "(Official Visualizer)", "(Audio)", "[Official Audio]", "(Visualizer)", "(Official Lyric Video)"] {
-        if let Some(p) = t.to_lowercase().find(&junk.to_lowercase()) { t.replace_range(p..p + junk.len(), ""); }
+        if let Some(p) = t.to_ascii_lowercase().find(&junk.to_ascii_lowercase()) { t.replace_range(p..p + junk.len(), ""); }
     }
     let t = t.trim().to_string();
     let a = clean_artist(artist);
@@ -515,6 +542,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn lyrics_of_the_same_version() {
+        let l = |d: f64, s: Option<&str>, p: Option<&str>| json!({ "duration": d, "syncedLyrics": s, "plainLyrics": p });
+        let pick = |l: Vec<Value>, d: Option<f64>| same_version(l, d).map(|v| (v["duration"].as_f64().unwrap(), v["syncedLyrics"].is_string()));
+        assert_eq!(pick(vec![l(300.0, Some("[00:01]a"), Some("a")), l(201.0, Some("[00:01]b"), Some("b"))], Some(200.0)), Some((201.0, true)));
+        assert_eq!(pick(vec![l(300.0, Some("[00:01]a"), Some("a"))], Some(200.0)), Some((300.0, false)), "another version: only its words");
+        assert_eq!(pick(vec![l(300.0, Some("[00:01]a"), None)], Some(200.0)), None);
+        assert_eq!(pick(vec![l(200.0, None, Some("a")), l(202.0, Some("[00:01]b"), None)], Some(200.0)), Some((202.0, true)));
+        assert_eq!(pick(vec![l(300.0, Some("[00:01]a"), None)], None), Some((300.0, true)));
+        assert!(has_times("[ti:Song]\n[00:01.20]One\n[00:03.00]Two") && !has_times("One\n[Chorus]\nTwo"));
+    }
+
+    #[test]
     fn spotify_links() {
         assert_eq!(spotify_ref("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc"), Some(("playlist".into(), "37i9dQZF1DXcBWIGoYBM5M".into())));
         assert_eq!(spotify_ref("https://open.spotify.com/intl-de/album/4aawyAB9vmqN3uQ7FjRGTy"), Some(("album".into(), "4aawyAB9vmqN3uQ7FjRGTy".into())));
@@ -538,6 +577,7 @@ mod tests {
 
     #[test]
     fn titles() {
+        assert_eq!(guess_artist_title("", "İİİ (Official Video)"), ("".into(), "İİİ".into())); // (its small letters are longer)
         assert_eq!(guess_artist_title("Daft Punk - Topic", "One More Time"), ("Daft Punk".into(), "One More Time".into()));
         assert_eq!(guess_artist_title("DaftPunkVEVO", "Daft Punk - One More Time (Official Video)"), ("Daft Punk".into(), "One More Time".into()));
         assert_eq!(preset_for("FLAC"), "music-flac");

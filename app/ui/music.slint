@@ -176,6 +176,8 @@ export global NowState {
     in-out property <int> index;
     in-out property <[string]> lyrics;
     in-out property <int> lyric-line: -1;
+    callback to-line(int);
+    in-out property <length> low-top;    // where the title and the buttons begin in the big player (0: on its side)
     in-out property <string> lyrics-note;
     in-out property <int> sleep-min;     // 0 off
     in-out property <bool> sleep-end;    // stops when this song, episode or chapter is over
@@ -197,6 +199,9 @@ export global NowState {
     callback skip(float);
     callback set-speed(float);
     // songs: slowed, sped up, in a big room (the sheet "Sound")
+    in-out property <[int]> tones: [0, 0, 0, 0, 0];     // the equalizer, in dB
+    in-out property <string> tones-name: "Off";
+    callback set-tones(int, int);       // which slider and how much; -1, -2, …: a ready-made one
     in-out property <float> pace: 1;
     in-out property <int> room;          // reverb: 0..100
     in-out property <bool> pitch: true;  // higher and lower with the speed
@@ -1445,13 +1450,139 @@ component SoundSheet inherits Rectangle {
                 VerticalLayout { alignment: center; Switch { checked: NowState.pitch; toggled => { root.to(NowState.pace, NowState.room, !NowState.pitch); } } }
             }
             Label { text: "For every song, until you choose Normal again or close Lumen."; wrap: word-wrap; font-size: Type.body-small; color: Theme.on-surface-variant; }
+            Rectangle {
+                height: 56px; border-radius: 20px;
+                background: Theme.on-surface.with-alpha(0.09);
+                accessible-role: button; accessible-label: "Equalizer, " + NowState.tones-name; accessible-action-default => { NowState.asking = "tones"; }
+                StateLayer { border-radius: 20px; pressed: eta.pressed; }
+                HorizontalLayout {
+                    padding-left: 18px; padding-right: 12px; spacing: 10px;
+                    Label { horizontal-stretch: 1; text: "Equalizer"; font-size: Type.body-large; vertical-alignment: center; }
+                    Label { text: NowState.tones-name; font-weight: Type.medium; color: Theme.primary; vertical-alignment: center; }
+                    Image { source: Icons.chevron-right; width: 22px; colorize: Theme.on-surface-variant; }
+                }
+                eta := TouchArea { clicked => { NowState.asking = "tones"; } }
+            }
         }
     }
+}
+
+/// The equalizer: six ready-made ones, and five sliders from low to high.
+component ToneSheet inherits Rectangle {
+    in property <length> bottom-inset;
+    callback closed();
+    background: Theme.scrim;
+    TouchArea { clicked => { root.closed(); } }
+    Rectangle {
+        y: parent.height - self.height;
+        height: tl.preferred-height;
+        border-top-left-radius: Theme.corner-xl; border-top-right-radius: Theme.corner-xl;
+        background: Theme.surface-container-low;
+        TouchArea { }
+        tl := VerticalLayout {
+            padding: 24px; padding-top: 12px; padding-bottom: root.bottom-inset + 20px; spacing: 10px;
+            Rectangle { height: 10px; Rectangle { width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant.with-alpha(0.4); } }
+            Display { text: "Equalizer"; font-size: 22px; }
+            for line[l] in [["Off", "Bass", "Extra bass"], ["Voices", "Bright", "Warm"]]: HorizontalLayout {
+                spacing: 8px;
+                for n[i] in line: Rectangle {
+                    property <bool> on: NowState.tones-name == n;
+                    horizontal-stretch: 1; preferred-width: 10px; height: 48px; border-radius: 18px;
+                    background: self.on ? Theme.primary : Theme.on-surface.with-alpha(0.09);
+                    animate background { duration: Theme.short; }
+                    StateLayer { border-radius: 18px; pressed: pre.pressed; }
+                    Label { text: n; font-weight: Type.medium; font-size: 15px; color: parent.on ? Theme.on-primary : Theme.on-surface; }
+                    pre := TouchArea { clicked => { NowState.set-tones(-1 - l * 3 - i, 0); } }
+                }
+            }
+            HorizontalLayout {
+                height: 214px;
+                for hz[i] in ["60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz"]: Rectangle {
+                    horizontal-stretch: 1; preferred-width: 10px;
+                    property <int> db: NowState.tones[i];
+                    accessible-role: slider; accessible-label: hz; accessible-value: self.db; accessible-value-minimum: -12; accessible-value-maximum: 12; accessible-value-step: 1;
+                    accessible-action-increment => { NowState.set-tones(i, self.db + 1); }
+                    accessible-action-decrement => { NowState.set-tones(i, self.db - 1); }
+                    Label { y: 8px; text: (db > 0 ? "+" : "") + db; font-weight: Type.medium; font-size: 14px; color: db == 0 ? Theme.on-surface-variant : Theme.primary; }
+                    way := Rectangle {
+                        y: 36px; height: 146px; width: 100%;
+                        property <length> at: (12 - db) / 24 * (self.height - 22px) + 11px;
+                        Rectangle { width: 6px; border-radius: 3px; background: Theme.on-surface.with-alpha(0.14); }
+                        Rectangle { width: 6px; border-radius: 3px; y: min(way.at, way.height / 2); height: abs(way.at - way.height / 2); background: Theme.primary; }
+                        Rectangle { width: 14px; height: 2px; background: Theme.on-surface.with-alpha(0.3); }
+                        Rectangle { width: touch.pressed ? 30px : 26px; height: 22px; border-radius: 11px; y: way.at - 11px; background: Theme.primary; animate width { duration: 100ms; } }
+                        touch := TouchArea {
+                            function put(y: length) { NowState.set-tones(i, round(12 - 24 * max(0, min(1, (y - 11px) / (self.height - 22px))))); }
+                            moved => { self.put(self.mouse-y); }
+                            pointer-event(e) => { if e.kind == PointerEventKind.down { self.put(self.mouse-y); } }
+                        }
+                    }
+                    Label { y: parent.height - 22px; text: hz; font-size: 12px; color: Theme.on-surface-variant; }
+                }
+            }
+            Label { text: "Lumen keeps this for every song. Podcasts and audiobooks sound as they are."; wrap: word-wrap; font-size: Type.body-small; color: Theme.on-surface-variant; }
+        }
+    }
+}
+
+/// The words of the song: the line that's sung stays in sight. Scroll to look around, and it comes back by itself after a
+/// few seconds. Tap a line and the song goes there.
+component Lyrics inherits Rectangle {
+    clip: true;
+    property <length> line-y: 0px;      // where the line that's sung begins
+    property <bool> looking;            // you're scrolling through them
+    function follow() {
+        if !root.looking && NowState.lyric-line >= 0 { fl.content-y = -max(0px, min(root.line-y - root.height * 0.28, fl.content-height - fl.height)); }
+    }
+    back := Timer { interval: 4s; running: root.looking; triggered => { root.looking = false; root.follow(); } }
+    fl := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: max(self.height, ll.preferred-height);
+        flicked => { root.looking = true; back.restart(); }
+        animate content-y { duration: 450ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+        ll := VerticalLayout {
+            y: 0;
+            padding-top: 16px;
+            padding-bottom: NowState.lyric-line < 0 ? 40px : root.height * 0.5;
+            if NowState.lyrics.length == 0: HorizontalLayout {
+                padding-left: 24px; padding-right: 24px;
+                Label { text: NowState.lyrics-note; color: Theme.on-surface-variant; wrap: word-wrap; horizontal-alignment: center; }
+            }
+            for l[i] in NowState.lyrics: line := Rectangle {
+                height: words.preferred-height + 20px;
+                property <bool> sung: i == NowState.lyric-line;
+                changed sung => { if self.sung { root.line-y = self.y; root.follow(); } }
+                init => { if self.sung { root.line-y = self.y; } }
+                accessible-role: button;
+                accessible-label: l;
+                accessible-action-default => { NowState.to-line(i); }
+                TouchArea { clicked => { root.looking = false; NowState.to-line(i); } }
+                words := Display {
+                    x: 24px;
+                    width: parent.width - 48px;
+                    y: 10px;
+                    text: l;
+                    wrap: word-wrap;
+                    font-size: 25px;
+                    color: NowState.lyric-line < 0 || line.sung ? Theme.on-surface : Theme.on-surface.with-alpha(i < NowState.lyric-line ? 0.32 : 0.5);
+                }
+            }
+        }
+    }
+    // (opened in the middle of a song: once the lines have their places)
+    Timer { interval: 60ms; running: once; triggered => { once = false; root.follow(); } }
+    property <bool> once: true;
 }
 
 export component FullPlayer inherits Rectangle {
     in property <length> top-inset;
     in property <length> bottom-inset;
+    // (messages stand above the title, not over the buttons)
+    property <length> low-top: root.wide ? 0px : low.y;
+    changed low-top => { NowState.low-top = self.low-top; }
+    init => { NowState.low-top = self.low-top; }
     background: Theme.surface;
     clip: true;
     pure function clock(s: float) -> string {
@@ -1532,25 +1663,7 @@ export component FullPlayer inherits Rectangle {
                 }
             }
             if NowState.view == "queue": QueueList { }
-            if NowState.view == "lyrics": Flickable {
-                content-height: ll.preferred-height;
-                content-y: NowState.lyric-line > 2 ? -(NowState.lyric-line - 2) * 52px : 0;
-                animate content-y { duration: 300ms; easing: ease-out; }
-                ll := VerticalLayout {
-                    padding-left: 24px;
-                    padding-right: 24px;
-                    padding-top: 16px;
-                    padding-bottom: 200px;
-                    if NowState.lyrics.length == 0: Label { text: NowState.lyrics-note; color: Theme.on-surface-variant; wrap: word-wrap; horizontal-alignment: center; }
-                    for l[i] in NowState.lyrics: Display {
-                        min-height: 52px;
-                        text: l;
-                        wrap: word-wrap;
-                        font-size: 25px;
-                        color: NowState.lyric-line < 0 || i == NowState.lyric-line ? Theme.on-surface : Theme.on-surface.with-alpha(i < NowState.lyric-line ? 0.32 : 0.5);
-                    }
-                }
-            }
+            if NowState.view == "lyrics": Lyrics { }
         }
 
         low := VerticalLayout {
@@ -1624,13 +1737,14 @@ export component FullPlayer inherits Rectangle {
             Small { tight: root.width < 350px; horizontal-stretch: 1; icon: Icons.queue-music; text: "Up next"; on: NowState.view == "queue"; clicked => { NowState.show(NowState.view == "queue" ? "" : "queue"); } }
             if NowState.talk: Small { horizontal-stretch: 1; icon: Icons.speed; text: round(NowState.speed * 100) / 100 + "×"; on: NowState.speed != 1; clicked => { NowState.asking = "speed"; } }
             if !NowState.talk: Small { tight: root.width < 350px; horizontal-stretch: 1; icon: Icons.lyrics; text: "Lyrics"; on: NowState.view == "lyrics"; clicked => { NowState.show(NowState.view == "lyrics" ? "" : "lyrics"); } }
-            if !NowState.talk: Small { width: 52px; icon: Icons.graphic-eq; on: NowState.pace != 1 || NowState.room > 0; clicked => { NowState.asking = "sound"; } }
+            if !NowState.talk: Small { width: 52px; icon: Icons.graphic-eq; on: NowState.pace != 1 || NowState.room > 0 || NowState.tones-name != "Off"; clicked => { NowState.asking = "sound"; } }
             Small { width: NowState.sleep-min > 0 ? 96px : 52px; icon: Icons.bedtime; text: NowState.sleep-min > 0 ? NowState.sleep-min + " min" : ""; on: NowState.sleeps; clicked => { NowState.asking = "sleep"; } }
         }
         }
     }
 
     if NowState.asking == "sound": SoundSheet { bottom-inset: root.bottom-inset; closed => { NowState.asking = ""; } }
+    if NowState.asking == "tones": ToneSheet { bottom-inset: root.bottom-inset; closed => { NowState.asking = ""; } }
     if NowState.asking == "speed": Dialog {
         title: "Speed";
         body: "For podcasts and audiobooks. Voices keep their normal pitch.";

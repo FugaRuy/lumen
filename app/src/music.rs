@@ -90,6 +90,56 @@ struct Player {
     saved: (i64, i64),
     /// It was on a TV or speaker until here, and waits.
     back_at: Option<f64>,
+    /// The one that follows, handed to the player already.
+    ahead: Option<Ahead>,
+}
+/// Near the end of a song the next one is handed to the player, which goes on with it by itself: no gap between two songs of
+/// an album. `ready`: the player has it.
+struct Ahead { at: usize, key: String, id: i64, ready: bool }
+/// The row that comes after this one by itself.
+fn next_of(p: &Player) -> Option<usize> {
+    let n = p.order.len();
+    if n == 0 { None } else if p.repeat == 2 { Some(p.at) } else if p.at + 1 < n { Some(p.at + 1) } else if p.repeat == 1 { Some(0) } else { None }
+}
+fn key_of(q: &Q) -> String { if q.vid.is_empty() { q.id.to_string() } else { q.vid.clone() } }
+fn hand_over(m: &Arc<Mpv>, near: bool) {
+    let want = with(|p| {
+        if !near && p.ahead.is_none() { return None; }
+        // (stops at the end of this one, or it's no song: the usual way)
+        let songs = |q: &Q| !q.talk && !q.video && (q.offline || !crate::net::off());
+        let next = next_of(p).filter(|_| !p.sleep_end_of_song && current(p).is_some_and(|q| !q.talk && !q.video)).and_then(|at| Some((at, p.queue.get(*p.order.get(at)?).filter(|q| songs(q))?.clone())));
+        // Something else follows now (shuffle, another order, taken out): the player lets go of it.
+        if p.ahead.as_ref().is_some_and(|a| next.as_ref().is_none_or(|(at, q)| a.at != *at || a.key != key_of(q))) {
+            if p.ahead.take().is_some_and(|a| a.ready) { let _ = m.command(&["playlist-clear"]); }
+        }
+        let (at, q) = next.filter(|_| near && p.ahead.is_none())?;
+        p.ahead = Some(Ahead { at, key: key_of(&q), id: q.id, ready: false });
+        Some((at, q, p.turn))
+    });
+    let (Some((at, q, turn)), Some(engine)) = (want, engine()) else { return };
+    let m = m.clone();
+    crate::rt().spawn(async move {
+        let mut id = q.id;
+        if let (0, Some(v)) = (id, &q.yt) {
+            let body = json!({ "id": v["id"], "title": v["title"], "artist": v["artist"], "album": v["album"], "thumb": v["thumb"], "duration": q.duration, "audio": true, "channel": v["channel"] });
+            id = engine.call("POST", "/api/yt/open", Some(body)).await.ok().and_then(|o| o["item"].as_i64()).unwrap_or(0);
+        }
+        // (from another site: that would need yt-dlp, which only runs when you ask for it)
+        let Some(it) = engine.app.db.item(id) else { return };
+        let Ok(it) = (if it.status == "done" { Ok(it) } else { lumen::lists::real(&engine.app, it).await }) else { return };
+        if it.status != "done" && lumen::yt::video_id(&it.url).is_none() { return; }
+        let Ok(src) = engine.call("POST", &format!("/api/items/{id}/source"), Some(json!({ "ahead": true }))).await else { return };
+        let Some(url) = src["url"].as_str().filter(|u| !u.is_empty()) else { return };
+        with(|p| {
+            if p.turn != turn || p.order.get(at).and_then(|i| p.queue.get(*i)).is_none_or(|x| key_of(x) != key_of(&q)) { return; }
+            let Some(a) = p.ahead.as_mut().filter(|a| a.at == at && a.key == key_of(&q)) else { return };
+            if let Some(ua) = src["user_agent"].as_str().filter(|u| !u.is_empty()) { let _ = m.set("user-agent", ua); }
+            if m.command(&["loadfile", url, "append"]).is_err() { return; }
+            (a.id, a.ready) = (id, true);
+            let i = p.order[at];
+            p.queue[i].id = id;
+        });
+    });
 }
 
 static AUDIO: OnceLock<Arc<Mpv>> = OnceLock::new();
@@ -109,7 +159,7 @@ fn audio() -> Option<Arc<Mpv>> {
     let opts = [
         ("vo", "null"), ("vid", "no"), ("video", "no"),
         ("ao", crate::player::SOUND[0]),
-        ("idle", "yes"), ("keep-open", "no"), ("ytdl", "no"), ("gapless-audio", "weak"),
+        ("idle", "yes"), ("keep-open", "no"), ("ytdl", "no"), ("gapless-audio", "weak"), ("prefetch-playlist", "yes"),
         ("cache", "yes"), ("demuxer-max-bytes", "50MiB"), ("audio-display", "no"),
         ("input-default-bindings", "no"), ("msg-level", "all=warn"),
     ];
@@ -121,16 +171,40 @@ fn audio() -> Option<Arc<Mpv>> {
 
 /// The room around the songs now (0 = none), so the phone is only told when it changes.
 static ROOM: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+/// The equalizer as it's on now.
+static TONES: Mutex<[i32; 5]> = Mutex::new([0; 5]);
+/// The equalizer you set (Sound → Equalizer): kept, and only for songs.
+fn your_tones() -> [i32; 5] { let v = &crate::settings::local()["tones"]; std::array::from_fn(|i| v[i].as_i64().unwrap_or(0).clamp(-12, 12) as i32) }
+/// The room and the equalizer around what plays now.
+fn colour(ui: &AppWindow, m: &Mpv, room: i32, tones: [i32; 5]) {
+    let (was_room, was_tones) = (ROOM.swap(room, std::sync::atomic::Ordering::Relaxed), std::mem::replace(&mut *TONES.lock(), tones));
+    if (was_room, was_tones) == (room, tones) { return; }
+    if cfg!(target_os = "android") {
+        if was_room != room && !crate::jvm::sound_room(0, room) && room > 0 { ui.global::<NowState>().set_room(0); ROOM.store(0, std::sync::atomic::Ordering::Relaxed); crate::toast(ui.as_weak(), "This phone has no reverb".into()); }
+        if was_tones != tones && !crate::jvm::sound_tones(0, tones) { crate::toast(ui.as_weak(), "This phone has no equalizer that Lumen can use".into()); }
+        return;
+    }
+    // (On a computer: its own filters, for trying it out.)
+    let mut l = vec![];
+    if tones != [0; 5] { l.extend([60, 230, 910, 3600, 14000].iter().zip(tones).map(|(f, g)| format!("equalizer=f={f}:t=o:w=1.8:g={g}"))); }
+    if room > 0 { let w = room as f64 / 100.0; l.push(format!("aecho=1:0.8:23|41|59|83|109|139|173|211:{}", [0.5, 0.45, 0.4, 0.35, 0.3, 0.25, 0.2, 0.15].map(|d| format!("{:.2}", d * w)).join("|"))); }
+    if let Err(e) = m.set("af", &if l.is_empty() { String::new() } else { format!("lavfi=[{}]", l.join(",")) }) { eprintln!("music: sound: {e:#}"); }
+}
 /// Slowed, sped up, reverb: as chosen under Sound, for every song until it's back on Normal.
 fn song_sound(ui: &AppWindow, m: &Mpv) {
     let ns = ui.global::<NowState>();
     let (pace, room) = ((ns.get_pace() as f64).clamp(0.5, 1.6), ns.get_room().clamp(0, 100));
     let _ = m.set("audio-pitch-correction", if ns.get_pitch() { "no" } else { "yes" });
     let _ = m.set("speed", &format!("{pace:.2}"));
-    if ROOM.swap(room, std::sync::atomic::Ordering::Relaxed) == room { return; }
-    if cfg!(target_os = "android") { if !crate::jvm::sound_room(0, room) && room > 0 { ns.set_room(0); ROOM.store(0, std::sync::atomic::Ordering::Relaxed); crate::toast(ui.as_weak(), "This phone has no reverb".into()); } }
-    // (On a computer: many quick echoes, for trying it out.)
-    else { let w = room as f64 / 100.0; let _ = m.set("af", &if room > 0 { format!("lavfi=[aecho=1:0.8:23|41|59|83|109|139|173|211:{}]", [0.5, 0.45, 0.4, 0.35, 0.3, 0.25, 0.2, 0.15].map(|d| format!("{:.2}", d * w)).join("|")) } else { String::new() }); }
+    colour(ui, m, room, your_tones());
+}
+
+/// The ready-made ones, in the order of the buttons.
+const PRESETS: [(&str, [i32; 5]); 6] = [("Off", [0; 5]), ("Bass", [5, 3, 0, 0, 0]), ("Extra bass", [9, 5, 0, -1, 0]), ("Voices", [-3, 0, 4, 4, 1]), ("Bright", [-1, 0, 0, 3, 6]), ("Warm", [3, 2, 0, -2, -4])];
+fn show_tones(ui: &AppWindow, t: [i32; 5]) {
+    let ns = ui.global::<NowState>();
+    ns.set_tones(model(t.to_vec()));
+    ns.set_tones_name(PRESETS.iter().find(|p| p.1 == t).map_or("Your own", |p| p.0).into());
 }
 
 /// A song got another name or cover: everywhere it's shown.
@@ -305,6 +379,7 @@ fn keep_queue(pos: f64, dur: f64) {
 }
 /// When Lumen opens: the music you had on waits at the bottom, paused.
 pub fn restore(ui: &AppWindow) {
+    show_tones(ui, your_tones());
     let (Some(e), Some(f)) = (engine(), kept_file("queue.json")) else { return };
     if ui.global::<NowState>().get_has() || !f.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|x| x < Duration::from_secs(30 * 86_400))) { return; }
     let Some(v) = std::fs::read(&f).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { return };
@@ -661,8 +736,9 @@ fn load_current(ui: &AppWindow) {
         (p.radio && left <= 3 && !q.vid.is_empty() || left <= 1 && goes_on(p)).then(|| p.order.last().and_then(|i| p.queue.get(*i)).map(|q| q.vid.clone())).flatten()
     });
     if let Some(v) = last.filter(|v| !v.is_empty()) { add_radio(ui, v); }
-    // The song before it stops now, not when the new one is ready.
-    let _ = m.command(&["stop"]);
+    // The player went on to this one by itself: it plays already. Otherwise the song before it stops now, not when the new one is ready.
+    let on = with(|p| p.ahead.take().is_some_and(|a| a.ready && p.came && a.at == p.at && a.id == q.id)) && !crate::cast::on() && m.get_flag("idle-active") == Some(false);
+    let _ = m.command(&[if on { "playlist-clear" } else { "stop" }]);
     let mut start_at = with(|p| std::mem::take(&mut p.start_at));
     // The next one instead of the one that waited in the bar: that place wasn't in this song. (It began past its end once.)
     if with(|p| p.waits.take()).is_some_and(|w| w != q.id) { start_at = 0.0; }
@@ -671,7 +747,7 @@ fn load_current(ui: &AppWindow) {
     }
     let speed = if q.talk && !q.video { talk_speed() } else { 1.0 };
     let _ = m.set("speed", &format!("{speed}"));
-    if q.talk { let _ = m.set("audio-pitch-correction", "yes"); if ROOM.swap(0, std::sync::atomic::Ordering::Relaxed) != 0 { crate::jvm::sound_room(0, 0); } } else { song_sound(ui, &m); }
+    if q.talk { let _ = m.set("audio-pitch-correction", "yes"); colour(ui, &m, 0, [0; 5]); } else { song_sound(ui, &m); }
     let ns = ui.global::<NowState>();
     ns.set_has(true);
     ns.set_title(q.title.as_str().into());
@@ -689,7 +765,7 @@ fn load_current(ui: &AppWindow) {
     if ns.get_full() { crate::look::refresh(ui, true); }
     ns.set_speed(speed as f32);
     if q.talk && ns.get_view() == "lyrics" { ns.set_view("".into()); }
-    ns.set_loading(true);
+    ns.set_loading(!on);
     ns.set_playing(true);
     ns.set_position(start_at as f32);
     ns.set_duration(q.duration as f32);
@@ -726,13 +802,14 @@ fn load_current(ui: &AppWindow) {
         }
         let there = crate::cast::on();
         if there { let (id, w) = (q.id, w.clone()); let _ = w.upgrade_in_event_loop(move |_| if is_turn() { crate::cast::song(id, start_at) }); }
-        let mut src = if there { Ok(Value::Null) } else { engine.call("POST", &format!("/api/items/{}/source", q.id), q.video.then(|| json!({ "sound": true }))).await };
+        if on { engine.app.db.touch_played(q.id); }
+        let mut src = if there || on { Ok(Value::Null) } else { engine.call("POST", &format!("/api/items/{}/source", q.id), q.video.then(|| json!({ "sound": true }))).await };
         if src.is_err() && is_turn() { // once more: the internet or YouTube may just have hiccuped
             tokio::time::sleep(Duration::from_millis(1200)).await;
             if is_turn() { src = engine.call("POST", &format!("/api/items/{}/source", q.id), q.video.then(|| json!({ "sound": true }))).await; }
         }
         match src {
-            Ok(_) if there => if !is_turn() { return; },
+            Ok(_) if there || on => if !is_turn() { return; },
             Ok(src) => {
                 if !is_turn() { return; }
                 // A song from another list was found on YouTube Music just now: its cover and its number.
@@ -803,7 +880,7 @@ fn load_current(ui: &AppWindow) {
             let Some(ui) = w.upgrade() else { return };
             if with(|p| p.loaded) != Some(q.id) { return; }
             let ns = ui.global::<NowState>();
-            ns.set_lyrics_note(if shown.is_empty() { "No lyrics found for this song".into() } else { "".into() });
+            ns.set_lyrics_note(if !shown.is_empty() { "" } else if lyr["instrumental"] == true { "This song has no words" } else if lyr["unreachable"] == true { "The lyrics come from the internet (lrclib.net), and that can't be reached now" } else { "No lyrics found for this song" }.into());
             ns.set_lyrics(model(shown));
         });
     });
@@ -812,18 +889,33 @@ fn load_current(ui: &AppWindow) {
 /// One that won't play is passed over, but not a whole list of them: then it isn't the song.
 fn passes_over() -> bool { with(|p| { p.fails += 1; p.fails < 5 && p.repeat != 2 && p.order.len() > 1 }) }
 
+/// The times in front of a line of an .lrc file ("[01:12.30][02:40.10]the same words twice"), and its words.
+fn lrc_line(line: &str) -> (Vec<f64>, String) {
+    let (mut times, mut rest) = (vec![], line.trim());
+    while let Some((ts, after)) = rest.strip_prefix('[').and_then(|r| r.split_once(']')) {
+        let Some(t) = ts.split_once(':').and_then(|(m, s)| Some(m.trim().parse::<f64>().ok()? * 60.0 + s.trim().replace(':', ".").parse::<f64>().ok()?)) else { break };
+        times.push(t);
+        rest = after.trim_start();
+    }
+    // (some have a time for each word: "<00:12.30>")
+    let mut words = String::new();
+    let mut l = rest;
+    while let Some(a) = l.find('<') {
+        words.push_str(&l[..a]);
+        match l[a..].find('>') { Some(b) if l[a + 1..a + b].bytes().all(|c| c.is_ascii_digit() || c == b':' || c == b'.') => l = &l[a + b + 1..], _ => { words.push('<'); l = &l[a + 1..]; } }
+    }
+    words.push_str(l);
+    (times, words.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 fn parse_lyrics(v: &Value) -> (Vec<(f64, String)>, bool) {
     if let Some(s) = v["synced"].as_str().filter(|s| !s.trim().is_empty()) {
-        let mut out = vec![];
-        for line in s.lines() {
-            let Some(rest) = line.strip_prefix('[') else { continue };
-            let Some((ts, text)) = rest.split_once(']') else { continue };
-            let Some((m, sec)) = ts.split_once(':') else { continue };
-            let (Ok(m), Ok(sec)) = (m.parse::<f64>(), sec.parse::<f64>()) else { continue };
-            let t = text.trim();
-            out.push((m * 60.0 + sec, if t.is_empty() { "♪".into() } else { t.to_string() }));
-        }
-        if !out.is_empty() { return (out, true); }
+        // "[offset:+500]": everything half a second earlier
+        let early = s.lines().find_map(|l| l.trim().strip_prefix("[offset:")?.strip_suffix(']')?.trim().trim_start_matches('+').parse::<f64>().ok()).unwrap_or(0.0) / 1000.0;
+        let mut out: Vec<(f64, String)> = s.lines().map(lrc_line).flat_map(|(times, words)| times.into_iter().map(move |t| ((t - early).max(0.0), if words.is_empty() { "♪".to_string() } else { words.clone() }))).collect();
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out.dedup_by(|b, a| b.1 == "♪" && a.1 == "♪");
+        if out.iter().any(|l| l.1 != "♪") { return (out, true); }
     }
     let plain = v["plain"].as_str().unwrap_or("");
     (plain.lines().map(|l| (0.0, l.to_string())).collect(), false)
@@ -991,10 +1083,12 @@ fn show_chapters(ui: &AppWindow) {
 
 /// Events from the audio mpv (end of song → next) — runs on its own thread.
 fn events(w: slint::Weak<AppWindow>, m: Arc<Mpv>) {
+    let mut over: Option<Instant> = None;
     std::thread::Builder::new().name("music-events".into()).spawn(move || loop {
         match m.next_event(1.0) {
             Some(Event::Shutdown) => break,
             Some(Event::EndFile { reason: 0, .. }) => {
+                over = Some(Instant::now());
                 let w = w.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = w.upgrade() else { return };
@@ -1059,6 +1153,7 @@ fn events(w: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                 });
             }
             Some(Event::PlaybackRestart) => {
+                if let Some(t) = over.take() { eprintln!("music: the next song {} ms after the last one", t.elapsed().as_millis()); }
                 let w = w.clone();
                 let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { ui.global::<NowState>().set_loading(false); } });
             }
@@ -1120,6 +1215,11 @@ fn tick(ui: &AppWindow) {
     let (pos, dur, paused) = if there { (ns.get_position() as f64, ns.get_duration() as f64, !ns.get_playing()) }
         else { (m.get_f64("time-pos").or(with(|p| p.back_at)).unwrap_or(if m.get_flag("idle-active").unwrap_or(false) { ns.get_position() as f64 } else { 0.0 }), // (over: it stays where it ended)
              m.get_f64("duration").unwrap_or(ns.get_duration() as f64), with(|p| p.back_at).is_some() || m.get_flag("pause").unwrap_or(true)) };
+    if !there {
+        // (it has just gone on to the next song: `events` tells in a moment, and this is already that song's place)
+        if with(|p| p.ahead.as_ref().is_some_and(|a| a.ready)) && m.get_f64("playlist-pos").unwrap_or(0.0) > 0.0 { return; }
+        hand_over(&m, !paused && !ns.get_loading() && pos > 0.5 && dur > 1.0 && dur - pos < 20.0);
+    }
     ns.set_position(pos as f32);
     if dur > 0.0 { ns.set_duration(dur as f32); }
     if ns.get_chapters() > 0 {
@@ -1721,7 +1821,16 @@ pub fn wire(ui: &AppWindow) {
         if ui.global::<NowState>().get_kind() == "video" { return; }
         crate::settings::keep("talk_speed", json!((s as f64 * 100.0).round() / 100.0));
     });
+    ns.on_to_line(|i| if let Some(t) = with(|p| p.lyrics.get(i as usize).filter(|_| p.synced).map(|l| l.0)) { seek_to(t) });
     let w = ui.as_weak();
+    ns.on_set_tones({ let w = w.clone(); move |i, v| {
+        let Some(ui) = w.upgrade() else { return };
+        let t = if i < 0 { PRESETS[(-1 - i) as usize % PRESETS.len()].1 } else { let mut t = your_tones(); t[i as usize % 5] = v.clamp(-12, 12); t };
+        if t == your_tones() { return; }
+        crate::settings::keep("tones", json!(t));
+        show_tones(&ui, t);
+        if let Some(m) = AUDIO.get() { if !ui.global::<NowState>().get_talk() { song_sound(&ui, m); } }
+    } });
     ns.on_set_sound(move || { let (Some(ui), Some(m)) = (w.upgrade(), AUDIO.get()) else { return }; song_sound(&ui, m); });
     let w = ui.as_weak();
     ns.on_seek(move |s| { if crate::cast::sound_on() { crate::cast::jump_to(s as f64); } else if AUDIO.get().is_none_or(|m| m.get_f64("time-pos").is_none()) { if let Some(ui) = w.upgrade() { ui.global::<NowState>().set_position(s); with(|p| if p.back_at.is_some() { p.back_at = Some(s as f64); } else { p.start_at = s as f64; p.waits = None; }); } } else if let Some(m) = AUDIO.get() { let _ = m.command(&["seek", &format!("{s}"), "absolute"]); } });
@@ -1740,7 +1849,7 @@ pub fn wire(ui: &AppWindow) {
     ns.on_cycle_repeat(move || {
         let Some(ui) = w.upgrade() else { return };
         let r = with(|p| { p.repeat = (p.repeat + 1) % 3; p.repeat });
-        ui.global::<NowState>().set_repeat(r);
+        show_queue(&ui);
         crate::toast(ui.as_weak(), ["Repeat off", "Repeating the queue", "Repeating this song"][r as usize].into());
     });
     let w = ui.as_weak();
@@ -2065,7 +2174,7 @@ pub fn sheet_back(ui: &AppWindow) -> bool {
 pub fn now_back(ui: &AppWindow) -> bool {
     let ns = ui.global::<NowState>();
     if !ns.get_full() { return false; }
-    if !ns.get_asking().is_empty() { ns.set_asking("".into()); } else if !ns.get_view().is_empty() { ns.set_view("".into()); } else { ns.set_full(false); }
+    if ns.get_asking() == "tones" { ns.set_asking("sound".into()); } else if !ns.get_asking().is_empty() { ns.set_asking("".into()); } else if !ns.get_view().is_empty() { ns.set_view("".into()); } else { ns.set_full(false); }
     true
 }
 /// Back from Songs, Playlists or Albums: to Home first.
@@ -2083,6 +2192,17 @@ mod tests {
     fn five(shuffle: bool, order: [usize; 5], at: usize) -> Player {
         let q = |i: usize| q_of_yt(&json!({ "id": format!("song{i}"), "title": format!("{i}") }));
         Player { queue: (0..5).map(q).collect(), order: order.to_vec(), at, shuffle, ..Default::default() }
+    }
+    #[test]
+    fn six_equalizers() { for (n, t) in PRESETS { assert!(!n.is_empty() && t.iter().all(|d| (-12..=12).contains(d))); } }
+    #[test]
+    fn lyrics_with_times() {
+        let p = |s: &str| parse_lyrics(&json!({ "synced": s, "plain": "one\ntwo" }));
+        assert_eq!(p("[ar:Someone]\n[00:12.50]One\n[00:20.00][01:02.00]Twice\n[00:30]\n[00:31.00]♪\n[01:00.00]<01:00.00>Word <01:00.50>by <3"),
+            (vec![(12.5, "One".into()), (20.0, "Twice".into()), (30.0, "♪".into()), (60.0, "Word by <3".into()), (62.0, "Twice".into())], true));
+        assert_eq!(p("[offset:+500]\n[00:12.50]One").0, vec![(12.0, "One".to_string())]);
+        assert_eq!(p("[ti:Nothing]").1, false);
+        assert_eq!(p("").0.len(), 2);
     }
     fn now(p: &Player) -> (String, String) { (p.order.iter().map(|i| p.queue[*i].title.clone()).collect(), current(p).unwrap().title) }
     #[test]
