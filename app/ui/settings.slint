@@ -284,7 +284,7 @@ export component SettingsScreen inherits Page {
         TextField {
             text <=> root.draft;
             accepted(t) => { SettingsState.set-value(root.editing.key, t); Boxes.open = ""; }
-            init => { self.focus-input(); }
+            init => { self.select-input(); }
         }
     }
 

@@ -33,6 +33,7 @@ pub fn close(ui: &AppWindow) { ui.global::<MenuState>().set_open(false); PICK.wi
 
 pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
+    ui.global::<Touch>().on_tick(crate::jvm::felt);
     ui.global::<Touch>().on_felt(move || {
         crate::jvm::felt();
         // This touch did its thing: moving on with the same finger scrolls nothing behind what opened.

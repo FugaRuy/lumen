@@ -41,6 +41,8 @@ pub fn keep_with(f: impl FnOnce(&mut Value)) {
     save_local(&l);
 }
 /// Whether the next YouTube video starts by itself. Its own switch: the one for episodes was the same one before.
+/// Songs like the last one when a list of music is over.
+pub fn music_goes_on() -> bool { local()["music_goes_on"] != false }
 pub fn yt_autoplay() -> bool { local()["yt_autoplay"].as_bool().unwrap_or_else(|| engine_flag("autoplay_next")) }
 
 /// A yes/no setting of the engine (e.g. "autoplay_next").
@@ -295,6 +297,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             let opts = labels(MUSIC);
             v.push(choice("music_format", "Song format", "For downloaded songs", label(MUSIC, &st("music_format")), &opts.iter().map(String::as_str).collect::<Vec<_>>()));
             v.push(header("While it plays"));
+            v.push(switch("music_goes_on", "Keep playing when a list is over", "Songs like the last one, from YouTube Music. Not on mobile data after songs you downloaded.", music_goes_on()));
             v.push(switch("output_button", "Speaker and TV button on the music card", "Your phone puts it on the card in your notifications, to play on something else. Off: a smaller card, without that button and without the time bar.", l["output_button"] != false));
             "Music"
         }
@@ -476,7 +479,7 @@ pub fn wire(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return };
         if crate::space::set(&k, on) { load(&ui); return; }
         shown(&ui, &k, |r| r.on = on);
-        if matches!(k.as_str(), "small_window" | "output_button" | "casting" | "yt_autoplay") {
+        if matches!(k.as_str(), "small_window" | "output_button" | "casting" | "yt_autoplay" | "music_goes_on") {
             keep(k.as_str(), json!(on));
             if k == "output_button" { crate::jvm::media_plain(!on); }
             if k == "casting" { crate::cast::apply(&ui); }

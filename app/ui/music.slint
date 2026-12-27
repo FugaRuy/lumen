@@ -1,7 +1,7 @@
 // Music. Home (your mix as a record, songs picked for you, artists, moods), your songs, playlists and albums; the pages of
 // an album, playlist or artist; search; the small player above the bottom bar and the big one (queue, lyrics).
 // The colours come from the covers (src/look.rs), and what moves only moves while music plays.
-import { Boxes } from "components.slint";
+import { Touch, Boxes } from "components.slint";
 import { DownloadsButton } from "downloads.slint";
 import { AccountButton } from "account.slint";
 import { Theme, Type } from "theme.slint";
@@ -127,6 +127,9 @@ export global ListState {
     in-out property <bool> all-offline;
     /// A YouTube Music album / playlist / artist (not saved in your library).
     in-out property <bool> remote;
+    in-out property <bool> sorting;      // the rows have handles: another order for your playlist
+    callback move(int, int);             // from which row to which
+    callback options();                  // the three dots at the top: rename, order, export, delete
     callback export();
     callback back();
     callback play(int);
@@ -204,6 +207,10 @@ export global NowState {
     callback show(string);
     callback play-at(int);
     callback remove-at(int);
+    in-out property <bool> goes-on;      // songs like the last one when the list is over
+    in-out property <bool> can-go-on;
+    callback go-on(bool);
+    callback move(int, int);     // a song in what's up next: from which row to which
     callback more();
     callback like();
     callback open-artist();
@@ -323,6 +330,7 @@ export component SongRow inherits Rectangle {
     in property <bool> show-more: true;
     in property <bool> show-get: true;
     in property <image> more-icon: Icons.more-vert;
+    in property <bool> handle: false;    // two lines to pull it up or down by (Sorter)
     in property <bool> holds: true;      // holding your finger on it does the same as the three dots
     callback clicked();
     callback more();
@@ -337,7 +345,7 @@ export component SongRow inherits Rectangle {
     ta := HoldArea { can-hold: root.show-more && root.holds; tapped => { root.clicked(); } held => { root.more(); } }
     HorizontalLayout {
         padding-left: 16px;
-        padding-right: root.show-more ? 4px : 12px;
+        padding-right: root.show-more || root.handle ? 4px : 12px;
         spacing: 14px;
         if root.numbered: Rectangle {
             width: 26px;
@@ -366,6 +374,68 @@ export component SongRow inherits Rectangle {
         }
         if root.show-get && !root.song.offline: GetButton { width: 48px; size: 40px; status: root.song.status; pct: root.song.pct; clicked => { root.get(); } }
         if root.show-more: IconButton { icon: root.more-icon; y: (parent.height - self.height) / 2; clicked => { root.more(); } }
+        if root.handle: Rectangle { width: 34px; Image { x: 2px; width: 24px; height: 24px; source: Icons.drag-handle; colorize: Theme.on-surface-variant; } }
+    }
+}
+
+/// Lies over the right edge of a list of songs: pull a row up or down by its handle. (Over the list instead of in it, so that
+/// a quick pull moves the song and doesn't scroll the list.)
+component Sorter inherits Rectangle {
+    in property <[Song]> songs;
+    in property <length> first;          // where the first row is now, from the top of this
+    in property <length> roll;           // how far the list can still go: up
+    in property <length> roll-back;      // … and down
+    in property <bool> more: true;       // the other rows have a cross next to the handle
+    out property <int> from: -1;
+    out property <int> to: clamp(floor((root.finger - root.first) / 66px), 0, root.songs.length - 1);
+    property <length> finger;
+    property <length> grip;              // where in the row you took it
+    callback scroll(length);
+    callback move(int, int);
+    public pure function shift(i: int) -> length {
+        return root.from < 0 || i == root.from ? 0px : i > root.from && i <= root.to ? -66px : i < root.from && i >= root.to ? 66px : 0px;
+    }
+    if root.from >= 0: Rectangle {
+        y: root.finger - root.grip;
+        height: 66px;
+        Rectangle {
+            x: 8px; width: parent.width - 16px;
+            border-radius: 16px;
+            background: Theme.surface-container-high;
+            drop-shadow-blur: 18px; drop-shadow-offset-y: 4px; drop-shadow-color: #00000080;
+        }
+        SongRow { song: root.songs[root.from]; show-get: false; show-more: root.more; more-icon: Icons.close; handle: true; }
+    }
+    ta := TouchArea {
+        x: parent.width - 56px; width: 56px;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.finger = self.mouse-y;
+                if self.mouse-y >= root.first && self.mouse-y < root.first + root.songs.length * 66px {
+                    root.grip = (self.mouse-y - root.first).mod(66px);
+                    root.from = floor((self.mouse-y - root.first) / 66px);
+                    Touch.tick();
+                }
+            }
+            if e.kind == PointerEventKind.up && root.from >= 0 {
+                // (first let go, then move: the rows are in their new places at once)
+                let a = root.from;
+                let b = root.to;
+                root.from = -1;
+                if a != b { root.move(a, b); }
+            }
+            if e.kind == PointerEventKind.cancel { root.from = -1; }
+        }
+        moved => { root.finger = self.mouse-y; }
+    }
+    // Near an edge the list goes along.
+    Timer {
+        interval: 16ms;
+        running: root.from >= 0 && ((root.finger < 70px && root.roll-back > 0px) || (root.finger > root.height - 70px && root.roll > 0px));
+        triggered => {
+            if root.finger < 70px { root.scroll(min(root.roll-back, (70px - max(root.finger, -30px)) * 0.12)); }
+            else { root.scroll(-min(root.roll, (min(root.finger, root.height + 30px) - root.height + 70px) * 0.12)); }
+        }
     }
 }
 
@@ -902,7 +972,11 @@ export component ListScreen inherits Page {
     init => { root.out = 1; }
     animate out { duration: 700ms; easing: cubic-bezier(0.2, 0, 0, 1); }
     TouchArea { }
+    // Another order: the songs fill the screen, not the cover.
+    property <bool> sorting: ListState.sorting;
+    changed sorting => { if root.sorting { fl.content-y = max(min(fl.content-y, root.top-inset + 64px - rows.y), min(0px, fl.height - fl.content-height)); } }
     fl := Flickable {
+        interactive: sorter.from < 0;
         content-height: col.preferred-height;
         col := VerticalLayout {
             width: root.width;
@@ -960,7 +1034,12 @@ export component ListScreen inherits Page {
                     if rows.top + self.y < root.height + 34px && rows.top + self.y > -892px: Rectangle {
                         for k in min(12, ListState.songs.length - block * 12): SongRow {
                             property <int> i: block * 12 + k;
-                            y: k * 66px;
+                            y: k * 66px + sorter.shift(self.i);
+                            animate y { duration: sorter.from < 0 ? 0ms : 160ms; easing: ease-out; }
+                            opacity: sorter.from == self.i ? 0 : 1;
+                            handle: ListState.sorting;
+                            show-get: !ListState.sorting;
+                            show-more: !ListState.sorting;
                             song: ListState.songs[self.i];
                             property <int> anew: MusicState.anew;
                             init => { MusicState.seen("list", self.i); }
@@ -975,16 +1054,22 @@ export component ListScreen inherits Page {
                 }
             }
             if ListState.loading: VerticalLayout { padding: 24px; LinearProgress { track: transparent; } }
-            if ListState.songs.length == 0 && !ListState.loading: Label { height: 80px; text: ListState.kind == "liked" ? "Tap the heart on a song and it's kept here." : ListState.kind == "phone" ? "Tap the arrow next to a song to download it." : ListState.is-playlist ? "Tap the three dots next to a song, then “Add to playlist”." : "No songs found"; wrap: word-wrap; color: Theme.on-surface-variant; horizontal-alignment: center; vertical-alignment: center; }
+            if ListState.songs.length == 0 && !ListState.loading: Label { height: 80px; text: ListState.kind == "playlist" ? "Hold a song and choose “Add to playlist” to put it here." : ListState.kind == "liked" ? "Tap the heart on a song and it's kept here." : ListState.kind == "phone" ? "Tap the arrow next to a song to download it." : ListState.is-playlist ? "Tap the three dots next to a song, then “Add to playlist”." : "No songs found"; wrap: word-wrap; color: Theme.on-surface-variant; horizontal-alignment: center; vertical-alignment: center; }
             for sh[si] in ListState.shelves: Row { title: sh.title; tiles: sh.items; place: "list" + si; scroll: fl.content-y; view: root.height; }
-            if ListState.is-playlist && ListState.kind == "playlist": HorizontalLayout {
-                padding: 16px;
-                spacing: 8px;
-                alignment: center;
-                TextButton { text: "Rename"; clicked => { root.new-name = ListState.title; Boxes.open = "rename-list"; } }
-                TextButton { text: "Delete playlist"; ink: Theme.error; clicked => { Boxes.open = "delete-list"; } }
-            }
         }
+    }
+    sorter := Sorter {
+        y: root.top-inset + 56px;
+        height: parent.height - self.y - root.bottom-inset;
+        clip: true;
+        visible: ListState.sorting;
+        more: false;
+        songs: ListState.songs;
+        first: rows.top - self.y;
+        roll: max(0px, self.first + ListState.songs.length * 66px - self.height + 24px);
+        roll-back: max(0px, 24px - self.first);
+        scroll(d) => { fl.content-y += d; }
+        move(a, b) => { ListState.move(a, b); }
     }
     // The bar gets a ground (and the name) once the songs go under it.
     Rectangle {
@@ -994,14 +1079,16 @@ export component ListScreen inherits Page {
         background: Theme.surface-container.with-alpha(self.over * 0.97);
         IconButton { x: 4px; y: root.top-inset + 4px; icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { ListState.back(); } }
         Display { x: 56px; y: root.top-inset; height: 56px; width: parent.width - 116px; text: ListState.title; font-size: 19px; overflow: elide; vertical-alignment: center; opacity: clamp((-fl.content-y - root.art - 20px) / 60px, 0, 1); }
-        if !ListState.remote && ListState.songs.length > 0: IconButton { x: parent.width - 52px; y: root.top-inset + 4px; icon: Icons.folder-open; ink: Theme.on-surface; clicked => { ListState.export(); } }
+        if ListState.sorting: TextButton { x: parent.width - self.width - 8px; y: root.top-inset + 8px; width: self.preferred-width; text: "Done"; clicked => { ListState.sorting = false; } }
+        if ListState.is-playlist && !ListState.sorting: IconButton { x: parent.width - 52px; y: root.top-inset + 4px; icon: Icons.more-vert; ink: Theme.on-surface; clicked => { ListState.options(); } }
+        if !ListState.is-playlist && !ListState.remote && ListState.songs.length > 0: IconButton { x: parent.width - 52px; y: root.top-inset + 4px; icon: Icons.folder-open; ink: Theme.on-surface; clicked => { ListState.export(); } }
     }
     if Boxes.open == "rename-list": Dialog {
         title: "Rename playlist";
         confirm: "Save";
         confirmed => { ListState.rename(root.new-name); Boxes.open = ""; }
         dismissed => { Boxes.open = ""; }
-        TextField { label: "Name"; text <=> root.new-name; init => { self.focus-input(); } }
+        TextField { label: "Name"; text <=> root.new-name; init => { root.new-name = ListState.title; self.select-input(); } accepted(t) => { ListState.rename(t); Boxes.open = ""; } }
     }
     if Boxes.open == "delete-list": Dialog {
         title: "Delete “" + ListState.title + "”?";
@@ -1365,29 +1452,59 @@ export component FullPlayer inherits Rectangle {
                     }
                 }
             }
-            if NowState.view == "queue": ql := Flickable {
-                content-height: NowState.queue.length * 66px;
-                content-y: -max(0, NowState.index - 1) * 66px;
-                for block in ceil(NowState.queue.length / 12): Rectangle {
-                    y: block * 792px;
-                    width: ql.width;
-                    height: 792px;
-                    if self.y < ql.height - ql.content-y + 134px && self.y > -ql.content-y - 926px: Rectangle {
-                        for k in min(12, NowState.queue.length - block * 12): SongRow {
-                            property <int> i: block * 12 + k;
-                            y: k * 66px;
-                            song: NowState.queue[self.i];
-                            property <int> anew: MusicState.anew;
-                            init => { MusicState.seen("queue", self.i); }
-                            changed anew => { MusicState.seen("queue", self.i); }
-                            show-get: false;
-                            show-more: true;
-                            more-icon: Icons.close;
-                            holds: false;
-                            clicked => { NowState.play-at(self.i); }
-                            more => { NowState.remove-at(self.i); }
+            if NowState.view == "queue": Rectangle {
+                clip: true;
+                ql := Flickable {
+                    content-height: NowState.queue.length * 66px + (NowState.can-go-on ? 84px : 8px);
+                    content-y: -max(0, NowState.index - 1) * 66px;
+                    interactive: sorter.from < 0;
+                    for block in ceil(NowState.queue.length / 12): Rectangle {
+                        y: block * 792px;
+                        width: ql.width;
+                        height: 792px;
+                        if self.y < ql.height - ql.content-y + 134px && self.y > -ql.content-y - 926px: Rectangle {
+                            for k in min(12, NowState.queue.length - block * 12): SongRow {
+                                property <int> i: block * 12 + k;
+                                y: k * 66px + sorter.shift(self.i);
+                                animate y { duration: sorter.from < 0 ? 0ms : 160ms; easing: ease-out; }
+                                opacity: sorter.from == self.i ? 0 : 1;
+                                song: NowState.queue[self.i];
+                                property <int> anew: MusicState.anew;
+                                init => { MusicState.seen("queue", self.i); }
+                                changed anew => { MusicState.seen("queue", self.i); }
+                                show-get: false;
+                                show-more: NowState.queue.length > 1;
+                                more-icon: Icons.close;
+                                handle: NowState.queue.length > 1;
+                                holds: false;
+                                clicked => { NowState.play-at(self.i); }
+                                more => { NowState.remove-at(self.i); }
+                            }
                         }
                     }
+                }
+                if NowState.can-go-on: HorizontalLayout {
+                    y: ql.content-y + NowState.queue.length * 66px + 8px;
+                    height: 68px;
+                    padding-left: 20px; padding-right: 20px;
+                    spacing: 16px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        Label { text: "Keep playing"; font-size: Type.body-large; font-weight: Type.medium; }
+                        Label { text: "Songs like the last one, when this is over"; font-size: 13px; color: Theme.on-surface-variant; wrap: word-wrap; }
+                    }
+                    VerticalLayout { alignment: center; Switch { own: false; checked: NowState.goes-on; toggled(on) => { NowState.go-on(on); } } }
+                }
+                sorter := Sorter {
+                    visible: NowState.queue.length > 1;
+                    songs: NowState.queue;
+                    first: ql.content-y;
+                    roll: max(0px, NowState.queue.length * 66px + ql.content-y - ql.height + 8px);
+                    roll-back: -ql.content-y;
+                    scroll(d) => { ql.content-y += d; }
+                    move(a, b) => { NowState.move(a, b); }
                 }
             }
             if NowState.view == "lyrics": Flickable {
@@ -1646,6 +1763,6 @@ export component SongSheet inherits Rectangle {
         confirm: "Create";
         confirmed => { SongMenu.new-and-add(root.new-name); Boxes.open = ""; }
         dismissed => { Boxes.open = ""; }
-        TextField { label: "Name"; text <=> root.new-name; init => { self.focus-input(); } }
+        TextField { label: "Name"; text <=> root.new-name; init => { self.focus-input(); } accepted(t) => { SongMenu.new-and-add(t); Boxes.open = ""; } }
     }
 }

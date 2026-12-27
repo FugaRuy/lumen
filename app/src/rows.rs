@@ -58,6 +58,17 @@ pub fn add(ui: &AppWindow, which: &str, l: Vec<Song>, of: Vec<Art>) {
     LISTS.with(|x| if let Some(x) = x.borrow_mut().get_mut(which) { x.of.extend(of); });
     if let Some(m) = songs(ui, which).as_any().downcast_ref::<VecModel<Song>>() { m.extend(l); }
 }
+/// A song in another place of the same list.
+pub fn moved(ui: &AppWindow, which: &str, a: usize, b: usize) {
+    if let Some(m) = songs(ui, which).as_any().downcast_ref::<VecModel<Song>>() { if a < m.row_count() && b < m.row_count() { let s = m.remove(a); m.insert(b, s); } }
+    LISTS.with(|x| if let Some(l) = x.borrow_mut().get_mut(which) {
+        if a < l.of.len() && b < l.of.len() { let s = l.of.remove(a); l.of.insert(b, s); }
+        l.turn += 1; // (a picture on its way was for another row)
+        for n in l.shown.iter_mut() { *n = if *n == a { b } else if a < *n && *n <= b { *n - 1 } else if b <= *n && *n < a { *n + 1 } else { *n }; }
+    });
+    let ms = ui.global::<MusicState>();
+    ms.set_anew(ms.get_anew() + 1);
+}
 /// A song got another cover.
 pub fn forget(item: i64) { HAVE.with(|h| h.borrow_mut().0.retain(|_, v| v.0 != item)); }
 

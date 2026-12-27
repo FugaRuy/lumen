@@ -370,6 +370,7 @@ impl Db {
         // Upgrades for libraries created by older versions (errors mean "already there").
         for sql in [
             "ALTER TABLE items ADD COLUMN meta_type TEXT",
+            "ALTER TABLE playlists ADD COLUMN used INTEGER NOT NULL DEFAULT 0", // when you last did something with it
             "ALTER TABLE items ADD COLUMN meta_id TEXT",
             "ALTER TABLE items ADD COLUMN section TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE items ADD COLUMN artist TEXT NOT NULL DEFAULT ''",
@@ -975,12 +976,16 @@ impl Db {
         let c = self.c();
         let Ok(mut st) = c.prepare("SELECT p.id, p.name, (SELECT COUNT(*) FROM playlist_items x WHERE x.playlist_id=p.id),
             (SELECT i.thumb FROM playlist_items x JOIN items i ON i.id=x.item_id WHERE x.playlist_id=p.id AND i.thumb!='' ORDER BY x.pos LIMIT 1),
-            (SELECT x.item_id FROM playlist_items x WHERE x.playlist_id=p.id ORDER BY x.pos LIMIT 1)
-            FROM playlists p ORDER BY p.name COLLATE NOCASE") else { return vec![] };
-        let mut l: Vec<Value> = st.query_map([], |r| Ok(serde_json::json!({ "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "tracks": r.get::<_, i64>(2)?, "thumb": r.get::<_, Option<String>>(3)?.unwrap_or_default(), "first_id": r.get::<_, Option<i64>>(4)? })))
+            (SELECT x.item_id FROM playlist_items x WHERE x.playlist_id=p.id ORDER BY x.pos LIMIT 1),
+            p.used FROM playlists p") else { return vec![] };
+        let mut l: Vec<Value> = st.query_map([], |r| Ok(serde_json::json!({ "used": r.get::<_, i64>(5)?, "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "tracks": r.get::<_, i64>(2)?, "thumb": r.get::<_, Option<String>>(3)?.unwrap_or_default(), "first_id": r.get::<_, Option<i64>>(4)? })))
             .map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default();
-        // ("Mix 2" before "Mix 10")
-        l.sort_by(|a, b| crate::reader::natural_cmp(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")));
+        drop(st);
+        drop(c);
+        // Your liked songs, then the ones you used last; the rest by name ("Mix 2" before "Mix 10").
+        let liked = self.liked_playlist();
+        let key = |v: &Value| (v["id"].as_i64() != liked, std::cmp::Reverse(v["used"].as_i64().unwrap_or(0)));
+        l.sort_by(|a, b| key(a).cmp(&key(b)).then_with(|| crate::reader::natural_cmp(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or(""))));
         l
     }
     /// The first four different pictures in a playlist.
@@ -991,7 +996,7 @@ impl Db {
     }
     pub fn playlist_create(&self, name: &str) -> Result<i64> {
         let c = self.c();
-        c.execute("INSERT INTO playlists(name,created) VALUES(?1,?2)", params![name.trim(), now()])?;
+        c.execute("INSERT INTO playlists(name,created,used) VALUES(?1,?2,?2)", params![name.trim(), now()])?;
         Ok(c.last_insert_rowid())
     }
     /// Liked songs is a playlist like any other (so it's in backups and can be downloaded whole), known by its number.
@@ -1028,6 +1033,20 @@ impl Db {
             n += c.execute("INSERT OR IGNORE INTO playlist_items(playlist_id,item_id,pos) VALUES(?1,?2,?3)", params![id, it, pos]).unwrap_or(0);
         }
         n
+    }
+    /// You did something with it: it stands in front.
+    pub fn playlist_used(&self, id: i64) { let _ = self.c().execute("UPDATE playlists SET used=?2 WHERE id=?1", params![id, now()]); }
+    /// Puts one of its songs in another place.
+    pub fn playlist_move(&self, id: i64, item: i64, to: usize) -> Result<()> {
+        let mut c = self.c();
+        let tx = c.transaction()?;
+        let mut l: Vec<i64> = tx.prepare("SELECT item_id FROM playlist_items WHERE playlist_id=?1 ORDER BY pos, item_id")?.query_map(params![id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        let Some(from) = l.iter().position(|x| *x == item) else { return Ok(()) };
+        l.remove(from);
+        l.insert(to.min(l.len()), item);
+        for (n, x) in l.iter().enumerate() { tx.execute("UPDATE playlist_items SET pos=?3 WHERE playlist_id=?1 AND item_id=?2", params![id, x, n as i64 + 1])?; }
+        tx.commit()?;
+        Ok(())
     }
     pub fn playlist_remove(&self, id: i64, item: i64) {
         let _ = self.c().execute("DELETE FROM playlist_items WHERE playlist_id=?1 AND item_id=?2", params![id, item]);
@@ -1157,6 +1176,33 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn songs_in_a_playlist_can_be_moved() {
+        let p = std::env::temp_dir().join(format!("lumen-move-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&p);
+        let d = Db::open(&p).unwrap();
+        let s = d.upsert_source("https://a", "A", "feed", "").unwrap();
+        let l: Vec<i64> = (0..5).map(|i| d.insert_item(s, &Entry { url: format!("u{i}"), title: format!("{i}"), ..Default::default() }).unwrap().0).collect();
+        let a = d.playlist_create("Mix 2").unwrap();
+        let b = d.playlist_create("Mix 10").unwrap();
+        d.playlist_add(a, &l);
+        let now = || d.playlist_items(a).iter().map(|i| i.title.clone()).collect::<String>();
+        d.playlist_move(a, l[0], 3).unwrap();
+        assert_eq!(now(), "12304");
+        d.playlist_move(a, l[4], 0).unwrap();
+        assert_eq!(now(), "41230");
+        d.playlist_move(a, l[1], 99).unwrap(); // past the end: last
+        assert_eq!(now(), "42301");
+        d.playlist_remove(a, l[2]);
+        d.playlist_add(a, &[l[2]]);
+        assert_eq!(now(), "43012");
+        // The one you used last is in front, then by name.
+        d.c().execute("UPDATE playlists SET used=5", []).unwrap();
+        assert_eq!(d.playlists().iter().map(|p| p["id"].as_i64().unwrap()).collect::<Vec<_>>(), [a, b]);
+        d.playlist_used(b);
+        assert_eq!(d.playlists()[0]["id"], b);
+        let _ = std::fs::remove_file(&p);
+    }
     #[test]
     fn a_number_is_never_used_twice() {
         let p = std::env::temp_dir().join(format!("lumen-top-{}.db", std::process::id()));

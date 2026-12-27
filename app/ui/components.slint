@@ -72,7 +72,7 @@ export component StateLayer inherits Rectangle {
 }
 
 /// You feel it when holding does something (app/src/menu.rs).
-export global Touch { callback felt(); }
+export global Touch { callback felt(); callback tick(); /* … and it goes on: you hold something and pull it */ }
 
 /// A tap, or a finger that stays for a moment.
 export component HoldArea inherits TouchArea {
@@ -134,6 +134,7 @@ component TypeLine inherits Rectangle {
     callback accepted(string);
     callback edited(string);
     public function focus-input() { input.focus(); }
+    public function select-all() { input.select-all(); }
     min-width: 0px; preferred-width: 0px;
     clip: true;
     input := TextInput {
@@ -960,6 +961,8 @@ export component TextField inherits Rectangle {
     border-width: input.has-focus ? 2px : 0px;
     border-color: Theme.primary;
     public function focus-input() { input.focus-input(); }
+    /// For another name: typing replaces what's there.
+    public function select-input() { input.focus-input(); input.select-all(); }
     VerticalLayout {
         padding-left: 16px;
         padding-right: 16px;

@@ -138,7 +138,7 @@ pub fn create(app: &App, code: &str, along: bool) -> Result<()> {
     r
 }
 /// How the app looks and plays. (The rest of its settings says what you did: searches, folders, backups.)
-const HOW: [&str; 19] = ["ahead", "adult_sources", "black_bars", "output_button", "small_window", "sub_scale", "subs_off", "yt_autoplay", "colours", "cover_colours", "decoding", "night_sound", "oled", "remember_searches", "shake", "skip_parts", "talk_speed", "yt_apart", "yt_subs"];
+const HOW: [&str; 20] = ["ahead", "music_goes_on", "adult_sources", "black_bars", "output_button", "small_window", "sub_scale", "subs_off", "yt_autoplay", "colours", "cover_colours", "decoding", "night_sound", "oled", "remember_searches", "shake", "skip_parts", "talk_speed", "yt_apart", "yt_subs"];
 /// A library with your settings and sources, and nothing of what you did.
 fn blank(app: &App, dir: &Path, along: bool) -> Result<()> {
     let to = dir.join("library.db");

@@ -29,6 +29,8 @@ pub struct Q {
     talk: bool,
     /// A YouTube Music song not opened yet (made into a library item when it plays).
     yt: Option<Value>,
+    /// Its number on YouTube, if it's from there: for songs like it.
+    vid: String,
     /// The sound of a YouTube video: it can go back to its picture.
     video: bool,
 }
@@ -191,6 +193,7 @@ pub fn q_of(it: &Item) -> Q {
         thumb: it.thumb.clone(),
         offline: it.status == "done" && !it.file.is_empty(),
         yt: None,
+        vid: if talk { String::new() } else { lumen::yt::video_id(&it.url).unwrap_or_default() },
         video: false,
     }
 }
@@ -203,7 +206,7 @@ fn q_of_yt(v: &Value) -> Q {
     }).unwrap_or(0.0);
     Q {
         id: 0, talk: false, title: v["title"].as_str().unwrap_or("").to_string(), artist: ["artist", "channel"].iter().filter_map(|k| v[*k].as_str()).find(|a| !a.is_empty()).unwrap_or("").to_string(),
-        album: v["album"].as_str().unwrap_or("").to_string(), duration: dur, thumb: v["thumb"].as_str().unwrap_or("").to_string(), offline: false, yt: Some(v.clone()), video: false,
+        album: v["album"].as_str().unwrap_or("").to_string(), duration: dur, thumb: v["thumb"].as_str().unwrap_or("").to_string(), offline: false, yt: Some(v.clone()), vid: v["id"].as_str().unwrap_or("").to_string(), video: false,
     }
 }
 
@@ -246,7 +249,7 @@ fn q_from(e: &lumen::Embedded, v: &Value) -> Option<Q> {
     // (as it is in the library now: downloaded since, or another name; gone from it: gone here)
     let now = if id > 0 { e.app.db.item(id) } else { None };
     if id > 0 && now.is_none() || id == 0 && yt.is_none() { return None; }
-    let old = Q { id, title: s("title"), artist: s("artist"), album: s("album"), duration: v["duration"].as_f64().unwrap_or(0.0), thumb: s("thumb"), offline: v["offline"] == true, talk: v["talk"] == true, yt, video: v["video"] == true };
+    let old = Q { vid: yt.as_ref().and_then(|y| y["id"].as_str()).unwrap_or("").to_string(), id, title: s("title"), artist: s("artist"), album: s("album"), duration: v["duration"].as_f64().unwrap_or(0.0), thumb: s("thumb"), offline: v["offline"] == true, talk: v["talk"] == true, yt, video: v["video"] == true };
     Some(match now { Some(i) if !old.video => Q { yt: old.yt.clone(), ..q_of(&i) }, _ => old })
 }
 /// Writes down what's playing and where (every five seconds, and when you pause).
@@ -361,8 +364,8 @@ fn add_radio(ui: &AppWindow, video_id: String) {
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = w.upgrade() else { return };
             with(|p| {
-                let have: std::collections::HashSet<String> = p.queue.iter().filter_map(|q| q.yt.as_ref().and_then(|y| y["id"].as_str()).map(String::from)).collect();
-                if !p.radio || !have.contains(&video_id) { return; } // (something else plays by now)
+                let have: std::collections::HashSet<String> = p.queue.iter().filter(|q| !q.vid.is_empty()).map(|q| q.vid.clone()).collect();
+                if !(p.radio || goes_on(p)) || !have.contains(&video_id) { return; } // (something else plays by now)
                 let before = p.queue.len();
                 for v in list.iter().filter(|v| !have.contains(v["id"].as_str().unwrap_or(""))) {
                     p.queue.push(q_of_yt(v));
@@ -493,17 +496,17 @@ pub fn open_list(ui: &AppWindow, playlist: bool, id: i64) {
             // (an album's songs have numbers instead of pictures)
             crate::rows::set(&ui, "list", q2.iter().map(|q| song_of(q, current)).collect(), if playlist { q2.iter().map(crate::rows::Art::of).collect() } else { vec![] });
         });
-        // the big cover: first song's
-        if let Some(q) = qs.first() {
-            let px = ((250.0 * scale) as u32).min(960);
+        // the big cover: of the first song that has one
+        let px = ((250.0 * scale) as u32).min(960);
+        for q in qs.iter().take(if playlist { 6 } else { 1 }) {
             let mut img = images::load(&engine, &art_path(q), px, px, Slot::Square).await;
             if img.is_none() && !q.thumb.is_empty() { img = images::load(&engine, &q.thumb, px, px, Slot::Square).await; }
-            if let Some(img) = img {
-                let _ = slint::invoke_from_event_loop(move || {
-                    let Some(ui) = w.upgrade() else { return };
-                    if ui.global::<ListState>().get_id() == id as i32 { set_cover(&ui, &img); }
-                });
-            }
+            let Some(img) = img else { continue };
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = w.upgrade() else { return };
+                if ui.global::<ListState>().get_id() == id as i32 { set_cover(&ui, &img); }
+            });
+            break;
         }
     });
 }
@@ -573,6 +576,32 @@ pub fn play_ids(ui: &AppWindow, ids: Vec<i64>, start: usize, shuffle: bool) {
 /// What plays came from the open page (its record turns, its button says Pause).
 fn from_list(ui: &AppWindow) { let k = ui.global::<ListState>().get_key(); ui.global::<NowState>().set_from(k); }
 
+fn named(e: &lumen::Embedded, list: i32) -> String { e.app.db.playlists().iter().find(|p| p["id"].as_i64() == Some(list as i64)).and_then(|p| p["name"].as_str()).unwrap_or("the playlist").to_string() }
+/// What's in the list, to see whether it's still the same one.
+fn ids_of(p: &Player) -> Vec<(i64, String)> { p.queue.iter().map(|q| (q.id, q.title.clone())).collect() }
+/// Moves a song in what's up next from one row to another; the one that plays stays the one that plays. Without shuffle the
+/// list itself goes along, or it would be in its old place again once you turn shuffle on and off.
+fn shift(p: &mut Player, a: usize, b: usize) -> bool {
+    if a >= p.order.len() || b >= p.order.len() || a == b { return false; }
+    let x = p.order.remove(a);
+    p.order.insert(b, x);
+    p.at = if p.at == a { b } else if a < p.at && p.at <= b { p.at - 1 } else if b <= p.at && p.at < a { p.at + 1 } else { p.at };
+    in_step(p);
+    true
+}
+/// Songs like the last one come after it when a list is over. Not on mobile data after songs from your phone: that would cost
+/// data where the list itself didn't.
+fn goes_on(p: &Player) -> bool {
+    p.repeat == 0 && crate::settings::music_goes_on()
+        && p.order.last().and_then(|i| p.queue.get(*i)).is_some_and(|q| !q.talk && !q.video && !q.vid.is_empty() && !(q.offline && lumen::jobs::METERED.load(std::sync::atomic::Ordering::Relaxed)))
+}
+/// The list in the order it plays in (only without shuffle).
+fn in_step(p: &mut Player) {
+    if p.shuffle || p.order.len() != p.queue.len() { return; }
+    p.queue = p.order.iter().filter_map(|i| p.queue.get(*i).cloned()).collect();
+    p.order = (0..p.queue.len()).collect();
+}
+
 /// Builds the play order: in order, or the current song first then the rest shuffled.
 fn reorder(p: &mut Player, first: usize) {
     let n = p.queue.len();
@@ -601,9 +630,12 @@ fn load_current(ui: &AppWindow) {
     let turn = with(|p| { p.turn += 1; p.back_at = None; p.loaded = Some(q.id); p.lyrics.clear(); p.synced = false; p.art_file.clear(); p.turn });
     let is_turn = move || with(|p| p.turn) == turn;
     let by_itself = with(|p| { p.came = std::mem::take(&mut p.by_itself); if !p.came { p.fails = 0; } p.came });
-    // Nearly at the end of the mix: more of it.
-    let last = with(|p| (p.radio && p.order.len().saturating_sub(p.at) <= 3).then(|| p.order.last().and_then(|i| p.queue.get(*i)).and_then(|q| q.yt.as_ref()).and_then(|y| y["id"].as_str()).map(String::from)).flatten());
-    if let Some(v) = last.filter(|_| q.yt.is_some()) { add_radio(ui, v); }
+    // Nearly at the end of the mix: more of it. At the last song of a list: songs like it, if you want that.
+    let last = with(|p| {
+        let left = p.order.len().saturating_sub(p.at);
+        (p.radio && left <= 3 && !q.vid.is_empty() || left <= 1 && goes_on(p)).then(|| p.order.last().and_then(|i| p.queue.get(*i)).map(|q| q.vid.clone())).flatten()
+    });
+    if let Some(v) = last.filter(|v| !v.is_empty()) { add_radio(ui, v); }
     // The song before it stops now, not when the new one is ready.
     let _ = m.command(&["stop"]);
     let mut start_at = with(|p| std::mem::take(&mut p.start_at));
@@ -765,6 +797,8 @@ fn show_queue(ui: &AppWindow) {
     let ns = ui.global::<NowState>();
     crate::rows::set(ui, "queue", qs.iter().map(|q| song_of(q, cur)).collect(), qs.iter().map(crate::rows::Art::of).collect());
     ns.set_index(at as i32);
+    ns.set_can_go_on(with(|p| !p.radio && p.repeat == 0 && p.order.last().and_then(|i| p.queue.get(*i)).is_some_and(|q| !q.talk && !q.video && !q.vid.is_empty())));
+    ns.set_goes_on(crate::settings::music_goes_on());
     ns.set_shuffle(shuffle);
     ns.set_repeat(repeat);
 }
@@ -1292,6 +1326,7 @@ thread_local! {
     static CAME_BY: RefCell<Vec<Spot>> = const { RefCell::new(Vec::new()) };
 }
 fn arrive(ui: &AppWindow, s: Spot) {
+    ui.global::<ListState>().set_sorting(false);
     let was = HERE.with(|h| h.replace(Some(s.clone())));
     CAME_BY.with(|c| {
         let mut c = c.borrow_mut();
@@ -1302,6 +1337,7 @@ fn arrive(ui: &AppWindow, s: Spot) {
 /// Back from a page of songs: to the one before it, or closed.
 pub fn leave(ui: &AppWindow) {
     let ls = ui.global::<ListState>();
+    if ls.get_sorting() { return ls.set_sorting(false); }
     let to = CAME_BY.with(|c| c.borrow_mut().pop());
     HERE.with(|h| h.replace(None));
     match to {
@@ -1485,6 +1521,30 @@ pub fn wire(ui: &AppWindow) {
         if let Some(id) = LIST_IDS.with(|l| l.borrow().get(i as usize).copied()) { crate::get::song(&ui, id); }
     });
     let w = ui.as_weak();
+    ls.on_options(move || {
+        let Some(ui) = w.upgrade() else { return };
+        let ls = ui.global::<ListState>();
+        let (i, n, own) = (ui.global::<crate::Icons>(), ls.get_songs().row_count(), ls.get_kind() == "playlist");
+        let mut rows = vec![];
+        if n > 1 { rows.push(crate::menu::row2("order", i.get_drag_handle(), "Change the order", "Pull the songs up or down")); }
+        if own { rows.push(crate::menu::row("rename", i.get_edit(), "Rename")); }
+        if n > 0 { rows.push(crate::menu::row2("export", i.get_folder_open(), "Export", "The songs as files on your phone")); }
+        if own { rows.push(crate::menu::danger("delete", i.get_delete(), "Delete playlist", "The songs stay in your library")); }
+        crate::menu::open(&ui, &ls.get_title(), &ls.get_sub(), rows, |ui, k| match k {
+            "order" => ui.global::<ListState>().set_sorting(true),
+            "export" => ui.global::<ListState>().invoke_export(),
+            k => ui.global::<crate::Boxes>().set_open(if k == "rename" { "rename-list" } else { "delete-list" }.into()),
+        });
+    });
+    let w = ui.as_weak();
+    ls.on_move(move |a, b| {
+        let (Some(ui), Some(engine)) = (w.upgrade(), engine()) else { return };
+        let (a, b, list) = (a as usize, b as usize, ui.global::<ListState>().get_id());
+        let Some(item) = LIST_IDS.with(|l| { let mut l = l.borrow_mut(); if a >= l.len() || b >= l.len() { return None; } let x = l.remove(a); l.insert(b, x); Some(x) }) else { return };
+        crate::rows::moved(&ui, "list", a, b);
+        crate::rt().spawn(async move { let _ = engine.call("POST", &format!("/api/playlists/{list}"), Some(json!({ "move": item, "to": b }))).await; });
+    });
+    let w = ui.as_weak();
     ls.on_export(move || {
         let Some(ui) = w.upgrade() else { return };
         let ids = LIST_IDS.with(|l| l.borrow().clone());
@@ -1544,7 +1604,8 @@ pub fn wire(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return };
         let Some(engine) = engine() else { return };
         let id = ui.global::<ListState>().get_id();
-        ui.global::<ListState>().set_title(name.clone());
+        if name.trim().is_empty() { return; }
+        ui.global::<ListState>().set_title(name.trim().into());
         let w = w.clone();
         crate::rt().spawn(async move {
             let _ = engine.call("POST", &format!("/api/playlists/{id}"), Some(json!({ "name": name.as_str() }))).await;
@@ -1631,18 +1692,46 @@ pub fn wire(ui: &AppWindow) {
         load_current(&ui);
     });
     let w = ui.as_weak();
+    ns.on_go_on(move |on| {
+        let Some(ui) = w.upgrade() else { return };
+        crate::settings::keep("music_goes_on", json!(on));
+        ui.global::<NowState>().set_goes_on(on);
+        if let Some(v) = with(|p| (p.order.len() == p.at + 1 && goes_on(p)).then(|| p.order.last().and_then(|i| p.queue.get(*i)).map(|q| q.vid.clone())).flatten()) { add_radio(&ui, v); }
+    });
+    let w = ui.as_weak();
+    ns.on_move(move |a, b| {
+        let Some(ui) = w.upgrade() else { return };
+        if with(|p| shift(p, a as usize, b as usize)) { show_queue(&ui); }
+    });
+    let w = ui.as_weak();
     ns.on_remove_at(move |row| {
         let Some(ui) = w.upgrade() else { return };
         let row = row as usize;
-        let reload = with(|p| {
-            if row >= p.order.len() || p.order.len() == 1 { return false; }
+        let Some((reload, i, q, left)) = with(|p| {
+            if row >= p.order.len() || p.order.len() == 1 { return None; }
             // (out of the list itself too: turning shuffle on or off makes the order again, and it would be back)
             let i = p.order.remove(row);
-            p.queue.remove(i);
+            let q = p.queue.remove(i);
             for o in p.order.iter_mut().filter(|o| **o > i) { *o -= 1; }
-            if row < p.at { p.at -= 1; false } else if row == p.at { p.at = p.at.min(p.order.len() - 1); true } else { false }
-        });
+            let reload = row == p.at;
+            if row < p.at { p.at -= 1; } else if reload { p.at = p.at.min(p.order.len() - 1); }
+            Some((reload, i, q, ids_of(p)))
+        }) else { return };
         if reload { load_current(&ui); } else { show_queue(&ui); }
+        let name = q.title.clone();
+        crate::toast_with(ui.as_weak(), format!("“{name}” is out of the queue"), "Undo", move |ui| {
+            // (only when it's still the same list; songs may have come under it)
+            let back = with(|p| {
+                if !ids_of(p).starts_with(&left) { return false; }
+                for o in p.order.iter_mut().filter(|o| **o >= i) { *o += 1; }
+                p.queue.insert(i, q);
+                let row = row.min(p.order.len());
+                p.order.insert(row, i);
+                if row <= p.at { p.at += 1; }
+                true
+            });
+            if back { show_queue(ui); } else { crate::toast(ui.as_weak(), "Something else is playing now".into()); }
+        });
     });
     let w = ui.as_weak();
     ns.on_get(move || { if let (Some(ui), Some(id)) = (w.upgrade(), current_item()) { crate::get::song(&ui, id); crate::get::poll(&ui); } });
@@ -1773,6 +1862,7 @@ pub fn wire(ui: &AppWindow) {
                         p.queue.push(q_of(&it));
                         let qi = p.queue.len() - 1;
                         if what == "play-next" { p.order.insert((p.at + 1).min(p.order.len()), qi); } else { p.order.push(qi); }
+                        in_step(p);
                     });
                     show_queue(&ui);
                     crate::toast(ui.as_weak(), if what == "play-next" { "Plays next".into() } else { "Added to the queue".into() });
@@ -1873,7 +1963,7 @@ pub fn wire(ui: &AppWindow) {
         let w = w.clone();
         crate::rt().spawn(async move {
             match engine.call("POST", &format!("/api/playlists/{pid}"), Some(json!({ "add": [id] }))).await {
-                Ok(r) => crate::toast(w.clone(), if r["added"].as_i64().unwrap_or(0) == 0 { "Already in that playlist".into() } else { "Added to the playlist".into() }),
+                Ok(r) => crate::toast(w.clone(), if r["added"].as_i64().unwrap_or(0) == 0 { format!("It's already in “{}”", named(&engine, pid)) } else { format!("Added to “{}”", named(&engine, pid)) }),
                 Err(e) => crate::toast(w.clone(), format!("Couldn't add it: {e}")),
             }
             let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { refresh(&ui); } });
@@ -1921,4 +2011,30 @@ pub fn tab_back(ui: &AppWindow) -> bool {
     if ms.get_filter() == 0 && ms.get_asking() { ms.set_asking(false); tunes::load_home(ui, false); return true; }
     if ms.get_filter() != 0 { ms.invoke_pick_filter(0); return true; }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn five(shuffle: bool, order: [usize; 5], at: usize) -> Player {
+        let q = |i: usize| q_of_yt(&json!({ "id": format!("song{i}"), "title": format!("{i}") }));
+        Player { queue: (0..5).map(q).collect(), order: order.to_vec(), at, shuffle, ..Default::default() }
+    }
+    fn now(p: &Player) -> (String, String) { (p.order.iter().map(|i| p.queue[*i].title.clone()).collect(), current(p).unwrap().title) }
+    #[test]
+    fn moving_a_song_keeps_the_one_that_plays() {
+        for at in 0..5 {
+            for a in 0..5 { for b in 0..5 { for sh in [false, true] {
+                let mut p = five(sh, if sh { [3, 1, 4, 0, 2] } else { [0, 1, 2, 3, 4] }, at);
+                let (was, plays) = now(&p);
+                assert_eq!(shift(&mut p, a, b), a != b);
+                let mut want: Vec<char> = was.chars().collect();
+                let c = want.remove(a);
+                want.insert(b, c);
+                assert_eq!(now(&p), (want.into_iter().collect(), plays), "{a} to {b}, playing {at}");
+                if !sh { assert_eq!(p.order, [0, 1, 2, 3, 4]); }
+            } } }
+        }
+        assert!(!shift(&mut five(false, [0, 1, 2, 3, 4], 0), 2, 7));
+    }
 }
