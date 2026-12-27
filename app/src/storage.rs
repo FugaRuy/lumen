@@ -174,15 +174,21 @@ fn load(ui: &AppWindow) {
     });
 }
 
+fn caches_of(s: &Value) -> u64 { s["caches"].as_array().into_iter().flatten().filter_map(|c| c["size"].as_u64()).sum() }
+/// Everything of Lumen's on the phone, as Storage and Downloads both say it.
+pub fn all_of(s: &Value) -> u64 {
+    let n = |v: &Value| v.as_u64().unwrap_or(0);
+    n(&s["library"]) + n(&s["torrents"]["size"]) + caches_of(s) + n(&s["exports"]["size"]) + n(&s["helpers"]["ears"]) + n(&s["helpers"]["eyes"])
+}
+
 fn apply(ss: &StorageState, s: &Value, ic: &crate::Icons) {
     let free = s["free"].as_u64().unwrap_or(0);
     let total = s["total"].as_u64().unwrap_or(0);
-    let lib = s["library"].as_u64().unwrap_or(0);
     let tor = s["torrents"]["size"].as_u64().unwrap_or(0);
-    let caches: u64 = s["caches"].as_array().into_iter().flatten().filter_map(|c| c["size"].as_u64()).sum();
+    let caches = caches_of(s);
     let ex = s["exports"]["size"].as_u64().unwrap_or(0);
     let helpers = s["helpers"]["ears"].as_u64().unwrap_or(0) + s["helpers"]["eyes"].as_u64().unwrap_or(0);
-    let lumen = lib + tor + caches + ex + helpers;
+    let lumen = all_of(s);
     ss.set_disk_line(if total > 0 { format!("{} free of {}", size(free), size(total)) } else { "Storage".into() }.into());
     ss.set_disk_used(if total > 0 { 1.0 - free as f32 / total as f32 } else { 0.0 });
     ss.set_lumen_used(if total > 0 { lumen as f32 / total as f32 } else { 0.0 });
@@ -220,11 +226,11 @@ fn apply(ss: &StorageState, s: &Value, ic: &crate::Icons) {
 
     let mut clean = vec![];
     let w = &s["cleanup"]["watched"];
-    if w["count"].as_u64().unwrap_or(0) > 0 {
+    if w["size"].as_u64().unwrap_or(0) > 0 {
         clean.push(row("watched", "Videos and podcasts you've watched", format!("{} · {}", files(w["count"].as_u64().unwrap_or(0)), size(w["size"].as_u64().unwrap_or(0))), "Delete"));
     }
     let r = &s["cleanup"]["read_manga"];
-    if r["count"].as_u64().unwrap_or(0) > 0 {
+    if r["size"].as_u64().unwrap_or(0) > 0 {
         clean.push(row("read_manga", "Manga chapters you've read", format!("{} · {} (bookmarked ones are kept)", files(r["count"].as_u64().unwrap_or(0)), size(r["size"].as_u64().unwrap_or(0))), "Delete"));
     }
     if caches > 0 { clean.push(row("caches", "Temporary files", format!("{} · pictures, manga pages and subtitles that are fetched again when you need them", size(caches)), "Clear")); }

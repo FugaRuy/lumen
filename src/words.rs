@@ -3,6 +3,7 @@
 /// "Couldn't reach x.org: error sending request for url (https://x.org/very/long?address)" → "Couldn't reach x.org".
 pub fn clear(e: &str) -> String {
     let e = e.trim();
+    if ["database or disk is full", "No space left on device", "os error 28"].iter().any(|x| e.contains(x)) { return "your phone is full. Make some room (Settings, Storage) and try again".into(); }
     if !e.contains(" for url (") && !e.contains("error ") && !e.contains("HTTP status") && !e.contains("timed out") { return e.to_string(); }
     let t = crate::re!(r"\s*for url \([^)\s]*\)?").replace_all(e, "");
     let t = crate::re!(r"HTTP status (?:client|server) error \((\d{3})[^)]*\)").replace_all(&t, |c: &regex::Captures| match &c[1] {
@@ -61,6 +62,7 @@ mod tests {
         assert_eq!(c("Add a title first"), "Add a title first");
         assert_eq!(super::once("Couldn't reach YouTube: Couldn't reach YouTube"), "Couldn't reach YouTube");
         assert_eq!(super::once("Couldn't download: Couldn't reach a.example"), "Couldn't download: no answer from a.example");
+        assert!(super::clear("database or disk is full").starts_with("your phone is full"));
         assert_eq!(super::once("Couldn't save it: the disk is full"), "Couldn't save it: the disk is full");
     }
 }

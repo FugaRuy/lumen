@@ -434,8 +434,8 @@ pub fn report(app: &App) -> Value {
         let e = by.entry(label).or_default();
         e.0 += sz; e.1 += 1;
         let own = owned(app, it);
-        if own && it.watched && (it.section.is_empty() || it.section == "audiobook") { watched_bytes += sz; watched_n += 1; }
-        if own && it.watched && it.section == "manga" { read_bytes += sz; read_n += 1; }
+        if own && goes(app, it, "watched") { watched_bytes += sz; watched_n += 1; }
+        if own && goes(app, it, "read_manga") { read_bytes += sz; read_n += 1; }
         list.push(json!({ "id": it.id, "title": it.title, "group": it.source_title, "section": it.section, "label": label, "size": sz, "watched": it.watched, "own": own }));
     }
     list.sort_by_key(|v| std::cmp::Reverse(v["size"].as_u64().unwrap_or(0)));
@@ -509,6 +509,11 @@ fn remove_tree(p: &Path) -> (u64, usize) {
     (freed, skipped)
 }
 
+/// Would "Videos and podcasts you've watched" (or "Manga chapters you've read") take this one? Bookmarked chapters are kept.
+fn goes(app: &App, it: &Item, what: &str) -> bool {
+    it.watched && match what { "watched" => matches!(it.section.as_str(), "" | "yt" | "audiobook"), _ => it.section == "manga" && !app.db.is_bookmarked(it.id) }
+}
+
 /// Free space. Returns (files removed, bytes freed).
 pub fn cleanup(app: &App, what: &str) -> Result<(usize, u64)> {
     let mut n = 0usize;
@@ -516,10 +521,7 @@ pub fn cleanup(app: &App, what: &str) -> Result<(usize, u64)> {
     match what {
         "watched" | "read_manga" => {
             for it in app.db.downloaded_items() {
-                let fits = if what == "watched" { it.section.is_empty() || it.section == "audiobook" } else { it.section == "manga" };
-                if !fits || !it.watched || !owned(app, &it) { continue; }
-                // Bookmarked manga chapters are kept.
-                if what == "read_manga" && app.db.is_bookmarked(it.id) { continue; }
+                if !goes(app, &it, what) || !owned(app, &it) { continue; }
                 bytes += file_size(&it.file);
                 crate::api::remove_files_pub(app, &it);
                 app.db.clear_file(it.id);
@@ -577,6 +579,16 @@ mod tests {
         let names: Vec<(&str, u64, usize, bool)> = l.iter().map(|g| (g["title"].as_str().unwrap(), g["size"].as_u64().unwrap(), g["files"].as_array().unwrap().len(), g["files"][0]["own"] == true)).collect();
         assert_eq!(names, [("Kind Regards", 500, 2, true), ("A film", 400, 1, true), ("Brought in", 50, 1, false)]);
         assert!(here(&app, Some("Music")).is_empty());
+        // Watched ones: the number you see is what goes, YouTube's too. A bookmarked chapter stays.
+        add(show, "https://www.youtube.com/watch?v=abcdefghijk", "From YouTube", dir.join("media/yt.mp4"), 70);
+        for (n, mark) in [(1, 0), (2, 1)] {
+            add(show, &format!("https://m/{n}"), "Chapter", dir.join(format!("media/{n}.cbz")), 10);
+            app.db.conn().execute("UPDATE items SET section='manga', bookmark=?2 WHERE url=?1", rusqlite::params![format!("https://m/{n}"), mark]).unwrap();
+        }
+        app.db.conn().execute_batch("UPDATE items SET section='yt' WHERE url LIKE '%youtube%'; UPDATE items SET watched=1 WHERE section!='' OR title='Two'").unwrap();
+        let c = report(&app)["cleanup"].clone();
+        assert_eq!((c["watched"].clone(), c["read_manga"].clone()), (json!({ "count": 2, "size": 270 }), json!({ "count": 1, "size": 10 })));
+        assert_eq!((cleanup(&app, "watched").unwrap(), cleanup(&app, "read_manga").unwrap()), ((2, 270), (1, 10)));
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
