@@ -381,7 +381,7 @@ fn file_size(p: &str) -> u64 {
 }
 
 pub fn section_label(s: &str) -> &'static str {
-    match s { "music" => "Music", "book" => "Books", "manga" => "Manga & comics", "novel" => "Novels", "audiobook" => "Audiobooks", _ => "Videos & podcasts" }
+    match s { "music" => "Music", "book" => "Books", "manga" | "comic" => "Manga & comics", "novel" => "Novels", "audiobook" => "Audiobooks", _ => "Videos & podcasts" }
 }
 
 /// Free and total space on the drive that holds this folder.
@@ -389,6 +389,30 @@ pub fn disk_space(p: &Path) -> Option<(u64, u64)> {
     let mut q = p.to_path_buf();
     while !q.exists() { q = q.parent()?.to_path_buf(); }
     Some((fs4::available_space(&q).ok()?, fs4::total_space(&q).ok()?))
+}
+
+/// What Lumen has on this phone, of one kind or everything: a show, manga or album is one, the biggest first.
+pub fn here(app: &App, label: Option<&str>) -> Vec<Value> {
+    let s = app.settings();
+    let mut whole: std::collections::HashMap<i64, bool> = Default::default(); // (not a shelf of loose files, or a movie)
+    let mut by: std::collections::HashMap<i64, Vec<(Item, u64, u64, bool)>> = Default::default();
+    for it in app.db.downloaded_items() {
+        if label.is_some_and(|l| l != section_label(&it.section)) || !kept_here(app, &s, &it.file) { continue; }
+        let m = std::fs::metadata(&it.file).ok();
+        let at = m.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+        let (key, own) = (it.source_id.filter(|x| *whole.entry(*x).or_insert_with(|| app.db.source(*x).is_some_and(|x| !x.url.starts_with("lumen:") && x.kind != "movie"))).unwrap_or(-it.id), owned(app, &it));
+        by.entry(key).or_default().push((it, m.map_or(0, |m| m.len()), at, own));
+    }
+    let mut l: Vec<Value> = by.into_iter().map(|(k, mut v)| {
+        v.sort_by(|a, b| (a.0.season, a.0.episode).cmp(&(b.0.season, b.0.episode)).then_with(|| crate::reader::natural_cmp(&a.0.title, &b.0.title)));
+        json!({
+            "of": k.max(0), "title": if k > 0 { &v[0].0.source_title } else { &v[0].0.title }, "label": section_label(&v[0].0.section),
+            "size": v.iter().map(|x| x.1).sum::<u64>(), "at": v.iter().map(|x| x.2).max(),
+            "files": v.iter().map(|(i, size, _, own)| json!({ "id": i.id, "title": i.title, "season": i.season, "episode": i.episode, "size": size, "watched": i.watched, "own": own })).collect::<Vec<_>>(),
+        })
+    }).collect();
+    l.sort_by_key(|g| std::cmp::Reverse(g["size"].as_u64()));
+    l
 }
 
 /// What's using space: per section, the biggest items, caches and exports.
@@ -434,7 +458,7 @@ pub fn report(app: &App) -> Value {
         // (what's in the library is counted there)
         "torrents": { "path": tdir, "size": dir_size(&tdir).saturating_sub(in_torrents) },
         "exports": { "path": exports, "size": dir_size(&exports) },
-        "caches": caches, "biggest": list,
+        "caches": caches, "biggest": list, "shows": here(app, None).into_iter().take(20).collect::<Vec<_>>(),
         "cleanup": { "watched": { "count": watched_n, "size": watched_bytes }, "read_manga": { "count": read_n, "size": read_bytes } },
     })
 }
@@ -525,6 +549,35 @@ mod tests {
         json!({ "duration": 60.0, "video": { "codec": codec, "width": h * 16 / 9, "height": h, "bits": 8 },
             "audio": audio.iter().enumerate().map(|(n, c)| json!({ "n": n, "codec": c })).collect::<Vec<_>>(),
             "subs": subs.iter().enumerate().map(|(n, (c, t))| json!({ "n": n, "codec": c, "text": t })).collect::<Vec<_>>() })
+    }
+    /// What's on the phone: a show as one, your own files elsewhere not at all, and a file you brought in yourself isn't Lumen's to delete.
+    #[test]
+    fn what_is_here_by_show() {
+        let app = crate::test_app();
+        let dir = std::env::temp_dir().join(format!("lumen-here-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("media")).unwrap();
+        let mut s = app.settings();
+        s.media_dir = dir.join("media").to_string_lossy().into();
+        app.db.save_settings(&s).unwrap();
+        *app.settings.write() = s;
+        let show = app.db.upsert_source("https://a/show", "Kind Regards", "show", "").unwrap();
+        let loose = app.db.upsert_source("lumen:movies", "Movies", "local", "").unwrap();
+        let add = |src: i64, url: &str, title: &str, file: std::path::PathBuf, n: usize| {
+            std::fs::write(&file, vec![0u8; n]).unwrap();
+            let id = app.db.insert_item(src, &crate::db::Entry { url: url.into(), title: title.into(), ..Default::default() }).unwrap().0;
+            app.db.conn().execute("UPDATE items SET status='done', file=?2 WHERE id=?1", rusqlite::params![id, file.to_string_lossy()]).unwrap();
+        };
+        add(show, "https://a/2", "Two", dir.join("media/2.mp4"), 200);
+        add(show, "https://a/10", "Ten", dir.join("media/10.mp4"), 300);
+        add(loose, "https://a/m", "A film", dir.join("media/m.mp4"), 400);
+        add(loose, "file:///x", "Brought in", dir.join("media/x.mp4"), 50);
+        add(loose, "file:///y", "Elsewhere", dir.join("y.mp4"), 9000);
+        let l = here(&app, Some("Videos & podcasts"));
+        let names: Vec<(&str, u64, usize, bool)> = l.iter().map(|g| (g["title"].as_str().unwrap(), g["size"].as_u64().unwrap(), g["files"].as_array().unwrap().len(), g["files"][0]["own"] == true)).collect();
+        assert_eq!(names, [("Kind Regards", 500, 2, true), ("A film", 400, 1, true), ("Brought in", 50, 1, false)]);
+        assert!(here(&app, Some("Music")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn phone_plans() {

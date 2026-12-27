@@ -80,6 +80,7 @@ pub fn router(app: App) -> Router {
         .route("/api/eyes/page", post(crate::eyes::try_page).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)))
         .route("/api/export/job/{id}/file", get(export_file))
         .route("/api/storage", get(storage))
+        .route("/api/storage/here", get(storage_here))
         .route("/api/manga/check", get(site_check_state).post(site_check_open))
         .route("/api/manga/check/passed", post(site_check_passed))
         .route("/api/manga/import/mihon", post(mihon_import).layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024)))
@@ -1759,6 +1760,11 @@ async fn site_check_state(Query(q): Query<CheckQ>) -> R {
 async fn storage(State(app): State<App>) -> R {
     let a = app.clone();
     Ok(Json(tokio::task::spawn_blocking(move || crate::export::report(&a)).await?))
+}
+/// What's on this phone, by show, manga or album.
+async fn storage_here(State(app): State<App>, q: Q) -> R {
+    let (a, l) = (app.clone(), qs(&q, "label").map(str::to_string));
+    Ok(Json(json!(tokio::task::spawn_blocking(move || crate::export::here(&a, l.as_deref())).await?)))
 }
 async fn storage_clean(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(b): Json<Value>) -> R {
     pc_only(local)?;

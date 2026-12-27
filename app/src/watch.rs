@@ -414,13 +414,16 @@ fn fetch_all(engine: &lumen::Embedded, key: &str) -> Option<ShelfData> {
     let q = |status: Option<&str>, sort: &str, limit: i64| ItemQuery {
         section: None, q: None, source: None, status: status.map(String::from), sort: Some(sort.into()), limit: Some(limit),
     };
-    let sources = || db.sources().unwrap_or_default();
+    // Without internet the rows are what's on the phone: all of a row is too.
+    let off = crate::net::off();
+    let sources = || { let mut l = db.sources().unwrap_or_default(); if off { l.retain(|s| s.downloaded > 0); } l };
     let (title, kind, cards): (&str, &'static str, Vec<CardData>) = match key {
-        "continue" => ("Continue watching", "video", going_on(engine, 300)),
+        "continue" => ("Continue watching", "video", going_on(engine, 300).into_iter().filter(|c| !off || c.offline).collect()),
+        "recent" if off => ("Everything on your phone", "video", db.items(&q(Some("downloaded"), "added", 2000)).unwrap_or_default().iter().map(item_card).collect()),
         "list" => ("Your list", "poster", listed(engine, 2000)),
         "recent" => ("Recently added", "video", added(db.items(&q(None, "added", 2000)).unwrap_or_default(), 1000).iter().map(item_card).collect()),
-        "shows" => ("Shows", "poster", sources().iter().filter(|s| s.kind == "show").map(source_card).collect()),
-        "movies" => ("Movies", "poster", sources().iter().filter(|s| s.kind == "movie").map(source_card).collect()),
+        "shows" => (if off { "Shows on your phone" } else { "Shows" }, "poster", sources().iter().filter(|s| s.kind == "show").map(source_card).collect()),
+        "movies" => (if off { "Movies on your phone" } else { "Movies" }, "poster", sources().iter().filter(|s| s.kind == "movie").map(source_card).collect()),
         "own" => (OWN, "video", sources().iter().filter(|s| s.kind == "local").map(source_card).collect()),
         "sources" => ("Channels, courses & podcasts", "video", sources().iter().filter(|s| other(s)).map(source_card).collect()),
         _ => return None,

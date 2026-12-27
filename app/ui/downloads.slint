@@ -128,13 +128,13 @@ component JobRow inherits Rectangle {
             if root.job.status == "error": IconButton { icon: Icons.refresh; y: (parent.height - self.height) / 2; clicked => { root.retry(); } }
             if !root.torrent && (root.job.status == "running" || root.job.status == "queued" || root.job.status == "paused"): IconButton { icon: Icons.close; y: (parent.height - self.height) / 2; clicked => { root.cancel(); } }
             if !root.torrent && (root.job.status == "error" || root.job.status == "done" || root.job.status == "cancelled"): IconButton { icon: Icons.close; y: (parent.height - self.height) / 2; clicked => { root.remove(); } }
-            if root.torrent: IconButton { icon: Icons.delete; y: (parent.height - self.height) / 2; clicked => { root.remove(); } }
+            if root.torrent && root.job.status != "yours": IconButton { icon: Icons.delete; y: (parent.height - self.height) / 2; clicked => { root.remove(); } }
         }
     }
 }
 
 /// Rows of a list that can be a thousand long. Only the ones on the screen exist.
-component JobList inherits Rectangle {
+export component JobList inherits Rectangle {
     in property <[Job]> jobs;
     in property <bool> torrent;
     in property <length> top-at;      // where the list begins on the screen

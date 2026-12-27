@@ -651,6 +651,8 @@ export component SectionHeader inherits Rectangle {
     in property <bool> more: true;
     callback more-clicked;
     height: 48px;
+    // (the whole line, not only the arrow: that's a small thing to hit)
+    if root.more: TouchArea { clicked => { root.more-clicked(); } StateLayer { x: 6px; width: parent.width - 12px; border-radius: 16px; pressed: parent.pressed; } }
     HorizontalLayout {
         padding-left: Theme.margin;
         padding-right: 4px;
@@ -671,7 +673,6 @@ export component SectionHeader inherits Rectangle {
                 height: 24px;
                 colorize: Theme.on-surface-variant;
             }
-            TouchArea { clicked => { root.more-clicked(); } }
         }
     }
 }

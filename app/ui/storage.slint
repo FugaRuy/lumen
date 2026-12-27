@@ -3,7 +3,8 @@
 import { Boxes } from "components.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Art, IconButton, Label, TopBar, ListHeader, ListRow, TextButton, LinearProgress, Dialog, StateLayer, Page } from "components.slint";
+import { JobList, Job } from "downloads.slint";
+import { Chip, EmptyState, Art, IconButton, Label, TopBar, ListHeader, ListRow, TextButton, LinearProgress, Dialog, StateLayer, Page } from "components.slint";
 
 export struct StoreRow {
     key: string,        // what the action acts on (cleanup id / item id)
@@ -30,14 +31,26 @@ export global StorageState {
     callback export(string);         // "video" | "music" | "read"
     callback back();
     callback clean(string);          // cleanup id
-    callback remove-file(string);    // item id
+    callback remove-file(string);    // item ids, with commas
+    // What's here of one kind: a page of its own.
+    in-out property <string> kind;       // "Videos"; "" = closed
+    in-out property <string> kind-line;  // "9 files, 74 MB"
+    in-out property <[Job]> here;        // rows: a show (opens), its files
+    in-out property <int> order;         // 0 biggest, 1 newest, 2 A to Z
+    callback look(string, string);       // which kind, and what it's called
+    callback sort(int);
+    callback here-open(int);             // row
+    callback here-remove(int);
 }
 
 /// One kind of thing that takes room.
 component UseTile inherits Rectangle {
     in property <StoreRow> k;
+    callback clicked();
     border-radius: 22px;
     background: Theme.on-surface.with-alpha(0.06);
+    StateLayer { border-radius: 22px; pressed: ta.pressed; }
+    ta := TouchArea { enabled: root.k.key != ""; clicked => { root.clicked(); } }
     VerticalLayout {
         padding-top: 12px; padding-left: 6px; padding-right: 6px;
         alignment: start;
@@ -109,7 +122,7 @@ export component StorageScreen inherits Page {
                         property <int> n: r * 3 + c;
                         width: (root.width - 52px) / 3;
                         height: 122px;
-                        if self.n < StorageState.kinds.length: UseTile { width: parent.width; height: parent.height; k: StorageState.kinds[parent.n]; }
+                        if self.n < StorageState.kinds.length: UseTile { width: parent.width; height: parent.height; k: StorageState.kinds[parent.n]; clicked => { StorageState.look(self.k.key, self.k.title); } }
                     }
                 }
 
@@ -142,6 +155,38 @@ export component StorageScreen inherits Page {
                     headline: e.title;
                     supporting: e.sub;
                     clicked => { StorageState.export(e.key); }
+                }
+            }
+        }
+    }
+
+    if StorageState.kind != "": Page {
+        TouchArea { }
+        VerticalLayout {
+            TopBar { title: StorageState.kind; top-inset: root.top-inset; back: true; back-clicked => { StorageState.kind = ""; } }
+            HorizontalLayout {
+                padding-left: 16px; padding-right: 16px; padding-bottom: 8px;
+                spacing: 8px;
+                alignment: start;
+                Chip { text: "Biggest"; selected: StorageState.order == 0; clicked => { StorageState.sort(0); } }
+                Chip { text: "Newest"; selected: StorageState.order == 1; clicked => { StorageState.sort(1); } }
+                Chip { text: "A to Z"; selected: StorageState.order == 2; clicked => { StorageState.sort(2); } }
+            }
+            hf := Flickable {
+                vertical-stretch: 1;
+                content-height: hc.preferred-height;
+                hc := VerticalLayout {
+                    padding-bottom: root.bottom-inset + 24px;
+                    HorizontalLayout { padding-left: 16px; Label { text: StorageState.kind-line; height: 36px; font-size: Type.body-medium; color: Theme.on-surface-variant; vertical-alignment: center; } }
+                    JobList {
+                        jobs: StorageState.here;
+                        torrent: true;
+                        top-at: hf.content-y + self.y;
+                        seen: hf.height;
+                        open(i, j) => { StorageState.here-open(i); }
+                        remove(i, j) => { StorageState.here-remove(i); }
+                    }
+                    if StorageState.here.length == 0: EmptyState { height: 360px; icon: Icons.download; title: "Nothing here"; body: "What you download is listed here."; }
                 }
             }
         }

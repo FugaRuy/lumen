@@ -488,7 +488,11 @@ const BACK: [(&str, fn(&AppWindow) -> bool); 35] = [
     ("StoreScreen", |ui| ui.global::<StoreState>().get_open() && { ui.global::<StoreState>().invoke_back(); true }),
     ("AddScreen", |ui| ui.global::<AddState>().get_open() && { ui.global::<AddState>().invoke_back(); true }),
     ("PickScreen", pick::back),
-    ("StorageScreen", |ui| ui.global::<StorageState>().get_open() && { ui.global::<StorageState>().set_open(false); true }),
+    ("StorageScreen", |ui| ui.global::<StorageState>().get_open() && {
+        let s = ui.global::<StorageState>();
+        if s.get_kind() != "" { s.set_kind("".into()); } else { s.set_open(false); }
+        true
+    }),
     ("DownloadsScreen", |ui| ui.global::<DownloadsState>().get_open_page() && { ui.global::<DownloadsState>().set_open_page(false); true }),
     ("GridScreen", |ui| ui.global::<GridState>().get_open() && { ui.global::<GridState>().set_open(false); true }),
     ("SearchScreen", |ui| ui.global::<SearchState>().get_open() && { discover::close(ui); true }),
