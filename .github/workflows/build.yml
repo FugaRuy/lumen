@@ -36,6 +36,8 @@ jobs:
           cargo build --release --no-default-features && python3 tests/fetch_e2e.py target/release/lumen
           python3 tests/new_link.py target/release/lumen
           bash tests/track_e2e.sh target/release/lumen
+          # (what a site doesn't give in pieces goes with yt-dlp, as on the phone)
+          python3 -m pip install -q --break-system-packages yt-dlp
           python3 tests/many_downloads.py target/release/lumen 40
       - name: Casting, from finding a device to the end of an episode (a pretend Chromecast and a pretend TV)
         timeout-minutes: 10
