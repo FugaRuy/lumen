@@ -590,7 +590,7 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
     match own {
         Ok(Some(file)) => return done(file).await,
         Ok(None) => {}
-        Err(e) if e.to_string() == crate::fetch::FULL => return Err(e),
+        Err(e) if crate::fetch::is_final(&e.to_string()) => return Err(e),
         Err(e) => eprintln!("  download {}: {e:#}. Now with yt-dlp", item.title),
     }
     app.jobs.update(job.id, |j| { j.stage = "getting ready".into(); j.progress = 0.0; (j.speed, j.eta) = Default::default(); });

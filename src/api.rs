@@ -538,6 +538,9 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
         still_there(&app, &it.url, &d).await?;
         extra = json!({ "headers": d["headers"] });
         it.url.clone()
+    } else if watched_only(&it) && it.url.starts_with("http") && yt_id.is_none() {
+        // (from a backup: the link stayed behind on purpose, it can hold a key. The player looks for a new one)
+        return Err(anyhow::anyhow!("this link has run out. Open the movie or show again and pick a source").into());
     } else if it.url.starts_with("file:") {
         // (nothing is forgotten: it may be on a card that's out for a moment)
         let name = it.file.rsplit('/').next().unwrap_or("").to_string();

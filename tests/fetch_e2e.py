@@ -38,7 +38,7 @@ class H(http.server.BaseHTTPRequestHandler):
         q = json.loads(s.rfile.read(int(s.headers["content-length"]))); ep = s.path.split("/v1/")[1].split("?")[0]; time.sleep(0.15)
         if ep == "visitor_id": return s.out(json.dumps({"responseContext": {"visitorData": "V"}}).encode())
         if ep == "next": return s.out(json.dumps({"x": [{"chapterRenderer": {"title": {"simpleText": t}, "timeRangeStartMillis": a * 1000}} for a, t in ((0, "Hello"), (60, "The middle"), (150, "The end"))] * 2}).encode())
-        if ep == "search": return s.out(json.dumps({"c": [{"musicResponsiveListItemRenderer": {"flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Found"}]}}}], "playlistItemData": {"videoId": "vidfound001"}}}]}).encode())
+        if ep == "search": return s.out(json.dumps({"c": [{"musicResponsiveListItemRenderer": {"flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Something"}]}}}, {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "The Low Tide"}]}}}], "playlistItemData": {"videoId": "vidfound001"}}}]}).encode())
         if ep != "player": return s.out(b"{}")
         i, c = q["videoId"], q["context"]["client"]["clientName"]
         if i.startswith("refuse") or c != "VISIONOS": return s.out(json.dumps({"playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "Sign in to confirm you’re not a bot"}}).encode())

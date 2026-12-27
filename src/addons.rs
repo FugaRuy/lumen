@@ -506,6 +506,23 @@ pub async fn ready(app: &App, st: &Value, title: &str) -> Result<()> {
     Ok(())
 }
 
+/// A film or episode whose link has run out: another link for the same one, best first, that does answer. It takes its place.
+pub async fn new_link(app: &App, it: &crate::db::Item) -> Option<crate::db::Item> {
+    let (typ, id) = (it.meta_type.as_deref().filter(|t| !t.is_empty())?, it.meta_id.as_deref().filter(|t| !t.is_empty())?);
+    forget_streams(app, id);
+    let found = streams(app, typ, id).await;
+    let mut tried = 0;
+    for st in found["streams"].as_array().into_iter().flatten().filter(|x| s(x, "kind") == "direct" && x["attrs"]["cam"] != true && s(x, "url") != it.url) {
+        tried += 1;
+        if tried > 5 { break; }
+        if ready(app, st, &it.title).await.is_err() || !app.db.set_url(it.id, &s(st, "url")) { continue; }
+        app.db.set_kv(&format!("direct:{}", it.id), &needs(st).to_string());
+        eprintln!("  a new link for {}", it.title);
+        return app.db.item(it.id);
+    }
+    None
+}
+
 /// What a link from an add-on needs to work: what its site wants to be told, and the subtitles that came with it.
 fn needs(st: &Value) -> Value {
     let headers: serde_json::Map<String, Value> = st["behaviorHints"]["proxyHeaders"]["request"].as_object().into_iter().flatten()

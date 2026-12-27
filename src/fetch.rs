@@ -247,6 +247,7 @@ fn unfinished(app: &App, item: i64, dir: &Path) -> Result<PathBuf> {
 }
 
 /// Where it goes. `name`: a tidy name for a song; otherwise it gets the video's own.
+#[derive(Clone)]
 pub struct Place<'a> { pub dir: &'a Path, pub name: Option<String> }
 
 /// Gets an item. None: not something this can do (another site, a live video, YouTube only gives the small file): yt-dlp's turn.
@@ -259,7 +260,16 @@ pub async fn run(app: &App, job: &Job, item: &Item, preset: &Preset, to: Place<'
     let id = yt::video_id(&item.url);
     match id {
         Some(id) => youtube(app, job, item, &id, w, to).await,
-        None if item.url.starts_with("http") => plain(app, job, item, w, to, direct).await,
+        None if item.url.starts_with("http") => match plain(app, job, item, w, to.clone(), direct).await {
+            // Links from add-ons work for a few hours or days. A new one for the same film, and then that one.
+            Err(e) if e.to_string() == GONE => {
+                app.jobs.update(job.id, |j| j.stage = "looking for a new link".into());
+                let Some(new) = crate::addons::new_link(app, item).await else { bail!(NO_LINK) };
+                let how = crate::addons::direct(app, new.id).unwrap_or(Value::Null);
+                plain(app, job, &new, w, to, &how).await
+            }
+            r => r,
+        },
         None => Ok(None),
     }
 }
@@ -358,11 +368,16 @@ async fn youtube(app: &App, job: &Job, item: &Item, id: &str, w: Wish, to: Place
     Ok(Some(out))
 }
 
+const GONE: &str = "this link has run out";
+/// Nobody else can get it either: yt-dlp isn't asked.
+pub const NO_LINK: &str = "the link for this doesn't work any more, and your add-ons have no other one. Open it and pick a source";
+pub fn is_final(e: &str) -> bool { e == FULL || e == NO_LINK || e.ends_with("isn't on YouTube Music") }
 /// A link that is a file: an add-on's movie, a podcast episode. It stays as it is.
 async fn plain(app: &App, job: &Job, item: &Item, w: Wish, to: Place<'_>, direct: &Value) -> Result<Option<PathBuf>> {
     let headers: Vec<(String, String)> = direct["headers"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
     let src = Src::new(app, &item.url, "", None, headers);
     let r = tokio::time::timeout(Duration::from_secs(12), src.ask(&item.url, "").header("Range", "bytes=0-0").send()).await.map_err(|_| anyhow!("no answer"))??;
+    if item.meta_id.is_some() && matches!(r.status().as_u16(), 401 | 403 | 404 | 410) { bail!(GONE); }
     if r.status() != reqwest::StatusCode::PARTIAL_CONTENT { return Ok(None); } // (it can't give pieces, or it's a page)
     let h = |k: &str| r.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let Some(len) = h("content-range").rsplit('/').next().and_then(|t| t.trim().parse::<u64>().ok()).filter(|l| *l > 0) else { return Ok(None) };

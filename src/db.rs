@@ -920,6 +920,8 @@ impl Db {
         let _ = c.execute("UPDATE items SET thumb=CASE WHEN ?2='' THEN thumb ELSE ?2 END, album=CASE WHEN album='' THEN ?3 ELSE album END, artist=CASE WHEN artist='' THEN ?4 ELSE artist END, duration=COALESCE(?5, duration) WHERE id=?1",
             params![id, s("thumb"), s("album"), s("artist"), seconds]);
     }
+    /// Another address for the same thing. False: something else has that one.
+    pub fn set_url(&self, id: i64, url: &str) -> bool { self.c().execute("UPDATE items SET url=?2 WHERE id=?1", params![id, url]).is_ok() }
     /// What a song is called, when a list only had its number.
     pub fn set_named(&self, id: i64, title: &str, artist: &str, thumb: &str) {
         let _ = self.c().execute("UPDATE items SET title=?2, artist=?3, thumb=CASE WHEN thumb='' THEN ?4 ELSE thumb END WHERE id=?1", params![id, crate::links::one_line(title), crate::links::one_line(artist), thumb]);

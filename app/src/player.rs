@@ -595,7 +595,7 @@ fn youtube_id(id: i64) -> Option<String> { crate::ENGINE.get()?.app.db.item(id).
 fn new_source(ui: &AppWindow, id: i64) -> bool {
     static TRIED: Mutex<Option<(String, Instant, u8)>> = Mutex::new(None);
     let Some(engine) = crate::ENGINE.get() else { return false };
-    let Some(it) = engine.app.db.item(id).filter(|_| !crate::net::off() && lumen::addons::direct(&engine.app, id).is_some()) else { return false };
+    let Some(it) = engine.app.db.item(id).filter(|i| !crate::net::off() && (lumen::addons::direct(&engine.app, id).is_some() || i.url.starts_with("http") && lumen::yt::video_id(&i.url).is_none())) else { return false };
     let (Some(typ), Some(vid)) = (it.meta_type.clone(), it.meta_id.clone()) else { return false };
     let mut t = TRIED.lock();
     let n = t.as_ref().filter(|t| t.0 == vid && t.1.elapsed() < Duration::from_secs(180)).map_or(0, |t| t.2);
