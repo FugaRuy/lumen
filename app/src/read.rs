@@ -1071,7 +1071,7 @@ fn page_menu(ui: &AppWindow, what: &str, i: i32) {
             if read < list.len() { rows.push(row("read", ic.get_done_all(), "Mark everything as read")); }
             if read > 0 { rows.push(row("unread", ic.get_visibility_off(), "Mark everything as unread")); }
             if list.iter().any(|r| r["status"] == "done") { rows.push(row("export", ic.get_folder_open(), "Save copies in Downloads")); }
-            if manga && !local && engine().is_some_and(|e| crate::tracking::there(&e.app)) { rows.push(row("track", ic.get_sync(), "Tracking")); }
+            if manga && s("kind") != "shelf" && !s("url").starts_with("lumen:") && engine().is_some_and(|e| crate::tracking::there(&e.app)) { rows.push(row("track", ic.get_sync(), "Tracking")); }
             if manga && !local { rows.push(row("site", ic.get_public(), "Open its page on the web")); }
             if manga { rows.push(row("move", ic.get_swap_horiz(), "Move to another source")); }
             let sp = ui.global::<crate::SpaceState>();

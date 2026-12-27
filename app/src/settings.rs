@@ -332,7 +332,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
                 else { v.push(action(&format!("page:track-{id}"), name, if !err.is_empty() { err } else { match id { "trakt" => "Movies and shows", _ => "Anime and manga" } }, "Connect", false)); }
             }
             if track.as_array().is_some_and(|a| a.iter().any(|t| t["connected"] == true)) {
-                v.push(action("track-sync", "Sync now", "Sends what you've watched and read", "Sync", false));
+                v.push(action("track-sync", "Sync now", "Sends what you watched and read here, and marks what you finished somewhere else", "Sync", false));
             }
             "Accounts"
         }
@@ -685,9 +685,10 @@ pub fn wire(ui: &AppWindow) {
                 });
             }
             "track-sync" => {
+                crate::toast(w.clone(), "Syncing…".into());
                 crate::rt().spawn(async move {
                     match engine.call("POST", "/api/track/sync", None).await {
-                        Ok(_) => crate::toast(w.clone(), "Synced".into()),
+                        Ok(v) => crate::toast(w.clone(), match v["marked"].as_i64().unwrap_or(0) { 0 => "Everything is up to date".into(), 1 => "Done. 1 thing you finished somewhere else is marked".into(), n => format!("Done. {n} things you finished somewhere else are marked") }),
                         Err(e) => crate::toast(w.clone(), format!("Couldn't sync: {e}")),
                     }
                 });

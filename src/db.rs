@@ -561,6 +561,13 @@ impl Db {
         }
         items
     }
+    /// Watched somewhere else. What's marked here already keeps its date.
+    pub fn also_seen<'a>(&self, metas: impl IntoIterator<Item = &'a String>) {
+        let mut c = self.c();
+        let Ok(t) = c.transaction() else { return };
+        for m in metas { let _ = t.execute("INSERT OR IGNORE INTO seen(meta_id, at) VALUES(?1, ?2)", params![m, now()]); }
+        let _ = t.commit();
+    }
     /// Is this a movie or an episode?
     pub fn is_title(&self, id: i64) -> bool { self.c().query_row("SELECT meta_id IS NOT NULL FROM items WHERE id=?1", params![id], |r| r.get::<_, bool>(0)).unwrap_or(false) }
     /// Movies and episodes that are being downloaded, or wait for it.

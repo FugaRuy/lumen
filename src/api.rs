@@ -1759,8 +1759,8 @@ async fn track_link_refresh(State(app): State<App>, Path(id): Path<i64>) -> R {
     Ok(Json(json!({ "marked": crate::track::refresh_link(&app, id, true).await? })))
 }
 async fn track_sync(State(app): State<App>) -> R {
-    crate::track::flush(&app).await;
-    Ok(Json(json!({ "waiting": crate::track::waiting(&app) })))
+    let marked = crate::track::everything(&app).await?;
+    Ok(Json(json!({ "waiting": crate::track::waiting(&app), "marked": marked })))
 }
 async fn track_trakt_pull(State(app): State<App>) -> R {
     crate::track::flush(&app).await;

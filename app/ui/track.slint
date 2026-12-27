@@ -1,7 +1,7 @@
 // "Tracking" of one manga or show: what AniList and MyAnimeList have of it, and which title it is there (app/src/tracking.rs).
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Label, StateLayer, Chip, IconButton, TextButton, FilledButton, TextField, LinearProgress } from "components.slint";
+import { Label, StateLayer, Chip, IconButton, TextButton, FilledButton, TextField, LinearProgress, Dialog, Boxes } from "components.slint";
 
 export struct TrackSvc {
     svc: string,        // anilist | mal
@@ -11,7 +11,7 @@ export struct TrackSvc {
     status: int,        // which of the chips; -1 = none
     progress: int,
     total: int,         // 0 = nobody knows
-    score: int,         // 0 = none
+    score: float,       // 0 = none
     said: string,       // what's wrong, or that it waits for the internet
 }
 export struct TrackHit { title: string, sub: string }
@@ -35,6 +35,10 @@ export global TrackState {
     callback pick(int);
     callback set-status(int, int);
     callback step(int, string, int);
+    callback set-number(int, string, string);   // typed: the link, progress | score, what
+    in-out property <int> typing;           // the link it's for
+    in-out property <string> typing-what;   // progress | score
+    in-out property <string> typed;
     callback stop(int);
     callback web(int);
 }
@@ -44,12 +48,14 @@ component Steps inherits Rectangle {
     in property <string> value;
     callback less;
     callback more;
+    in property <bool> types;
+    callback type;
     height: 48px;
     Label { x: 24px; y: (parent.height - self.height) / 2; text: root.title; font-size: Type.body-large; }
     HorizontalLayout {
         x: parent.width - self.preferred-width - 12px; width: self.preferred-width;
         IconButton { icon: Icons.expand-more; ink: Theme.primary; clicked => { root.less(); } }
-        Rectangle { width: 76px; Label { width: parent.width; height: parent.height; text: root.value; horizontal-alignment: center; vertical-alignment: center; font-size: Type.body-large; font-weight: Type.medium; } }
+        Rectangle { width: 84px; if root.types: Rectangle { y: 7px; height: 34px; border-radius: 17px; background: tt.pressed ? Theme.surface-container-highest : Theme.surface-container-high; } tt := TouchArea { enabled: root.types; clicked => { root.type(); } } Label { width: parent.width; height: parent.height; text: root.value; horizontal-alignment: center; vertical-alignment: center; font-size: Type.body-large; font-weight: Type.medium; } }
         IconButton { icon: Icons.expand-less; ink: Theme.primary; clicked => { root.more(); } }
     }
 }
@@ -100,10 +106,12 @@ export component TrackSheet inherits Rectangle {
                         chips := Flickable {
                             height: 40px;
                             content-width: cl.preferred-width;
+                            // (the one that's on is in sight)
+                            content-x: s.status >= 3 ? min(0px, self.width - self.content-width) : 0px;
                             cl := HorizontalLayout { padding-left: 24px; padding-right: 24px; spacing: 8px; alignment: start; for t[i] in TrackState.statuses: Chip { text: t; selected: s.status == i; clicked => { TrackState.set-status(s.link, i); } } }
                         }
-                        Steps { title: TrackState.unit; value: s.progress + (s.total > 0 ? " / " + s.total : ""); less => { TrackState.step(s.link, "progress", -1); } more => { TrackState.step(s.link, "progress", 1); } }
-                        Steps { title: "Your score"; value: s.score > 0 ? s.score + " / 10" : "None"; less => { TrackState.step(s.link, "score", -1); } more => { TrackState.step(s.link, "score", 1); } }
+                        Steps { title: TrackState.unit; value: s.progress + (s.total > 0 ? " / " + s.total : ""); less => { TrackState.step(s.link, "progress", -1); } more => { TrackState.step(s.link, "progress", 1); } types: true; type => { TrackState.typing = s.link; TrackState.typing-what = "progress"; TrackState.typed = s.progress; Boxes.open = "track-number"; } }
+                        Steps { title: "Your score"; value: s.score > 0 ? s.score + " / 10" : "None"; less => { TrackState.step(s.link, "score", -1); } more => { TrackState.step(s.link, "score", 1); } types: true; type => { TrackState.typing = s.link; TrackState.typing-what = "score"; TrackState.typed = s.score > 0 ? s.score : ""; Boxes.open = "track-number"; } }
                         if s.said != "": HorizontalLayout { padding-left: 24px; padding-right: 24px; padding-bottom: 4px; Label { text: s.said; font-size: Type.body-small; color: Theme.on-surface-variant; wrap: word-wrap; } }
                         HorizontalLayout {
                             padding-left: 12px; padding-right: 12px; alignment: start;
@@ -143,5 +151,12 @@ export component TrackSheet inherits Rectangle {
                 }
             }
         }
+    }
+    if Boxes.open == "track-number": Dialog {
+        title: TrackState.typing-what == "score" ? "Your score, up to 10" : TrackState.unit;
+        confirm: "Save";
+        confirmed => { Boxes.open = ""; TrackState.set-number(TrackState.typing, TrackState.typing-what, TrackState.typed); }
+        dismissed => { Boxes.open = ""; }
+        TextField { input-type: TrackState.typing-what == "score" ? InputType.decimal : InputType.number; text <=> TrackState.typed; init => { self.select-input(); } accepted(t) => { Boxes.open = ""; TrackState.set-number(TrackState.typing, TrackState.typing-what, t); } }
     }
 }

@@ -9,8 +9,7 @@ use crate::{db::now, App};
 use anyhow::{anyhow, bail, Context, Result};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
-use parking_lot::Mutex;
-use std::{collections::HashMap, sync::OnceLock, time::Duration};
+use std::{sync::OnceLock, time::Duration};
 
 pub const SERVICES: &[(&str, &str)] = &[("anilist", "AniList"), ("mal", "MyAnimeList"), ("trakt", "Trakt")];
 /// The services' addresses. LUMEN_TRACK_MOCK points them all at a test server instead.
@@ -100,12 +99,6 @@ fn random_hex(n: usize) -> String {
     crate::auth::hex(&b)
 }
 
-/// Sign-in attempts waiting for the browser to come back (state → (service, PKCE verifier)).
-fn pending() -> &'static Mutex<HashMap<String, (String, String)>> {
-    static P: OnceLock<Mutex<HashMap<String, (String, String)>>> = OnceLock::new();
-    P.get_or_init(Default::default)
-}
-
 /// Start signing in. AniList / MAL: a page to open in the browser. Trakt: a code to type at trakt.tv/activate.
 pub async fn connect(app: &App, svc: &str) -> Result<Value> {
     let a = acct(app, svc);
@@ -117,7 +110,8 @@ pub async fn connect(app: &App, svc: &str) -> Result<Value> {
         "mal" => {
             let state = random_hex(12);
             let verifier = random_hex(48); // 96 characters, plain PKCE (what MAL supports)
-            pending().lock().insert(state.clone(), ("mal".into(), verifier.clone()));
+            // (kept in the library: Android may close Lumen while the browser is open)
+            app.db.set_kv("track:pending", &format!("{state}:{verifier}:{}", now()));
             Ok(json!({ "url": format!("{}/v1/oauth2/authorize?response_type=code&client_id={}&state={state}&code_challenge={verifier}&code_challenge_method=plain&redirect_uri={}", base("mal-web"), enc(&id), enc(&redirect(app, "mal"))) }))
         }
         "trakt" => {
@@ -180,7 +174,12 @@ pub async fn anilist_token(app: &App, token: &str) -> Result<String> {
 }
 
 pub async fn mal_callback(app: &App, code: &str, state: &str) -> Result<String> {
-    let (_, verifier) = pending().lock().remove(state).ok_or_else(|| anyhow!("This sign-in link is old. Press Connect again in Lumen"))?;
+    let kept = app.db.kv("track:pending").unwrap_or_default();
+    let verifier = match kept.split(':').collect::<Vec<_>>()[..] {
+        [st, v, at] if st == state && now() - at.parse::<i64>().unwrap_or(0) < 1800 => v.to_string(),
+        _ => bail!("This sign-in link is old. Press Connect again in Lumen"),
+    };
+    app.db.set_kv("track:pending", "");
     let a = acct(app, "mal");
     let mut form = vec![("client_id", s(&a, "client_id")), ("grant_type", "authorization_code".into()), ("code", code.to_string()),
                         ("redirect_uri", redirect(app, "mal")), ("code_verifier", verifier)];
@@ -227,11 +226,25 @@ fn disconnect_with(app: &App, svc: &str, msg: &str) {
     save_acct(app, svc, &a);
 }
 
+/// Is it time for a new token? Trakt's last a day, MyAnimeList's a month (and when that's over you'd have to sign in again,
+/// so a new one is asked for long before).
+fn wants_new(a: &Value, svc: &str) -> bool {
+    let left = a["expires"].as_i64().unwrap_or(i64::MAX).saturating_sub(now());
+    !s(a, "refresh").is_empty() && left < if svc == "mal" { 15 * 86400 } else { 3600 }
+}
 async fn refresh_if_needed(app: &App, svc: &str) -> Result<()> {
+    if s(&acct(app, svc), "token").is_empty() { bail!("{} isn't connected", name(svc)); }
+    if !wants_new(&acct(app, svc), svc) { return Ok(()); }
+    // One at a time: a token can only be exchanged once, and the second to try would sign you out.
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE.lock().await;
     let a = acct(app, svc);
     if s(&a, "token").is_empty() { bail!("{} isn't connected", name(svc)); }
-    let exp = a["expires"].as_i64().unwrap_or(i64::MAX);
-    if exp - now() > 86400 || s(&a, "refresh").is_empty() { return Ok(()); }
+    if !wants_new(&a, svc) { return Ok(()); }
+    let still_good = a["expires"].as_i64().unwrap_or(0) > now() + 60;
+    match new_token(app, svc, a).await { Err(e) if still_good && !e.to_string().contains("signed you out") => { eprintln!("tracking: no new token yet: {}", crate::words::once(&e.to_string())); Ok(()) } r => r }
+}
+async fn new_token(app: &App, svc: &str, a: Value) -> Result<()> {
     let r = match svc {
         "mal" => {
             let mut form = vec![("client_id", s(&a, "client_id")), ("grant_type", "refresh_token".into()), ("refresh_token", s(&a, "refresh"))];
@@ -395,7 +408,7 @@ pub fn links_json(app: &App, source_id: i64) -> Value {
     let v: Vec<Value> = st.query_map(params![source_id], |r| Ok(json!({
         "id": r.get::<_, i64>(0)?, "season": r.get::<_, i64>(1)?, "service": r.get::<_, String>(2)?, "kind": r.get::<_, String>(3)?, "remote_id": r.get::<_, i64>(4)?,
         "title": r.get::<_, String>(5)?, "cover": r.get::<_, String>(6)?, "url": r.get::<_, String>(7)?, "total": r.get::<_, i64>(8)?, "status": r.get::<_, String>(9)?,
-        "progress": r.get::<_, f64>(10)?, "score": r.get::<_, f64>(11)?, "waiting": r.get::<_, i64>(12)? == 1, "synced_at": r.get::<_, i64>(13)?, "error": r.get::<_, String>(14)?,
+        "progress": r.get::<_, f64>(10)?, "score": r.get::<_, f64>(11)?, "waiting": r.get::<_, i64>(12)? > 0, "synced_at": r.get::<_, i64>(13)?, "error": r.get::<_, String>(14)?,
     }))).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default();
     Value::Array(v)
 }
@@ -520,16 +533,19 @@ async fn sync_one(app: &App, l: &Link, pull: bool) -> Result<usize> {
     if local > remote.progress {
         e.progress = local;
         e.status = if total > 0 && local >= total as f64 { "completed".into() }
-            else if remote.status.is_empty() || remote.status == "planning" || remote.status == "paused" || remote.status == "dropped" { "current".into() }
-            else if remote.status == "completed" { "repeating".into() } else { remote.status.clone() };
+            else if remote.status.is_empty() || remote.status == "planning" || remote.status == "paused" || remote.status == "dropped"
+                || remote.status == "completed" { "current".into() } // (there's more of it now than when you finished it)
+            else { remote.status.clone() };
         save_entry(app, &l.service, &l.kind, l.remote_id, &e).await?;
     } else if remote.status.is_empty() {
         // Linking something new: put it on your list.
         e.status = if local > 0.0 { "current".into() } else { "planning".into() };
         save_entry(app, &l.service, &l.kind, l.remote_id, &e).await?;
     }
-    let _ = app.db.conn().execute("UPDATE track_links SET status=?2, progress=?3, score=?4, total=?5, dirty=0, synced_at=?6, error='' WHERE id=?1",
-        params![l.id, e.status, e.progress, e.score, total, now()]);
+    // (you may have read on while it was being sent: then it goes once more)
+    let more = local_progress(app, l) > local.max(remote.progress);
+    let _ = app.db.conn().execute("UPDATE track_links SET status=?2, progress=?3, score=?4, total=?5, dirty=?7, synced_at=?6, error='' WHERE id=?1",
+        params![l.id, e.status, e.progress, e.score, total, now(), more as i64]);
     Ok(marked)
 }
 
@@ -543,10 +559,10 @@ pub async fn edit(app: &App, id: i64, status: Option<&str>, progress: Option<f64
     let _ = app.db.conn().execute("UPDATE track_links SET status=?2, progress=?3, score=?4 WHERE id=?1", params![id, e.status, e.progress, e.score]);
     if let Err(err) = save_entry(app, &l.service, &l.kind, l.remote_id, &e).await {
         // Offline: remember it and try again later. (Progress is re-sent from your library anyway.)
-        let _ = app.db.conn().execute("UPDATE track_links SET dirty=2, error=?2 WHERE id=?1", params![id, err.to_string()]);
+        let _ = app.db.conn().execute("UPDATE track_links SET dirty=dirty|2, error=?2 WHERE id=?1", params![id, err.to_string()]);
         return Err(err);
     }
-    let _ = app.db.conn().execute("UPDATE track_links SET dirty=0, synced_at=?2, error='' WHERE id=?1", params![id, now()]);
+    let _ = app.db.conn().execute("UPDATE track_links SET dirty=dirty&1, synced_at=?2, error='' WHERE id=?1", params![id, now()]);
     Ok(())
 }
 
@@ -571,7 +587,7 @@ pub fn watched(app: &App, ids: &[i64]) {
     }
     let mut any = trakt;
     for s in sources {
-        any |= app.db.conn().execute("UPDATE track_links SET dirty=1 WHERE source_id=?1 AND dirty=0", params![s]).unwrap_or(0) > 0;
+        any |= app.db.conn().execute("UPDATE track_links SET dirty=dirty|1 WHERE source_id=?1", params![s]).unwrap_or(0) > 0;
     }
     if any {
         let app = app.clone();
@@ -593,11 +609,13 @@ pub async fn flush(app: &App) {
     for (id, kind) in dirty {
         let Some(l) = link(app, id) else { continue };
         if !connected(app, &l.service) { continue; }
-        let res = if kind == 2 {
-            // a change you made by hand while offline
-            save_entry(app, &l.service, &l.kind, l.remote_id, &Entry { status: l.status.clone(), progress: l.progress, score: l.score, total: l.total }).await
-                .map(|_| { let _ = app.db.conn().execute("UPDATE track_links SET dirty=1 WHERE id=?1", params![id]); })
-        } else { sync_one(app, &l, false).await.map(|_| ()) };
+        // (what you changed by hand while offline, then what you watched since)
+        let mut res = Ok(());
+        if kind & 2 != 0 {
+            res = save_entry(app, &l.service, &l.kind, l.remote_id, &Entry { status: l.status.clone(), progress: l.progress, score: l.score, total: l.total }).await
+                .map(|_| { let _ = app.db.conn().execute("UPDATE track_links SET dirty=dirty&1, error='' WHERE id=?1", params![id]); });
+        }
+        if kind & 1 != 0 && res.is_ok() { res = sync_one(app, &l, false).await.map(|_| ()); }
         if let Err(e) = res {
             let _ = app.db.conn().execute("UPDATE track_links SET error=?2 WHERE id=?1", params![id, e.to_string()]);
             if is_offline(&e) { break; }
@@ -634,14 +652,16 @@ pub fn trakt_body(items: &[(String, i64)], when: &[i64]) -> Value {
 async fn trakt_flush(app: &App) -> Result<usize> {
     let rows: Vec<(i64, i64, String)> = {
         let c = app.db.conn();
-        let mut st = c.prepare("SELECT q.item_id, q.watched_at, COALESCE(i.meta_id,'') FROM trakt_queue q LEFT JOIN items i ON i.id=q.item_id LIMIT 500")?;
+        let mut st = c.prepare("SELECT q.item_id, q.watched_at, CASE WHEN i.watched=1 THEN COALESCE(i.meta_id,'') ELSE '' END FROM trakt_queue q LEFT JOIN items i ON i.id=q.item_id LIMIT 500")?;
         let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.filter_map(|x| x.ok()).collect();
         v
     };
     if rows.is_empty() { return Ok(0); }
     let items: Vec<(String, i64)> = rows.iter().map(|r| (r.2.clone(), r.0)).collect();
     let when: Vec<i64> = rows.iter().map(|r| r.1).collect();
-    trakt_req(app, reqwest::Method::POST, "/sync/history", Some(trakt_body(&items, &when))).await?;
+    // (something you unmarked again meanwhile doesn't go)
+    let body = trakt_body(&items, &when);
+    if ["movies", "shows"].iter().any(|k| body[*k].as_array().is_some_and(|l| !l.is_empty())) { trakt_req(app, reqwest::Method::POST, "/sync/history", Some(body)).await?; }
     let c = app.db.conn();
     for r in &rows { let _ = c.execute("DELETE FROM trakt_queue WHERE item_id=?1", params![r.0]); }
     Ok(rows.len())
@@ -668,7 +688,26 @@ pub async fn trakt_pull(app: &App) -> Result<usize> {
         v.into_iter().filter(|(_, m)| seen.contains(m)).map(|x| x.0).collect()
     };
     app.db.set_watched(&ids, true);
+    // Films and episodes that aren't in the library: their page shows them as watched too, and goes on where you were.
+    app.db.also_seen(&seen);
     Ok(ids.len())
+}
+
+/// "Sync now": sends what waits, and marks here what you finished somewhere else. How many were marked.
+pub async fn everything(app: &App) -> Result<usize> {
+    flush(app).await;
+    let mut marked = 0;
+    let mut wrong = None;
+    let ids: Vec<(i64, String)> = { let c = app.db.conn(); let mut st = c.prepare("SELECT id, service FROM track_links ORDER BY synced_at LIMIT 200")?; let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.filter_map(|x| x.ok()).collect(); v };
+    let many = ids.len() > 20;
+    for (id, svc) in ids {
+        if !connected(app, &svc) { continue; }
+        match refresh_link(app, id, true).await { Ok(n) => marked += n, Err(e) => { let stop = is_offline(&e) || e.to_string().to_lowercase().contains("too many"); wrong = Some(e); if stop { break; } } }
+        // (they allow some thirty questions a minute)
+        if many { tokio::time::sleep(Duration::from_millis(if svc == "anilist" { 2100 } else { 500 })).await; }
+    }
+    if connected(app, "trakt") { match trakt_pull(app).await { Ok(n) => marked += n, Err(e) => wrong = Some(e) } }
+    match wrong { Some(e) if marked == 0 => Err(e), _ => Ok(marked) }
 }
 
 /// Every few minutes: send whatever waited while offline.
@@ -676,6 +715,8 @@ pub async fn sync_loop(app: App) {
     loop {
         tokio::time::sleep(Duration::from_secs(120)).await;
         flush(&app).await;
+        // (a token that isn't used for a month would mean signing in again)
+        if wants_new(&acct(&app, "mal"), "mal") { let _ = refresh_if_needed(&app, "mal").await; }
     }
 }
 

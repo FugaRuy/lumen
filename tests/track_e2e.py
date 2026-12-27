@@ -166,6 +166,28 @@ def main():
     r = call("/api/track/trakt/pull", {})
     check("Trakt history marks movies watched here", r.get("marked") == 1, r)
 
+    # ---- what you watched elsewhere shows on the page of a show that isn't in the library ----
+    h = call("/api/discover/have/tt7000009")
+    check("episodes from Trakt are marked on a show's page", h.get("tt7000009:1:1", {}).get("watched") and h.get("tt7000009:1:2", {}).get("watched"), h)
+
+    # ---- Trakt's tokens last a day and can be exchanged once: several questions at once don't sign you out ----
+    import threading
+    a = json.loads(db.execute("SELECT value FROM settings WHERE key='kv:track:trakt'").fetchone()[0])
+    was = state()["trakt"].get("refreshed", 0)
+    a["expires"] = int(time.time()) + 100
+    db.execute("UPDATE settings SET value=? WHERE key='kv:track:trakt'", (json.dumps(a),)); db.commit()
+    l = [threading.Thread(target=lambda: call("/api/track/trakt/pull", {})) for _ in range(5)]
+    [x.start() for x in l]; [x.join() for x in l]
+    st = state()["trakt"]
+    check("one new token for five questions, still signed in", st.get("refreshed", 0) == was + 1 and not st.get("refused") and next(x for x in call("/api/track")["services"] if x["id"] == "trakt")["connected"], st)
+    call("/api/track/trakt/pull", {})
+    check("a token of a day isn't exchanged at every question", state()["trakt"].get("refreshed", 0) == was + 1, state()["trakt"])
+
+    # ---- by hand to a lower number, and it stays that way ----
+    call(f"/api/track/link/{al['id']}", {"progress": 1})
+    call("/api/track/sync", {})
+    check("score of 8.5 stays 8.5 when the count changes", state()["anilist"]["entries"]["101"]["score"] == 85, state()["anilist"])
+
     # ---- offline: changes wait, then go out ----
     off = os.environ.get("MOCK_STOP")
     if off:
