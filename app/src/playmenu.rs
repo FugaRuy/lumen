@@ -159,7 +159,7 @@ fn rows(ui: &AppWindow, m: &Mpv, kind: &str) -> (&'static str, Vec<Track>) {
             let p = *PICTURE.lock();
             let say = |n: i32| if n == 0 { "As it came".to_string() } else { format!("{}{n}", if n > 0 { "+" } else { "−" }).replace("−-", "−") };
             let mut v = vec![row("step", 30, "Brightness", &say(p[0])), row("step", 31, "Contrast", &say(p[1])), row("step", 32, "Colour", &say(p[2]))];
-            if p != [0; 3] { v.push(chips(33, "", &["As it came"], 99, 1)); }
+            v.push(chips(33, "", &["As it came"], if p == [0; 3] { 0 } else { 99 }, 1)); // (always there: the rows moved up under your finger when it came)
             v.push(row("note", 0, "For dark scenes, a little more brightness helps. It stays for everything you watch until Lumen closes.", ""));
             ("Picture", v)
         }
@@ -327,7 +327,7 @@ fn pick(ui: &AppWindow, m: &Mpv, t: Track) {
             1 => open_panel(ui, "sleep"),
             2 => { shut(ui); ps.set_controls(false); crate::video::SHOOT.store(true, Relaxed); ui.window().request_redraw(); }
             3 => { shut(ui); crate::clip::open(ui); }
-            4 => { let on = !REPEAT.load(Relaxed); REPEAT.store(on, Relaxed); let _ = m.set("loop-file", if on { "inf" } else { "no" }); show(ui); }
+            4 => { let on = !REPEAT.load(Relaxed); REPEAT.store(on, Relaxed); let _ = m.set("loop-file", if on { "inf" } else { "no" }); if on && ps.get_ended() { super::toggle(ui, m); } show(ui); } // (over already: once more, then)
             5 => open_panel(ui, "picture"),
             6 => {
                 let on = !night_sound();
@@ -491,7 +491,7 @@ pub fn around(ui: slint::Weak<AppWindow>, id: i64, turn: u64) {
             w.list = v.iter().map(|v| {
                 let vid = v["id"].as_str().unwrap_or("").to_string();
                 let here = engine.app.db.items_with_meta(&vid).into_iter().next();
-                Episode { number: v["episode"].as_i64().unwrap_or(0), season: v["season"].as_i64().unwrap_or(0), title: v["title"].as_str().or(v["name"].as_str()).unwrap_or("").to_string(), detail: v["released"].as_str().map(|d| d.chars().take(10).collect()).unwrap_or_default(),
+                Episode { number: v["episode"].as_i64().unwrap_or(0), season: v["season"].as_i64().unwrap_or(0), title: v["title"].as_str().or(v["name"].as_str()).unwrap_or("").to_string(), detail: v["released"].as_str().and_then(lumen::clock::read).map(lumen::clock::day).unwrap_or_default(),
                     pct: here.as_ref().map(pct).unwrap_or(0.0), picture: v["thumbnail"].as_str().unwrap_or("").to_string(), what: if vid == meta { What::Item(id) } else { What::Show { typ: typ.clone(), id: vid } } }
             }).collect();
             // (it doesn't know this one, or it's the only one it knows: what's in the library)
