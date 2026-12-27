@@ -996,6 +996,12 @@ impl Db {
             .and_then(|mut s| s.query_map(params![source], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_, i64>(4)? == 1, r.get(5)?)))).map(|m| m.filter_map(|x| x.ok()).collect()));
         r.unwrap_or_default()
     }
+    /// The links of what has its file in this folder (small letters, with the last slash).
+    pub fn files_in(&self, dir: &str) -> Vec<String> {
+        let c = self.c();
+        let r = c.prepare_cached("SELECT url FROM items WHERE file!='' AND lower(substr(file, 1, length(?1)))=?1").and_then(|mut s| s.query_map(params![dir], |r| r.get(0)).map(|m| m.filter_map(|x| x.ok()).collect()));
+        r.unwrap_or_default()
+    }
     /// How many things are in a source.
     pub fn size_of(&self, source: i64) -> i64 { self.c().query_row("SELECT COUNT(*) FROM items WHERE source_id=?1", params![source], |r| r.get(0)).unwrap_or(0) }
     /// The titles of add-ons that things in a source belong to: (kind, id), each once.

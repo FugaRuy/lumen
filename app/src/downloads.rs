@@ -351,6 +351,7 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                     }
                     "error" => if err.is_empty() { "Not running".to_string() } else { err.to_string() },
                     "paused" if no_vpn => if total > 0 { format!("Waiting for your VPN · {} of {}", size(done), size(total)) } else { "Waiting for your VPN".to_string() },
+                    "paused" if t["full"] == true && t["auto_paused"] == true => format!("{} · {} of {}", lumen::jobs::PHONE_FULL, size(done), size(total)),
                     "paused" if waits => format!("{} · {} of {}. Tap the arrow to start now", night.as_deref().unwrap_or(""), size(done), size(total)),
                     "paused" if held && t["auto_paused"] == true => format!("Waiting for Wi-Fi · {} of {}", size(done), size(total)),
                     "paused" => format!("Paused · {} of {}", size(done), size(total)),

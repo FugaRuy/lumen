@@ -24,9 +24,8 @@ pub struct Torrents {
     pub session: parking_lot::RwLock<Option<Arc<Session>>>,
     starting: tokio::sync::Mutex<()>,
     pub start_error: Mutex<Option<String>>,
-    /// .torrent data from "inspect", kept until the user confirms which files to download.
-    /// Looked-up torrents: details, name, files, and the people who were sharing it a moment ago.
-    pending: Mutex<HashMap<String, (bytes::Bytes, String, Vec<(usize, String, u64)>, Vec<SocketAddr>)>>,
+    /// Looked-up torrents, kept until you choose what to have of them.
+    pending: Mutex<HashMap<String, Looked>>,
     /// True while the kill switch is holding torrents back (VPN down).
     pub blocked: AtomicBool,
     /// Torrents being played: how many readers, and when the last one was there.
@@ -35,6 +34,11 @@ pub struct Torrents {
     /// The VPN connection the engine was started on (protect::adapter_key).
     bound_name: Mutex<String>,
 }
+
+/// A torrent that was looked up: its details, name, files (number, path, size), the people who were sharing it a moment ago, and
+/// the link it came from.
+#[derive(Clone, Default)]
+struct Looked { bytes: bytes::Bytes, name: String, files: Vec<(usize, String, u64)>, peers: Vec<SocketAddr>, from: String }
 
 fn session(app: &App) -> Result<Arc<Session>> {
     current(app).ok_or_else(|| {
@@ -216,13 +220,14 @@ pub fn downloading(app: &App) -> Vec<(String, f32)> {
         let st = h.stats();
         let far = far(t, &h, &st);
         if st.finished || far.got_all() || !matches!(st.state, TorrentStatsState::Live | TorrentStatsState::Initializing { paused: false }) { return None; }
-        Some((t.name.clone(), (far.done as f64 / far.total.max(1) as f64 * 100.0) as f32))
+        Some((clean_name(&t.name), (far.done as f64 / far.total.max(1) as f64 * 100.0) as f32))
     }).collect()
 }
 /// What a movie that's still loading is waiting for, in words. None = nothing to say.
 pub fn waiting_for(app: &App, hash: &str) -> Option<(String, f64)> {
     if app.torrents.blocked.load(Ordering::Relaxed) { return Some(("Waiting for your VPN…".into(), 0.0)); }
     let st = handle(app, hash).ok()?.stats();
+    if st.error.as_deref().is_some_and(is_full) { return Some(("Your phone is full. Make some room to go on watching".into(), 0.0)); }
     if matches!(st.state, TorrentStatsState::Initializing { .. }) {
         let p = if st.total_bytes > 0 { st.progress_bytes * 100 / st.total_bytes } else { 0 };
         return Some((if p > 0 { format!("Checking the file… {p} %") } else { "Getting ready…".into() }, 0.0));
@@ -279,6 +284,7 @@ pub async fn inspect(app: &App, magnet_or_url: Option<String>, file_b64: Option<
         (_, Some(b64)) => {
             let b64 = b64.split(',').next_back().unwrap_or("").to_string();
             let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).context("That .torrent file couldn't be read")?;
+            if !looks_like_one(&bytes) { bail!("That isn't a .torrent file, or it's damaged"); }
             AddTorrent::TorrentFileBytes(bytes.into())
         }
         (Some(u), None) => {
@@ -292,6 +298,7 @@ pub async fn inspect(app: &App, magnet_or_url: Option<String>, file_b64: Option<
         }
         _ => bail!("Nothing to add"),
     };
+    let from = match &add { AddTorrent::Url(u) if u.starts_with("magnet:") => u.to_string(), _ => String::new() };
     // Already in your list? Use what we know instead of asking peers again.
     let known = match &add {
         AddTorrent::Url(u) => magnet_hash(u).and_then(|h| sess.get(TorrentIdOrHash::Hash(h))),
@@ -299,7 +306,7 @@ pub async fn inspect(app: &App, magnet_or_url: Option<String>, file_b64: Option<
     };
     // Looked up a moment ago: no need to ask people for its details again.
     let looked_up = match &add {
-        AddTorrent::Url(u) if known.is_none() => magnet_hash(u).and_then(|h| app.torrents.pending.lock().get(&h.as_string()).map(|p| (p.0.clone(), p.3.clone()))),
+        AddTorrent::Url(u) if known.is_none() => magnet_hash(u).and_then(|h| app.torrents.pending.lock().get(&h.as_string()).map(|p| (p.bytes.clone(), p.peers.clone()))),
         _ => None,
     };
     let (add, known_peers) = match looked_up { Some((b, p)) => (AddTorrent::TorrentFileBytes(b), p), None => (add, vec![]) };
@@ -309,7 +316,8 @@ pub async fn inspect(app: &App, magnet_or_url: Option<String>, file_b64: Option<
             let opts = AddTorrentOptions { list_only: true, ..Default::default() };
             tokio::time::timeout(Duration::from_secs(120), sess.add_torrent(add, Some(opts)))
                 .await
-                .map_err(|_| anyhow!("Couldn't find this torrent's details in 2 minutes. It may have no active peers."))??
+                .map_err(|_| anyhow!("Nobody who shares this answered in 2 minutes, so what's in it couldn't be looked up. Try again later, or take another link"))?
+                .map_err(|e| anyhow!(in_words(&format!("{e:#}"))))?
         }
     };
     // A torrent that's already in your list (e.g. another episode from the same season pack)
@@ -327,6 +335,7 @@ pub async fn inspect(app: &App, magnet_or_url: Option<String>, file_b64: Option<
     let name = name_opt.unwrap_or_else(|| info_hash.as_string());
     let mut files = vec![];
     let mut classified = vec![];
+    let biggest = raw_files.iter().filter(|f| protect::classify(&f.0, "").0 == "video").map(|f| f.1).max().unwrap_or(0);
     for (idx, (path, len, padding)) in raw_files.into_iter().enumerate() {
         if padding {
             classified.push((path, len, "padding"));
@@ -334,7 +343,10 @@ pub async fn inspect(app: &App, magnet_or_url: Option<String>, file_b64: Option<
         }
         let (kind, reason) = protect::classify(&path, &s.risky_ext);
         classified.push((path.clone(), len, kind));
-        let selected = matches!(kind, "video" | "audio" | "subtitle");
+        // (a minute out of it, to see how it looks: nobody wants that in the library)
+        let sample = kind == "video" && len < biggest / 4 && crate::re!(r"(?i)(^|[^a-z])sample([^a-z]|$)").is_match(&path);
+        let reason = if sample { Some("Only a short sample".into()) } else { reason };
+        let selected = matches!(kind, "video" | "audio" | "subtitle") && !sample;
         files.push(json!({ "idx": idx, "path": path, "len": len, "kind": kind, "reason": reason, "selected": selected,
                            "locked": kind == "risky" && s.block_risky }));
     }
@@ -344,18 +356,112 @@ pub async fn inspect(app: &App, magnet_or_url: Option<String>, file_b64: Option<
             if f["kind"] != "risky" { f["selected"] = json!(true); }
         }
     }
+    // The ones you have, or are getting.
+    let hash = info_hash.as_string();
+    let here = app.db.torrents().into_iter().find(|t| t.hash == hash);
+    for f in files.iter_mut() {
+        let i = f["idx"].as_i64().unwrap_or(-1);
+        if here.as_ref().is_some_and(|t| t.files.contains(&i) && !t.watch_only.contains(&i)) { f["have"] = json!(true); f["selected"] = json!(false); }
+    }
+    // What they're called for a person: "Episode 3 · The Lake". (Release names all start the same, and the screen cuts them off before
+    // they differ.)
+    let show = crate::covers::parse_release(&name).title;
+    let numbers: Vec<_> = files.iter().map(|f| if f["kind"] == "video" || f["kind"] == "subtitle" { numbered(f["path"].as_str().unwrap_or(""), &name) } else { (None, None) }).collect();
+    let seasons: std::collections::HashSet<_> = numbers.iter().filter(|n| n.1.is_some()).map(|n| n.0).collect();
+    for (f, (s, e)) in files.iter_mut().zip(numbers) {
+        let path = f["path"].as_str().unwrap_or("").to_string();
+        let stem = Path::new(&path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        f["title"] = json!(match (f["kind"].as_str(), e) {
+            (Some("video"), Some(e)) => {
+                let (n, t) = (match s { Some(s) if seasons.len() > 1 => format!("Season {s}, episode {e}"), _ => format!("Episode {e}") }, crate::media::nice_title(&stem, Some(e), &show));
+                if t == format!("Episode {e}") { n } else { format!("{n} · {t}") }
+            }
+            (Some("subtitle"), _) => {
+                let lang = crate::subs::code(stem.rsplit('.').next().unwrap_or(&stem));
+                let what = if lang.is_empty() { "Subtitles".to_string() } else { format!("{} subtitles", crate::media::lang_name(lang)) };
+                match e { Some(e) => format!("Episode {e} · {what}"), None => what }
+            }
+            (Some("video"), None) => crate::media::nice_title(&stem, None, ""),
+            _ => path.rsplit('/').next().unwrap_or(&path).to_string(),
+        });
+    }
+    // What it's about first, and 2 before 10.
+    files.sort_by_cached_key(|f| (match f["kind"].as_str() { Some("video" | "audio") => 0, Some("subtitle") => 1, Some("risky") => 3, _ => 2 }, natural_key(f["path"].as_str().unwrap_or(""))));
     let plain: Vec<(usize, String, u64)> = classified.iter().enumerate().filter(|(_, f)| f.2 != "padding").map(|(i, f)| (i, f.0.clone(), f.1)).collect();
     classified.retain(|f| f.2 != "padding");
     let warnings = protect::torrent_warnings(&name, &classified);
-    let hash = info_hash.as_string();
-    let already = app.db.torrents().iter().any(|t| t.hash == hash);
+    let already = here.is_some();
     let peers = if peers.is_empty() { known_peers } else { peers };
     let peers_seen = peers.len();
-    app.torrents.pending.lock().insert(hash.clone(), (torrent_bytes, name.clone(), plain, peers));
+    let from = if from.is_empty() { app.torrents.pending.lock().get(&hash).map(|l| l.from.clone()).filter(|f| !f.is_empty()).unwrap_or_else(|| magnet_of(&hash, &torrent_bytes)) } else { from };
+    {
+        let mut p = app.torrents.pending.lock();
+        if p.len() > 30 { p.clear(); } // (looked at, never taken)
+        p.insert(hash.clone(), Looked { bytes: torrent_bytes, name: name.clone(), files: plain, peers, from });
+    }
     Ok(json!({
-        "hash": hash, "name": name, "files": files, "warnings": warnings, "already": already,
+        "hash": hash, "name": name, "title": clean_name(&name), "files": files, "warnings": warnings, "already": already,
         "total": classified.iter().map(|f| f.1).sum::<u64>(), "peers_seen": peers_seen,
     }))
+}
+
+/// A .torrent file starts with a list of names: "d8:announce…", "d4:info…".
+pub fn looks_like_one(b: &[u8]) -> bool { b.first() == Some(&b'd') && b.get(1).is_some_and(|c| c.is_ascii_digit()) && b.iter().take(6).any(|c| *c == b':') && b.windows(6).any(|w| w == b"4:info") }
+
+/// A .torrent file the way `inspect` takes it.
+pub fn as_text(b: &[u8]) -> String { base64::engine::general_purpose::STANDARD.encode(b) }
+
+/// What the torrent engine says, in words for a person.
+fn in_words(e: &str) -> String {
+    let l = e.to_lowercase();
+    if l.contains("btv1") || l.contains("btmh") { return "This magnet link is only for the newest kind of torrents (v2), and Lumen can't open those yet. Look for another link to the same thing".into(); }
+    if l.contains("not a valid magnet") { return "That magnet link isn't whole. Copy all of it and try again".into(); }
+    if l.contains("path traversal") { return "This torrent wants to put files outside its own folder. That's never right, so Lumen doesn't open it".into(); }
+    if l.contains("error decoding torrent") { return "What's behind that link isn't a .torrent file. Open its page in your browser: maybe you have to sign in there, or the link is old".into(); }
+    if l.contains("downloading torrent metadata") { return "Couldn't get that .torrent file: its site doesn't answer".into(); }
+    crate::words::clear(e)
+}
+
+/// A magnet link for a .torrent file, with the servers that know who shares it: to find it again later.
+fn magnet_of(hash: &str, bytes: &[u8]) -> String {
+    let mut m = format!("magnet:?xt=urn:btih:{hash}");
+    if let Ok(t) = librqbit::torrent_from_bytes(bytes) {
+        for a in t.iter_announce().take(12) { m += &format!("&tr={}", crate::jobs::urlenc(&String::from_utf8_lossy(a.as_ref()))); }
+    }
+    m
+}
+
+/// "Harbour.Nights.S01.1080p.WEB.x264-GRP" → "Harbour Nights, season 1". Only what looks like a release; the rest keeps its name.
+pub fn clean_name(name: &str) -> String {
+    let stem = if protect::MEDIA_EXT.contains(&protect::ext_of(name).as_str()) { Path::new(name).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| name.into()) } else { name.to_string() };
+    let title = crate::media::nice_title(&stem, None, "");
+    let (s, e) = crate::media::episode_of(&stem);
+    match (s, e) {
+        (Some(s), Some(e)) => { let t = crate::covers::parse_release(&stem).title; if t.is_empty() { title } else { format!("{t}, season {s}, episode {e}") } }
+        _ => match season_in(&stem) { Some(n) if !title.to_lowercase().contains("season") && title.len() < stem.len() => format!("{title}, season {n}"), _ => title },
+    }
+}
+/// The season a folder or a whole pack is about: "Season 2", "Show.S02.1080p".
+fn season_in(s: &str) -> Option<i64> { crate::re!(r"(?i)(?:^|[^a-z0-9])(?:season[ ._-]?|s)(\d{1,2})(?:[^\da-z]|$)").captures(s).and_then(|c| c[1].parse().ok()) }
+
+/// Season and episode of a video in a torrent; the season can be in its folder's name or in that of the whole thing.
+fn numbered(path: &str, torrent: &str) -> (Option<i64>, Option<i64>) {
+    let (s, e) = crate::media::episode_of(&Path::new(path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
+    if s.is_some() || e.is_none() { return (s, e); }
+    (Path::new(path).parent().and_then(|p| season_in(&p.to_string_lossy())).or_else(|| season_in(torrent)), e)
+}
+
+/// Where a torrent's files go: a folder with its name. When something else already lives there (another torrent can have
+/// exactly the same name), one of its own.
+fn folder_for(app: &App, hash: &str, name: &str) -> PathBuf {
+    if let Some(t) = app.db.torrents().into_iter().find(|t| t.hash == hash && !t.folder.is_empty()) { return PathBuf::from(t.folder); }
+    let dir = torrent_dir(app).join(safe_name(name));
+    if others_in(app, hash, &dir) { dir.with_file_name(format!("{} [{}]", safe_name(name), &hash[..hash.len().min(6)])) } else { dir }
+}
+/// Another torrent, or files that came from one, in this same folder. (Phones often see no difference between capitals.)
+fn others_in(app: &App, hash: &str, dir: &Path) -> bool {
+    let d = dir.to_string_lossy().to_lowercase();
+    app.db.torrents().iter().any(|t| t.hash != hash && t.folder.to_lowercase() == d) || app.db.files_in(&format!("{d}/")).iter().any(|u| !u.starts_with(&format!("torrent:{hash}/")))
 }
 
 /// The info hash inside a magnet link (hex form).
@@ -386,26 +492,6 @@ fn file_list(info: &librqbit::ValidatedTorrentMetaV1Info<librqbit::ByteBufOwned>
         .collect()
 }
 
-pub fn episode_numbers(name: &str) -> (Option<i64>, Option<i64>) {
-    // S01E02 / s1e2 / 1x02
-    let lower = name.to_lowercase();
-    let b = lower.as_bytes();
-    for i in 0..b.len() {
-        if b[i] == b's' && i + 1 < b.len() && b[i + 1].is_ascii_digit() {
-            let mut j = i + 1;
-            while j < b.len() && b[j].is_ascii_digit() { j += 1; }
-            if j < b.len() && b[j] == b'e' {
-                let mut k = j + 1;
-                while k < b.len() && b[k].is_ascii_digit() { k += 1; }
-                if k > j + 1 {
-                    return (lower[i + 1..j].parse().ok(), lower[j + 1..k].parse().ok());
-                }
-            }
-        }
-    }
-    (None, None)
-}
-
 fn nice_title(path: &str) -> String {
     let file = Path::new(path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| path.into());
     file.replace(['.', '_'], " ").split_whitespace().collect::<Vec<_>>().join(" ")
@@ -422,7 +508,7 @@ fn taken(p: &Path) -> u64 {
 /// Start downloading the chosen files; `watch`: only what is played of them (see `watch_only`). Returns the library
 /// source id and the first playable item.
 pub async fn add(app: &App, hash: &str, wanted: Vec<usize>, watch: bool) -> Result<Value> {
-    let (bytes, name, files, peers) = app.torrents.pending.lock().get(hash).cloned()
+    let Looked { bytes, name, files, peers, from } = app.torrents.pending.lock().get(hash).cloned()
         .ok_or_else(|| anyhow!("Look the torrent up again first"))?;
     let sess = session(app)?;
     let s = app.settings();
@@ -454,11 +540,11 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>, watch: bool) -> Resu
         bail!("No files selected (risky files are blocked by your protection settings)");
     }
 
-    let folder = torrent_dir(app).join(safe_name(&name));
+    let folder = folder_for(app, hash, &name);
     // (a full phone says so now, not at 80 %)
     if !watch {
         let need: u64 = files.iter().filter(|f| chosen.contains(&f.0) && !watch_only.contains(&f.0)).map(|f| f.2.saturating_sub(taken(&folder.join(&f.1)))).sum();
-        if folder.ancestors().find(|p| p.exists()).and_then(|p| fs4::available_space(p).ok()).is_some_and(|free| free < need + (100 << 20)) { bail!(crate::fetch::FULL); }
+        if folder.ancestors().find(|p| p.exists()).and_then(|p| fs4::available_space(p).ok()).is_some_and(|free| free < need + crate::jobs::LOW) { bail!(crate::fetch::FULL); }
     }
     let blocked = kill_switch_blocks(app);
     let profile = app.settings().stream_profile;
@@ -484,24 +570,29 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>, watch: bool) -> Resu
     }
 
     // Put the playable files into the library as a "series" so progress tracking just works.
-    let src = app.db.upsert_source(&format!("torrent:{hash}"), &name, "torrent", "")?;
+    let shown = clean_name(&name);
+    let src = app.db.upsert_source(&format!("torrent:{hash}"), &shown, "torrent", "")?;
+    if app.db.kv(&format!("magnet:{hash}")).is_none() && !from.is_empty() { app.db.set_kv(&format!("magnet:{hash}"), &from); } // to find it again (`again`)
+    let show = crate::covers::parse_release(&name).title;
     let mut media: Vec<&(usize, String, u64)> = files.iter()
         .filter(|f| chosen.contains(&f.0) && matches!(protect::classify(&f.1, "").0, "video" | "audio"))
         .collect();
     media.sort_by_key(|a| natural_key(&a.1));
     let mut first = None;
     for (n, (idx, path, _)) in media.iter().enumerate() {
-        let (season, episode) = episode_numbers(path);
+        let audio = protect::AUDIO_EXT.contains(&protect::ext_of(path).as_str());
+        let stem = Path::new(path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| path.clone());
+        let (season, episode) = if audio { (None, None) } else { numbered(path, &name) };
         let e = Entry {
             url: format!("torrent:{hash}/{idx}"),
-            title: nice_title(path),
-            uploader: name.clone(),
+            title: if audio { nice_title(path) } else { crate::media::nice_title(&stem, episode, &show) },
+            uploader: shown.clone(),
             duration: None,
             thumb: String::new(),
             season,
             episode,
             idx: n as i64 + 1,
-            audio: protect::AUDIO_EXT.contains(&protect::ext_of(path).as_str()),
+            audio,
             ..Default::default()
         };
         let (id, _) = app.db.insert_item(src, &e)?;
@@ -566,7 +657,7 @@ pub fn fetch(app: &App, it: &crate::db::Item) -> bool {
                 let magnet = app.db.kv(&format!("magnet:{hash}")).unwrap_or_else(|| hash.clone());
                 inspect(&app, Some(magnet), None).await?;
                 if app.db.torrents().iter().any(|t| t.hash == hash) { app.db.delete_torrent(&hash); }
-                app.torrents.pending.lock().get(&hash).map(|p| p.2.iter().map(|f| f.1.clone()).collect()).unwrap_or_default()
+                app.torrents.pending.lock().get(&hash).map(|p| p.files.iter().map(|f| f.1.clone()).collect()).unwrap_or_default()
             };
             let mut pick = vec![idx];
             if let Some(p) = files.get(idx) { pick.extend(crate::subs::belongs(p, &files).into_iter().map(|x| x.0)); }
@@ -581,7 +672,7 @@ fn waiting_again(app: &App, hash: &str) -> Result<Vec<String>> {
     let h = handle(app, hash)?;
     let (bytes, files) = h.with_metadata(|m| (m.torrent_bytes.clone(), m.file_infos.iter().enumerate().map(|(i, f)| (i, f.relative_filename.to_string_lossy().replace('\\', "/"), f.len)).collect::<Vec<_>>()))?;
     let names = files.iter().map(|f| f.1.clone()).collect();
-    app.torrents.pending.lock().insert(hash.into(), (bytes, h.name().unwrap_or_default(), files, vec![]));
+    app.torrents.pending.lock().insert(hash.into(), Looked { bytes, name: h.name().unwrap_or_default(), files, ..Default::default() });
     Ok(names)
 }
 
@@ -622,7 +713,7 @@ pub fn list(app: &App) -> Value {
     let list: Vec<Value> = rows.iter().map(|t| {
         // Episodes picked in Discover live under their show: open that instead of the empty torrent entry.
         let source_id = app.db.items_with_url_prefix(&format!("torrent:{}/", t.hash)).first().and_then(|i| i.source_id).or(t.source_id);
-        let mut v = json!({ "hash": t.hash, "name": t.name, "source_id": source_id, "folder": t.folder,
+        let mut v = json!({ "hash": t.hash, "name": clean_name(&t.name), "source_id": source_id, "folder": t.folder,
                             "files": t.files.len(), "added_at": t.added_at, "auto_paused": t.auto_paused });
         let h = sess.as_ref().and_then(|s| parse_hash(&t.hash).ok().and_then(|id| s.get(TorrentIdOrHash::Hash(id))));
         match h {
@@ -634,7 +725,8 @@ pub fn list(app: &App) -> Value {
                 v["each"] = t.files.iter().filter(|f| !t.watch_only.contains(f)).filter_map(|f| Some((f.to_string(), json!(*stats.file_progress.get(*f as usize)? as f64 / (*lens.get(*f as usize)?).max(1) as f64)))).collect::<serde_json::Map<_, _>>().into();
                 let st = serde_json::to_value(stats).unwrap_or(Value::Null);
                 v["state"] = st["state"].clone();
-                v["error"] = st["error"].clone();
+                v["error"] = match st["error"].as_str() { Some(e) if !e.is_empty() => json!(if is_full(e) { crate::jobs::PHONE_FULL.to_string() } else { in_words(e.lines().next().unwrap_or(e)) }), _ => Value::Null };
+                v["full"] = json!(NO_ROOM.load(Ordering::Relaxed));
                 v["finished"] = json!(st["finished"] == true || !t.watch_only.is_empty() && far.total > 0 && far.got_all());
                 v["total"] = json!(far.total);
                 v["done"] = json!(far.done);
@@ -669,17 +761,22 @@ pub async fn set_paused(app: &App, hash: &str, pause: bool) -> Result<()> {
 }
 
 pub async fn remove(app: &App, hash: &str, delete_files: bool) -> Result<()> {
+    let (paths, row) = (names(app, hash), app.db.torrents().into_iter().find(|t| t.hash == hash));
+    // (what was put here by something else, in the same folder, stays: older versions could put two torrents of one name together)
+    let folder = row.as_ref().map(|t| PathBuf::from(&t.folder)).filter(|f| delete_files && !f.as_os_str().is_empty());
+    let alone = folder.as_ref().is_some_and(|f| !others_in(app, hash, f) && f.parent().is_some_and(|p| p == torrent_dir(app) || p.ends_with("Torrents")));
     if let Ok(sess) = session(app) {
         if let Ok(id) = parse_hash(hash) {
-            let _ = sess.delete(TorrentIdOrHash::Hash(id), delete_files).await;
+            let _ = sess.delete(TorrentIdOrHash::Hash(id), alone).await;
         }
     }
-    if let Some(t) = app.db.torrents().into_iter().find(|t| t.hash == hash) {
-        if let Some(src) = t.source_id {
-            let _ = app.db.delete_source(src);
-        }
-        if delete_files && !t.folder.is_empty() {
-            let _ = std::fs::remove_dir_all(&t.folder);
+    if let Some(src) = row.as_ref().and_then(|t| t.source_id) { let _ = app.db.delete_source(src); }
+    if let Some(f) = folder {
+        if alone { let _ = std::fs::remove_dir_all(&f); } else {
+            let kept = app.db.files_in(&format!("{}/", f.to_string_lossy().to_lowercase()));
+            let mine = |p: &str| !kept.iter().any(|u| !u.starts_with(&format!("torrent:{hash}/")) && app.db.item_by_url(u).and_then(|i| app.db.item(i)).is_some_and(|i| Path::new(&i.file) == f.join(p)));
+            for p in paths.iter().filter(|p| mine(p)) { let _ = std::fs::remove_file(f.join(p)); }
+            for p in &paths { let mut d = f.join(p); while d.pop() && d.starts_with(&f) { if std::fs::remove_dir(&d).is_err() { break; } } }
         }
     }
     // A movie or episode picked in Watch stays under its title, but it's not on the device anymore.
@@ -708,12 +805,22 @@ pub fn file_gone(app: &App, it: &crate::db::Item) {
     });
 }
 
+fn is_full(e: &str) -> bool { ["ENOSPC", "No space left", "os error 28", "disk is full"].iter().any(|x| e.contains(x)) }
+/// Hardly any room left where torrents go: they wait, instead of filling the phone to the last byte.
+static NO_ROOM: AtomicBool = AtomicBool::new(false);
+fn look_for_room(app: &App) {
+    let dir = torrent_dir(app);
+    let free = dir.ancestors().find(|p| p.exists()).and_then(|p| fs4::available_space(p).ok());
+    NO_ROOM.store(free.is_some_and(|f| f < crate::jobs::LOW), Ordering::Relaxed);
+}
+
 /// Every 2 seconds: kill switch, finished files → library (after a virus scan), seeding rules.
 pub async fn sync_loop(app: App) {
     let mut last_blocked: Option<bool> = None;
     let mut last_try = std::time::Instant::now() - Duration::from_secs(60);
     let mut scanning: std::collections::HashSet<i64> = Default::default();
     let mut cleaned: std::collections::HashSet<String> = Default::default();
+    let mut again: HashMap<String, (u32, std::time::Instant)> = Default::default(); // those that stopped with an error
     loop {
         tokio::time::sleep(Duration::from_secs(2)).await;
         // Kill switch: (re)start the engine pinned to the VPN when it (re)appears. The adapter
@@ -761,11 +868,23 @@ pub async fn sync_loop(app: App) {
         // ...and downloads that wait for Wi-Fi (unless you're watching that one).
         let no_wifi = crate::jobs::held(&app);
         let night = crate::jobs::night_wait(&app).is_some();
+        if !rows.is_empty() { look_for_room(&app); }
+        let full = NO_ROOM.load(Ordering::Relaxed);
         for t in &rows {
             let Ok(h) = handle(&app, &t.hash) else { continue };
             // Only watched, and nobody's watching now: nothing to do until the player comes back.
+            // It stopped with an error (the phone was full, a card that was taken out): again when there's room, else after a while.
+            if matches!(h.stats().state, TorrentStatsState::Error) {
+                let no_room = h.stats().error.as_deref().is_some_and(is_full);
+                let n = again.get(&t.hash).map_or(0, |a| a.0);
+                if blocked || no_room && full || !no_room && n >= 4 || again.get(&t.hash).is_some_and(|a| a.1.elapsed() < Duration::from_secs(if no_room { 8 } else { 20 << n.min(3) })) { continue; }
+                again.insert(t.hash.clone(), (n + 1, std::time::Instant::now()));
+                let _ = sess.unpause(&h).await;
+                continue;
+            }
             let idle = !t.watch_only.is_empty() && !is_watched(&app, &t.hash) && !matches!(h.stats().state, TorrentStatsState::Initializing { .. }) && far(t, &h, &h.stats()).got_all();
-            let blocked = blocked || idle || ((no_wifi || night && !NOW.lock().contains(&t.hash)) && !is_watched(&app, &t.hash));
+            let no_place = full && { let st = h.stats(); !st.finished && !far(t, &h, &st).got_all() };
+            let blocked = blocked || idle || ((no_wifi || no_place || night && !NOW.lock().contains(&t.hash)) && !is_watched(&app, &t.hash));
             if blocked && !h.is_paused() {
                 let _ = sess.pause(&h).await;
                 app.db.set_auto_paused(&t.hash, true);
@@ -810,6 +929,8 @@ pub async fn sync_loop(app: App) {
                     if !t.files.contains(&(idx as i64)) {
                         let p = Path::new(&t.folder).join(rel);
                         if p.is_file() { let _ = std::fs::remove_file(&p); }
+                        let mut d = p;
+                        while d.pop() && d != Path::new(&t.folder) && d.starts_with(&t.folder) { if std::fs::remove_dir(&d).is_err() { break; } } // (only when it's empty)
                     }
                 }
                 let _ = std::fs::remove_dir(Path::new(&t.folder).join(".pad"));
@@ -869,8 +990,13 @@ mod tests {
 
     #[test]
     fn episode_parsing() {
-        assert_eq!(episode_numbers("Show.S02E05.1080p.mkv"), (Some(2), Some(5)));
-        assert_eq!(episode_numbers("Lecture 3.mp4"), (None, None));
         assert_eq!(nice_title("folder/My_Talk.Part.1.mp4"), "My Talk Part 1");
+        assert_eq!(clean_name("Harbour.Nights.S01.1080p.WEB.x264-GRP"), "Harbour Nights, season 1");
+        assert_eq!(clean_name("Harbour.Nights.S01E04.1080p.WEB.x264-GRP.mkv"), "Harbour Nights, season 1, episode 4");
+        assert_eq!(clean_name("The.Quiet.Shore.2021.1080p.WEB.x264.mp4"), "The Quiet Shore (2021)");
+        assert_eq!(clean_name("Drawing course"), "Drawing course");
+        assert_eq!(clean_name("Vol. 2 of 3"), "Vol 2 of 3");
+        assert_eq!(season_in("Season 2"), Some(2));
+        assert_eq!(season_in("Parts1234"), None);
     }
 }

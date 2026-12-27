@@ -379,6 +379,7 @@ fn picked_now(ui: &AppWindow, p: jvm::Picked) {
         "open" => opened(ui, files),
         "subtitle" => if let Some(f) = files.into_iter().next() { player::subs::picked(ui, f) },
         "songcover" => if let Some(f) = files.into_iter().next() { songedit::picked(ui, f) },
+        "torrent" => if let Some(f) = files.into_iter().next() { addlink::file(ui, f) },
         "playlist" => if let Some(f) = files.into_iter().next() { lists::file(ui, f) },
         "mihon" | "backup" | "source" => if let Some(f) = files.into_iter().next() { match what.as_str() { "mihon" => manga::mihon(ui, f), "backup" => backup::chosen(ui, f), _ => connect::file(ui, f) } },
         _ => own::chosen(ui, what, files, false),
@@ -389,6 +390,8 @@ fn opened(ui: &AppWindow, files: Vec<PathBuf>) {
     let ext = |f: &PathBuf| f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let (apk, files): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().partition(|f| ext(f) == "apk");
     if let Some(f) = apk.into_iter().next() { connect::file(ui, f); return; }
+    // (a browser can hand it over without its ending)
+    if let Some(f) = files.iter().find(|f| ext(f) == "torrent" || ext(f).is_empty() && addlink::is_torrent_file(f)) { return addlink::file(ui, f.clone()); }
     // A backup: Mihon's, or Lumen's own.
     let name = |f: &PathBuf| f.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     if let Some(f) = files.iter().find(|f| ext(f) == "tachibk" || name(f).ends_with(".proto.gz")) { read::show(ui, "manga"); return manga::mihon(ui, f.clone()); }

@@ -39,7 +39,7 @@ pub static NO_NET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 const NET: &str = "waiting for the internet";
 /// The phone is nearly full: nothing new is started until there's room again.
 static NO_ROOM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-const LOW: u64 = 150 << 20;
+pub const LOW: u64 = 150 << 20;
 /// Looked at every few seconds.
 fn look_for_room(app: &App, now: bool) {
     static AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
@@ -80,7 +80,7 @@ pub fn night_wait(app: &App) -> Option<u32> {
     (s.night_only && (!within(a, b, hour()) || METERED.load(Ordering::Relaxed))).then_some(a)
 }
 const NO_NET_YET: &str = "Waiting for the internet";
-const PHONE_FULL: &str = "Your phone is full. Goes on when there's room";
+pub const PHONE_FULL: &str = "Your phone is full. Goes on when there's room";
 /// Those can't be started anyway, whatever you tap.
 pub fn must_wait(words: &str) -> bool { matches!(words, NO_NET_YET | PHONE_FULL) }
 /// What a download that hasn't started waits for, in words ("" = its turn).

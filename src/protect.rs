@@ -21,12 +21,12 @@ pub fn classify(name: &str, risky_list: &str) -> (&'static str, Option<String>) 
     let ext = ext_of(name);
     let lower = name.to_lowercase();
     if risky_list.split([' ', ',']).any(|e| !e.is_empty() && e.trim_start_matches('.') == ext) {
-        return ("risky", Some(format!("Program or script file (.{ext}) — a common way to hide malware")));
+        return ("risky", Some(format!("A program (.{ext}): Lumen doesn't download it")));
     }
     // "movie.mp4.exe"-style tricks are caught above; also catch "video.mp4 .scr" with spaces etc.
     if (lower.contains(".mp4.") || lower.contains(".mkv.") || lower.contains(".avi."))
         && !MEDIA_EXT.contains(&ext.as_str()) && !SUB_EXT.contains(&ext.as_str()) {
-            return ("risky", Some("Disguised file: looks like a video but isn't".into()));
+            return ("risky", Some("Looks like a video, but isn't one".into()));
         }
     if MEDIA_EXT.contains(&ext.as_str()) {
         return (if AUDIO_EXT.contains(&ext.as_str()) { "audio" } else { "video" }, None);
@@ -49,7 +49,8 @@ pub fn torrent_warnings(name: &str, files: &[(String, u64, &str)]) -> Vec<String
         w.push("⚠️ Looks fake: it's named like a video but contains no video files, only programs or archives.".into());
     }
     if risky > 0 {
-        w.push(format!("{risky} program/script file(s) found. They're blocked by your protection settings."));
+        let one = files.iter().find(|f| f.2 == "risky").map(|f| f.0.rsplit('/').next().unwrap_or(&f.0).to_string()).unwrap_or_default();
+        w.push(if risky == 1 { format!("There's a program in it ({one}). A film or a song doesn't need one") } else { format!("There are {risky} programs in it, like {one}. A film or a song doesn't need those") });
     }
     if archives > 0 && media == 0 {
         w.push("Contains archives (zip/rar). Videos inside archives can't be streamed, and password-protected archives are a classic scam.".into());

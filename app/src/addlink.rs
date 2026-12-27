@@ -29,6 +29,26 @@ fn is_torrent(u: &str) -> bool {
 }
 
 
+/// A .torrent file on the phone (by what's in it).
+pub fn is_torrent_file(f: &std::path::Path) -> bool {
+    use std::io::Read;
+    let mut b = vec![];
+    std::fs::File::open(f).and_then(|f| f.take(1 << 20).read_to_end(&mut b)).is_ok() && lumen::torrent::looks_like_one(&b)
+}
+/// Looks inside a .torrent file that was chosen here or opened from another app.
+pub fn file(ui: &AppWindow, f: std::path::PathBuf) {
+    let a = ui.global::<AddState>();
+    a.set_section("".into());
+    a.set_url("".into());
+    reset_result(&a);
+    a.set_from_file(true); // (the keyboard stays down)
+    a.set_open(true);
+    let Ok(b) = std::fs::read(&f) else { a.set_error("That file couldn't be read. Try again, or copy it to the phone first".into()); return };
+    let _ = std::fs::remove_file(&f).ok().filter(|_| f.parent().is_some_and(|p| p.ends_with("picked"))); // (a copy Android made for Lumen)
+    if b.len() > 20 << 20 || !lumen::torrent::looks_like_one(&b) { a.set_error("That isn't a .torrent file, or it's damaged".into()); return; }
+    ask(ui, json!({ "file": lumen::torrent::as_text(&b) }), true, "Looking inside…");
+}
+
 /// Finds a link in shared text ("Look at this https://…").
 pub fn pick_link(t: &str) -> String {
     t.split_whitespace().find(|w| w.starts_with("http://") || w.starts_with("https://") || w.starts_with("magnet:") || w.starts_with("stremio://") || w.starts_with("tachiyomi://") || w.starts_with("mihon://")).unwrap_or(t.trim()).to_string()
@@ -42,6 +62,7 @@ pub fn wire(ui: &AppWindow) {
     a.on_own_files(move || { if let Some(ui) = w.upgrade() { ui.global::<AddState>().set_open(false); ui.invoke_focus_keys(); crate::settings::open_page(&ui, "own"); } });
     let w = ui.as_weak();
     a.on_look_up(move |u| { if let Some(ui) = w.upgrade() { look_up(&ui, pick_link(&u)); } });
+    a.on_torrent_file(|| crate::jvm::pick_files("torrent", false));
     let w = ui.as_weak();
     a.on_paste(move || {
         let Some(ui) = w.upgrade() else { return };
@@ -55,16 +76,20 @@ pub fn wire(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return };
         let a = ui.global::<AddState>();
         let picks = a.get_picks();
-        if let Some(mut p) = picks.row_data(i as usize) { p.selected = !p.selected; picks.set_row_data(i as usize, p); }
-        a.set_picked(picks.iter().filter(|p| p.selected).count() as i32);
+        if let Some(mut p) = picks.row_data(i as usize) {
+            if p.locked { crate::toast(ui.as_weak(), "Lumen doesn't download programs: they can't do anything here, and in a torrent they're often harmful".into()); return; }
+            p.selected = !p.selected;
+            picks.set_row_data(i as usize, p);
+        }
+        count(&a);
     });
     let w = ui.as_weak();
     a.on_select_all(move |on| {
         let Some(ui) = w.upgrade() else { return };
         let a = ui.global::<AddState>();
         let picks = a.get_picks();
-        for i in 0..picks.row_count() { if let Some(mut p) = picks.row_data(i) { p.selected = on; picks.set_row_data(i, p); } }
-        a.set_picked(if on { picks.row_count() as i32 } else { 0 });
+        for i in 0..picks.row_count() { if let Some(mut p) = picks.row_data(i) { p.selected = on && !p.locked; picks.set_row_data(i, p); } }
+        count(&a);
     });
     let w = ui.as_weak();
     a.on_download(move || { if let Some(ui) = w.upgrade() { finish(&ui, true); } });
@@ -142,17 +167,32 @@ fn reading(ui: &AppWindow, url: &str) -> bool {
 pub fn open(ui: &AppWindow, section: &str, url: String) {
     let a = ui.global::<AddState>();
     a.set_section(section.into());
+    a.set_from_file(false);
     a.set_open(true);
     if !url.is_empty() {
         let l = pick_link(&url);
         a.set_url(l.as_str().into());
         look_up(ui, l);
-    } else if a.get_mode().is_empty() {
-        a.set_error("".into());
+    } else if !a.get_busy() {
+        a.set_url("".into());
+        reset_result(&a);
     }
 }
 
+/// How many are chosen, and of a torrent how big that is together.
+fn count(a: &AddState) {
+    let picks = a.get_picks();
+    a.set_picked(picks.iter().filter(|p| p.selected).count() as i32);
+    a.set_choosable(picks.iter().filter(|p| !p.locked).count() as i32);
+    a.set_chosen_size(FOUND.with(|f| match &*f.borrow() {
+        Found::Torrent(v) => lumen::measure::size(v["files"].as_array().into_iter().flatten().zip(picks.iter()).filter(|x| x.1.selected).filter_map(|x| x.0["len"].as_u64()).sum()),
+        _ => String::new(),
+    }).into());
+}
+
 fn reset_result(a: &AddState) {
+    a.set_warning("".into());
+    a.set_chosen_size("".into());
     a.set_mode("".into());
     a.set_error("".into());
     a.set_can_gallery(false);
@@ -165,7 +205,6 @@ fn reset_result(a: &AddState) {
 }
 
 fn look_up(ui: &AppWindow, url: String) {
-    let Some(engine) = engine() else { return };
     let a = ui.global::<AddState>();
     reset_result(&a);
     if url.is_empty() { return; }
@@ -190,19 +229,21 @@ fn look_up(ui: &AppWindow, url: String) {
         return;
     }
     if !is_torrent(&url) && reading(ui, &url) { return; }
+    if is_torrent(&url) { ask(ui, json!({ "url": url }), true, "Looking up what's in it… it has to find people who share it first, so this can take a minute or two."); }
+    else { ask(ui, json!({ "url": url, "limit": 500 }), false, "Looking it up… big channels and playlists can take a little while."); }
+}
+/// Asks the engine what's behind a link (or in a .torrent file) and shows it.
+fn ask(ui: &AppWindow, what: Value, torrent: bool, busy: &str) {
+    let Some(engine) = engine() else { return };
+    let a = ui.global::<AddState>();
     ui.invoke_focus_keys();
-    let torrent = is_torrent(&url);
     a.set_busy(true);
-    a.set_busy_text(if torrent { "Looking up the torrent… this can take up to a minute while it finds peers." } else { "Looking it up… big channels and playlists can take a little while." }.into());
+    a.set_busy_text(busy.into());
     let n = N.with(|n| { let mut n = n.borrow_mut(); *n += 1; *n });
     let w = ui.as_weak();
     let scale = ui.window().scale_factor();
     crate::rt().spawn(async move {
-        let r = if torrent {
-            engine.call("POST", "/api/torrents/inspect", Some(json!({ "url": url }))).await
-        } else {
-            engine.call("POST", "/api/probe", Some(json!({ "url": url, "limit": 500 }))).await
-        };
+        let r = engine.call("POST", if torrent { "/api/torrents/inspect" } else { "/api/probe" }, Some(what)).await;
         let settings = engine.call("GET", "/api/settings", None).await.unwrap_or(Value::Null);
         let thumb_url = r.as_ref().ok().and_then(|v| v["thumb"].as_str().map(String::from)).unwrap_or_default();
         let w2 = w.clone();
@@ -213,7 +254,7 @@ fn look_up(ui: &AppWindow, url: String) {
             a.set_busy(false);
             match r {
                 Err(e) => {
-                    a.set_error(format!("Couldn't look it up: {e}").into());
+                    a.set_error(if torrent { e.to_string() } else { format!("Couldn't look it up: {e}") }.into());
                     a.set_can_gallery(!torrent);
                 }
                 Ok(v) if torrent => show_torrent(&a, v),
@@ -253,10 +294,10 @@ fn show_media(a: &AddState, v: Value, settings: &Value) {
         if let Some(d) = e["duration"].as_f64().filter(|d| *d > 0.0) { s.push(lumen::measure::time(d)); }
         if let Some(u) = e["uploader"].as_str().filter(|u| !u.is_empty() && entries.len() > 1) { s.push(u.to_string()); }
         let have = e["in_library"] == true;
-        Pick { title: e["title"].as_str().unwrap_or("").into(), sub: s.join(" · ").into(), selected: (!have && kind != "feed") || entries.len() == 1, have } // (a podcast can have hundreds: you follow it, and choose what to download)
+        Pick { title: e["title"].as_str().unwrap_or("").into(), sub: s.join(" · ").into(), selected: (!have && kind != "feed") || entries.len() == 1, have, locked: false } // (a podcast can have hundreds: you follow it, and choose what to download)
     }).collect();
-    a.set_picked(picks.iter().filter(|p| p.selected).count() as i32);
     a.set_picks(model(picks));
+    count(a);
     // Qualities from the settings' presets; podcasts default to audio.
     let presets = settings["presets"].as_array().cloned().unwrap_or_default();
     let default = settings["default_preset"].as_str().unwrap_or("best");
@@ -277,19 +318,22 @@ fn show_media(a: &AddState, v: Value, settings: &Value) {
 
 fn show_torrent(a: &AddState, v: Value) {
     let files = v["files"].as_array().cloned().unwrap_or_default();
-    a.set_title(v["name"].as_str().unwrap_or("Torrent").into());
+    a.set_title(v["title"].as_str().or(v["name"].as_str()).unwrap_or("Torrent").into());
     let total: u64 = files.iter().filter_map(|f| f["len"].as_u64()).sum();
-    a.set_sub(format!("{} files · {}", files.len(), lumen::measure::size(total)).into());
+    a.set_sub(format!("{} · {}{}", if files.len() == 1 { "1 file".to_string() } else { format!("{} files", files.len()) }, lumen::measure::size(total), if v["already"] == true { "\nYou have this one. What you choose here comes with it" } else { "" }).into());
+    a.set_warning(v["warnings"].as_array().into_iter().flatten().filter_map(|w| w.as_str()).map(|w| w.trim_start_matches(['⚠', '\u{fe0f}', ' '])).collect::<Vec<_>>().join("\n").into());
     let picks: Vec<Pick> = files.iter().map(|f| {
         let path = f["path"].as_str().unwrap_or("");
-        let mut s = vec![lumen::measure::size(f["len"].as_u64().unwrap_or(0))];
+        let mut s = vec![];
+        if let Some((d, _)) = path.rsplit_once('/') { s.push(d.replace('/', " › ")); }
+        s.push(lumen::measure::size(f["len"].as_u64().unwrap_or(0)));
         if let Some(r) = f["reason"].as_str().filter(|r| !r.is_empty()) { s.push(r.to_string()); }
-        Pick { title: path.rsplit('/').next().unwrap_or(path).into(), sub: s.join(" · ").into(), selected: f["selected"] == true, have: false }
+        Pick { title: f["title"].as_str().unwrap_or(path).into(), sub: s.join(" · ").into(), selected: f["selected"] == true, have: f["have"] == true, locked: f["locked"] == true }
     }).collect();
-    a.set_picked(picks.iter().filter(|p| p.selected).count() as i32);
     a.set_picks(model(picks));
     a.set_mode("torrent".into());
     FOUND.with(|f| *f.borrow_mut() = Found::Torrent(v));
+    count(a);
 }
 
 fn finish(ui: &AppWindow, download: bool) {
@@ -314,7 +358,7 @@ fn finish(ui: &AppWindow, download: bool) {
     crate::rt().spawn(async move {
         let r = if torrent {
             let idx: Vec<Value> = v["files"].as_array().into_iter().flatten().zip(&picks).filter(|(_, p)| **p).map(|(f, _)| f["idx"].clone()).collect();
-            engine.call("POST", "/api/torrents/add", Some(json!({ "hash": v["hash"], "files": idx }))).await.map(|_| (format!("Downloading {} files. See Downloads", idx.len()), None))
+            engine.call("POST", "/api/torrents/add", Some(json!({ "hash": v["hash"], "files": idx }))).await.map(|_| (if idx.len() == 1 { "Downloading 1 file. See Downloads".to_string() } else { format!("Downloading {} files. See Downloads", idx.len()) }, None))
         } else {
             let entries = v["entries"].as_array().cloned().unwrap_or_default();
             let selected: Vec<Value> = entries.iter().zip(&picks).filter(|(_, p)| **p).map(|(e, _)| e["url"].clone()).collect();

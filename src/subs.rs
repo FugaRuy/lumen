@@ -52,7 +52,7 @@ pub fn wanted(app: &App) -> Vec<&'static str> {
 fn ext(p: &str) -> String { Path::new(p).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default() }
 fn stem(p: &str) -> String { Path::new(p).file_stem().map(|e| e.to_string_lossy().to_string()).unwrap_or_default() }
 fn dir(p: &str) -> &str { p.rfind('/').map_or("", |i| &p[..i]) }
-fn number(p: &str) -> Option<(Option<i64>, i64)> { let (s, e) = torrent::episode_numbers(p); e.map(|e| (s, e)) }
+fn number(p: &str) -> Option<(Option<i64>, i64)> { let (s, e) = crate::media::episode_of(p); e.map(|e| (s, e)) }
 
 /// Which of these files are subtitles for this video: (which, language, what kind). "Film.en.srt", "Subs/2_English.srt" and
 /// "Subs/Show.S01E02/English.srt" are; "Episode 10.srt" isn't for "Episode 1.mkv".
@@ -82,7 +82,7 @@ pub fn belongs(video: &str, all: &[String]) -> Vec<(usize, &'static str, &'stati
     out
 }
 fn first_word(n: &str) -> String { n.split(|c: char| !c.is_alphanumeric()).find(|w| !w.is_empty()).unwrap_or("").to_string() }
-fn after_number(n: &str) -> String { crate::re!(r"(?i)s\d{1,2}[ ._-]?e\d{1,3}|\d{1,2}x\d{1,3}|\b(?:e|ep|episode)[ ._-]?\d{1,3}").find(n).map_or(String::new(), |m| n[m.end()..].to_string()) }
+fn after_number(n: &str) -> String { crate::re!(r"(?i)s\d{1,2}[ ._-]?e\d{1,3}|\d{1,2}x\d{1,3}|\b(?:e|ep|episode)[ ._-]?\d{1,3}| - \d{1,4}").find(n).map_or(String::new(), |m| n[m.end()..].to_string()) }
 
 /// The same for a video on the phone.
 pub fn beside(video: &Path) -> Vec<(PathBuf, &'static str, &'static str)> {

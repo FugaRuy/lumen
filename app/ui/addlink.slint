@@ -9,6 +9,7 @@ export struct Pick {
     sub: string,
     selected: bool,
     have: bool,      // already in the library
+    locked: bool,    // a program in a torrent: never downloaded
 }
 
 export global AddState {
@@ -27,6 +28,10 @@ export global AddState {
     in-out property <[Pick]> picks;
     in-out property <int> picked;
     in-out property <[string]> qualities;
+    in-out property <int> choosable;       // how many of them can be chosen
+    in-out property <string> chosen-size;  // of a torrent: what's chosen, together
+    in-out property <string> warning;
+    in-out property <bool> from-file;
     in-out property <int> quality;
     in-out property <bool> can-follow;
     in-out property <bool> follow;
@@ -39,6 +44,7 @@ export global AddState {
     callback add-only();
     callback gallery();
     callback own-files();
+    callback torrent-file();
     callback paste();
     callback back();
 }
@@ -63,13 +69,14 @@ component PickRow inherits Rectangle {
             border-radius: 2px;
             border-width: root.pick.selected ? 0 : 2px;
             border-color: Theme.on-surface-variant;
+            opacity: root.pick.locked ? 0.3 : 1;
             background: root.pick.selected ? Theme.primary : transparent;
             if root.pick.selected: Image { source: Icons.check; width: 16px; height: 16px; colorize: Theme.on-primary; }
         }
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 1;
-            Label { text: root.pick.title; font-size: Type.body-large; overflow: elide; }
+            Label { text: root.pick.title; font-size: Type.body-large; overflow: elide; opacity: root.pick.locked ? 0.5 : 1; }
             if root.pick.sub != "" || root.pick.have: Label {
                 text: root.pick.have ? (root.pick.sub == "" ? "In your library" : root.pick.sub + " · in your library") : root.pick.sub;
                 font-size: Type.body-small;
@@ -84,7 +91,7 @@ export component AddScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
     TouchArea { }
-    init => { if AddState.mode == "" && AddState.url == "" { field.focus-input(); } }
+    init => { if AddState.mode == "" && AddState.url == "" && !AddState.from-file { field.focus-input(); } }
 
     VerticalLayout {
         TopBar {
@@ -144,8 +151,9 @@ export component AddScreen inherits Page {
                 : AddState.section == "book" ? "• A book on gutenberg.org\n• An EPUB, Kindle or PDF file\nTo look for a free book by its title, go back and tap the search icon."
                 : AddState.section == "novel" ? "• The page of a web novel with its list of chapters\n• An EPUB file"
                 : AddState.section == "audiobook" ? "• A YouTube video or playlist with an audiobook\n• An MP3 or M4B file"
-                : "• Books on gutenberg.org, and EPUB or PDF files\n• YouTube videos, playlists and channels. Follow a channel to hear about its new videos\n• Podcast feeds and most video sites\n• Magnet links and .torrent links — pick which files to download\n• Image galleries and comic pages (gallery-dl)"; color: Theme.on-surface-variant; wrap: word-wrap; }
+                : "• Books on gutenberg.org, and EPUB or PDF files\n• YouTube videos, playlists and channels. Follow a channel to hear about its new videos\n• Podcast feeds and most video sites\n• Magnet links and .torrent files: you choose what to download\n• Image galleries and comic pages (gallery-dl)"; color: Theme.on-surface-variant; wrap: word-wrap; }
             HorizontalLayout { alignment: start; padding-top: 8px; OutlinedButton { text: "Add files from this phone"; clicked => { AddState.own-files(); } } }
+            if AddState.section == "": HorizontalLayout { alignment: start; OutlinedButton { text: "Open a .torrent file"; clicked => { AddState.torrent-file(); } } }
         }
         if AddState.mode != "" && !AddState.busy: VerticalLayout {
             vertical-stretch: 1;
@@ -166,7 +174,23 @@ export component AddScreen inherits Page {
                     alignment: center;
                     spacing: 4px;
                     Label { text: AddState.title; font-size: Type.title-medium; wrap: word-wrap; max-height: 48px; overflow: elide; }
-                    Label { text: AddState.sub; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
+                    Label { text: AddState.sub; font-size: Type.body-small; color: Theme.on-surface-variant; wrap: word-wrap; max-height: 36px; overflow: elide; }
+                }
+            }
+            if AddState.warning != "": HorizontalLayout {
+                vertical-stretch: 0;
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-bottom: 12px;
+                Rectangle {
+                    border-radius: 20px;
+                    background: Theme.error-container;
+                    HorizontalLayout {
+                        padding: 14px;
+                        spacing: 12px;
+                        Image { source: Icons.error; width: 22px; height: 22px; colorize: Theme.on-error-container; }
+                        Label { text: AddState.warning; font-size: Type.body-medium; color: Theme.on-error-container; wrap: word-wrap; horizontal-stretch: 1; }
+                    }
                 }
             }
             if AddState.mode == "media" && !AddState.sound: Flickable {
@@ -196,8 +220,8 @@ export component AddScreen inherits Page {
             }
             if AddState.picks.length > 1: ListHeader {
                 vertical-stretch: 0;
-                text: AddState.picked + " of " + AddState.picks.length + " selected";
-                TextButton { text: AddState.picked == AddState.picks.length ? "Select none" : "Select all"; y: 4px; clicked => { AddState.select-all(AddState.picked != AddState.picks.length); } }
+                text: AddState.picked + " of " + AddState.picks.length + " selected" + (AddState.chosen-size != "" && AddState.picked > 0 ? " · " + AddState.chosen-size : "");
+                TextButton { text: AddState.picked == AddState.choosable ? "Select none" : "Select all"; y: 4px; clicked => { AddState.select-all(AddState.picked != AddState.choosable); } }
             }
             if AddState.picks.length > 1: Flickable {
                 vertical-stretch: 1;
@@ -220,7 +244,7 @@ export component AddScreen inherits Page {
                 }
                 if AddState.mode == "media" && AddState.picked > 0: TextButton { text: AddState.follow ? "Only follow" : "Just add to library"; y: 16px + (40px - self.height) / 2; clicked => { AddState.add-only(); } }
                 if AddState.mode != "media" || AddState.picked > 0: FilledButton {
-                    text: AddState.picks.length <= 1 ? "Download" : "Download " + AddState.picked;
+                    text: AddState.picks.length <= 1 || AddState.picked == 0 ? "Download" : "Download " + AddState.picked;
                     icon: Icons.download;
                     clicked => { AddState.download(); }
                 }
