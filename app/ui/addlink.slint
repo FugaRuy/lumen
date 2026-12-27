@@ -30,6 +30,8 @@ export global AddState {
     in-out property <int> quality;
     in-out property <bool> can-follow;
     in-out property <bool> follow;
+    in-out property <string> follow-note;  // what following does
+    in-out property <bool> sound;          // nothing to see in it: no choice of a size
     callback look-up(string);
     callback toggle(int);
     callback select-all(bool);
@@ -142,7 +144,7 @@ export component AddScreen inherits Page {
                 : AddState.section == "book" ? "• A book on gutenberg.org\n• An EPUB, Kindle or PDF file\nTo look for a free book by its title, go back and tap the search icon."
                 : AddState.section == "novel" ? "• The page of a web novel with its list of chapters\n• An EPUB file"
                 : AddState.section == "audiobook" ? "• A YouTube video or playlist with an audiobook\n• An MP3 or M4B file"
-                : "• Books on gutenberg.org, and EPUB or PDF files\n• YouTube videos, playlists and channels. Follow a channel to get new uploads by themselves\n• Podcast feeds and most video sites\n• Magnet links and .torrent links — pick which files to download\n• Image galleries and comic pages (gallery-dl)"; color: Theme.on-surface-variant; wrap: word-wrap; }
+                : "• Books on gutenberg.org, and EPUB or PDF files\n• YouTube videos, playlists and channels. Follow a channel to hear about its new videos\n• Podcast feeds and most video sites\n• Magnet links and .torrent links — pick which files to download\n• Image galleries and comic pages (gallery-dl)"; color: Theme.on-surface-variant; wrap: word-wrap; }
             HorizontalLayout { alignment: start; padding-top: 8px; OutlinedButton { text: "Add files from this phone"; clicked => { AddState.own-files(); } } }
         }
         if AddState.mode != "" && !AddState.busy: VerticalLayout {
@@ -167,7 +169,7 @@ export component AddScreen inherits Page {
                     Label { text: AddState.sub; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
                 }
             }
-            if AddState.mode == "media": Flickable {
+            if AddState.mode == "media" && !AddState.sound: Flickable {
                 height: 48px;
                 vertical-stretch: 0;
                 content-width: qrow.preferred-width;
@@ -188,7 +190,7 @@ export component AddScreen inherits Page {
                     alignment: center;
                     horizontal-stretch: 1;
                     Label { text: "Follow"; font-size: Type.body-large; }
-                    Label { text: "Download new uploads by themselves"; font-size: Type.body-small; color: Theme.on-surface-variant; }
+                    Label { text: AddState.follow-note; font-size: Type.body-small; color: Theme.on-surface-variant; }
                 }
                 Switch { checked <=> AddState.follow; y: (parent.height - self.height) / 2; }
             }
@@ -211,8 +213,13 @@ export component AddScreen inherits Page {
                 padding-bottom: 16px + root.bottom-inset;
                 spacing: 8px;
                 alignment: end;
-                if AddState.mode == "media": TextButton { text: "Just add to library"; y: (parent.height - self.height) / 2; clicked => { AddState.add-only(); } }
-                FilledButton {
+                if AddState.mode == "media" && AddState.picked == 0: FilledButton {
+                    text: AddState.follow ? "Follow" : "Add to library";
+                    icon: AddState.follow ? Icons.bookmark : Icons.add;
+                    clicked => { AddState.add-only(); }
+                }
+                if AddState.mode == "media" && AddState.picked > 0: TextButton { text: AddState.follow ? "Only follow" : "Just add to library"; y: 16px + (40px - self.height) / 2; clicked => { AddState.add-only(); } }
+                if AddState.mode != "media" || AddState.picked > 0: FilledButton {
                     text: AddState.picks.length <= 1 ? "Download" : "Download " + AddState.picked;
                     icon: Icons.download;
                     clicked => { AddState.download(); }

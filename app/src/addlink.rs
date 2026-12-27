@@ -78,7 +78,7 @@ pub fn wire(ui: &AppWindow) {
         let w = w.clone();
         crate::rt().spawn(async move {
             match engine.call("POST", "/api/gallery", Some(json!({ "url": pick_link(&url) }))).await {
-                Ok(_) => done(w, "Downloading the pictures. See Downloads".into()),
+                Ok(_) => done(w, "Downloading the pictures. See Downloads".into(), None),
                 Err(e) => crate::toast(w, format!("Couldn't start it: {e}")),
             }
         });
@@ -253,7 +253,7 @@ fn show_media(a: &AddState, v: Value, settings: &Value) {
         if let Some(d) = e["duration"].as_f64().filter(|d| *d > 0.0) { s.push(lumen::measure::time(d)); }
         if let Some(u) = e["uploader"].as_str().filter(|u| !u.is_empty() && entries.len() > 1) { s.push(u.to_string()); }
         let have = e["in_library"] == true;
-        Pick { title: e["title"].as_str().unwrap_or("").into(), sub: s.join(" · ").into(), selected: !have || entries.len() == 1, have }
+        Pick { title: e["title"].as_str().unwrap_or("").into(), sub: s.join(" · ").into(), selected: (!have && kind != "feed") || entries.len() == 1, have } // (a podcast can have hundreds: you follow it, and choose what to download)
     }).collect();
     a.set_picked(picks.iter().filter(|p| p.selected).count() as i32);
     a.set_picks(model(picks));
@@ -268,6 +268,9 @@ fn show_media(a: &AddState, v: Value, settings: &Value) {
     a.set_qualities(model(names));
     a.set_can_follow(kind != "single" || entries.len() > 1);
     a.set_follow(kind == "feed");
+    a.set_sound(all_audio); // (a size of picture says nothing about a podcast)
+    let what = if kind == "feed" && all_audio { "episodes" } else { "videos" };
+    a.set_follow_note(if crate::settings::engine_flag("follow_download") { format!("New {what} download by themselves") } else { format!("You're told about new {what}") }.into());
     a.set_mode("media".into());
     FOUND.with(|f| *f.borrow_mut() = Found::Media(v));
 }
@@ -297,17 +300,21 @@ fn finish(ui: &AppWindow, download: bool) {
     let preset = PRESETS.with(|p| p.borrow().get(a.get_quality() as usize).cloned()).unwrap_or_default();
     let found = FOUND.with(|f| match &*f.borrow() { Found::Media(v) => Some((false, v.clone())), Found::Torrent(v) => Some((true, v.clone())), Found::None => None });
     let Some((torrent, v)) = found else { return };
-    if picks.iter().all(|p| !p) && !(follow && !torrent) {
+    // (nothing chosen: a podcast or a list goes in your library as it is, and nothing is downloaded)
+    let none = picks.iter().all(|p| !p);
+    let download = download && !none;
+    if none && torrent {
         crate::toast(ui.as_weak(), "Pick at least one".into());
         return;
     }
     let w = ui.as_weak();
+    let note = a.get_follow_note().to_string();
     a.set_busy(true);
     a.set_busy_text("Adding…".into());
     crate::rt().spawn(async move {
         let r = if torrent {
             let idx: Vec<Value> = v["files"].as_array().into_iter().flatten().zip(&picks).filter(|(_, p)| **p).map(|(f, _)| f["idx"].clone()).collect();
-            engine.call("POST", "/api/torrents/add", Some(json!({ "hash": v["hash"], "files": idx }))).await.map(|_| format!("Downloading {} files. See Downloads", idx.len()))
+            engine.call("POST", "/api/torrents/add", Some(json!({ "hash": v["hash"], "files": idx }))).await.map(|_| (format!("Downloading {} files. See Downloads", idx.len()), None))
         } else {
             let entries = v["entries"].as_array().cloned().unwrap_or_default();
             let selected: Vec<Value> = entries.iter().zip(&picks).filter(|(_, p)| **p).map(|(e, _)| e["url"].clone()).collect();
@@ -319,13 +326,17 @@ fn finish(ui: &AppWindow, download: bool) {
             });
             engine.call("POST", "/api/add", Some(body)).await.map(|r| {
                 let q = r["queued"].as_i64().unwrap_or(0);
-                if download && q == 0 { "Already downloaded. It's in your library".to_string() }
-                else if download { format!("Downloading {q}. See Downloads{}", if follow { "; new uploads will download too" } else { "" }) }
-                else { format!("Added {} to your library{}", n, if follow { " and following" } else { "" }) }
+                let page = r["source"].as_i64().filter(|_| !download);
+                let said = if download && q == 0 { "Already downloaded. It's in your library".to_string() }
+                else if download { format!("Downloading {q}. See Downloads") }
+                else if follow { format!("Following {}. {note}", v["title"].as_str().unwrap_or("it")) }
+                else if n == 0 { format!("{} is in your library", v["title"].as_str().filter(|t| !t.is_empty()).unwrap_or("It")) }
+                else { format!("Added {n} to your library") };
+                (said, page)
             })
         };
         match r {
-            Ok(msg) => done(w, msg),
+            Ok((msg, page)) => done(w, msg, page),
             Err(e) => {
                 let _ = slint::invoke_from_event_loop({ let w = w.clone(); move || { if let Some(ui) = w.upgrade() { ui.global::<AddState>().set_busy(false); } } });
                 crate::toast(w, format!("Couldn't add it: {e}"));
@@ -334,8 +345,8 @@ fn finish(ui: &AppWindow, download: bool) {
     });
 }
 
-/// Closes the screen, shows the Downloads tab and a message.
-fn done(w: slint::Weak<AppWindow>, msg: String) {
+/// Closes the screen and shows Downloads, or what you added (`page`) when nothing is downloaded.
+fn done(w: slint::Weak<AppWindow>, msg: String, page: Option<i64>) {
     let w2 = w.clone();
     let _ = slint::invoke_from_event_loop(move || {
         let Some(ui) = w2.upgrade() else { return };
@@ -345,7 +356,7 @@ fn done(w: slint::Weak<AppWindow>, msg: String) {
         reset_result(&a);
         a.set_open(false);
         ui.invoke_focus_keys();
-        crate::downloads::show(&ui);
+        match page { Some(p) => crate::detail::open(&ui, p), None => crate::downloads::show(&ui) }
         crate::watch::refresh(ui.as_weak());
     });
     crate::toast(w, msg);
