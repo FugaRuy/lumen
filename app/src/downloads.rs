@@ -223,7 +223,7 @@ pub fn wire(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return };
         let Some(engine) = engine() else { return };
         // a torrent row: its library page
-        if ui.global::<DownloadsState>().get_torrents().row_data(id as usize).is_some_and(|t| t.id == id && t.kind == "torrent") {
+        if ui.global::<DownloadsState>().get_torrents().row_data(id as usize).is_some_and(|t| t.id == id && (t.kind == "torrent" || t.kind == "loose")) {
             if let Some(src) = TORRENTS.with(|t| t.borrow().get(id as usize).and_then(|t| t.1)) { crate::detail::open(&ui, src); }
             return;
         }
@@ -235,13 +235,19 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ds.on_torrent_toggle(move |i| {
         let Some((hash, _, paused)) = TORRENTS.with(|t| t.borrow().get(i as usize).cloned()) else { return };
-        call(format!("/api/torrents/{hash}/{}", if paused { "resume" } else { "pause" }));
+        call(match hash.strip_prefix("loose:") { Some(h) => format!("/api/torrents/{h}/again"), None => format!("/api/torrents/{hash}/{}", if paused { "resume" } else { "pause" }) });
         soon(&w);
     });
     let w = ui.as_weak();
     ds.on_torrent_rest(move |i| {
         let Some((hash, _, _)) = TORRENTS.with(|t| t.borrow().get(i as usize).cloned()) else { return };
         call(format!("/api/torrents/{hash}/rest"));
+        soon(&w);
+    });
+    let w = ui.as_weak();
+    ds.on_torrent_forget(move |i| {
+        let Some((hash, _, _)) = TORRENTS.with(|t| t.borrow().get(i as usize).cloned()) else { return };
+        call(format!("/api/torrents/{}/forget", hash.trim_start_matches("loose:")));
         soon(&w);
     });
     let w = ui.as_weak();
@@ -339,7 +345,8 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                 let finished = t["finished"] == true;
                 let paused = state == "paused";
                 let err = t["error"].as_str().unwrap_or("");
-                let status = if no_vpn && !finished { "paused" } else if !err.is_empty() || state == "error" || state == "missing" { "error" } else if finished { "done" } else if paused { "paused" } else { "running" };
+                let loose = t["loose"] == true;
+                let status = if state == "looking" { "looking" } else if no_vpn && !finished && !loose { "paused" } else if !err.is_empty() || state == "error" || state == "missing" { "error" } else if finished { "done" } else if paused { "paused" } else { "running" };
                 // A movie or episode that was only watched: what you've seen of it stays, the rest isn't fetched.
                 let (kept, of) = (t["kept"].as_u64().unwrap_or(0), t["kept_of"].as_u64().unwrap_or(0));
                 let status = if total == 0 && of > 0 && status != "error" { "kept" } else { status };
@@ -349,6 +356,7 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                         let now = if state == "live" && t["down_mbps"].as_f64().is_some_and(|x| x >= 0.05) { format!("Watching, {} · ", speed(&t["down_mbps"])) } else { String::new() };
                         format!("{now}Only what you watched is here: {} of {}", size(kept), size(of))
                     }
+                    "looking" => "Finding people who share it…".to_string(),
                     "error" => if err.is_empty() { "Not running".to_string() } else { err.to_string() },
                     "paused" if no_vpn => if total > 0 { format!("Waiting for your VPN · {} of {}", size(done), size(total)) } else { "Waiting for your VPN".to_string() },
                     "paused" if t["full"] == true && t["auto_paused"] == true => format!("{} · {} of {}", lumen::jobs::PHONE_FULL, size(done), size(total)),
@@ -365,9 +373,9 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                         p.join(" · ")
                     }
                 };
-                meta.push((t["hash"].as_str().unwrap_or("").to_string(), t["source_id"].as_i64(), paused));
+                meta.push((format!("{}{}", if loose { "loose:" } else { "" }, t["hash"].as_str().unwrap_or("")), t["source_id"].as_i64(), paused));
                 Job {
-                    id: i as i32, kind: "torrent".into(), title: t["name"].as_str().unwrap_or("Torrent").into(), line: line.into(),
+                    id: i as i32, kind: if loose { "loose" } else { "torrent" }.into(), title: t["name"].as_str().unwrap_or("Torrent").into(), line: line.into(),
                     status: status.into(), pct: if status == "kept" { kept as f32 / of as f32 } else if total > 0 { done as f32 / total as f32 } else { -1.0 }, can_open: t["source_id"].is_i64(), can_share: false, waits, group: 0, open: false, inside: false,
                 }
             }).collect();

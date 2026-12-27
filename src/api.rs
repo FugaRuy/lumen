@@ -176,6 +176,8 @@ pub fn router(app: App) -> Router {
         .route("/api/torrents/{hash}/pause", post(torrent_pause))
         .route("/api/torrents/{hash}/resume", post(torrent_resume))
         .route("/api/torrents/{hash}/rest", post(torrent_rest))
+        .route("/api/torrents/{hash}/again", post(|State(app): State<App>, Path(hash): Path<String>| async move { Json(json!({ "count": torrent::once_more(&app, &hash) })) }))
+        .route("/api/torrents/{hash}/forget", post(|State(app): State<App>, Path(hash): Path<String>| async move { torrent::never_mind(&app, &hash); Json(json!({ "ok": true })) }))
         .route("/api/torrents/{hash}", axum::routing::delete(torrent_remove))
         .route("/api/net/ip", get(net_ip))
         .route("/api/scan/test", post(scan_test))

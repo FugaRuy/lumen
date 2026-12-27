@@ -586,6 +586,8 @@ async fn take_inner(app: &App, st: &Value, title: &str, download: bool) -> Resul
     match s(st, "kind").as_str() {
         "torrent" => {
             let magnet = magnet_for(st, title).ok_or_else(|| anyhow!("Broken torrent stream"))?;
+            let turn = torrent::turn(&s(st, "infoHash"));
+            let _one = turn.lock().await;
             let info = torrent::inspect(app, Some(magnet), None).await?;
             let files = info["files"].as_array().cloned().unwrap_or_default();
             let want = st.get("fileIdx").and_then(Value::as_u64).map(|i| i as usize).filter(|i| files.iter().any(|f| f["idx"] == *i))

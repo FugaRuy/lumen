@@ -316,7 +316,7 @@ pub async fn inspect(app: &App, magnet_or_url: Option<String>, file_b64: Option<
             let opts = AddTorrentOptions { list_only: true, ..Default::default() };
             tokio::time::timeout(Duration::from_secs(120), sess.add_torrent(add, Some(opts)))
                 .await
-                .map_err(|_| anyhow!("Nobody who shares this answered in 2 minutes, so what's in it couldn't be looked up. Try again later, or take another link"))?
+                .map_err(|_| anyhow!("Nobody who shares this answered. Try again later, or take another link"))?
                 .map_err(|e| anyhow!(in_words(&format!("{e:#}"))))?
         }
     };
@@ -414,7 +414,7 @@ pub fn as_text(b: &[u8]) -> String { base64::engine::general_purpose::STANDARD.e
 /// What the torrent engine says, in words for a person.
 fn in_words(e: &str) -> String {
     let l = e.to_lowercase();
-    if l.contains("btv1") || l.contains("btmh") { return "This magnet link is only for the newest kind of torrents (v2), and Lumen can't open those yet. Look for another link to the same thing".into(); }
+    if l.contains("btv1") || l.contains("btmh") { return "This link is for a newer kind of torrent (v2) that Lumen can't open. Take another one".into(); }
     if l.contains("not a valid magnet") { return "That magnet link isn't whole. Copy all of it and try again".into(); }
     if l.contains("path traversal") { return "This torrent wants to put files outside its own folder. That's never right, so Lumen doesn't open it".into(); }
     if l.contains("error decoding torrent") { return "What's behind that link isn't a .torrent file. Open its page in your browser: maybe you have to sign in there, or the link is old".into(); }
@@ -563,6 +563,8 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>, watch: bool) -> Resu
     match sess.add_torrent(AddTorrent::TorrentFileBytes(bytes), Some(opts)).await? {
         AddTorrentResponse::Added(..) => {}
         AddTorrentResponse::AlreadyManaged(_, h) => {
+            // (while it still looks at what's there, nothing can be added: another episode of the same season a moment later)
+            tokio::time::timeout(Duration::from_secs(900), h.wait_until_initialized()).await.map_err(|_| anyhow!("It's still checking the files that are there. Try again in a while"))?.map_err(|e| anyhow!(in_words(&format!("{e:#}"))))?;
             h.set_watch_only(watch_only.iter().copied().collect());
             sess.update_only_files(&h, &chosen.iter().copied().collect()).await?;
         }
@@ -611,17 +613,27 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>, watch: bool) -> Resu
     Ok(json!({ "source": src, "first": first, "paused_by_killswitch": blocked }))
 }
 
+/// Two things from one torrent asked for at the same moment (episodes of a season): one after the other, or the second one
+/// would take the first one's place.
+pub fn turn(hash: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static ALL: std::sync::LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = std::sync::LazyLock::new(Default::default);
+    ALL.lock().entry(hash.to_lowercase()).or_default().clone()
+}
+
 /// Something from your library whose torrent isn't here any more (removed to make room, or this is another phone and the
 /// library came from a backup): looks it up again, to watch it. `rest`: "hash/file".
 pub async fn again(app: &App, rest: &str) -> Result<()> {
     let Some((hash, file)) = rest.split_once('/') else { return Ok(()) };
     if current(app).is_none() || handle(app, hash).is_ok() { return Ok(()); }
+    let turn = turn(hash);
+    let _one = turn.lock().await;
+    if handle(app, hash).is_ok_and(|_| app.db.torrents().iter().any(|t| t.hash == hash && file.parse::<i64>().is_ok_and(|f| t.files.contains(&f)))) { return Ok(()); }
     let magnet = app.db.kv(&format!("magnet:{hash}")).unwrap_or_else(|| hash.to_string());
     let info = inspect(app, Some(magnet), None).await?;
     let mut pick: Vec<usize> = file.parse().ok().into_iter().collect();
     pick.extend(info["files"].as_array().into_iter().flatten().filter(|f| f["kind"] == "subtitle").filter_map(|f| f["idx"].as_u64()).map(|i| i as usize));
     // (its old entry may still be in the list, from before)
-    if app.db.torrents().iter().any(|t| t.hash == hash) { app.db.delete_torrent(hash); }
+    if handle(app, hash).is_err() && app.db.torrents().iter().any(|t| t.hash == hash) { app.db.delete_torrent(hash); }
     add(app, hash, pick, true).await?;
     Ok(())
 }
@@ -647,25 +659,57 @@ pub fn fetch(app: &App, it: &crate::db::Item) -> bool {
     let Some((hash, idx)) = it.url.strip_prefix("torrent:").and_then(|r| r.split_once('/')).and_then(|(h, i)| Some((h.to_string(), i.parse::<usize>().ok()?))) else { return false };
     if it.status == "done" && Path::new(&it.file).exists() { return false; }
     if get_rest(app, &hash, Some(idx as i64)) { return true; }
-    let known = handle(app, &hash).is_ok();
-    if known && it.status == "downloading" { return false; }
+    if handle(app, &hash).is_ok() && it.status == "downloading" { return false; }
     app.db.set_status(it.id, "downloading", Some("torrent"), "");
     let (app, id) = (app.clone(), it.id);
     tokio::spawn(async move {
+        let turn = turn(&hash);
+        let _one = turn.lock().await;
+        let still = || app.db.item(id).is_some_and(|i| i.status == "downloading"); // (you can change your mind meanwhile)
+        if !still() { return; }
         let r = async {
-            let files = if known { waiting_again(&app, &hash)? } else {
+            let files = if handle(&app, &hash).is_ok() { waiting_again(&app, &hash)? } else {
                 let magnet = app.db.kv(&format!("magnet:{hash}")).unwrap_or_else(|| hash.clone());
                 inspect(&app, Some(magnet), None).await?;
-                if app.db.torrents().iter().any(|t| t.hash == hash) { app.db.delete_torrent(&hash); }
+                if handle(&app, &hash).is_err() && app.db.torrents().iter().any(|t| t.hash == hash) { app.db.delete_torrent(&hash); }
                 app.torrents.pending.lock().get(&hash).map(|p| p.files.iter().map(|f| f.1.clone()).collect()).unwrap_or_default()
             };
+            if !still() { return Ok(Value::Null); }
             let mut pick = vec![idx];
             if let Some(p) = files.get(idx) { pick.extend(crate::subs::belongs(p, &files).into_iter().map(|x| x.0)); }
             add(&app, &hash, pick, false).await
         }.await;
-        if let Err(e) = r { app.db.set_status(id, "error", None, &crate::words::once(&format!("{e:#}"))); }
+        if let Err(e) = r { if still() { app.db.set_status(id, "error", None, &crate::words::once(&format!("{e:#}"))); } }
     });
     true
+}
+/// What you asked for that isn't among the torrents: Lumen is still finding people who share it, or that didn't work. One for
+/// each torrent, for the Downloads page.
+fn loose(app: &App, rows: &[crate::db::TorrentRow]) -> Vec<Value> {
+    let mut out: Vec<(String, bool, Vec<crate::db::Item>)> = vec![];
+    for it in app.db.torrent_items(&["error", "downloading"]) {
+        let Some(hash) = it.url.strip_prefix("torrent:").and_then(|r| r.split_once('/')).map(|x| x.0.to_string()) else { continue };
+        let bad = it.status == "error";
+        if !bad && rows.iter().any(|t| t.hash == hash) { continue; }
+        match out.iter_mut().find(|o| o.0 == hash && o.1 == bad) { Some(o) => o.2.push(it), None => out.push((hash, bad, vec![it])) }
+    }
+    out.into_iter().map(|(hash, bad, l)| {
+        let (a, n) = (&l[0], l.len());
+        let of = if a.source_title.is_empty() || a.title.contains(&a.source_title) || a.source_title == "Singles" { String::new() } else { a.source_title.clone() };
+        let name = match (of.is_empty(), n) { (true, 1) => a.title.clone(), (true, _) => format!("{} and {} more", a.title, n - 1), (_, 1) => format!("{of} · {}", a.title), _ => format!("{of} · {n} videos") };
+        json!({ "hash": hash, "name": name, "loose": true, "source_id": a.source_id, "state": if bad { "error" } else { "looking" }, "error": if bad { json!(a.error) } else { Value::Null } })
+    }).collect()
+}
+/// Those that didn't work: once more, or never mind.
+pub fn once_more(app: &App, hash: &str) -> usize {
+    app.db.torrent_items(&["error"]).into_iter().filter(|i| i.url.starts_with(&format!("torrent:{hash}/"))).filter(|i| fetch(app, i)).count()
+}
+pub fn never_mind(app: &App, hash: &str) {
+    let here: Vec<i64> = app.db.torrents().into_iter().find(|t| t.hash == hash).map(|t| t.files).unwrap_or_default();
+    for i in app.db.torrent_items(&["error", "downloading"]) {
+        if !i.url.starts_with(&format!("torrent:{hash}/")) || i.status == "downloading" && i.url.rsplit('/').next().and_then(|f| f.parse::<i64>().ok()).is_some_and(|f| here.contains(&f)) { continue; }
+        app.db.set_status(i.id, "remote", None, "");
+    }
 }
 /// Puts a torrent you have where `add` looks for it, and gives the names of its files.
 fn waiting_again(app: &App, hash: &str) -> Result<Vec<String>> {
@@ -743,7 +787,7 @@ pub fn list(app: &App) -> Value {
             None => v["state"] = json!("missing"),
         }
         v
-    }).collect();
+    }).chain(loose(app, &rows)).collect();
     Value::Array(list)
 }
 

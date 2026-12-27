@@ -50,6 +50,7 @@ export global DownloadsState {
     callback retry-all();
     callback clear-finished();
     callback torrent-toggle(int);
+    callback torrent-forget(int);         // one that didn't work, or is still being looked up
     callback torrent-rest(int);           // download the rest of something that was only watched
     callback torrent-about(int);            // the one the question is about
     callback torrent-remove(bool);           // its files too
@@ -74,7 +75,7 @@ component KindIcon inherits Rectangle {
               : root.kind == "gallery" || root.kind == "manga" ? Icons.auto-stories
               : root.kind == "export" ? Icons.folder
               : root.status == "kept" ? Icons.play-arrow
-              : root.kind == "torrent" ? Icons.download
+              : root.kind == "torrent" || root.kind == "loose" ? Icons.download
               : Icons.smart-display;
     }
 }
@@ -268,7 +269,7 @@ export component DownloadsScreen inherits Page {
                     pause(i, t) => { DownloadsState.torrent-toggle(i); }
                     resume(i, t) => { DownloadsState.torrent-toggle(i); }
                     // (kept by name: the list can change while the question is open)
-                    remove(i, t) => { DownloadsState.torrent-about(i); root.remove-name = t.title; root.remove-kept = t.status == "kept"; root.remove-torrent = i; Boxes.open = "torrent"; }
+                    remove(i, t) => { if t.kind == "loose" { DownloadsState.torrent-forget(i); return; } DownloadsState.torrent-about(i); root.remove-name = t.title; root.remove-kept = t.status == "kept"; root.remove-torrent = i; Boxes.open = "torrent"; }
                     rest(i, t) => { DownloadsState.torrent-rest(i); }
                     retry(i, t) => { DownloadsState.torrent-toggle(i); }
                     open(i, t) => { DownloadsState.open(t.id); }

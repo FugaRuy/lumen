@@ -82,7 +82,7 @@ fn without_login(url: &str) -> String {
 
 fn read_settings(c: &Connection) -> Settings {
     c.query_row("SELECT value FROM settings WHERE key='settings'", [], |r| r.get::<_, String>(0)).optional().ok().flatten()
-        .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        .map(|s| Settings::read(&s)).unwrap_or_default()
 }
 fn write_settings(c: &Connection, s: &Settings) -> Result<()> {
     c.execute("INSERT INTO settings(key,value) VALUES('settings',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![serde_json::to_string(s)?])?;
@@ -215,7 +215,7 @@ pub(crate) fn stage_into(data: &Path, db: &Db, cur: &Settings, file: &Path) -> R
         check(&to)?;
         if let Ok(e) = z.by_name(APP_SETTINGS) {
             let mut b = vec![];
-            e.take(1 << 20).read_to_end(&mut b)?;
+            e.take(16 << 20).read_to_end(&mut b)?;
             if serde_json::from_slice::<Value>(&b).is_ok_and(|v| v.is_object()) { std::fs::write(dir.join(APP_SETTINGS), b)?; }
         }
         let names: Vec<String> = z.file_names().filter(|n| n.strip_prefix("own/").is_some_and(own_name)).map(String::from).collect();
@@ -315,8 +315,9 @@ fn adapt(db: &Db, cur: &Settings, path: &Path, same_platform: bool) -> Result<()
         }
         if url.starts_with("file:") || preset == "file" { continue; } // your own file: it may come back
         tx.execute("UPDATE items SET status='remote', file='', subs='[]' WHERE id=?1", params![id])?;
-        // A torrent's files need the torrent itself, which a backup doesn't hold.
-        if !url.starts_with("torrent:") { missing.push(id); }
+        // A torrent's files can come again when its link is known.
+        let known = url.strip_prefix("torrent:").and_then(|r| r.split_once('/')).is_none_or(|(h, _)| tx.query_row("SELECT 1 FROM settings WHERE key='kv:magnet:'||?1", [h], |_| Ok(())).is_ok());
+        if known { missing.push(id); }
     }
     tx.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('kv:restore_missing',?1)", params![serde_json::to_string(&missing)?])?;
     tx.commit()?;
@@ -476,6 +477,37 @@ mod tests {
         assert!(has("covers/own/1.img").as_deref() == Some("of before") && has("covers/own/3.img").is_none());
         assert!(!b_dir.join("welcome-back").exists(), "going back isn't a new start");
         for d in [a_dir, b_dir] { let _ = std::fs::remove_dir_all(d); }
+    }
+
+    /// A backup from the very first Lumen (20 December 2026): fewer columns, fewer tables, other settings.
+    #[tokio::test]
+    async fn from_the_first_version() {
+        let dir = tmp("first");
+        let a = app(&dir).await;
+        let old = dir.join("old.db");
+        Connection::open(&old).unwrap().execute_batch(r#"
+            CREATE TABLE sources(id INTEGER PRIMARY KEY, url TEXT UNIQUE NOT NULL, title TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'playlist', follow INTEGER NOT NULL DEFAULT 0, auto_max INTEGER NOT NULL DEFAULT 3, preset TEXT NOT NULL DEFAULT '', last_checked INTEGER NOT NULL DEFAULT 0, added_at INTEGER NOT NULL DEFAULT 0, thumb TEXT NOT NULL DEFAULT '');
+            CREATE TABLE items(id INTEGER PRIMARY KEY, source_id INTEGER, url TEXT UNIQUE NOT NULL, title TEXT NOT NULL DEFAULT '', uploader TEXT NOT NULL DEFAULT '', duration REAL, thumb TEXT NOT NULL DEFAULT '', season INTEGER, episode INTEGER, idx INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'remote', file TEXT NOT NULL DEFAULT '', subs TEXT NOT NULL DEFAULT '[]', is_audio INTEGER NOT NULL DEFAULT 0, position REAL NOT NULL DEFAULT 0, watched INTEGER NOT NULL DEFAULT 0, last_played INTEGER NOT NULL DEFAULT 0, added_at INTEGER NOT NULL DEFAULT 0, preset TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '');
+            CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE torrents(hash TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', source_id INTEGER, folder TEXT NOT NULL DEFAULT '', files TEXT NOT NULL DEFAULT '[]', added_at INTEGER NOT NULL DEFAULT 0, auto_paused INTEGER NOT NULL DEFAULT 0);
+            INSERT INTO sources(id,url,title,kind,follow) VALUES(1,'https://example.org/pod','A podcast','feed',1),(2,'torrent:abc','A film','torrent',0);
+            INSERT INTO items(id,source_id,url,title,duration,status,file,position,last_played) VALUES(5,1,'https://example.org/1','One',100,'done','/gone/1.m4a',40,1700000000),(6,2,'torrent:abc/0','Film',90,'done','/gone/f.mkv',0,0),(7,2,'torrent:def/0','Other film',90,'done','/gone/g.mkv',0,0);
+            INSERT INTO settings VALUES('settings','{"concurrency":4,"sub_langs":"nl,en","seed_mode":"stop","check_hours":"never"}'),('kv:magnet:abc','magnet:?xt=urn:btih:abc');"#).unwrap();
+        let f = dir.join("old.zip");
+        let mut z = zip::ZipWriter::new(File::create(&f).unwrap());
+        for (n, b) in [("lumen.json", br#"{"app":"lumen","format":1,"items":3,"sources":2}"#.to_vec()), ("library.db", std::fs::read(&old).unwrap())] { z.start_file(n, zip::write::SimpleFileOptions::default()).unwrap(); z.write_all(&b).unwrap(); }
+        z.finish().unwrap();
+        stage(&a, &f).unwrap();
+        apply_pending(&dir);
+        let b = app(&dir).await;
+        let one = b.db.item(5).unwrap();
+        assert_eq!((one.title.as_str(), one.position, one.status.as_str(), one.section.as_str()), ("One", 40.0, "remote", ""));
+        assert_eq!((b.settings().concurrency, b.settings().sub_langs.as_str()), (4, "nl,en"));
+        assert_eq!(missing(&b), vec![5, 6], "a film whose link is known can come again, the other one can't");
+        // Everything that reads the library can.
+        assert_eq!(b.db.sources().unwrap().len(), 2);
+        assert!(crate::manga::q_rows(&b, "SELECT twin, bookmark, chap_num FROM items", &[], |r| Ok(json!(r.get::<_, i64>(0)?))).len() == 3);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]

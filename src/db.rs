@@ -167,6 +167,22 @@ impl Settings {
         match n(&self.mobile_quality).filter(|_| mobile) { Some(m) => Some(normal.map_or(m, |x| x.min(m))), None => normal }
     }
 }
+impl Settings {
+    /// From how they were saved. One that isn't what it should be (from a very old or a newer Lumen) gets its usual value; the
+    /// others stay as you set them.
+    pub fn read(text: &str) -> Settings {
+        if let Ok(s) = serde_json::from_str(text) { return s; }
+        let Ok(Value::Object(saved)) = serde_json::from_str::<Value>(text) else { return Settings::default() };
+        let Ok(mut all) = serde_json::to_value(Settings::default()) else { return Settings::default() };
+        for (k, v) in saved {
+            let Some(was) = all.get(&k).cloned() else { continue };
+            all[&k] = v;
+            if serde_json::from_value::<Settings>(all.clone()).is_err() { all[&k] = was; }
+        }
+        serde_json::from_value(all).unwrap_or_default()
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         let p = |id: &str, name: &str, args: &str, audio: bool| Preset {
@@ -433,7 +449,7 @@ impl Db {
         let v: Option<String> = self.c()
             .query_row("SELECT value FROM settings WHERE key='settings'", [], |r| r.get(0))
             .optional().ok().flatten();
-        v.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        v.map(|s| Settings::read(&s)).unwrap_or_default()
     }
 
     pub fn save_settings(&self, s: &Settings) -> Result<()> {
@@ -616,6 +632,14 @@ impl Db {
         let c = self.c();
         let Ok(mut st) = c.prepare(&format!("SELECT {ITEM_COLS} WHERE i.url >= ?1 AND i.url < ?1 || char(1114111)")) else { return vec![] };
         st.query_map(params![prefix], row_item).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+
+    /// Library items from torrents with one of these statuses.
+    pub fn torrent_items(&self, status: &[&str]) -> Vec<Item> {
+        let c = self.c();
+        let l = status.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(",");
+        let Ok(mut st) = c.prepare(&format!("SELECT {ITEM_COLS} WHERE i.url >= 'torrent:' AND i.url < 'torrent;' AND i.status IN ({l}) ORDER BY i.season, i.episode, i.id")) else { return vec![] };
+        st.query_map([], row_item).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
     }
 
     pub fn items_with_meta(&self, meta_id: &str) -> Vec<Item> {
@@ -1240,6 +1264,12 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn one_odd_setting_leaves_the_others() {
+        let s = Settings::read(r#"{"concurrency":7,"check_hours":"often","sub_langs":"nl","something_newer":[1]}"#);
+        assert_eq!((s.concurrency, s.check_hours, s.sub_langs.as_str()), (7, Settings::default().check_hours, "nl"));
+        assert_eq!(Settings::read("not json").concurrency, Settings::default().concurrency);
+    }
     #[test]
     fn signs_in_a_search_are_signs() {
         let p = std::env::temp_dir().join(format!("lumen-signs-{}.db", std::process::id()));

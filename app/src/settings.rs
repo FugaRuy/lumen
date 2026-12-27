@@ -23,13 +23,16 @@ fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().clo
 /// Settings this app keeps for itself (look), next to the engine's data.
 fn local_path() -> Option<std::path::PathBuf> { engine().map(|e| e.app.data.join("app-settings.json")) }
 pub fn local() -> Value {
-    local_path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(json!({}))
+    let Some(p) = local_path() else { return json!({}) };
+    let at = |p: &std::path::Path| std::fs::read(p).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(|v| v.is_object());
+    at(&p).or_else(|| at(&p.with_extension("old"))).unwrap_or(json!({}))
 }
 /// (first next to it: the phone may close Lumen halfway, and half a file is no file)
 fn save_local(v: &Value) {
     let Some(p) = local_path() else { return };
     let (Ok(b), new) = (serde_json::to_vec_pretty(v), p.with_extension("new")) else { return };
-    if std::fs::write(&new, b).is_ok() { let _ = std::fs::rename(&new, &p); }
+    // (the one before it stays too: a phone that switches off right now can leave an empty file)
+    if std::fs::write(&new, b).is_ok() { let _ = std::fs::rename(&p, p.with_extension("old")); let _ = std::fs::rename(&new, &p); }
 }
 /// Changes one of them; the others stay what they are, also when two things are saved at the same moment.
 pub fn keep(key: &str, v: Value) { keep_with(|l| l[key] = v) }
