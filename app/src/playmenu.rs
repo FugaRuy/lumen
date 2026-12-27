@@ -84,13 +84,15 @@ const NAPS: [(&str, u64); 6] = [("Off", 0), ("15 min", 15), ("30 min", 30), ("45
 const LOUD: [(&str, f64); 6] = [("100 %", 100.0), ("125 %", 107.7), ("150 %", 114.5), ("200 %", 126.0), ("250 %", 135.7), ("300 %", 144.2)];
 const INKS: [(&str, &str); 4] = [("White", "#F5F5F5"), ("Yellow", "#FFE066"), ("Soft grey", "#C9C9C9"), ("Blue", "#9FD8FF")];
 const BEHIND: [&str; 3] = ["Outline", "Shadow", "Dark box"];
-const PLACES: [(&str, u8); 3] = [("Bottom", 0), ("A bit higher", 6), ("Higher", 14)];
+const PLACES: [(&str, u8); 4] = [("Bottom", 0), ("A bit higher", 6), ("Higher", 14), ("Under the picture", 0)];
 
 fn loud_now() -> usize { LOUDER.load(Relaxed) as usize % LOUD.len() }
 fn look(key: &str) -> usize { crate::settings::local()[key].as_u64().unwrap_or(0) as usize }
 fn save(key: &str, v: Value) { crate::settings::keep(key, v); }
 /// How much higher than the bottom you want them.
-pub fn raised() -> u8 { PLACES[look("sub_place").min(2)].1 }
+pub fn raised() -> u8 { PLACES[look("sub_place").min(3)].1 }
+/// In the black under the picture, with the phone upright.
+pub fn under() -> bool { look("sub_place") == 3 }
 static LOUDER: AtomicU8 = AtomicU8::new(0);
 /// Brighter, more contrast, more colour: until Lumen closes.
 static PICTURE: Mutex<[i32; 3]> = Mutex::new([0; 3]);
@@ -166,7 +168,7 @@ fn rows(ui: &AppWindow, m: &Mpv, kind: &str) -> (&'static str, Vec<Track>) {
             row("step", 0, "Size", &format!("{:.0} %", m.get_f64("sub-scale").unwrap_or(1.0) * 100.0)),
             chips(26, "Colour", &INKS.map(|i| i.0), look("sub_ink"), 2),
             chips(27, "Behind the letters", &BEHIND, look("sub_behind"), 3),
-            chips(28, "Where", &PLACES.map(|p| p.0), look("sub_place"), 3),
+            chips(28, "Where", &PLACES.map(|p| p.0), look("sub_place"), 2),
             row("note", 0, "Subtitles with a look of their own, as many anime have, keep it.", ""),
         ]),
         "episodes" => (if WHOLE.lock().show { "Episodes" } else { "In this list" }, episode_rows(ui)),

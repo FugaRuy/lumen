@@ -34,6 +34,10 @@ struct State {
     calm: u32,
     /// Subtitles go by the screen (else by the frame).
     by_screen: bool,
+    /// Text stands under the picture, in the black (upright, and you want that).
+    under: bool,
+    /// … and how far up from the bottom of the screen that is, as a part of its height.
+    up: f32,
     /// Width by height of the whole frame, as the video means it.
     aspect: f32,
     /// The whole frame of the video, and the part of the screen it may use, as they are now.
@@ -99,21 +103,28 @@ pub fn apply(ui: &AppWindow, m: &Mpv) {
         // taller then), except when that fills the screen. Beside the panel for clips too.
         let by_screen = !page && room.w >= w && room.h >= h && (w > h || mode != 0);
         s.by_screen = by_screen;
+        s.under = !page && !by_screen && h > w && mode == 0 && crate::player::menu::under();
         let yes = |b: bool| if b { "yes" } else { "no" }.to_string();
-        set.push(("sub-use-margins", yes(by_screen)));
+        set.push(("sub-use-margins", yes(by_screen || s.under)));
         set.push(("sub-ass-force-margins", yes(by_screen)));
         // Their size is worked out here, so that it's the same for every shape of picture. Text is drawn in 720ths of a height:
         // the frame's, once it's made to fit the whole screen.
         set.push(("sub-scale-with-window", "no".into()));
         let f = s.frame;
         if f.w > 0.0 && f.h > 0.0 {
-            let unit = if by_screen { h.min(w * f.h / f.w) } else { f.h };
+            let unit = if by_screen || s.under { h.min(w * f.h / f.w) } else { f.h };
             let (size, of) = if !by_screen { (58.0, room.w * 9.0 / 16.0) } else if h > w { (50.0, room.w) } else { (44.0, room.h) };
             let size = (size * of / unit).clamp(8.0, 200.0);
             set.push(("sub-font-size", format!("{size:.1}")));
             // (the outline and the distance to the edge go along)
             set.push(("sub-border-size", format!("{:.2}", 2.5 * size / 44.0)));
-            set.push(("sub-margin-y", format!("{:.0}", 40.0 * size / 44.0)));
+            let edge = 40.0 * size / 44.0;
+            set.push(("sub-margin-y", format!("{edge:.0}")));
+            // Under the picture: text goes by the screen then, and up from its bottom until there's room for two lines and a bit
+            // below the movie; not lower than the room there is (a sheet can be open).
+            let line = size * unit / 720.0 * 1.25;
+            let end = (f.y + f.h * (1.0 - bars.1) + line * 2.6).min(room.y + room.h - line * 0.7);
+            s.up = if s.under { (h - end - edge * unit / 720.0) / h } else { 0.0 };
         }
         for (k, v) in &set { if s.told.iter().find(|t| t.0 == *k).is_none_or(|t| t.1 != *v) { let _ = m.set(k, v); } }
         s.told = set;
@@ -134,13 +145,15 @@ pub fn seen(size: (u32, u32)) -> (u32, u32, u32, u32) {
 /// How far subtitles have to go up, in hundredths of the frame's height. Pictures (from discs) sit in the frame: when its
 /// bottom is off the screen. Text that goes by the frame: out of the black bar, into the movie.
 pub fn lift(m: &Mpv) -> u8 {
-    let (over, bar, by_screen) = S.with_borrow(|s| {
+    let (over, bar, by_screen, under, up) = S.with_borrow(|s| {
         let over = if s.frame.h > 0.0 { (s.frame.y + s.frame.h - s.room.y - s.room.h) / s.frame.h } else { 0.0 };
-        (over, if s.by_screen { 0.0 } else { s.bars.1 }, s.by_screen)
+        (over, if s.by_screen { 0.0 } else { s.bars.1 }, s.by_screen, s.under, s.up)
     });
-    if over < 0.005 && bar < 0.005 { return 0; }
+    if over < 0.005 && bar < 0.005 && !under { return 0; }
     let codec = m.get_string("current-tracks/sub/codec").unwrap_or_default();
     let picture = ["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"].contains(&codec.as_str());
+    // (those with a look and a place of their own stay in the picture)
+    if under && !picture && !["ass", "ssa"].contains(&codec.as_str()) { return (up * 100.0).round().clamp(0.0, 90.0) as u8; }
     ((if picture || !by_screen { over.max(if picture { 0.0 } else { bar }) } else { 0.0 }) * 100.0).ceil().min(40.0) as u8
 }
 
