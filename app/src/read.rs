@@ -153,6 +153,23 @@ fn load_rows(ui: &AppWindow, which: &'static str, paths: Vec<String>) {
 
 // ---------------------------------------------------------------- tab
 
+/// The check for new chapters, also the one that started by itself: the line at the top says how far it is and goes when it's done,
+/// and what it found shows up while you're looking.
+pub fn follow_check(ui: &AppWindow) {
+    thread_local!(static WAS: std::cell::Cell<(Option<usize>, Option<std::time::Instant>)> = const { std::cell::Cell::new((None, None)) });
+    let now = lumen::manga::update_part();
+    let rs = ui.global::<ReadState>();
+    rs.set_updating(now.is_some());
+    rs.set_update_part(now.map_or(0.0, |(done, all, _)| done as f32 / all.max(1) as f32));
+    let (was, at) = WAS.get();
+    let found = now.map(|n| n.2);
+    if was == found { return; }
+    // (not more often than every six seconds; at the end always)
+    if was.is_some() && found.is_some() && at.is_some_and(|t| t.elapsed() < Duration::from_secs(6)) { return; }
+    WAS.set((found, Some(std::time::Instant::now())));
+    if was.is_some() && ui.get_tab() == crate::TAB_READ && rs.get_section() == 0 && rs.get_manga_view() < 2 { refresh(ui); }
+}
+
 pub fn refresh(ui: &AppWindow) {
     let Some(engine) = engine() else { return };
     let rs = ui.global::<ReadState>();
@@ -170,7 +187,7 @@ pub fn refresh(ui: &AppWindow) {
                         let Some(ui) = w.upgrade() else { return };
                         let rs = ui.global::<ReadState>();
                         rs.set_loading(false);
-                        rs.set_updating(lib["updating"] == true);
+                        follow_check(&ui);
                         let manga = lib["manga"].as_array().cloned().unwrap_or_default();
                         let cats: Vec<(i64, String)> = lib["cats"].as_array().into_iter().flatten().map(|c| (c["id"].as_i64().unwrap_or(0), c["name"].as_str().unwrap_or("").to_string())).collect();
                         let mut names: Vec<SharedString> = vec!["All".into()];
@@ -186,7 +203,7 @@ pub fn refresh(ui: &AppWindow) {
                         let Some(ui) = w.upgrade() else { return };
                         let rs = ui.global::<ReadState>();
                         rs.set_loading(false);
-                        rs.set_updating(u["state"]["running"] == true);
+                        follow_check(&ui);
                         let list = u["list"].as_array().cloned().unwrap_or_default();
                         let rows: Vec<Row> = list.iter().map(|x| {
                             let mut r = row(x["id"].as_i64().unwrap_or(0), x["manga_title"].as_str().unwrap_or(""), format!("{} · {}", x["title"].as_str().unwrap_or(""), ago(x["at"].as_i64().unwrap_or(0))));
@@ -780,15 +797,6 @@ pub fn wire(ui: &AppWindow) {
             match engine.call("POST", "/api/manga/updates/run", Some(json!({}))).await {
                 Ok(_) => crate::toast(w.clone(), "Checking your library for new chapters…".into()),
                 Err(e) => crate::toast(w.clone(), format!("Couldn't check: {}", crate::manga::plain(&e.to_string()))),
-            }
-            // look again a few times while it runs
-            for _ in 0..20 {
-                tokio::time::sleep(Duration::from_secs(4)).await;
-                let st = engine.call("GET", "/api/manga/updates", None).await.unwrap_or(Value::Null);
-                let running = st["state"]["running"] == true;
-                let w2 = w.clone();
-                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w2.upgrade() { if ui.get_tab() == crate::TAB_READ { refresh(&ui); } } });
-                if !running { break; }
             }
         });
     });

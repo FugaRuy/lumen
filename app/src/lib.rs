@@ -307,6 +307,7 @@ fn wire(ui: &AppWindow) {
         own::poll(&ui);
         again::note(&ui);
         settings::refresh_vpn(&ui);
+        read::follow_check(&ui);
         // The rest is asked away from the screen's own thread, so scrolling never waits for it.
         static ASKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !ASKING.swap(true, std::sync::atomic::Ordering::Relaxed) {

@@ -32,7 +32,8 @@ export global ReadState {
     in-out property <[Row]> updates;
     in-out property <[Row]> history;
     in-out property <[Row]> sources;    // browse: manga sources
-    in-out property <bool> updating;
+    in-out property <bool> updating;           // looks for new chapters
+    in-out property <float> update-part;       // how far that is, 0 to 1
     callback refresh();
     callback open-manga(int);
     callback open-shelf(int);
@@ -397,7 +398,12 @@ export component ReadTab inherits Rectangle {
             alignment: start;
             for t[i] in ["Library", "Browse"]: Chip { text: t; selected: ReadState.book-view == i; clicked => { ReadState.book-view = i; ReadState.refresh(); } }
         }
-        Rectangle { height: 4px; if ReadState.loading || ReadState.updating: LinearProgress { track: transparent; } }
+        // (how far it is instead of something that keeps moving: a big library takes minutes)
+        Rectangle {
+            height: 4px;
+            if ReadState.updating: LinearProgress { track: transparent; value: max(0.02, ReadState.update-part); }
+            if ReadState.loading && !ReadState.updating: LinearProgress { track: transparent; }
+        }
         if (ReadState.section == 1 || ReadState.section == 3) && ReadState.book-view == 1: Scroller {
             place: "read" + ReadState.section + "browse";
             vertical-stretch: 1;

@@ -669,6 +669,11 @@ pub fn start_update(app: &App, cat: Option<i64>, only: Option<Vec<i64>>, quiet: 
     true
 }
 pub fn updating() -> bool { upd().running.load(Ordering::SeqCst) }
+/// How far it is: manga done, how many there are, new chapters found so far.
+pub fn update_part() -> Option<(usize, usize, usize)> {
+    let u = upd();
+    updating().then(|| (u.done.load(Ordering::SeqCst), u.total.load(Ordering::SeqCst), u.found.load(Ordering::SeqCst)))
+}
 
 /// The timed update, if it's due, while Lumen is closed (news.rs).
 pub async fn update_due(app: &App, how: crate::news::How) {
