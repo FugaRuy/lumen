@@ -462,7 +462,8 @@ pub fn blocks(html: &str, dir: &str, base: &str) -> Chapter {
     fn resolve(dir: &str, base: &str, src: &str) -> String {
         if src.starts_with("http") || src.starts_with("/api/") { return src.to_string(); }
         // dir is ".../f/OEBPS/Text"; src like "../Images/a.jpg"
-        let rel = dir.strip_prefix(base).unwrap_or(dir);
+        // (a book whose pages aren't in a folder: its pictures were looked for in the wrong place)
+        let rel = dir.strip_prefix(base).unwrap_or(if dir == base.trim_end_matches('/') { "" } else { dir });
         let mut parts: Vec<&str> = rel.split('/').filter(|p| !p.is_empty()).collect();
         for seg in src.split('/') {
             match seg { ".." => { parts.pop(); } "." | "" => {} s => parts.push(s) }
@@ -761,11 +762,24 @@ pub fn text_to_html(title: &str, text: &str) -> String {
     format!("<!doctype html><html><head><meta charset=\"utf-8\"><title>{}</title></head><body>{}</body></html>", esc(title), paras.join("\n"))
 }
 
-/// A saved web-novel chapter, as a complete page and as EPUB-safe XHTML.
-pub fn chapter_html(title: &str, paras: &[String]) -> String {
-    let body: String = paras.iter().map(|p| format!("<p>{}</p>\n", esc(p))).collect();
-    format!("<!doctype html><html><head><meta charset=\"utf-8\"><title>{t}</title></head><body><h2>{t}</h2>\n{body}</body></html>", t = esc(title))
+/// A saved web-novel chapter, as a complete page. `body` is the XHTML that `webnovel::chapter` makes.
+pub fn chapter_html(title: &str, body: &str) -> String {
+    format!("<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"generator\" content=\"Lumen\"><title>{t}</title></head><body><h2>{t}</h2>\n{body}\n</body></html>", t = esc(title))
 }
+/// Where the drawings of a saved chapter are ("pictures/1.jpg" in its text).
+pub fn pictures_of(chapter: &Path) -> PathBuf { chapter.with_extension("pictures") }
+
+/// The name and the text of a saved chapter (for building an EPUB).
+pub fn chapter_body(html: &str) -> (String, String) {
+    if html.contains("content=\"Lumen\"") {
+        if let Some((t, b)) = html.split_once("<body><h2>").and_then(|x| x.1.split_once("</h2>")) {
+            return (percent_free(t), b.rsplit_once("</body>").map_or(b, |x| x.0).trim().to_string());
+        }
+    }
+    let (t, p) = chapter_paras(html);
+    (t, p.iter().map(|p| format!("<p>{}</p>\n", esc(p))).collect())
+}
+fn percent_free(t: &str) -> String { t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&") }
 
 /// Paragraph texts back out of a chapter we saved (for building an EPUB).
 pub fn chapter_paras(html: &str) -> (String, Vec<String>) {
@@ -850,7 +864,10 @@ pub fn write_pdf(jpegs: &[Vec<u8>], dest: &Path) -> Result<usize> {
 
 pub struct EpubChapter {
     pub title: String,
-    pub paras: Vec<String>,
+    /// XHTML: <p>…</p> and so on.
+    pub body: String,
+    /// The folder with its drawings, which it calls "pictures/…".
+    pub pictures: Option<PathBuf>,
 }
 
 /// Build a simple, valid EPUB 3 from chapters of plain paragraphs (web novels).
@@ -868,7 +885,18 @@ pub fn write_epub(title: &str, author: &str, chapters: &[EpubChapter], cover: Op
     let mut nav = String::new();
     for (i, ch) in chapters.iter().enumerate() {
         let name = format!("c{:05}.xhtml", i + 1);
-        let body: String = ch.paras.iter().map(|p| format!("<p>{}</p>\n", esc(p))).collect();
+        let mut body = ch.body.clone();
+        let mut drawn = vec![];
+        for f in ch.pictures.iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten().map(|e| e.path()) {
+            let Some(n) = f.file_name().map(|n| n.to_string_lossy().to_string()).filter(|n| is_image(n) && body.contains(&format!("\"pictures/{n}\""))) else { continue };
+            let to = format!("pictures/{}-{n}", i + 1);
+            body = body.replace(&format!("\"pictures/{n}\""), &format!("\"{to}\""));
+            manifest += &format!("<item id=\"p{i}-{}\" href=\"{to}\" media-type=\"{}\"/>", drawn.len(), mime_of(&n));
+            drawn.push((to, f));
+        }
+        for (to, f) in drawn { z.start_file(format!("OEBPS/{to}"), stored)?; z.write_all(&std::fs::read(f)?)?; }
+        // (one that couldn't be fetched would be a hole in the book)
+        let body = crate::re!(r#"<img src="http[^>]*/>"#).replace_all(&body, "");
         z.start_file(format!("OEBPS/{name}"), deflated)?;
         z.write_all(format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>{t}</title><link rel=\"stylesheet\" href=\"style.css\"/></head><body><h2>{t}</h2>\n{body}</body></html>", t = esc(&ch.title)).as_bytes())?;
         manifest += &format!("<item id=\"c{i}\" href=\"{name}\" media-type=\"application/xhtml+xml\"/>");
@@ -876,7 +904,7 @@ pub fn write_epub(title: &str, author: &str, chapters: &[EpubChapter], cover: Op
         nav += &format!("<li><a href=\"{name}\">{}</a></li>", esc(&ch.title));
     }
     z.start_file("OEBPS/style.css", deflated)?;
-    z.write_all(b"body{font-family:serif;line-height:1.5;margin:0 5%}h2{text-align:center;margin:2em 0 1em}p{text-indent:1.2em;margin:0 0 .5em}")?;
+    z.write_all(b"body{font-family:serif;line-height:1.5;margin:0 5%}h2{text-align:center;margin:2em 0 1em}p{text-indent:1.2em;margin:0 0 .5em}img{max-width:100%}blockquote{margin:1em 1.5em}td{padding:0 .8em .3em 0}")?;
     z.start_file("OEBPS/nav.xhtml", deflated)?;
     z.write_all(format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><head><title>{t}</title></head><body><nav epub:type=\"toc\"><h1>{t}</h1><ol>{nav}</ol></nav></body></html>", t = esc(title)).as_bytes())?;
     let mut cover_item = String::new();
@@ -1070,6 +1098,14 @@ mod tests {
         assert_eq!(p, vec!["p9.jpg", "p10.jpg", "p100.jpg"]);
     }
 
+    /// Pictures of a page that isn't in a folder, and of one that is.
+    #[test]
+    fn pictures_of_a_page() {
+        let img = |dir: &str| blocks("<html><body><p>x</p><img src=\"pics/a.png\"><img src=\"../b.png\"></body></html>", dir, "/api/read/item/7/f/").blocks.into_iter().filter(|b| b.0 == "img").map(|b| b.1).collect::<Vec<_>>();
+        assert_eq!(img("/api/read/item/7/f"), ["/api/read/item/7/f/pics/a.png", "/api/read/item/7/f/b.png"]);
+        assert_eq!(img("/api/read/item/7/f/OEBPS/Text"), ["/api/read/item/7/f/OEBPS/Text/pics/a.png", "/api/read/item/7/f/OEBPS/b.png"]);
+    }
+
     #[test]
     fn hrefs() {
         assert_eq!(join_href("OEBPS/text", "../images/a%20b.jpg#x"), "OEBPS/images/a b.jpg");
@@ -1082,8 +1118,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let ep = dir.join("t.epub");
         let chs = vec![
-            EpubChapter { title: "One & Two".into(), paras: vec!["Hello <world>".into(), "Second".into()] },
-            EpubChapter { title: "Three".into(), paras: vec!["End".into()] },
+            EpubChapter { title: "One & Two".into(), body: "<p>Hello &lt;world&gt;</p><p>Second</p>".into(), pictures: None },
+            EpubChapter { title: "Three".into(), body: "<p>End</p>".into(), pictures: None },
         ];
         write_epub("My Novel", "Me", &chs, None, &ep).unwrap();
         let info = epub_info(&ep).unwrap();

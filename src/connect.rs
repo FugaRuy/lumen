@@ -183,7 +183,7 @@ async fn page(app: &App, link: &str, g: &Got, depth: u8) -> Result<Value> {
             (t.contains("opds") || t.contains("rss+xml") && r.contains("alternate")).then(|| (t, msrc::absolute(&g.url, h)))
         }).collect();
         let name = doc.select(&sel("title")).next().map(|t| t.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
-        (alt, name, if g.status < 400 { Some(crate::books::parse_webnovel_index(&html, &g.url)) } else { None })
+        (alt, name, if g.status < 400 { Some(crate::webnovel::index(&html, &g.url)) } else { None })
     };
     let at = reqwest::Url::parse(&g.url).ok();
     if g.status < 400 {
@@ -200,13 +200,16 @@ async fn page(app: &App, link: &str, g: &Got, depth: u8) -> Result<Value> {
             }
         }
         if let Some(n) = novel.filter(|n| n.chapters.len() >= 5) {
-            let mut v = found("novel", 3, &n.title, format!("A novel with {}. Lumen adds it to Read → Novels", plural(n.chapters.len(), "chapter", "chapters")), link);
+            let n = crate::webnovel::Index { chapters: crate::webnovel::in_order(n.chapters), ..n };
+            // (a list in pages: how many there are is seen when it's added)
+            let many = if n.next.is_some() { "many chapters".to_string() } else { plural(n.chapters.len(), "chapter", "chapters") };
+            let mut v = found("novel", 3, &n.title, format!("A novel with {many}. Lumen adds it to Read → Novels"), link);
             v["sample"] = json!(n.chapters.iter().take(3).map(|c| &c.1).collect::<Vec<_>>());
             return Ok(v);
         }
         // One chapter: the others are found by its "Next chapter" link.
-        let c = crate::books::extract_chapter(&html, &g.url);
-        if c.next.is_some() && c.paras.iter().map(|p| p.len()).sum::<usize>() > 1500 && (crate::books::is_chapter_text(&c.title) || g.url.to_lowercase().contains("chapter")) {
+        let c = crate::webnovel::chapter(&html, &g.url);
+        if c.next.is_some() && c.long > 1500 && (crate::webnovel::is_chapter_text(&c.title) || g.url.to_lowercase().contains("chapter")) {
             return Ok(found("novel", 3, &c.title, "A chapter of a novel. Lumen adds it to Read → Novels, and finds the chapters after it".into(), link));
         }
     }

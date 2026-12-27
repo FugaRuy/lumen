@@ -769,7 +769,8 @@ export component FilledButton inherits Rectangle {
     in property <bool> big: false;      // the main thing on a page: easy to hit with a thumb
     callback clicked;
     height: root.big ? 56px : 40px;
-    min-width: row.preferred-width + 24px;
+    // (a big one may be narrower than its words: a long name of a chapter pushed what's next to it off the screen)
+    min-width: root.big ? 120px : row.preferred-width + 24px;
     border-radius: self.height / 2;
     background: tonal ? Theme.secondary-container : Theme.primary;
     StateLayer { border-radius: parent.border-radius; pressed: ta.pressed; hover: ta.has-hover; tint: root.tonal ? Theme.on-secondary-container : Theme.on-primary; }

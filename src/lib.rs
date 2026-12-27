@@ -36,6 +36,7 @@ pub mod mihon;
 pub mod reader;
 pub mod reading;
 pub mod books;
+pub mod webnovel;
 pub mod clips;
 pub mod cast;
 pub mod ears;

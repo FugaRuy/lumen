@@ -266,7 +266,8 @@ pub fn forget(url: &str) {
     cache().lock().retain(|e| host_of(e.0.split('\n').nth(1).unwrap_or("")) != host);
 }
 
-async fn fetch(src: &Src, r: &Req) -> Result<(String, String)> {
+async fn fetch(src: &Src, r: &Req) -> Result<(String, String)> { fetch_from(&src.id, src.def["rate_ms"].as_u64().unwrap_or(250), r).await }
+async fn fetch_from(who: &str, rate: u64, r: &Req) -> Result<(String, String)> {
     let key = format!("{}\n{}\n{}", r.method, r.url, r.body.as_deref().unwrap_or(""));
     {
         let mut c = cache().lock();
@@ -274,7 +275,7 @@ async fn fetch(src: &Src, r: &Req) -> Result<(String, String)> {
         if let Some(e) = c.iter().find(|e| e.0 == key) { return Ok((e.2.clone(), e.3.clone())); }
     }
     let host = host_of(&r.url);
-    wait_turn(&src.id, src.def["rate_ms"].as_u64().unwrap_or(250)).await;
+    wait_turn(who, rate).await;
     let method = reqwest::Method::from_bytes(r.method.as_bytes()).unwrap_or(reqwest::Method::GET);
     let mut h = reqwest::header::HeaderMap::new();
     let mut put = |k: &str, v: &str| {
@@ -297,7 +298,9 @@ async fn fetch(src: &Src, r: &Req) -> Result<(String, String)> {
     let status = res.status();
     let final_url = res.url().to_string();
     let cf = res.headers().contains_key("cf-mitigated") || res.headers().get("server").and_then(|v| v.to_str().ok()).is_some_and(|s| s.contains("cloudflare"));
-    let text = res.text().await.unwrap_or_default();
+    // (in the letters the page says it's in: old sites don't say it in the answer itself)
+    let said = res.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|v| v.to_lowercase().contains("charset"));
+    let text = if said || r.kind != "html" { res.text().await.unwrap_or_default() } else { res.bytes().await.map(|b| crate::reader::text_of(&b)).unwrap_or_default() };
     if !status.is_success() {
         if (status.as_u16() == 403 || status.as_u16() == 503 || status.as_u16() == 429) && (cf || text.contains("challenge-platform") || text.contains("Just a moment")) {
             bail!("{host} wants to check {}that you're a person. Open its page, pass the check there, and come back [check:{}]", if has_passed(&r.url) { "again " } else { "" }, origin_of(&r.url));
@@ -309,6 +312,13 @@ async fn fetch(src: &Src, r: &Req) -> Result<(String, String)> {
     c.push((key, crate::clock::Since::now(), final_url.clone(), text.clone()));
     if c.len() > 40 { c.remove(0); }
     Ok((final_url, text))
+}
+
+/// Any page of a site, the way sources ask for one: one after the other, with its cookies and the check you passed there.
+/// Gives the address it came from, and the text.
+pub async fn page(url: &str) -> Result<(String, String)> {
+    let host = host_of(url);
+    fetch_from(&format!("page:{host}"), 350, &Req { method: "GET".into(), url: url.into(), body: None, ctype: None, headers: vec![], kind: "html".into() }).await
 }
 
 fn short_err(e: &reqwest::Error) -> String {

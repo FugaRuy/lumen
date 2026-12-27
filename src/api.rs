@@ -648,7 +648,12 @@ pub(crate) fn remove_files_pub(app: &App, it: &crate::db::Item) { remove_files(a
 fn remove_files(app: &App, it: &crate::db::Item) {
     // Files you brought in yourself (imported folders) are never deleted — only Lumen's own downloads.
     if it.url.starts_with("file:") || it.preset == "file" { return; }
-    if !it.file.is_empty() { crate::undo::delete(std::path::Path::new(&it.file)); }
+    if !it.file.is_empty() {
+        let f = std::path::Path::new(&it.file);
+        crate::undo::delete(f);
+        let pics = crate::reader::pictures_of(f);
+        if it.section == "novel" && pics.is_dir() { crate::undo::delete(&pics); }
+    }
     if it.status == "done" { crate::torrent::file_gone(app, it); }
     for s in it.subs.as_array().into_iter().flatten() {
         if let Some(p) = s["path"].as_str() { crate::undo::delete(std::path::Path::new(p)); }
@@ -1847,6 +1852,7 @@ async fn read_info(State(app): State<App>, Path(id): Path<i64>) -> R {
         _ => return Err(anyhow::anyhow!("Lumen can't open this kind of file").into()),
     };
     v["item"] = serde_json::to_value(&it)?;
+    if it.section == "novel" { crate::books::read_ahead(&app, id); }
     // neighbours in the same series, for "next chapter"
     if let Some(sid) = it.source_id.filter(|_| !app.db.source(it.source_id.unwrap_or(0)).is_none_or(|s| s.url.starts_with("lumen:"))) {
         let list = app.db.items(&ItemQuery { source: Some(sid), sort: Some("idx".into()), limit: Some(100_000), ..Default::default() })?;
@@ -1880,6 +1886,8 @@ async fn read_file(State(app): State<App>, Path((id, path)): Path<(i64, String)>
             "text" => { let c = crate::reader::chapter(&p, &it.title, &path)?; Ok((c.0.to_string(), c.1.into_bytes())) }
             _ if path.contains("~part") || kind(&path) => { let c = crate::reader::chapter(&p, &it.title, &path)?; Ok((c.0.to_string(), c.1.into_bytes())) }
             "epub" => Ok((crate::reader::mime_of(&path).to_string(), crate::reader::zip_read(&p, &path)?)),
+            // (the drawings of a saved chapter are next to it)
+            "html" if path.starts_with("pictures/") && !path.contains("..") => Ok((crate::reader::mime_of(&path).to_string(), std::fs::read(crate::reader::pictures_of(&p).join(&path[9..]))?)),
             "html" => Ok(("text/html; charset=utf-8".into(), std::fs::read(&p)?)),
             _ => anyhow::bail!("no"),
         }

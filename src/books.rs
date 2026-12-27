@@ -8,7 +8,7 @@ use crate::{
     jobs::{self, Job},
     reader,
     tools::{cmd, safe_name},
-    App,
+    webnovel, App,
 };
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
@@ -461,7 +461,7 @@ pub async fn add(app: &App, section: &str, url: &str, hint: Option<&Value>, down
 
     match section {
         "novel" => {
-            let p = webnovel_probe(app, &url).await?;
+            let p = webnovel_probe(&url).await?;
             let sid = app.db.upsert_section_source("novel", &p.url, &p.title, if p.crawl { "crawl" } else { "toc" }, &p.cover, &p.author, &p.summary)?;
             let mut items = vec![];
             for (i, (cu, ct)) in p.chapters.iter().enumerate() {
@@ -523,8 +523,7 @@ pub async fn check_follows(app: &App, hours: i64, how: crate::news::How) {
         if how.light && section != "novel" { continue; }
         app.db.touch_source(src.id);
         let found: Result<Vec<(String, String)>> = match (section.as_str(), src.kind.as_str()) {
-            ("novel", "toc") => webnovel_probe(app, &src.url).await.map(|p| p.chapters),
-            ("novel", _) => Ok(vec![]), // chained novels grow as chapters are downloaded
+            ("novel", _) => new_chapters(app, &src).await,
             ("manga", _) | ("book", "series") => gallery_probe(app, &src.url).await.map(|p| p.chapters),
             _ => Ok(vec![]),
         };
@@ -629,25 +628,16 @@ pub fn parse_gallery_json(v: &Value, url: &str) -> Series {
 
 // ======================= web novels =======================
 
-fn sel(s: &str) -> scraper::Selector { scraper::Selector::parse(s).unwrap() }
-
-fn clean(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().join(" ") }
-
-pub fn is_chapter_text(t: &str) -> bool {
-    let l = t.to_lowercase();
-    (l.contains("chapter") || l.starts_with("ch.") || l.starts_with("ch ") || l.contains("episode") || l.starts_with("prologue") || l.starts_with("epilogue")
-        || l.split_whitespace().next().is_some_and(|w| w.trim_end_matches(['.', ':']).chars().all(|c| c.is_ascii_digit()) && !w.is_empty()))
-        && t.len() < 160
-}
-
 /// A novel's front page (chapter list) or one chapter (then later chapters are found by
 /// following "Next" links as you download).
-pub async fn webnovel_probe(app: &App, url: &str) -> Result<Series> {
-    let html = get_text(app, url, None).await?;
-    let mut s = parse_webnovel_index(&html, url);
-    if s.chapters.is_empty() {
-        let ch = extract_chapter(&html, url);
-        if ch.paras.len() < 3 { bail!("Couldn't find a chapter list or chapter text on that page"); }
+pub async fn webnovel_probe(url: &str) -> Result<Series> {
+    let (ix, html) = webnovel::read_index(url, |_| false, true).await?;
+    let mut s = Series { url: url.to_string(), title: ix.title, author: ix.author, cover: ix.cover, summary: ix.summary, chapters: ix.chapters, crawl: false };
+    let u = url.to_string();
+    let ch = tokio::task::spawn_blocking(move || webnovel::chapter(&html, &u)).await?;
+    // (a chapter's page can have a list of all chapters in its menu; it's the page you gave that counts)
+    if s.chapters.len() < 5 || webnovel::is_story(&ch) && ch.long > 3000 && ch.next.is_some() && webnovel::is_chapter_text(&ch.title) && !s.chapters.iter().any(|c| c.1 == ch.title) {
+        if !webnovel::is_story(&ch) { bail!("Couldn't find a chapter list or chapter text on that page"); }
         s.crawl = true;
         s.chapters = vec![(url.to_string(), ch.title.clone())];
         if s.title.is_empty() { s.title = ch.title; }
@@ -655,99 +645,29 @@ pub async fn webnovel_probe(app: &App, url: &str) -> Result<Series> {
     if s.title.is_empty() { s.title = host_of(url); }
     Ok(s)
 }
-
-pub fn parse_webnovel_index(html: &str, url: &str) -> Series {
-    let doc = scraper::Html::parse_document(html);
-    let meta = |prop: &str| doc.select(&sel(&format!("meta[property=\"{prop}\"], meta[name=\"{prop}\"]"))).next().and_then(|m| m.value().attr("content")).map(clean).unwrap_or_default();
-    let h1 = doc.select(&sel("h1")).next().map(|e| clean(&e.text().collect::<String>())).unwrap_or_default();
-    let title = if !h1.is_empty() { h1 } else { meta("og:title") };
-    let host = host_of(url);
-    let mut links: Vec<(String, String)> = vec![];
-    let mut seen = std::collections::HashSet::new();
-    for a in doc.select(&sel("a[href]")) {
-        let t = clean(&a.text().collect::<String>());
-        let href = a.value().attr("href").unwrap_or("");
-        if href.starts_with('#') || href.starts_with("javascript") || !is_chapter_text(&t) { continue; }
-        let abs = join_url(url, href);
-        if host_of(&abs) != host || abs.trim_end_matches('/') == url.trim_end_matches('/') { continue; }
-        if seen.insert(abs.clone()) { links.push((abs, t)); }
-    }
-    // Need a real list, not a couple of "next/previous chapter" links.
-    if links.len() < 5 { links.clear(); }
-    // newest-first lists → reverse
-    let num = |t: &str| t.split(|c: char| !c.is_ascii_digit()).find(|x| !x.is_empty()).and_then(|x| x.parse::<u64>().ok());
-    if links.len() > 1 {
-        if let (Some(a), Some(b)) = (num(&links[0].1), num(&links[links.len() - 1].1)) { if a > b { links.reverse(); } }
-    }
-    let author = meta("author").chars().take(80).collect();
-    let cover = meta("og:image");
-    let cover = if cover.is_empty() { cover } else { join_url(url, &cover) };
-    Series { url: url.to_string(), title, author, cover, summary: meta("og:description").chars().take(500).collect(), chapters: links, crawl: false }
-}
-
-pub struct Chapter {
-    pub title: String,
-    pub paras: Vec<String>,
-    pub next: Option<String>,
-}
-
-/// Pull the story text out of a chapter page: the block with the most paragraph text wins.
-pub fn extract_chapter(html: &str, url: &str) -> Chapter {
-    let doc = scraper::Html::parse_document(html);
-    let title = doc.select(&sel("h1, h2, .chapter-title, title")).map(|e| clean(&e.text().collect::<String>())).find(|t| !t.is_empty()).unwrap_or_default();
-    let junk = |t: &str| {
-        let l = t.to_lowercase();
-        t.len() < 40 && (l.contains("next chapter") || l.contains("previous chapter") || l.contains("table of contents") || l == "next" || l == "previous" || l.contains("index"))
-    };
-    let mut best: Option<(usize, Vec<String>)> = None;
-    for el in doc.select(&sel("div, article, section, main, td")) {
-        let mut paras = vec![];
-        let mut score = 0;
-        for child in el.children().filter_map(scraper::ElementRef::wrap) {
-            if child.value().name() == "p" {
-                let t = clean(&child.text().collect::<String>());
-                if !t.is_empty() { score += t.len(); paras.push(t); }
-            }
+/// Chapters that weren't there last time. A long list in pages is only read whole when its first page has something new, or
+/// once a day.
+async fn new_chapters(app: &App, src: &crate::db::Source) -> Result<Vec<(String, String)>> {
+    crate::msrc::forget(&src.url);
+    if src.kind == "crawl" {
+        // Followed from one chapter to the next: does the last one have a next one by now?
+        let items = app.db.items(&crate::db::ItemQuery { source: Some(src.id), limit: Some(100_000), ..Default::default() })?;
+        let Some(last) = items.iter().max_by_key(|i| (i.idx, i.id)) else { return Ok(vec![]) };
+        let mut out = vec![];
+        let mut at = last.url.clone();
+        while out.len() < 30 {
+            let Some(next) = webnovel::get(&at).await?.next.filter(|n| !app.db.has_url(n) && !out.iter().any(|o: &(String, String)| o.0 == *n)) else { break };
+            let c = webnovel::get(&next).await?;
+            out.push((next.clone(), if c.title.is_empty() { "Next chapter".into() } else { c.title }));
+            at = next;
         }
-        // Some sites use <br> lines instead of paragraphs.
-        if paras.len() < 3 {
-            let mut lines = vec![];
-            let mut cur = String::new();
-            for n in el.children() {
-                match n.value() {
-                    scraper::Node::Text(t) => cur.push_str(t),
-                    scraper::Node::Element(e) if e.name() == "br" => { let c = clean(&cur); if !c.is_empty() { lines.push(c); } cur.clear(); }
-                    scraper::Node::Element(e) if ["em", "i", "b", "strong", "span", "a"].contains(&e.name()) => {
-                        if let Some(er) = scraper::ElementRef::wrap(n) { cur.push_str(&er.text().collect::<String>()); }
-                    }
-                    _ => {}
-                }
-            }
-            let c = clean(&cur);
-            if !c.is_empty() { lines.push(c); }
-            let s2: usize = lines.iter().map(|l| l.len()).sum();
-            if lines.len() >= 3 && s2 > score { score = s2; paras = lines; }
-        }
-        if best.as_ref().is_none_or(|b| score > b.0) && score > 0 { best = Some((score, paras)); }
+        return Ok(out);
     }
-    let paras: Vec<String> = best.map(|b| b.1).unwrap_or_default().into_iter().filter(|p| !junk(p)).collect();
-    // "Next chapter" link
-    let mut next = None;
-    if let Some(a) = doc.select(&sel("a[rel~=\"next\"], link[rel~=\"next\"]")).next() { next = a.value().attr("href").map(|h| join_url(url, h)); }
-    if next.is_none() {
-        for a in doc.select(&sel("a[href]")) {
-            let t = clean(&a.text().collect::<String>()).to_lowercase();
-            let cls = format!("{} {}", a.value().attr("class").unwrap_or(""), a.value().attr("id").unwrap_or("")).to_lowercase();
-            let looks = t == "next" || t.starts_with("next chapter") || t.starts_with("next ›") || t.starts_with("next »") || t.starts_with("next >") || t == "›" || t == "»" || t == "→" || t.ends_with("next chapter")
-                || (cls.contains("next") && !cls.contains("prev") && t.len() < 30);
-            if looks {
-                let h = a.value().attr("href").unwrap_or("");
-                if !h.starts_with('#') && !h.starts_with("javascript") { next = Some(join_url(url, h)); break; }
-            }
-        }
-    }
-    let next = next.filter(|n| n.trim_end_matches('/') != url.trim_end_matches('/') && host_of(n) == host_of(url));
-    Chapter { title, paras, next }
+    let key = format!("novelall:{}", src.id);
+    let all = app.db.kv(&key).and_then(|t| t.parse::<i64>().ok()).is_none_or(|t| now() - t > 86_400);
+    let (ix, _) = webnovel::read_index(&src.url, |u| app.db.has_url(u), all).await?;
+    if all { app.db.set_kv(&key, &now().to_string()); }
+    Ok(ix.chapters)
 }
 
 // ======================= downloading =======================
@@ -885,16 +805,29 @@ async fn gallery_chapter(app: &App, job: &Job, it: &crate::db::Item, dir: &Path,
     Ok(folder)
 }
 
-async fn novel_chapter(app: &App, job: &Job, it: &crate::db::Item, dir: &Path, cancel: oneshot::Receiver<()>) -> Result<PathBuf> {
-    let html = tokio::select! {
-        h = get_text(app, &it.url, None) => h?,
-        _ = cancel => bail!("Cancelled"),
-    };
-    let ch = extract_chapter(&html, &it.url);
-    if ch.paras.is_empty() { bail!("Couldn't find the chapter text on that page"); }
+async fn novel_chapter(app: &App, job: &Job, it: &crate::db::Item, dir: &Path, mut cancel: oneshot::Receiver<()>) -> Result<PathBuf> {
+    let ch = tokio::select! { c = webnovel::get(&it.url) => c?, _ = &mut cancel => bail!("Cancelled") };
     let title = if it.title.is_empty() || it.title == "Next chapter" { ch.title.clone() } else { it.title.clone() };
     let path = dir.join(format!("{}.html", numbered(&crate::db::Item { title: title.clone(), ..it.clone() }, 4)));
-    std::fs::write(&path, reader::chapter_html(&title, &ch.paras))?;
+    // Its drawings go in a folder next to it.
+    let mut body = ch.body;
+    let pics: Vec<String> = crate::re!(r#"<img src="(http[^"]+)""#).captures_iter(&body).map(|c| c[1].to_string()).take(60).collect();
+    let folder = reader::pictures_of(&path);
+    let _ = std::fs::remove_dir_all(&folder);
+    for (n, u) in pics.iter().enumerate() {
+        app.jobs.update(job.id, |j| { j.stage = format!("drawing {} of {}", n + 1, pics.len()); j.progress = 20.0 + 75.0 * n as f32 / pics.len() as f32; });
+        let from = vec![("Referer".to_string(), it.url.clone())];
+        let real = u.replace("&amp;", "&");
+        let got = tokio::select! { r = crate::msrc::fetch_image(&from, &real) => r, _ = &mut cancel => { let _ = std::fs::remove_dir_all(&folder); bail!("Cancelled") } };
+        let Ok((b, mime)) = got else { continue }; // (a missing drawing doesn't cost you the chapter)
+        std::fs::create_dir_all(&folder)?;
+        let name = format!("{}.{}", n + 1, crate::msrc::ext_for(&mime));
+        std::fs::write(folder.join(&name), b)?;
+        body = body.replacen(&format!("<img src=\"{u}\""), &format!("<img src=\"pictures/{name}\""), 1);
+    }
+    let half = crate::fetch::beside(app, it.id, dir, "text")?;
+    std::fs::write(&half, reader::chapter_html(&title, &body))?;
+    std::fs::rename(&half, &path)?;
     if title != it.title { app.db.rename_item(it.id, &title); }
     // Chained novels: the next chapter appears as you go; keep going when downloading "all".
     if let Some(next) = ch.next {
@@ -909,6 +842,17 @@ async fn novel_chapter(app: &App, job: &Job, it: &crate::db::Item, dir: &Path, c
         }
     }
     Ok(path)
+}
+
+/// While you read a web novel, the chapter after this one is saved already, so the next page is there at once. (As many as you
+/// chose for manga, and one at least: it's only text.)
+pub fn read_ahead(app: &App, item: i64) {
+    let Some(it) = app.db.item(item).filter(|i| i.preset.starts_with("webnovel") && i.status == "done") else { return };
+    let n = app.settings().manga_ahead.max(1) as usize;
+    let Ok(l) = app.db.items(&crate::db::ItemQuery { source: it.source_id, limit: Some(100_000), ..Default::default() }) else { return };
+    let mut l: Vec<_> = l.into_iter().filter(|i| (i.idx, i.id) > (it.idx, it.id)).collect();
+    l.sort_by_key(|i| (i.idx, i.id));
+    for i in l.iter().take(n).filter(|i| i.status == "remote") { jobs::enqueue_download(app, i.id, "webnovel"); }
 }
 
 // ======================= your own files =======================
@@ -1030,8 +974,8 @@ pub async fn export(app: &App, ids: &[i64], format: &str, name: &str) -> Result<
             for it in &items {
                 let p = PathBuf::from(&it.file);
                 match reader::kind_of(&p) {
-                    "html" => { let (t, paras) = reader::chapter_paras(&std::fs::read_to_string(&p)?); chapters.push(reader::EpubChapter { title: if t.is_empty() { it.title.clone() } else { t }, paras }); }
-                    "text" => { let t = std::fs::read_to_string(&p)?; chapters.push(reader::EpubChapter { title: it.title.clone(), paras: t.split("\n\n").map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect() }); }
+                    "html" => { let (t, body) = reader::chapter_body(&reader::text_of(&std::fs::read(&p)?)); chapters.push(reader::EpubChapter { title: if t.is_empty() { it.title.clone() } else { t }, body, pictures: Some(reader::pictures_of(&p)) }); }
+                    "text" => { let t = std::fs::read_to_string(&p)?; chapters.push(reader::EpubChapter { title: it.title.clone(), body: t.split("\n\n").map(str::trim).filter(|x| !x.is_empty()).map(|x| format!("<p>{}</p>\n", reader::esc(x))).collect(), pictures: None }); }
                     "epub" if items.len() == 1 => { let dest = unique(out_dir.join(format!("{stem}.epub"))); std::fs::copy(crate::reader::as_zip(&p)?, &dest)?; return Ok(dest); }
                     _ => bail!("“{}” can't go into an EPUB", it.title),
                 }
@@ -1175,23 +1119,5 @@ mod tests {
         let single = json!([[2, {"title": "One-shot"}], [3, "https://img/1.jpg", {}], [3, "https://img/2.jpg", {}]]);
         let s = parse_gallery_json(&single, "https://site/oneshot");
         assert_eq!(s.chapters, vec![("https://site/oneshot".to_string(), "One-shot".to_string())]);
-    }
-
-    #[test]
-    fn novel_pages() {
-        let index = r#"<html><head><meta property="og:title" content="X"></head><body><h1>The Wandering Inn</h1><ul>
-            <li><a href="/ch/5">Chapter 5</a></li><li><a href="/ch/4">Chapter 4</a></li><li><a href="/ch/3">Chapter 3</a></li>
-            <li><a href="/ch/2">Chapter 2</a></li><li><a href="/ch/1">Chapter 1: Start</a></li><li><a href="https://other.com/ch/9">Chapter 9</a></li></ul></body></html>"#;
-        let s = parse_webnovel_index(index, "https://novel.site/book");
-        assert_eq!(s.title, "The Wandering Inn");
-        assert_eq!(s.chapters.len(), 5);
-        assert_eq!(s.chapters[0].0, "https://novel.site/ch/1");
-        let ch = r#"<html><body><h1>Chapter 1</h1><div class="nav"><a href="/ch/0">Previous Chapter</a><a class="btn next" href="/ch/2">Next Chapter</a></div>
-            <div class="content"><p>It was a dark night.</p><p>The rain fell.</p><p>She ran.</p><p>Next Chapter</p></div><div class="footer"><p>Ads</p></div></body></html>"#;
-        let c = extract_chapter(ch, "https://novel.site/ch/1");
-        assert_eq!(c.paras, vec!["It was a dark night.", "The rain fell.", "She ran."]);
-        assert_eq!(c.next.as_deref(), Some("https://novel.site/ch/2"));
-        let br = r#"<html><body><div id="chr">Line one<br>Line <em>two</em><br>Line three<br></div></body></html>"#;
-        assert_eq!(extract_chapter(br, "https://x/1").paras, vec!["Line one", "Line two", "Line three"]);
     }
 }
