@@ -11,7 +11,7 @@ export struct Episode {
     sub: string,          // "E3 · 42 min"
     progress: float,      // 0..1
     watched: bool,
-    status: string,       // "remote" | "queued" | "downloading" | "done" | "error"
+    status: string,       // "remote" | "queued" | "downloading" | "done" | "error" | "later" (not out yet)
     pct: float,           // download progress 0..1
     image: image,
     has-image: bool,
@@ -215,13 +215,14 @@ component EpisodeRow inherits Rectangle {
                 text: root.ep.title;
                 font-size: Type.title-small;
                 font-weight: Type.medium;
-                ink: root.ep.watched ? Theme.on-surface-variant : Theme.on-surface;
+                ink: root.ep.watched || root.ep.status == "later" ? Theme.on-surface-variant : Theme.on-surface;
                 most: 40px;
             }
             Label { text: root.ep.sub; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
         }
         // download state (done: tap to export it)
-        GetButton { status: root.ep.status; pct: root.ep.pct; clicked => { if root.ep.status == "done" { root.export(); } else if root.ep.status == "remote" || root.ep.status == "error" { root.download(); } } }
+        if root.ep.status == "later": Rectangle { width: 64px; Image { source: Icons.schedule; width: 24px; height: 24px; colorize: Theme.on-surface-variant; } }
+        if root.ep.status != "later": GetButton { status: root.ep.status; pct: root.ep.pct; clicked => { if root.ep.status == "done" { root.export(); } else if root.ep.status == "remote" || root.ep.status == "error" { root.download(); } } }
     }
 }
 

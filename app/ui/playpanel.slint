@@ -28,6 +28,8 @@ export global PanelState {
     in-out property <[string]> tabs;        // "Subtitles", "Sound"
     in-out property <int> tab;
     in-out property <[Track]> rows;
+    in-out property <length> start;         // how far down it begins: at the episode or chapter you're in
+    in-out property <int> put;              // counts the times that was said
     in-out property <length> wide;          // the room it takes, for when the picture moves over
     in-out property <length> high;
     callback pick(Track);
@@ -179,6 +181,14 @@ export component PlayPanel inherits Rectangle {
             VerticalLayout { alignment: center; IconButton { icon: Icons.close; clicked => { PanelState.close(); } } }
         }
         Flickable {
+            property <int> put: PanelState.put;
+            property <bool> moved;
+            function place() { if !self.moved { self.content-y = min(0px, max(self.height - self.content-height, -PanelState.start)); } }
+            init => { self.place(); }
+            changed put => { self.moved = false; self.place(); }
+            changed content-height => { self.place(); }
+            changed height => { self.place(); }
+            flicked => { self.moved = true; }
             y: 64px; height: parent.height - 64px;
             content-height: (root.tiles ? ceil(PanelState.rows.length / 3) * root.tile-h : list.preferred-height) + root.bottom-inset + 12px;
             if root.tiles: Rectangle {

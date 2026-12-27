@@ -457,6 +457,8 @@ pub fn show_season(ui: &AppWindow, i: usize) {
         let name = v["name"].as_str().or(v["title"].as_str()).unwrap_or("").to_string();
         let mut sub = Vec::new();
         if let Some(e) = e { sub.push(format!("E{e}")); }
+        // (nothing to download yet: a clock stands there)
+        let status = if status == "remote" && !lumen::addons::aired(v, None) { "later".to_string() } else { status.to_string() };
         if let Some(t) = v["released"].as_str().or(v["firstAired"].as_str()).and_then(lumen::clock::read) {
             sub.push(if lumen::addons::aired(v, None) { lumen::clock::day(t) } else { format!("Out {}", lumen::clock::comes(t)) });
         }
@@ -548,6 +550,7 @@ pub fn update(ui: &AppWindow) {
             for (row, (id, h)) in rows.iter().enumerate() {
                 let Some(mut e) = eps.row_data(row) else { continue };
                 let (status, pct, watched, progress) = ep_status(id, h.as_ref(), &mut now);
+                let status = if status == "remote" && e.status == "later" { "later" } else { status };
                 if e.status != status || (e.pct - pct).abs() > 0.005 || e.watched != watched || (e.progress - progress).abs() > 0.01 {
                     e.status = status.into(); e.pct = pct; e.watched = watched; e.progress = progress;
                     eps.set_row_data(row, e);
@@ -559,6 +562,12 @@ pub fn update(ui: &AppWindow) {
 }
 
 /// Plays a video of the open title: from the library if it's there, else the best stream.
+/// When an episode of the show on screen comes out ("tomorrow at 21:00"), if it isn't out yet. "": nobody knows when.
+fn comes(vid: &str) -> Option<String> {
+    crate::detail::with_title(|t| t.videos.iter().find(|v| v["id"] == vid).filter(|v| !lumen::addons::aired(v, None))
+        .map(|v| v["released"].as_str().or(v["firstAired"].as_str()).and_then(lumen::clock::read).map(lumen::clock::comes).unwrap_or_default())).flatten()
+}
+
 pub fn play(ui: &AppWindow, n: usize) {
     let Some((typ, vid, label, have)) = crate::detail::with_title(|t| {
         let v = t.videos.get(n).unwrap_or(&Value::Null);
@@ -568,6 +577,12 @@ pub fn play(ui: &AppWindow, n: usize) {
     }) else { return };
     if let Some(id) = have.as_ref().filter(|h| h["status"] == "done" || h["id"].is_i64()).and_then(|h| h["id"].as_i64()) {
         crate::player::open(ui.as_weak(), id);
+        return;
+    }
+    // Not out yet: says when, and looks only if you want that.
+    if let Some(when) = comes(&vid) {
+        let msg = if when.is_empty() { "This episode isn't out yet".to_string() } else { format!("This episode comes out {when}") };
+        crate::toast_with(ui.as_weak(), msg, "Look anyway", move |ui| play_best(ui, typ, vid, label));
         return;
     }
     play_best(ui, typ, vid, label);
@@ -938,7 +953,7 @@ fn load_sources(ui: &AppWindow, typ: String, vid: String, name: String, label: S
                 let (state, note) = if no_addon { ("no-addon", String::new()) }
                     else if let Err(e) = &r { ("error", lumen::words::once(&format!("Couldn't look for sources: {e}"))) }
                     else if let Some(e) = errors.first() { ("error", format!("{} didn't answer: {}", e["addon"].as_str().unwrap_or("An add-on"), lumen::probe::plain(e["error"].as_str().unwrap_or("")))) }
-                    else { ("empty", "No sources found for this yet.".to_string()) };
+                    else { ("empty", match comes(&vid) { Some(when) if !when.is_empty() => format!("No sources yet: this episode comes out {when}."), Some(_) => "No sources yet: this episode isn't out.".into(), None => "No sources found for this yet.".to_string() }) };
                 ds.set_src_state(state.into());
                 ds.set_src_note(note.into());
                 return;

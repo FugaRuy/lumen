@@ -54,6 +54,12 @@ pub fn show(ui: &AppWindow) {
     s.set_tab((kind == "audio") as i32);
     // (the same rows in place, so a list stays where you scrolled it)
     let old = s.get_rows();
+    if ps.get_sheet() != kind.as_str() {
+        // The one you're in, with two before it.
+        let at = rows.iter().position(|t| t.selected && matches!(t.kind.as_str(), "episode" | "chapter"));
+        s.set_start(at.map_or(0.0, |at| rows[..at.saturating_sub(2)].iter().map(high).sum()));
+        s.set_put(s.get_put() + 1);
+    }
     if ps.get_sheet() == kind.as_str() && old.row_count() == rows.len() { for (i, r) in rows.into_iter().enumerate() { if old.row_data(i).as_ref() != Some(&r) { old.set_row_data(i, r); } } } else { s.set_rows(ModelRc::from(Rc::new(VecModel::from(rows)))); }
     ps.set_sheet(kind.into());
     layout(ui);
@@ -327,6 +333,14 @@ fn pick(ui: &AppWindow, m: &Mpv, t: Track) {
             14 => { subs::find(ui); open_panel(ui, "subfind"); }
             15 => { shut(ui); crate::jvm::pick_files("subtitle", false); }
             16 => open_panel(ui, &format!("sublang:{}", t.title)),
+            17 | 18 => {
+                let s = ui.global::<PanelState>();
+                let was = s.get_rows().row_count();
+                { let mut n = SPAN.lock(); if t.id == 17 { n.0 += MORE; } else { n.1 += MORE; } }
+                show(ui);
+                // (what you were looking at stays there: the new ones came in above it)
+                if t.id == 17 { let rows = s.get_rows(); let new = rows.row_count() - was.min(rows.row_count()); s.set_start((0..new.saturating_sub(4)).filter_map(|i| rows.row_data(i)).map(|r| high(&r)).sum()); s.set_put(s.get_put() + 1); }
+            }
             13 => {
                 shut(ui);
                 HEARD.with(|h| h.set(None));
@@ -432,7 +446,7 @@ struct Episode { what: What, number: i64, season: i64, title: String, detail: St
 struct Whole { show: bool, name: String, list: Vec<Episode>, at: usize }
 static WHOLE: Mutex<Whole> = Mutex::new(Whole { show: false, name: String::new(), list: Vec::new(), at: 0 });
 
-pub fn forget() { *WHOLE.lock() = Whole::default(); STAY.store(false, Relaxed); PICTURES.with_borrow_mut(|p| p.clear()); }
+pub fn forget() { *WHOLE.lock() = Whole::default(); *SPAN.lock() = (MORE / 2, MORE); STAY.store(false, Relaxed); PICTURES.with_borrow_mut(|p| p.clear()); }
 
 /// Looks up what comes before and after an item, for the buttons and the list.
 pub fn around(ui: slint::Weak<AppWindow>, id: i64, turn: u64) {
@@ -493,20 +507,28 @@ pub fn around(ui: slint::Weak<AppWindow>, id: i64, turn: u64) {
 }
 fn label(e: &Episode) -> String { if e.number > 0 && !e.title.starts_with(|c: char| c.is_ascii_digit()) { format!("{}. {}", e.number, if e.title.is_empty() { "Episode" } else { &e.title }) } else { e.title.clone() } }
 
+/// How many of a list are shown before and after the one that plays (a channel can have thousands). "Earlier" and "Later" show more.
+static SPAN: Mutex<(usize, usize)> = Mutex::new((MORE / 2, MORE));
+const MORE: usize = 80;
+
 fn episode_rows(ui: &AppWindow) -> Vec<Track> {
-    let w = WHOLE.lock().clone();
-    let season = w.list.get(w.at).map(|e| e.season).unwrap_or(0);
+    let w = WHOLE.lock();
+    let ic = ui.global::<crate::Icons>();
+    let (before, after) = *SPAN.lock();
+    let (from, to) = (w.at.saturating_sub(before), (w.at + after + 1).min(w.list.len()));
     let mut out = vec![];
+    if from > 0 { out.push(Track { icon: ic.get_history(), ..row("open", 17, "Earlier ones", &format!("{} more", lumen::measure::exact(from as u64))) }); }
     let mut head = -1;
-    for (i, e) in w.list.iter().enumerate() {
-        // A long show: this season and what comes after it.
-        if w.show && w.list.len() > 60 && (e.season < season || e.season > season + 1) { continue; }
+    for (i, e) in w.list.iter().enumerate().take(to).skip(from) {
         if w.show && e.season > 0 && e.season != head { head = e.season; out.push(row("head", 0, &format!("Season {}", e.season), "")); }
         let picture = picture(ui, &e.picture);
         out.push(Track { selected: i == w.at, chosen: e.number as i32, pct: if i == w.at { 0.0 } else { e.pct }, has_picture: picture.is_some(), picture: picture.unwrap_or_default(), ..row("episode", i as i32, &label(e), &if i == w.at { "Playing now".into() } else if e.pct >= 0.99 { "Watched".into() } else { e.detail.clone() }) });
     }
+    if to < w.list.len() { out.push(Track { icon: ic.get_playlist_play(), ..row("open", 18, "Later ones", &format!("{} more", lumen::measure::exact((w.list.len() - to) as u64))) }); }
     out
 }
+/// How high a row is (playpanel.slint).
+fn high(t: &Track) -> f32 { match t.kind.as_str() { "head" => 34.0, "episode" => 76.0, _ if !t.detail.is_empty() => 62.0, _ => 52.0 } }
 /// The picture of an episode, once it's there (the list fills itself: `tick`).
 fn picture(ui: &AppWindow, path: &str) -> Option<Image> {
     if path.is_empty() { return None; }
@@ -522,14 +544,13 @@ fn picture(ui: &AppWindow, path: &str) -> Option<Image> {
 }
 
 fn play_nth(ui: &AppWindow, n: usize) {
-    let w = WHOLE.lock().clone();
-    let Some(e) = w.list.get(n).filter(|_| n != w.at) else { return };
+    let Some((e, whole)) = ({ let w = WHOLE.lock(); w.list.get(n).filter(|_| n != w.at).cloned().map(|e| (e, w.name.clone())) }) else { return };
     match &e.what {
         What::Item(id) => open(ui.as_weak(), *id),
         What::Show { typ, id } => {
             // One that's here already, or the best source for it.
             if let Some(i) = crate::ENGINE.get().and_then(|x| x.app.db.items_with_meta(id).into_iter().next()) { open(ui.as_weak(), i.id); return; }
-            crate::discover::play_best(ui, typ.clone(), id.clone(), format!("{} S{:02}E{:02}{}", w.name, e.season, e.number, if e.title.is_empty() { String::new() } else { format!(" — {}", e.title) }));
+            crate::discover::play_best(ui, typ.clone(), id.clone(), format!("{} S{:02}E{:02}{}", whole, e.season, e.number, if e.title.is_empty() { String::new() } else { format!(" — {}", e.title) }));
         }
     }
 }

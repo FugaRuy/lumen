@@ -394,6 +394,7 @@ fn hold(ui: &AppWindow, id: i32) {
     match e.status.as_str() {
         "done" => { own.push(crate::menu::row("export", ic.get_folder_open(), "Save a copy in Downloads")); own.push(crate::menu::danger("gone", ic.get_delete(), "Delete the download", "")); }
         "queued" | "downloading" | "paused" => own.push(crate::menu::row("stop", ic.get_close(), "Stop the download")),
+        "later" => {}
         _ => own.push(crate::menu::row("get", ic.get_download(), "Download")),
     }
     if title { own.insert(0, crate::menu::row2("source", ic.get_tune(), "Choose a source", "Another quality, or when this one doesn't work")); }
