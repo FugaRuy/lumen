@@ -385,6 +385,15 @@ async fn read_tags(app: &App, file: &Path) -> (Value, Option<f64>) {
     }
 }
 
+/// How long a file on the phone is, when that isn't known yet (the parts of an audiobook you haven't played).
+pub async fn length_of(app: &App, id: i64) -> Option<f64> {
+    let it = app.db.item(id).filter(|i| i.status == "done" && !i.file.is_empty())?;
+    if let Some(d) = it.duration.filter(|d| *d > 0.0) { return Some(d); }
+    let d = read_tags(app, Path::new(&it.file)).await.1.filter(|d| *d > 0.0)?;
+    let _ = app.db.conn().execute("UPDATE items SET duration=?2 WHERE id=?1", rusqlite::params![id, d]);
+    Some(d)
+}
+
 /// Bring in music you already have. Files stay where they are; Lumen just lists them.
 pub async fn import_folder(app: &App, folder: &str) -> Result<Value> {
     let root = PathBuf::from(folder.trim());

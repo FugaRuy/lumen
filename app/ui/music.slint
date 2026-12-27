@@ -193,6 +193,7 @@ export global NowState {
     callback open-origin();              // the video's picture, the podcast or the audiobook it belongs to
     in-out property <bool> talk;         // a podcast or audiobook: skips and speed instead of shuffle and lyrics
     in-out property <float> speed: 1;
+    in-out property <string> book-left;     // an audiobook in parts: how long the whole of it still is
     in-out property <string> get-status: "remote";
     in-out property <float> get-pct;
     callback get();

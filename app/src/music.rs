@@ -92,6 +92,8 @@ struct Player {
     back_at: Option<f64>,
     /// The one that follows, handed to the player already.
     ahead: Option<Ahead>,
+    /// Since when it's paused.
+    paused_at: Option<Instant>,
 }
 /// Near the end of a song the next one is handed to the player, which goes on with it by itself: no gap between two songs of
 /// an album. `ready`: the player has it.
@@ -268,6 +270,8 @@ pub fn line_up(ui: &AppWindow, id: i64) {
     crate::toast(ui.as_weak(), format!("Plays next: {title}"));
 }
 
+/// After a break a podcast or audiobook goes on a few seconds earlier, so you're in the sentence again: the longer it was, the more.
+fn back_a_bit(break_: f64) -> f64 { match break_ { b if b < 60.0 => 0.0, b if b < 600.0 => 3.0, b if b < 3600.0 => 10.0, _ => 20.0 } }
 fn talk_speed() -> f64 { crate::settings::local()["talk_speed"].as_f64().unwrap_or(1.0).clamp(0.5, 3.0) }
 
 /// Remembers the place in an episode or chapter. `finished`: it was heard to the end.
@@ -743,7 +747,7 @@ fn load_current(ui: &AppWindow) {
     // The next one instead of the one that waited in the bar: that place wasn't in this song. (It began past its end once.)
     if with(|p| p.waits.take()).is_some_and(|w| w != q.id) { start_at = 0.0; }
     if q.talk && start_at == 0.0 {
-        if let Some(i) = engine.app.db.item(q.id).filter(|i| !i.watched && i.position > 10.0) { start_at = i.position; }
+        if let Some(i) = engine.app.db.item(q.id).filter(|i| !i.watched && i.position > 10.0) { start_at = (i.position - back_a_bit((lumen::db::now() - i.last_played).max(0) as f64)).max(0.0); }
     }
     let speed = if q.talk && !q.video { talk_speed() } else { 1.0 };
     let _ = m.set("speed", &format!("{speed}"));
@@ -775,6 +779,14 @@ fn load_current(ui: &AppWindow) {
     ns.set_liked(q.id > 0 && engine.app.db.is_liked(q.id));
     show_queue(ui);
     mark_current(ui);
+    // An audiobook in parts: how long the parts are that you didn't play yet, for "left in the book".
+    if kind == "book" {
+        let ids: Vec<i64> = with(|p| p.queue.iter().filter(|q| q.offline && q.duration <= 0.0).map(|q| q.id).collect());
+        if !ids.is_empty() {
+            let e = engine.clone();
+            crate::rt().spawn(async move { for id in ids { if let Some(d) = lumen::music::length_of(&e.app, id).await { with(|p| for q in p.queue.iter_mut().filter(|q| q.id == id) { q.duration = d; }); } } });
+        }
+    }
     let w = ui.as_weak();
     let scale = ui.window().scale_factor();
     let yt_song = q.yt.clone();
@@ -1071,6 +1083,17 @@ fn to_chapter(ui: &AppWindow, on: bool) -> bool {
     seek_to(to);
     true
 }
+/// Pressing play after a while: a few seconds earlier, for something that's told.
+fn after_a_break(ui: &AppWindow, m: &Mpv) {
+    if !ui.global::<NowState>().get_talk() { return; }
+    let back = with(|p| p.paused_at.take()).map_or(0.0, |t| back_a_bit(t.elapsed().as_secs_f64()));
+    if back > 0.0 { let _ = m.command(&["seek", &format!("-{back}"), "relative"]); }
+}
+/// An audiobook in parts: "3 h 10 min left in the book" (when it's known how long the parts are).
+fn book_left(p: &Player, left: f64) -> String {
+    let rest: Option<f64> = p.order.iter().skip(p.at + 1).map(|i| p.queue.get(*i).map(|q| q.duration).filter(|d| *d > 0.0)).sum();
+    match rest { Some(r) if p.order.len() > 1 => { let min = ((left.max(0.0) + r) / 60.0).round() as i64; if min >= 60 { format!("{} h {} min left in the book", min / 60, min % 60) } else { format!("{} min left in the book", min.max(1)) } } _ => String::new() }
+}
 fn seek_to(to: f64) { if crate::cast::sound_on() { crate::cast::jump_to(to); } else if let Some(m) = AUDIO.get() { let _ = m.command(&["seek", &format!("{to:.2}"), "absolute"]); } }
 /// The chapters of an audiobook in one file.
 fn show_chapters(ui: &AppWindow) {
@@ -1194,7 +1217,7 @@ fn tick(ui: &AppWindow) {
         if there { crate::cast::press(ui, &press); continue; }
         match press.as_str() {
             // (nothing loaded: it's waiting in the bar, since a video closed or the queue ended)
-            "play" => { with(|p| p.focus_paused = false); if m.get_f64("time-pos").is_none() && !ns.get_loading() { if !ns.get_playing() { ns.invoke_toggle(); } } else { let _ = m.set("pause", "no"); } }
+            "play" => { with(|p| p.focus_paused = false); if m.get_f64("time-pos").is_none() && !ns.get_loading() { if !ns.get_playing() { ns.invoke_toggle(); } } else { after_a_break(ui, &m); let _ = m.set("pause", "no"); } }
             "pause" => { let _ = m.set("pause", "yes"); with(|p| p.focus_paused = false); }
             // a call or another app's sound: pause, and carry on when it's over (if we were playing)
             "focus-pause" => { if m.get_flag("pause") == Some(false) { let _ = m.set("pause", "yes"); with(|p| p.focus_paused = true); } }
@@ -1226,6 +1249,7 @@ fn tick(ui: &AppWindow) {
         let c = with(|p| p.chapters.iter().rev().find(|c| c.0 <= pos + 0.3).map(|c| c.1.clone())).unwrap_or_default();
         if ns.get_chapter() != c.as_str() { ns.set_chapter(c.into()); }
     }
+    with(|p| if !paused { p.paused_at = None } else if p.paused_at.is_none() { p.paused_at = Some(Instant::now()) });
     // (nothing loaded: the one that couldn't be played doesn't play, whatever its button says)
     let idle = !there && m.get_flag("idle-active").unwrap_or(false);
     ns.set_playing((!paused && !idle) || ns.get_loading());
@@ -1233,6 +1257,8 @@ fn tick(ui: &AppWindow) {
         let step = (pos / 5.0) as i64;
         if let Some(id) = with(|p| { let id = p.loaded?; if p.saved == (id, step) { return None; } p.saved = (id, step); Some(id) }) { save_place(id, pos, dur, false); }
     }
+    let whole = if ns.get_kind() == "book" && dur > 0.0 { with(|p| book_left(p, dur - pos)) } else { String::new() };
+    if ns.get_book_left() != whole.as_str() { ns.set_book_left(whole.into()); }
     // synced lyrics
     let line = with(|p| if p.synced { p.lyrics.iter().rposition(|l| l.0 <= pos + 0.3).map(|i| i as i32).unwrap_or(-1) } else { -1 });
     if line != ns.get_lyric_line() { ns.set_lyric_line(line); }
@@ -1796,6 +1822,7 @@ pub fn wire(ui: &AppWindow) {
         if let Some(at) = with(|p| p.back_at.take()) { with(|p| { p.start_at = at; p.waits = None; }); load_current(&ui); return; }
         // a finished queue: start again
         if paused && m.get_f64("time-pos").is_none() { load_current(&ui); return; }
+        if paused { after_a_break(&ui, m); }
         let _ = m.set("pause", if paused { "no" } else { "yes" });
         ui.global::<NowState>().set_playing(paused);
         if paused { crate::player::pause_if_open(&ui); }
@@ -2192,6 +2219,16 @@ mod tests {
     fn five(shuffle: bool, order: [usize; 5], at: usize) -> Player {
         let q = |i: usize| q_of_yt(&json!({ "id": format!("song{i}"), "title": format!("{i}") }));
         Player { queue: (0..5).map(q).collect(), order: order.to_vec(), at, shuffle, ..Default::default() }
+    }
+    #[test]
+    fn how_long_a_book_still_is() {
+        let mut p = five(false, [0, 1, 2, 3, 4], 2);
+        assert_eq!(book_left(&p, 100.0), "", "nobody knows how long the parts are");
+        for q in p.queue.iter_mut() { q.duration = 3600.0; }
+        assert_eq!(book_left(&p, 630.0), "2 h 11 min left in the book");
+        p.at = 4;
+        assert_eq!(book_left(&p, 20.0), "1 min left in the book");
+        assert_eq!([5.0, 90.0, 900.0, 9000.0].map(back_a_bit), [0.0, 3.0, 10.0, 20.0]);
     }
     #[test]
     fn six_equalizers() { for (n, t) in PRESETS { assert!(!n.is_empty() && t.iter().all(|d| (-12..=12).contains(d))); } }

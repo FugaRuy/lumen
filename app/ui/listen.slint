@@ -165,6 +165,7 @@ export component ListenScreen inherits Rectangle {
                 alignment: center;
                 Big { text: Clock.text(bar.at); font-size: root.wide ? 48px : 64px; horizontal-alignment: center; color: bar.held ? Theme.primary : Theme.on-surface; }
                 Label { text: NowState.duration > 0 ? Clock.text(max(0, NowState.duration - bar.at)) + " left" : ""; font-size: 16px; horizontal-alignment: center; color: Theme.on-surface-variant; }
+                if NowState.book-left != "" && !root.wide: VerticalLayout { padding-top: 4px; Label { text: NowState.book-left; font-size: 14px; horizontal-alignment: center; color: Theme.on-surface-variant; } }
             }
             if NowState.view == "queue": QueueList { y: 8px; height: parent.height - 8px; }
         }
@@ -214,7 +215,25 @@ export component ListenScreen inherits Rectangle {
                 if NowState.queue.length > 1: Chip { text: root.book ? (NowState.chapters > 1 ? "Parts" : "Chapters") : "Up next"; selected: NowState.view == "queue"; clicked => { NowState.show(NowState.view == "queue" ? "" : "queue"); } }
                 Chip { text: NowState.sleep-min > 0 ? "Stops in " + NowState.sleep-min + " min" : NowState.sleep-end ? "Stops after this " + NowState.unit : "Sleep timer"; selected: NowState.sleeps; clicked => { Boxes.open = "listen-sleep"; } }
                 if NowState.about: Chip { text: "About"; clicked => { NowState.show-about(); } }
-                for v in [1, 1.25, 1.5, 1.75, 2, 0.8]: Chip { text: v + "×"; selected: abs(NowState.speed - v) < 0.01; clicked => { NowState.set-speed(v); } }
+                // The speed: by little steps, or one of these at once.
+                Rectangle {
+                    width: 132px; height: 36px; border-radius: 18px;
+                    background: Theme.on-surface.with-alpha(0.09);
+                    HorizontalLayout {
+                        for d in [-1, 1]: Rectangle {
+                            width: d < 0 ? 40px : 92px;
+                            accessible-role: button; accessible-label: d < 0 ? "Slower" : "Faster"; accessible-action-default => { NowState.set-speed(min(3, max(0.5, round(NowState.speed * 20 + d) / 20))); }
+                            if d > 0: Label { x: 0; width: 52px; text: round(NowState.speed * 100) / 100 + "×"; font-size: Type.label-large; font-weight: Type.bold; horizontal-alignment: center; color: Theme.on-surface; }
+                            Rectangle {
+                                x: d < 0 ? 0px : 52px; width: 40px;
+                                StateLayer { border-radius: 18px; pressed: sta.pressed; }
+                                Image { source: d < 0 ? Icons.remove : Icons.add; width: 20px; height: 20px; colorize: Theme.on-surface-variant; }
+                                sta := TouchArea { y: -5px; height: parent.height + 10px; clicked => { NowState.set-speed(min(3, max(0.5, round(NowState.speed * 20 + d) / 20))); } }
+                            }
+                        }
+                    }
+                }
+                for v in [1, 1.25, 1.5, 2]: Chip { text: v + "×"; selected: abs(NowState.speed - v) < 0.01; clicked => { NowState.set-speed(v); } }
             }
         }
         }
