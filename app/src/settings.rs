@@ -22,10 +22,16 @@ fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().clo
 
 /// Settings this app keeps for itself (look), next to the engine's data.
 fn local_path() -> Option<std::path::PathBuf> { engine().map(|e| e.app.data.join("app-settings.json")) }
+/// What's in that file, kept in memory: it's asked for at every turn.
+static KEPT: parking_lot::Mutex<Option<(std::path::PathBuf, Value)>> = parking_lot::const_mutex(None);
 pub fn local() -> Value {
     let Some(p) = local_path() else { return json!({}) };
+    let mut kept = KEPT.lock();
+    if let Some((_, v)) = kept.as_ref().filter(|k| k.0 == p) { return v.clone(); }
     let at = |p: &std::path::Path| std::fs::read(p).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(|v| v.is_object());
-    at(&p).or_else(|| at(&p.with_extension("old"))).unwrap_or(json!({}))
+    let v = at(&p).or_else(|| at(&p.with_extension("old"))).unwrap_or(json!({}));
+    *kept = Some((p, v.clone()));
+    v
 }
 /// (first next to it: the phone may close Lumen halfway, and half a file is no file)
 fn save_local(v: &Value) {
@@ -33,15 +39,17 @@ fn save_local(v: &Value) {
     let (Ok(b), new) = (serde_json::to_vec_pretty(v), p.with_extension("new")) else { return };
     // (the one before it stays too: a phone that switches off right now can leave an empty file)
     if std::fs::write(&new, b).is_ok() { let _ = std::fs::rename(&p, p.with_extension("old")); let _ = std::fs::rename(&new, &p); }
+    *KEPT.lock() = Some((p, v.clone()));
 }
 /// Changes one of them; the others stay what they are, also when two things are saved at the same moment.
 pub fn keep(key: &str, v: Value) { keep_with(|l| l[key] = v) }
 pub fn keep_with(f: impl FnOnce(&mut Value)) {
     static ONE: parking_lot::Mutex<()> = parking_lot::const_mutex(());
     let _one = ONE.lock();
-    let mut l = local();
+    let was = local();
+    let mut l = was.clone();
     f(&mut l);
-    save_local(&l);
+    if l != was { save_local(&l); }
 }
 /// Whether the next YouTube video starts by itself. Its own switch: the one for episodes was the same one before.
 /// Songs like the last one when a list of music is over.

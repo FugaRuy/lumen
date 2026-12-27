@@ -10,7 +10,7 @@ for i,(iid,n) in enumerate(c.execute("select id,chap_num from items where source
     row=dict(zip(cols,c.execute(f"select {','.join(cols)} from items where id=?",(iid,)).fetchone()))
     row.update(url=row['url']+'?g=owls',uploader='Night Owls',title=f"Ch. {n:g}",status='remote',file='')
     c.execute(f"insert into items(id,{','.join(cols)}) values({','.join('?'*(len(cols)+1))})",[top+i]+[row[k] for k in cols])
-c.commit(); c.close()
+c.execute("delete from settings where key='kv:twins'"); c.commit(); c.close()
 P=[]
 def s(n): shot('g'+n); P.append(f'/tmp/s/g{n}.png')
 Q=lambda q: sqlite3.connect('/tmp/mky/library.db').execute(q).fetchall()
