@@ -29,6 +29,7 @@ pub mod connect;
 pub mod probe;
 pub mod pics;
 pub mod undo;
+pub mod versions;
 pub mod watching;
 pub mod words;
 pub mod update;

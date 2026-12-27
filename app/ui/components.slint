@@ -11,6 +11,7 @@ export struct Card {
     duration: string,  // bottom-right on video thumbnails
     progress: float,   // 0..1, shown as a bar at the picture's bottom edge
     offline: bool,     // downloaded ✓
+    picked: bool,      // chosen, while you're choosing several
     image: image,
     has-image: bool,
 }

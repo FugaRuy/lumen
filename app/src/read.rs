@@ -25,6 +25,8 @@ struct St {
     // page
     page_rows: Vec<Value>,     // chapters / items in display order
     page_newest: bool,
+    page_picked: std::collections::HashSet<i64>, // chosen, while choosing several
+    page_last: i64,            // the one you tapped last then
     page_only: usize,          // everything, unread, downloaded, bookmarked
     page_from: Value,          // the shelf or manga the page is about
     catalogs: Vec<Value>,
@@ -45,10 +47,10 @@ fn with<R>(f: impl FnOnce(&mut St) -> R) -> R { S.with(|s| f(&mut s.borrow_mut()
 fn engine() -> Option<Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
 
 fn card(id: i64, title: &str, sub: String, badge: String, progress: f32, offline: bool) -> Card {
-    Card { id: id as i32, is_source: true, title: title.into(), sub: sub.into(), badge: badge.into(), duration: "".into(), progress, offline, image: Default::default(), has_image: false }
+    Card { id: id as i32, is_source: true, picked: false, title: title.into(), sub: sub.into(), badge: badge.into(), duration: "".into(), progress, offline, image: Default::default(), has_image: false }
 }
 fn row(id: i64, title: &str, sub: String) -> Row {
-    Row { id: id as i32, title: title.into(), sub: sub.into(), badge: "".into(), read: false, status: "".into(), pct: 0.0, progress: 0.0, bookmark: false, image: Default::default(), has_image: false }
+    Row { id: id as i32, title: title.into(), sub: sub.into(), badge: "".into(), read: false, status: "".into(), pct: 0.0, progress: 0.0, bookmark: false, picked: false, image: Default::default(), has_image: false }
 }
 
 fn ago(ts: i64) -> String {
@@ -176,6 +178,7 @@ pub fn refresh(ui: &AppWindow) {
     let section = rs.get_section().clamp(0, 3) as usize;
     let view = rs.get_manga_view();
     let book_view = rs.get_book_view();
+    if section != 0 || view != 0 { stop_choosing_manga(ui); }
     rs.set_loading(true);
     let w = ui.as_weak();
     crate::rt().spawn(async move {
@@ -364,6 +367,10 @@ fn show_library(ui: &AppWindow) {
         let badge = if new > 0 { format!("{new} new") } else if unread > 0 { unread.to_string() } else { String::new() };
         card(m["id"].as_i64().unwrap_or(0), m["title"].as_str().unwrap_or(""), m["src_name"].as_str().unwrap_or("").to_string(), badge, 0.0, m["downloaded"].as_i64().unwrap_or(0) > 0)
     }).collect();
+    let mut cards: Vec<Card> = cards;
+    let was: std::collections::HashSet<i32> = if rs.get_selecting() { rs.get_library().iter().filter(|c| c.picked).map(|c| c.id).collect() } else { Default::default() };
+    for c in cards.iter_mut() { c.picked = was.contains(&c.id); }
+    rs.set_picked(cards.iter().filter(|c| c.picked).count() as i32);
     rs.set_library(model(carry(rs.get_library(), cards)));
     covers(ui, "library", shown.iter().map(|m| format!("/api/manga/cover/{}", m["id"].as_i64().unwrap_or(0))).collect(), false);
 }
@@ -385,7 +392,8 @@ pub fn open_page(ui: &AppWindow, manga: bool, id: i64) {
     ps.set_check("".into());
     ps.set_resume_label("".into());
     let newest = engine().is_some_and(|e| e.app.db.kv("read.newest").as_deref() == Some("1"));
-    with(|s| { s.page_only = 0; s.page_newest = newest; s.page_from = Value::Null; });
+    with(|s| { s.page_only = 0; s.page_newest = newest; s.page_from = Value::Null; s.page_picked.clear(); });
+    ps.set_selecting(false);
     load_page(ui, true);
     // keep download states fresh while open
     let t = slint::Timer::default();
@@ -448,7 +456,8 @@ fn load_page(ui: &AppWindow, full: bool) {
             ps.set_newest_first(newest);
             show_rows(&ui, &jobs);
             // resume: first unread (or the one in progress)
-            let next = go_on(&rows);
+            let one: Vec<Value> = rows.iter().filter(|r| r["hidden"] != true).cloned().collect();
+            let next = go_on(&one);
             let started = rows.iter().any(|r| r["read"] == true || r["position"].as_f64().unwrap_or(0.0) > 0.0);
             ps.set_resume_label(match next {
                 Some(r) if started => format!("Continue: {}", r["title"].as_str().unwrap_or("")),
@@ -469,6 +478,13 @@ fn load_page(ui: &AppWindow, full: bool) {
     });
 }
 
+/// Chapters by more than one group: each of them on its own row? (otherwise one of each)
+fn every_version() -> bool { engine().is_some_and(|e| e.app.db.kv("read.versions").as_deref() == Some("1")) }
+/// The same chapter by other groups.
+fn versions<'a>(all: &'a [Value], r: &Value) -> Vec<&'a Value> {
+    let t = r["twin"].as_i64().unwrap_or(0);
+    if t == 0 { vec![] } else { all.iter().filter(|x| x["twin"].as_i64() == Some(t) && x["id"] != r["id"]).collect() }
+}
 /// The chapter you go on with.
 fn go_on(rows: &[Value]) -> Option<&Value> {
     let l: Vec<(bool, bool, i64)> = rows.iter().map(|r| (r["read"] == true, r["position"].as_f64().unwrap_or(0.0) > 0.0, r["last_played"].as_i64().or(r["last_read"].as_i64()).unwrap_or(0))).collect();
@@ -477,19 +493,23 @@ fn go_on(rows: &[Value]) -> Option<&Value> {
 
 fn show_rows(ui: &AppWindow, jobs: &[lumen::jobs::Job]) {
     let ps = ui.global::<PageState>();
-    let (mut rows, newest, only) = with(|s| (s.page_rows.clone(), s.page_newest, s.page_only));
+    let (all, newest, only) = with(|s| (s.page_rows.clone(), s.page_newest, s.page_only));
+    let every = every_version();
+    let mut rows: Vec<Value> = all.iter().filter(|r| every || r["hidden"] != true).cloned().collect();
+    ps.set_total(rows.len() as i32);
     if newest { rows.reverse(); }
     rows.retain(|r| match only { 1 => r["read"] != true, 2 => r["status"] == "done", 3 => r["bookmark"] == true, _ => true });
     ps.set_filtered(only > 0);
-    ps.set_total(with(|s| s.page_rows.len()) as i32);
     ps.set_order_words(format!("{}{}", ["", "Unread, ", "Downloaded, ", "Bookmarked, "][only.min(3)], if only > 0 { if newest { "newest first" } else { "oldest first" } } else if newest { "Newest first" } else { "Oldest first" }).into());
     let manga = ps.get_manga();
+    let picked = with(|s| s.page_picked.clone());
     let list: Vec<Row> = rows.iter().map(|r| {
         let id = r["id"].as_i64().unwrap_or(0);
         let mut sub = vec![];
         if manga {
             if let Some(d) = r["date"].as_i64().filter(|d| *d > 0) { sub.push(ago(d)); }
             if let Some(s) = r["scanlator"].as_str().filter(|s| !s.is_empty()) { sub.push(s.to_string()); }
+            if !every { match versions(&all, r).len() { 0 => {} 1 => sub.push("1 other version".into()), n => sub.push(format!("{n} other versions")) } }
             let pos = r["position"].as_f64().unwrap_or(0.0);
             if r["read"] != true && pos > 0.0 { sub.push(format!("Page {}", pos as i64 + 1)); }
         } else {
@@ -509,9 +529,132 @@ fn show_rows(ui: &AppWindow, jobs: &[lumen::jobs::Job]) {
         x.status = status.into();
         x.pct = job.map(|j| j.progress / 100.0).unwrap_or(0.0);
         x.bookmark = r["bookmark"] == true;
+        x.picked = picked.contains(&id);
         x
     }).collect();
+    // (what the filter hides can't be chosen)
+    let on: Vec<&Row> = list.iter().filter(|r| r.picked).collect();
+    ps.set_picked(on.len() as i32);
+    ps.set_picked_left(on.iter().filter(|r| r.status == "remote" || r.status == "error").count() as i32);
+    ps.set_picked_done(on.iter().filter(|r| r.status == "done" && engine().and_then(|e| e.app.db.item(r.id as i64)).is_some_and(|i| !own(&i))).count() as i32);
     ps.set_rows(model(list));
+}
+
+/// Choosing several manga of the library. `to`: also everything between this one and the last one you tapped.
+fn choose_manga(ui: &AppWindow, id: i32, to: bool) {
+    thread_local!(static LAST: std::cell::Cell<i32> = const { std::cell::Cell::new(0) });
+    let rs = ui.global::<ReadState>();
+    let m = rs.get_library();
+    let at = |id: i32| m.iter().position(|c| c.id == id);
+    let Some(i) = at(id) else { return };
+    let from = if rs.get_selecting() { at(LAST.get()) } else { None }.filter(|_| to);
+    let put = |i: usize, on: bool| if let Some(mut c) = m.row_data(i).filter(|c| c.picked != on) { c.picked = on; m.set_row_data(i, c); };
+    match from { Some(f) => { for k in f.min(i)..=f.max(i) { put(k, true); } crate::jvm::felt(); } None => put(i, to || !m.row_data(i).is_some_and(|c| c.picked)) }
+    LAST.set(id);
+    rs.set_picked(m.iter().filter(|c| c.picked).count() as i32);
+    rs.set_selecting(true);
+}
+/// Nothing chosen any more (Back, the ✕, another tab).
+pub fn stop_choosing_manga(ui: &AppWindow) -> bool {
+    let rs = ui.global::<ReadState>();
+    if !rs.get_selecting() { return false; }
+    rs.set_selecting(false);
+    let m = rs.get_library();
+    for i in 0..m.row_count() { if let Some(mut c) = m.row_data(i).filter(|c| c.picked) { c.picked = false; m.set_row_data(i, c); } }
+    rs.set_picked(0);
+    true
+}
+fn with_chosen_manga(ui: &AppWindow, what: &str) {
+    let rs = ui.global::<ReadState>();
+    let m = rs.get_library();
+    let ids: Vec<i64> = m.iter().filter(|c| c.picked).map(|c| c.id as i64).collect();
+    let n = ids.len();
+    match what {
+        "all" => {
+            let on = n < m.row_count();
+            for i in 0..m.row_count() { if let Some(mut c) = m.row_data(i).filter(|c| c.picked != on) { c.picked = on; m.set_row_data(i, c); } }
+            rs.set_picked(if on { m.row_count() as i32 } else { 0 });
+            return;
+        }
+        "cats" => {
+            let (cats, ic) = (with(|s| s.cats.clone()), ui.global::<Icons>());
+            if cats.is_empty() { return crate::toast(ui.as_weak(), "You have no categories yet. Make one: hold a manga, Categories".into()); }
+            let mut rows: Vec<_> = cats.iter().map(|(id, name)| crate::menu::row(&id.to_string(), ic.get_label(), &format!("Put in “{name}”"))).collect();
+            rows.push(crate::menu::row("none", ic.get_close(), "Take out of every category"));
+            return crate::menu::open(ui, "Categories", &format!("{n} manga"), rows, move |ui, k| {
+                let to = cats.iter().find(|c| c.0.to_string() == k).cloned();
+                let said = match &to { Some((_, name)) => format!("{n} manga put in “{name}”"), None => format!("{n} manga taken out of every category") };
+                away(ui, "POST", "/api/manga/cats/assign".into(), Some(json!({ "manga": ids, "cats": to.iter().map(|c| c.0).collect::<Vec<_>>(), "mode": if to.is_some() { "add" } else { "set" } })), said, false);
+                stop_choosing_manga(ui);
+            });
+        }
+        "read" | "unread" => away(ui, "POST", "/api/manga/bulk".into(), Some(json!({ "manga": ids, "action": what })), format!("Everything of {n} manga marked as {what}"), false),
+        "download" => ask(ui, "/api/manga/bulk", json!({ "manga": ids, "action": "download" }), |v| match v["done"].as_i64().unwrap_or(0) { 0 => "All of it is read or on this phone already".into(), 1 => "Downloading 1 chapter. See Downloads".into(), n => format!("Downloading {n} chapters. See Downloads") }),
+        "out" => away(ui, "POST", "/api/manga/bulk".into(), Some(json!({ "manga": ids, "action": "remove" })), format!("{n} manga taken out of your library"), false),
+        _ => {}
+    }
+    stop_choosing_manga(ui);
+}
+
+/// Choosing several chapters. `to`: also everything between this one and the one you tapped last (held instead of tapped).
+fn choose(ui: &AppWindow, i: i32, to: bool) {
+    let ps = ui.global::<PageState>();
+    let ids: Vec<i64> = ps.get_rows().iter().map(|r| r.id as i64).collect();
+    let Some(&id) = ids.get(i.max(0) as usize) else { return };
+    with(|s| {
+        let from = if ps.get_selecting() { ids.iter().position(|x| *x == s.page_last) } else { s.page_picked.clear(); None };
+        match from.filter(|_| to) {
+            Some(f) => { let (a, b) = (f.min(i as usize), f.max(i as usize)); s.page_picked.extend(&ids[a..=b]); }
+            None if to || !s.page_picked.remove(&id) => { s.page_picked.insert(id); }
+            None => {}
+        }
+        s.page_last = id;
+    });
+    ps.set_selecting(true);
+    if to { crate::jvm::felt(); }
+    let jobs = engine().map(|e| e.app.jobs.snapshot()).unwrap_or_default();
+    show_rows(ui, &jobs);
+}
+fn stop_choosing(ui: &AppWindow) {
+    with(|s| s.page_picked.clear());
+    ui.global::<PageState>().set_selecting(false);
+    show_rows(ui, &engine().map(|e| e.app.jobs.snapshot()).unwrap_or_default());
+}
+/// A button of the bar while choosing.
+fn with_chosen(ui: &AppWindow, what: &str) {
+    let ps = ui.global::<PageState>();
+    let (manga, rows) = (ps.get_manga(), ps.get_rows());
+    let on: Vec<Row> = rows.iter().filter(|r| r.picked).collect();
+    let ids = |f: &dyn Fn(&&Row) -> bool| on.iter().filter(f).map(|r| r.id as i64).collect::<Vec<i64>>();
+    let n = |n: usize| format!("{n} {}{}", ps.get_unit(), if n == 1 { "" } else { "s" });
+    match what {
+        "close" => {}
+        "all" => {
+            let every = on.len() == rows.row_count();
+            with(|s| if every { s.page_picked.clear() } else { s.page_picked = rows.iter().map(|r| r.id as i64).collect() });
+            return show_rows(ui, &engine().map(|e| e.app.jobs.snapshot()).unwrap_or_default());
+        }
+        "read" | "unread" => mark_all(ui, manga, ids(&|_| true), what == "read"),
+        "bookmark" => {
+            // (all of them have one: they're taken off)
+            let off = on.iter().all(|r| r.bookmark);
+            let said = if off { "Bookmarks taken off".to_string() } else { format!("{} bookmarked", n(on.len())) };
+            ask(ui, "/api/manga/chapters", json!({ "ids": ids(&|_| true), "action": if off { "unbookmark" } else { "bookmark" } }), move |_| said);
+        }
+        "download" => {
+            let l = ids(&|r| r.status == "remote" || r.status == "error");
+            let said = format!("Downloading {}. See Downloads", n(l.len()));
+            if manga { ask(ui, "/api/manga/chapters", json!({ "ids": l, "action": "download" }), move |_| said) } else { ask(ui, "/api/read/download", json!({ "ids": l }), move |_| said) }
+        }
+        "delete" => {
+            let e = engine();
+            let l = ids(&|r| r.status == "done" && e.as_ref().and_then(|e| e.app.db.item(r.id as i64)).is_some_and(|i| !own(&i)));
+            let said = format!("{} deleted from this phone", n(l.len()));
+            away(ui, "POST", "/api/items/bulk".into(), Some(json!({ "ids": l, "action": "remove-file" })), said, false);
+        }
+        _ => return,
+    }
+    stop_choosing(ui);
 }
 
 /// After the reader closes: the page and lists show what you read.
@@ -757,7 +900,9 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     rs.on_pick_cat(move |i| { if let Some(ui) = w.upgrade() { ui.global::<ReadState>().set_cat(i); show_library(&ui); } });
     let w = ui.as_weak();
-    rs.on_open_manga(move |id| { if let Some(ui) = w.upgrade() { open_page(&ui, true, id as i64); } });
+    rs.on_open_manga(move |id| { if let Some(ui) = w.upgrade() { if ui.global::<ReadState>().get_selecting() { choose_manga(&ui, id, false) } else { open_page(&ui, true, id as i64); } } });
+    let w = ui.as_weak();
+    rs.on_select(move |what| { if let Some(ui) = w.upgrade() { with_chosen_manga(&ui, &what); } });
     let w = ui.as_weak();
     rs.on_open_shelf(move |id| { if let Some(ui) = w.upgrade() { open_page(&ui, false, id as i64); } });
     let w = ui.as_weak();
@@ -836,8 +981,11 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ps.on_open_row(move |i| {
         let Some(ui) = w.upgrade() else { return };
+        if ui.global::<PageState>().get_selecting() { return choose(&ui, i, false); }
         if let Some(r) = ui.global::<PageState>().get_rows().row_data(i as usize) { open_item(&ui, r.id as i64); }
     });
+    let w = ui.as_weak();
+    ps.on_select(move |what| { if let Some(ui) = w.upgrade() { with_chosen(&ui, &what); } });
     let w = ui.as_weak();
     ps.on_download(move |i| {
         let Some(ui) = w.upgrade() else { return };
@@ -919,7 +1067,11 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ps.on_flip_order(move || { if let Some(ui) = w.upgrade() { set_order(&ui, !with(|s| s.page_newest), with(|s| s.page_only)); } });
     let w = ui.as_weak();
-    ps.on_menu(move |what, i| { if let Some(ui) = w.upgrade() { page_menu(&ui, &what, i); } });
+    ps.on_menu(move |what, i| {
+        let Some(ui) = w.upgrade() else { return };
+        if what == "row" && ui.global::<PageState>().get_selecting() { return choose(&ui, i, true); }
+        page_menu(&ui, &what, i);
+    });
     let w = ui.as_weak();
     rs.on_arrange(move || { if let Some(ui) = w.upgrade() { arrange(&ui); } });
     let w = ui.as_weak();
@@ -927,7 +1079,7 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     rs.on_near(move |n| { if let Some(ui) = w.upgrade() { near(&ui, "library", n.max(0) as usize); } });
     let w = ui.as_weak();
-    rs.on_held(move |id, series| { if let Some(ui) = w.upgrade() { held(&ui, id as i64, series); } });
+    rs.on_held(move |id, series| { if let Some(ui) = w.upgrade() { if ui.global::<ReadState>().get_selecting() { choose_manga(&ui, id, true) } else { held(&ui, id as i64, series); } } });
     let w = ui.as_weak();
     rs.on_get_row(move |i| {
         let Some(ui) = w.upgrade() else { return };
@@ -1013,9 +1165,9 @@ fn away(ui: &AppWindow, method: &'static str, path: String, body: Option<Value>,
     crate::rt().spawn(async move { crate::undo::call(w, method, &path, body, |_| said, fresh).await; });
 }
 fn mark_all(ui: &AppWindow, manga: bool, ids: Vec<i64>, read: bool) {
-    let n = ids.len();
-    let said = move |_: &Value| if read { format!("{n} marked as read") } else { format!("{n} marked as unread") };
-    if manga { ask(ui, "/api/manga/chapters", json!({ "ids": ids, "action": if read { "read" } else { "unread" } }), said) } else { ask(ui, "/api/items/bulk", json!({ "ids": ids, "action": if read { "watched" } else { "unwatched" } }), said) }
+    let said = format!("{} marked as {}", ids.len(), if read { "read" } else { "unread" });
+    let (path, action) = if manga { ("/api/manga/chapters", if read { "read" } else { "unread" }) } else { ("/api/items/bulk", if read { "watched" } else { "unwatched" }) };
+    away(ui, "POST", path.into(), Some(json!({ "ids": ids, "action": action })), said, false);
 }
 /// Your own file, or something Lumen downloaded?
 fn own(i: &lumen::db::Item) -> bool { i.url.starts_with("file:") || i.preset == "file" }
@@ -1033,10 +1185,17 @@ fn page_menu(ui: &AppWindow, what: &str, i: i32) {
             let (newest, only) = with(|s| (s.page_newest, s.page_only));
             rows.extend([head("Order"), choice("old", ic.get_history(), "Oldest first", !newest), choice("new", ic.get_new_releases(), "Newest first", newest), head("Show")]);
             rows.extend(["Everything", "Unread", "Downloaded", "Bookmarked"].iter().enumerate().filter(|(i, _)| manga || *i < 3).map(|(i, t)| choice(&i.to_string(), match i { 0 => ic.get_apps(), 1 => ic.get_visibility_off(), 2 => ic.get_download_done(), _ => ic.get_bookmark() }, t, only == i)));
-            crate::menu::open(ui, &title, "", rows, move |ui, k| match k { "old" => set_order(ui, false, only), "new" => set_order(ui, true, only), n => set_order(ui, newest, n.parse().unwrap_or(0)) });
+            if list.iter().any(|r| r["hidden"] == true) {
+                let every = every_version();
+                rows.extend([head("Chapters by more than one group"), choice("one", ic.get_menu_book(), "One of each", !every), choice("every", ic.get_format_list_bulleted(), "Every version", every)]);
+            }
+            crate::menu::open(ui, &title, "", rows, move |ui, k| match k {
+                "one" | "every" => { if let Some(e) = engine() { e.app.db.set_kv("read.versions", if k == "every" { "1" } else { "0" }); } set_order(ui, newest, only) }
+                "old" => set_order(ui, false, only), "new" => set_order(ui, true, only), n => set_order(ui, newest, n.parse().unwrap_or(0)) });
         }
         "get" => {
-            let left = |f: &dyn Fn(&&Value) -> bool| list.iter().filter(|r| r["status"] != "done").filter(f).count();
+            let list: Vec<&Value> = list.iter().filter(|r| r["hidden"] != true).collect();
+            let left = |f: &dyn Fn(&&&Value) -> bool| list.iter().filter(|r| r["status"] != "done").filter(f).count();
             let (all, unread) = (left(&|_| true), left(&|r| r["read"] != true));
             if all == 0 { return crate::toast(ui.as_weak(), format!("{} on this phone already", if list.len() == 1 { "It's".to_string() } else { format!("All {} are", list.len()) })); }
             if manga && unread > 5 { rows.push(row("5", ic.get_download(), "The next 5")); }
@@ -1053,7 +1212,11 @@ fn page_menu(ui: &AppWindow, what: &str, i: i32) {
             if r.status != "done" { rows.push(row("get", ic.get_download(), if r.status == "queued" || r.status == "downloading" { "Stop the download" } else { "Download" })); }
             rows.push(if r.read { row("unread", ic.get_visibility_off(), "Mark as unread") } else { row("read", ic.get_check(), "Mark as read") });
             if list.first().and_then(|f| f["id"].as_i64()) != Some(r.id as i64) && unit != "book" { rows.push(row("read_before", ic.get_done_all(), &format!("Mark every {unit} before it as read"))); }
+            let others: Vec<Value> = list.iter().find(|x| x["id"].as_i64() == Some(r.id as i64)).map(|x| versions(&list, x).into_iter().cloned().collect()).unwrap_or_default();
+            let group = |v: &Value| v["scanlator"].as_str().filter(|s| !s.is_empty()).unwrap_or("Nobody named").to_string();
+            if !others.is_empty() { rows.push(crate::menu::row2("versions", ic.get_swap_horiz(), "Read another version", &others.iter().map(group).collect::<Vec<_>>().join(", "))); }
             if manga { rows.push(row("bookmark", ic.get_bookmark(), if r.bookmark { "Take the bookmark off" } else { "Bookmark" })); }
+            if ps.get_rows().row_count() > 1 { rows.push(crate::menu::row2("select", ic.get_check_circle(), "Choose more", "Hold the last one for all in between")); }
             if r.status == "done" { rows.push(row("export", ic.get_folder_open(), "Save a copy in Downloads")); }
             if r.status == "done" && !mine { rows.push(danger("remove-file", ic.get_delete(), "Delete the download", "")); }
             if unit == "book" { rows.push(danger("gone", ic.get_delete(), "Remove from Lumen", if mine { "The file itself stays on your phone" } else { "" })); }
@@ -1062,6 +1225,12 @@ fn page_menu(ui: &AppWindow, what: &str, i: i32) {
                 let ps = ui.global::<PageState>();
                 match k {
                     "open" => open_item(ui, r.id as i64),
+                    "select" => choose(ui, i, false),
+                    "versions" => {
+                        let ic = ui.global::<Icons>();
+                        let l = others.iter().map(|v| crate::menu::row2(&v["id"].to_string(), if v["status"] == "done" { ic.get_download_done() } else { ic.get_menu_book() }, &group(v), v["title"].as_str().unwrap_or(""))).collect();
+                        crate::menu::open(ui, &r.title, "By another group", l, |ui, k| if let Ok(id) = k.parse() { open_item(ui, id) });
+                    }
                     "get" => ps.invoke_download(i),
                     "export" => ps.invoke_export(i),
                     "gone" => away(ui, "POST", "/api/items/bulk".into(), Some(json!({ "ids": [r.id], "action": "delete" })), format!("Removed “{}”", r.title), false),
@@ -1118,7 +1287,12 @@ fn held(ui: &AppWindow, id: i64, series: bool) {
     if series {
         let Some(src) = engine.app.db.source(id) else { return };
         let q = lumen::db::ItemQuery { source: Some(id), section: Some("*".into()), sort: Some("idx".into()), limit: Some(100_000), ..Default::default() };
-        let items = engine.app.db.items(&q).unwrap_or_default();
+        let mut items = engine.app.db.items(&q).unwrap_or_default();
+        if manga { // (by more than one group: once)
+            let l = lumen::versions::list(&engine.app, id);
+            let one: Vec<i64> = lumen::versions::chosen(&l, None).into_iter().map(|i| l[i].id).collect();
+            items.retain(|i| one.contains(&i.id));
+        }
         let next = lumen::watching::go_on(&items.iter().map(|i| (i.watched, i.position > 0.0, i.last_played)).collect::<Vec<_>>()).map(|n| &items[n]);
         let (read, started) = (items.iter().filter(|i| i.watched).count(), items.iter().any(|i| i.watched || i.position > 0.0));
         if let Some(n) = next { rows.push(row2("go", if section(ui) == 3 { ic.get_play_arrow_fill() } else { ic.get_menu_book() }, if started { "Continue" } else { "Start" }, &n.title)); }
@@ -1128,10 +1302,12 @@ fn held(ui: &AppWindow, id: i64, series: bool) {
         if read < items.len() { rows.push(row("read", ic.get_done_all(), "Mark everything as read")); }
         if read > 0 { rows.push(row("unread", ic.get_visibility_off(), "Mark everything as unread")); }
         let local = items.iter().any(own);
+        if manga && ui.global::<ReadState>().get_library().row_count() > 1 { rows.push(row2("select", ic.get_check_circle(), "Choose more", "Hold the last one for all in between")); }
         rows.push(if manga { danger("out", ic.get_delete(), "Take it out of your library", "") } else { danger("gone", ic.get_delete(), "Remove from Lumen", if local { "The files themselves stay on your phone" } else { "" }) });
         let title = src.title.clone();
         crate::menu::open(ui, &src.title, &format!("{read} of {} read", items.len()), rows, move |ui, k| match k {
             "go" => if let Some(n) = next { open_item(ui, n) },
+            "select" => choose_manga(ui, id as i32, false),
             "get" => { let w = ui.as_weak(); crate::rt().spawn(async move { let Some(e) = self::engine() else { return }; let r = e.call("POST", &format!("/api/manga/m/{id}/download"), Some(json!({ "what": "5" }))).await; crate::toast(w, match r { Ok(v) => match v["queued"].as_i64().unwrap_or(0) { 0 => "Nothing new to download".into(), n => format!("Downloading {n}. See Downloads") }, Err(e) => crate::manga::plain(&e.to_string()).to_string() }); }); }
             "cats" => { open_page(ui, true, id); ui.global::<PageState>().invoke_choose_cats(); }
             "read" | "unread" => mark_all(ui, manga, ids, k == "read"),
@@ -1224,7 +1400,11 @@ fn close_page(ui: &AppWindow) {
 }
 
 /// Back inside Read; true if handled.
-pub fn page_back(ui: &AppWindow) -> bool { ui.global::<PageState>().get_open() && { close_page(ui); true } }
+pub fn page_back(ui: &AppWindow) -> bool {
+    let ps = ui.global::<PageState>();
+    if ps.get_open() && ps.get_selecting() { stop_choosing(ui); return true; }
+    ps.get_open() && { close_page(ui); true }
+}
 
 #[cfg(test)]
 mod tests {

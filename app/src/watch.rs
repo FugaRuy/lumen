@@ -288,6 +288,7 @@ fn to_card(c: &CardData) -> Card {
     Card {
         id: c.id as i32,
         is_source: c.is_source,
+        picked: false,
         title: c.title.as_str().into(),
         sub: c.sub.as_str().into(),
         badge: c.badge.as_str().into(),

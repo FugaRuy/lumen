@@ -237,6 +237,7 @@ fn wire(ui: &AppWindow) {
         for (_, page) in BACK { if page(&ui) { return true; } }
         if ui.get_tab() == TAB_SETTINGS && ui.global::<SettingsState>().get_deep() { ui.global::<SettingsState>().invoke_back(); return true; }
         if music::tab_back(&ui) { return true; }
+        if ui.get_tab() == TAB_READ && read::stop_choosing_manga(&ui) { return true; }
         if ui.get_tab() != 0 { ui.set_tab(0); return true; }
         false
     });

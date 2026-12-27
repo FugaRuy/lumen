@@ -57,6 +57,7 @@ pub fn init(app: &App) {
         "ALTER TABLE items ADD COLUMN new_at INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE items ADD COLUMN pages INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE items ADD COLUMN about TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE items ADD COLUMN twin INTEGER NOT NULL DEFAULT 0",
     ] {
         let _ = c.execute(sql, []);
     }
@@ -67,7 +68,8 @@ pub fn init(app: &App) {
          CREATE TABLE IF NOT EXISTS msrc_prefs(id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, pinned INTEGER NOT NULL DEFAULT 0, base TEXT NOT NULL DEFAULT '');
          CREATE TABLE IF NOT EXISTS mrepos(url TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', added_at INTEGER NOT NULL DEFAULT 0, index_json TEXT NOT NULL DEFAULT '', checked_at INTEGER NOT NULL DEFAULT 0);
          CREATE INDEX IF NOT EXISTS items_new ON items(new_at);
-         CREATE INDEX IF NOT EXISTS items_played ON items(last_played);",
+         CREATE INDEX IF NOT EXISTS items_played ON items(last_played);
+         CREATE INDEX IF NOT EXISTS items_twin ON items(twin) WHERE twin>0;",
     );
     // Manga added before sources existed: your own folders and pasted links.
     let _ = c.execute("UPDATE sources SET msrc='local' WHERE section='manga' AND msrc='' AND url LIKE 'local:%'", []);
@@ -79,6 +81,15 @@ pub fn init(app: &App) {
         .unwrap_or_default();
     for (id, t) in rows {
         if let Some(n) = msrc::parse_num(&t) { let _ = c.execute("UPDATE items SET chap_num=?2 WHERE id=?1", params![id, n]); }
+    }
+    // Chapters by more than one group (versions.rs), for what was there before Lumen knew.
+    if c.query_row("SELECT 1 FROM settings WHERE key='kv:twins'", [], |_| Ok(())).is_err() {
+        let all: Vec<i64> = c.prepare("SELECT source_id FROM items WHERE section='manga' AND chap_num>=0 AND uploader!='' GROUP BY source_id HAVING COUNT(DISTINCT uploader)>1")
+            .and_then(|mut st| st.query_map([], |r| r.get(0)).map(|m| m.filter_map(|x| x.ok()).collect())).unwrap_or_default();
+        let _ = c.execute_batch("BEGIN");
+        for m in all { crate::versions::mark(&c, m); }
+        let _ = c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('kv:twins', '1')", []);
+        let _ = c.execute_batch("COMMIT");
     }
 }
 
@@ -267,6 +278,8 @@ pub async fn refresh(app: &App, id: i64, details: bool, chapters: bool) -> Resul
             v.into_iter().filter(|(_, u)| !keep.contains(u)).map(|x| x.0).collect()
         };
         for g in gone { tx.execute("DELETE FROM items WHERE id=?1", params![g])?; }
+        crate::versions::mark(&tx, id);
+        new.retain(|n| tx.query_row("SELECT new_at>0 FROM items WHERE id=?1", [n], |r| r.get(0)).unwrap_or(false) || !mark_new);
         tx.execute("UPDATE sources SET fetched_at=?2, last_update=CASE WHEN ?3>0 THEN ?2 ELSE last_update END WHERE id=?1", params![id, now(), new.len() as i64 * mark_new as i64])?;
         tx.commit()?;
     }
@@ -950,7 +963,9 @@ fn chapter_rows(app: &App, id: i64) -> Vec<Value> {
     for j in jobs.iter().filter(|j| ["queued", "running", "paused", "error"].contains(&j.status.as_str())) {
         if let Some(i) = j.item_id { prog.insert(i, (j.status.clone(), j.progress, j.id, j.stage.clone())); }
     }
-    q_rows(app, "SELECT id, title, url, idx, status, watched, position, duration, last_played, bookmark, chap_num, date_upload, uploader, new_at, error, pages FROM items WHERE source_id=?1 ORDER BY idx, id", &[&id], |r| {
+    let l = crate::versions::list(app, id);
+    let shown: HashSet<i64> = crate::versions::chosen(&l, None).into_iter().map(|i| l[i].id).collect();
+    q_rows(app, "SELECT id, title, url, idx, status, watched, position, duration, last_played, bookmark, chap_num, date_upload, uploader, new_at, error, pages, twin FROM items WHERE source_id=?1 ORDER BY idx, id", &[&id], |r| {
         let iid: i64 = r.get(0)?;
         let p = prog.get(&iid);
         Ok(json!({
@@ -958,6 +973,8 @@ fn chapter_rows(app: &App, id: i64) -> Vec<Value> {
             "read": r.get::<_, i64>(5)? == 1, "position": r.get::<_, f64>(6)?, "duration": r.get::<_, Option<f64>>(7)?, "last_read": r.get::<_, i64>(8)?,
             "bookmark": r.get::<_, i64>(9)? == 1, "num": r.get::<_, Option<f64>>(10)?, "date": r.get::<_, i64>(11)?, "scanlator": r.get::<_, String>(12)?,
             "new": r.get::<_, i64>(13)? > 0, "error": r.get::<_, String>(14)?, "pages": r.get::<_, i64>(15)?,
+            // (by more than one group: only one of them is shown)
+            "twin": r.get::<_, i64>(16)?, "hidden": !shown.contains(&iid),
             "job": p.map(|x| json!({ "status": x.0, "progress": x.1, "id": x.2, "stage": x.3 })),
         }))
     })
@@ -1040,16 +1057,16 @@ async fn checked_h(Json(b): Json<Value>) -> R { crate::ext::passed_check(b["url"
 /// "Download next 5", "unread", "all"…
 async fn manga_download(State(app): State<App>, Path(id): Path<i64>, Json(b): Json<Value>) -> R {
     let what = b["what"].as_str().unwrap_or("unread");
-    let rows: Vec<(i64, bool, String)> = q_rows(&app, "SELECT id, watched, status FROM items WHERE source_id=?1 ORDER BY idx, id", &[&id], |r| Ok(json!([r.get::<_, i64>(0)?, r.get::<_, i64>(1)? == 1, r.get::<_, String>(2)?])))
-        .into_iter().map(|v| (v[0].as_i64().unwrap_or(0), v[1].as_bool().unwrap_or(false), v[2].as_str().unwrap_or("").to_string())).collect();
+    let l = crate::versions::list(&app, id);
+    let rows: Vec<(i64, bool, bool)> = crate::versions::chosen(&l, None).into_iter().map(|i| (l[i].id, l[i].read, l[i].done)).collect();
     // where you are: after the last chapter you read
     let start = rows.iter().rposition(|r| r.1).map(|i| i + 1).unwrap_or(0);
     let pick: Vec<i64> = match what {
-        "all" => rows.iter().filter(|r| r.2 != "done").map(|r| r.0).collect(),
-        "unread" => rows.iter().filter(|r| !r.1 && r.2 != "done").map(|r| r.0).collect(),
+        "all" => rows.iter().filter(|r| !r.2).map(|r| r.0).collect(),
+        "unread" => rows.iter().filter(|r| !r.1 && !r.2).map(|r| r.0).collect(),
         n => {
             let n: usize = n.parse().unwrap_or(1);
-            rows.iter().skip(start).filter(|r| !r.1).take(n).filter(|r| r.2 != "done").map(|r| r.0).collect()
+            rows.iter().skip(start).filter(|r| !r.1).take(n).filter(|r| !r.2).map(|r| r.0).collect()
         }
     };
     let queued = queue(&app, &pick);
@@ -1069,7 +1086,7 @@ async fn manga_bulk(State(app): State<App>, Json(b): Json<BulkB>) -> R {
         match b.action.as_str() {
             "read" => { app.db.set_watched(&ids, true); exec(&app, "UPDATE items SET new_at=0 WHERE source_id=?1", &[m]); for i in &ids { after_read(&app, *i); } n += ids.len(); }
             "unread" => { app.db.set_watched(&ids, false); n += ids.len(); }
-            "download" => { let pick: Vec<i64> = chapters.iter().filter(|c| !c.1 && c.2 != "done").map(|c| c.0).collect(); n += queue(&app, &pick); }
+            "download" => { let l = crate::versions::list(&app, *m); let pick: Vec<i64> = crate::versions::chosen(&l, None).into_iter().map(|i| &l[i]).filter(|c| !c.read && !c.done).map(|c| c.id).collect(); n += queue(&app, &pick); }
             "remove" => { set_library(&app, *m, false, None); n += 1; }
             _ => return Err(anyhow!("Unknown action").into()),
         }
@@ -1130,15 +1147,12 @@ async fn chapter_pages(State(app): State<App>, Path(id): Path<i64>) -> R {
     let it = app.db.item(id).ok_or_else(|| anyhow!("That chapter isn't in Lumen any more"))?;
     let mid = it.source_id.unwrap_or(0);
     let m = manga(&app, mid);
-    let neighbours = |app: &App| -> (Value, Value) {
-        let list = q_rows(app, "SELECT id, title, status FROM items WHERE source_id=?1 ORDER BY idx, id", &[&mid], |r| Ok(json!({ "id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "status": r.get::<_, String>(2)? })));
-        let i = list.iter().position(|x| x["id"].as_i64() == Some(id));
-        match i {
-            Some(i) => (if i > 0 { list[i - 1].clone() } else { Value::Null }, list.get(i + 1).cloned().unwrap_or(Value::Null)),
-            None => (Value::Null, Value::Null),
-        }
+    let (prev, next) = {
+        let l = crate::versions::list(&app, mid);
+        let j = |c: Option<&crate::versions::Chapter>| c.map_or(Value::Null, |c| json!({ "id": c.id, "title": c.title, "status": if c.done { "done" } else { "remote" } }));
+        let (a, b) = crate::versions::around(&l, id);
+        (j(a), j(b))
     };
-    let (prev, next) = neighbours(&app);
     let base = json!({ "item": it, "prev": prev, "next": next, "manga": m.as_ref().map(|m| json!({ "id": m.id, "title": m.title, "src": m.msrc })) });
     if it.status == "done" && !it.file.is_empty() && FsPath::new(&it.file).exists() {
         let p = PathBuf::from(&it.file);
@@ -1173,10 +1187,11 @@ async fn chapter_opened(State(app): State<App>, Path(id): Path<i64>) -> R {
     let mut queued = 0;
     if ahead > 0 {
         // (bound first: a lock held inside the `if let` would block the lookups below)
-        let here: Option<(i64, i64)> = app.db.conn().query_row("SELECT source_id, idx FROM items WHERE id=?1", params![id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).ok();
-        if let Some((sid, idx)) = here {
+        let here: Option<i64> = app.db.conn().query_row("SELECT source_id FROM items WHERE id=?1", params![id], |r| r.get(0)).ok();
+        if let Some(sid) = here {
             if manga(&app, sid).is_some_and(|m| m.in_library && m.msrc != LOCAL) {
-                let ids: Vec<i64> = q_rows(&app, "SELECT id FROM items WHERE source_id=?1 AND idx>?2 AND watched=0 AND status!='done' ORDER BY idx LIMIT ?3", &[&sid, &idx, &ahead], |r| Ok(json!(r.get::<_, i64>(0)?))).iter().filter_map(Value::as_i64).collect();
+                let l = crate::versions::list(&app, sid);
+                let ids: Vec<i64> = crate::versions::after(&l, id).into_iter().filter(|c| !c.read).take(ahead as usize).filter(|c| !c.done).map(|c| c.id).collect();
                 queued = queue(&app, &ids);
             }
         }
@@ -1189,8 +1204,8 @@ async fn library(State(app): State<App>) -> R {
     exec(&app, "UPDATE sources SET msrc='link' WHERE section='manga' AND msrc='' AND url LIKE 'http%'", &[]);
     let manga = q_rows(&app,
         "SELECT s.id, s.title, s.thumb, s.msrc, s.url, s.author, s.mstatus, s.follow, s.last_update, s.fav_at, s.kind,
-           (SELECT COUNT(*) FROM items i WHERE i.source_id=s.id),
-           (SELECT COUNT(*) FROM items i WHERE i.source_id=s.id AND i.watched=0),
+           (SELECT COUNT(*) FROM items i WHERE i.source_id=s.id AND (i.twin=0 OR i.twin=i.id)),
+           (SELECT COUNT(*) FROM items i WHERE i.source_id=s.id AND i.watched=0 AND (i.twin=0 OR i.twin=i.id)),
            (SELECT COUNT(*) FROM items i WHERE i.source_id=s.id AND i.status='done'),
            (SELECT COALESCE(MAX(i.last_played),0) FROM items i WHERE i.source_id=s.id),
            (SELECT GROUP_CONCAT(c.cat_id) FROM mcat_items c WHERE c.source_id=s.id),
@@ -1322,9 +1337,8 @@ async fn history(State(app): State<App>) -> R {
         if h["read"].as_bool() == Some(true) {
             let mid = h["manga"].as_i64().unwrap_or(0);
             let id = h["id"].as_i64().unwrap_or(0);
-            let next: Option<(i64, String)> = app.db.conn().query_row(
-                "SELECT id, title FROM items WHERE source_id=?1 AND idx>(SELECT idx FROM items WHERE id=?2) ORDER BY idx LIMIT 1", params![mid, id],
-                |r| Ok((r.get(0)?, r.get(1)?))).ok();
+            let l = crate::versions::list(&app, mid);
+            let next: Option<(i64, String)> = crate::versions::around(&l, id).1.map(|c| (c.id, c.title.clone()));
             if let Some((nid, nt)) = next { h["next"] = json!({ "id": nid, "title": nt }); }
         }
         h

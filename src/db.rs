@@ -724,6 +724,8 @@ impl Db {
                 "UPDATE items SET watched=?2, position=CASE WHEN ?2 THEN position ELSE 0 END WHERE id=?1",
                 params![id, watched as i64],
             );
+            // (the same chapter by another group)
+            let _ = c.execute("UPDATE items SET watched=?2, new_at=CASE WHEN ?2 THEN 0 ELSE new_at END, position=CASE WHEN ?2 THEN position ELSE 0 END WHERE twin>0 AND twin=(SELECT twin FROM items WHERE id=?1)", params![id, watched as i64]);
         }
     }
 

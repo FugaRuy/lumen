@@ -239,6 +239,7 @@ pub fn import_telling(app: &App, data: &[u8], tell: impl Fn(usize, usize)) -> Re
                 params![id, svc, t.media_id, t.title, t.url, t.total, st, t.last_read as f64, score])?;
             links += 1;
         }
+        crate::versions::mark(&tx, id);
         tx.commit()?;
     }
     let mut un: Vec<Value> = unmatched.into_iter().map(|(k, v)| json!({ "source": k, "count": v })).collect();

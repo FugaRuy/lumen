@@ -324,6 +324,7 @@ pub fn carry(app: &App, sources: &[i64]) -> Result<Vec<PathBuf>> {
                         for f in found { tx.execute(&format!("INSERT OR IGNORE INTO {m}({l}) VALUES({})", (1..=cols.len()).map(|k| format!("?{k}")).collect::<Vec<_>>().join(",")), rusqlite::params_from_iter(f))?; }
                     } }
                 }
+                crate::versions::mark(&tx, new_sid);
             }
         }
         Ok(())
