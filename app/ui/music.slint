@@ -7,7 +7,7 @@ import { AccountButton } from "account.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { CastState, CastButton } from "cast.slint";
-import { Art, HoldArea, WordTabs, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Dialog, TextField, Page, Tops, Scroller, Past, PastList, Net, Switch, SearchBar } from "components.slint";
+import { Room, Word, Art, HoldArea, WordTabs, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Dialog, TextField, Page, Tops, Scroller, Past, PastList, Net, Switch, SearchBar } from "components.slint";
 
 export struct Song {
     id: int,             // item id (library) or result index (search)
@@ -894,22 +894,25 @@ component AlbumsPart inherits Scroller {
 
 export component MusicTab inherits Rectangle {
     in property <length> top-inset;
+    property <[Word]> words: [{ n: 0, text: "Home" }, { n: 3, text: "Songs" }, { n: 2, text: "Playlists" }, { n: 1, text: "Albums" }];
+    property <length> wave-x: NowState.playing ? -mod(NowState.beat * 3, 24) * 1px : 0px;
     property <string> new-name;
 
     VerticalLayout {
         TopBar {
             title: "Music";
             top-inset: root.top-inset;
+            words: root.words; current: MusicState.filter; wave: true; wave-x: root.wave-x; picked(n) => { MusicState.pick-filter(n); }
             IconButton { icon: Icons.casino; ink: Theme.on-surface; clicked => { Tops.pick(2); } }
             IconButton { icon: Icons.search; ink: Theme.on-surface; clicked => { MusicState.search(); } }
             DownloadsButton { }
             AccountButton { of: "music"; }
         }
-        WordTabs {
-            words: [{ n: 0, text: "Home" }, { n: 3, text: "Songs" }, { n: 2, text: "Playlists" }, { n: 1, text: "Albums" }];
+        if !Room.low: WordTabs {
+            words: root.words;
             current: MusicState.filter;
             wave: true;
-            wave-x: NowState.playing ? -mod(NowState.beat * 3, 24) * 1px : 0px;
+            wave-x: root.wave-x;
             picked(n) => { MusicState.pick-filter(n); }
         }
         Rectangle {
@@ -1199,13 +1202,15 @@ export component MusicSearchScreen inherits Page {
 
 /// The small player above the bottom bar, in the colours of the cover. Swipe it sideways for the next or previous song.
 export component MiniPlayer inherits Rectangle {
-    height: 68px;
+    height: Room.mini;
+    property <length> h: Room.low ? 48px : 60px;
+    property <length> art: Room.low ? 34px : 44px;
     property <length> pushed: ta.pressed && abs(ta.mouse-x - ta.pressed-x) > 12px ? ta.mouse-x - ta.pressed-x : 0px;
     card := Rectangle {
         x: 8px + root.pushed * 0.5;
         y: 2px;
         width: parent.width - 16px;
-        height: 60px;
+        height: root.h;
         border-radius: 20px;
         clip: true;
         opacity: 1 - min(0.5, abs(root.pushed / 1px) / 400);
@@ -1224,15 +1229,15 @@ export component MiniPlayer inherits Rectangle {
             padding-right: 2px;
             spacing: NowState.kind == "" ? 12px : 10px;
             if NowState.kind != "": Rectangle {
-                width: NowState.kind == "video" ? 60px : NowState.kind == "book" ? 30px : 44px;
-                height: 44px; y: 8px;
+                width: NowState.kind == "video" ? root.art * 1.36 : NowState.kind == "book" ? root.art * 0.68 : root.art;
+                height: root.art; y: (root.h - root.art) / 2;
                 border-radius: NowState.kind == "book" ? 4px : 10px;
                 clip: true;
                 background: NowState.tint-ink.with-alpha(0.14);
                 if NowState.has-cover: Image { source: NowState.cover; width: parent.width; height: parent.height; image-fit: cover; }
                 if NowState.kind == "video": Rectangle { background: #00000070; Image { source: Icons.headphones; width: 22px; height: 22px; colorize: #ffffff; } }
             }
-            if NowState.kind == "": SquareArt { width: 44px; height: 44px; y: 8px; corner: 12px; image: NowState.cover; has-image: NowState.has-cover; paper: NowState.tint-ink.with-alpha(0.14); ink: NowState.tint-ink; }
+            if NowState.kind == "": SquareArt { width: root.art; height: root.art; y: (root.h - root.art) / 2; corner: 12px; image: NowState.cover; has-image: NowState.has-cover; paper: NowState.tint-ink.with-alpha(0.14); ink: NowState.tint-ink; }
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
@@ -1240,12 +1245,12 @@ export component MiniPlayer inherits Rectangle {
                 Label { text: NowState.title; font-size: 15px; font-weight: Type.medium; color: NowState.tint-ink; overflow: elide; }
                 if NowState.artist != "" || CastState.on: Label { text: CastState.on && CastState.sound ? "On " + CastState.device : NowState.artist; font-size: 13px; color: NowState.tint-ink.with-alpha(0.84); overflow: elide; }
             }
-            IconButton { icon: NowState.playing ? Icons.pause-fill : Icons.play-arrow-fill; icon-size: 30px; ink: NowState.tint-ink; y: 6px; clicked => { NowState.toggle(); } }
-            if NowState.kind == "": IconButton { icon: Icons.skip-next-fill; icon-size: 28px; ink: NowState.tint-ink; y: 6px; clicked => { NowState.next(); } }
+            IconButton { icon: NowState.playing ? Icons.pause-fill : Icons.play-arrow-fill; icon-size: 30px; ink: NowState.tint-ink; y: (root.h - 48px) / 2; clicked => { NowState.toggle(); } }
+            if NowState.kind == "": IconButton { icon: Icons.skip-next-fill; icon-size: 28px; ink: NowState.tint-ink; y: (root.h - 48px) / 2; clicked => { NowState.next(); } }
             if NowState.kind != "": HorizontalLayout {
                 spacing: 0px;
-                if NowState.kind == "video": IconButton { icon: Icons.smart-display-fill; icon-size: 26px; ink: NowState.tint-ink; y: 6px; clicked => { NowState.open-origin(); } }
-                IconButton { icon: Icons.close; icon-size: 24px; ink: NowState.tint-ink; y: 6px; clicked => { NowState.stop(); } }
+                if NowState.kind == "video": IconButton { icon: Icons.smart-display-fill; icon-size: 26px; ink: NowState.tint-ink; y: (root.h - 48px) / 2; clicked => { NowState.open-origin(); } }
+                IconButton { icon: Icons.close; icon-size: 24px; ink: NowState.tint-ink; y: (root.h - 48px) / 2; clicked => { NowState.stop(); } }
             }
         }
         Rectangle { x: 0; y: parent.height - 3px; height: 3px; background: NowState.tint-ink.with-alpha(0.18); }

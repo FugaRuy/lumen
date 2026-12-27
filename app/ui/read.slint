@@ -4,7 +4,7 @@
 import { DownloadsButton } from "downloads.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, MediaCard, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, WordTabs, Places, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader, Page, Tops, Scroller, Past, PastList, Net, SpaceState, HoldArea, Lines, SearchBar } from "components.slint";
+import { Room, Word, Card, MediaCard, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, WordTabs, Places, Chip, FilledButton, OutlinedButton, TextButton, LinearProgress, Dialog, TextField, ListHeader, Page, Tops, Scroller, Past, PastList, Net, SpaceState, HoldArea, Lines, SearchBar } from "components.slint";
 
 export struct Row {
     id: int,            // item / manga / source id, or result index
@@ -357,10 +357,12 @@ component SourceRow inherits Rectangle {
 
 export component ReadTab inherits Rectangle {
     in property <length> top-inset;
+    property <[Word]> words: [{ n: 0, text: "Manga" }, { n: 1, text: "Books" }, { n: 2, text: "Novels" }, { n: 3, text: "Audiobooks" }];
     VerticalLayout {
         TopBar {
             title: "Read";
             top-inset: root.top-inset;
+            words: root.words; current: ReadState.section; picked(n) => { ReadState.section = n; ReadState.refresh(); }
             if ReadState.section == 0 && ReadState.manga-view == 1: IconButton { icon: Icons.refresh; ink: Theme.on-surface; clicked => { ReadState.check-updates(); } }
             IconButton { icon: Icons.casino; ink: Theme.on-surface; clicked => { Tops.pick(1); } }
             // The order of your library, and what's in it.
@@ -369,8 +371,8 @@ export component ReadTab inherits Rectangle {
             IconButton { icon: Icons.search; ink: Theme.on-surface; clicked => { ReadState.search(); } }
             DownloadsButton { }
         }
-        WordTabs {
-            words: [{ n: 0, text: "Manga" }, { n: 1, text: "Books" }, { n: 2, text: "Novels" }, { n: 3, text: "Audiobooks" }];
+        if !Room.low: WordTabs {
+            words: root.words;
             size: 20px;
             current: ReadState.section;
             picked(n) => { ReadState.section = n; ReadState.refresh(); }
@@ -555,6 +557,19 @@ export component ReadTab inherits Rectangle {
     }
 }
 
+/// Go on reading, keep it, download it.
+component Reads inherits HorizontalLayout {
+    spacing: 8px;
+    FilledButton { big: true; text: PageState.resume-label; icon: Icons.menu-book; horizontal-stretch: 1; clicked => { PageState.resume(); } }
+    IconButton {
+        y: (parent.height - self.height) / 2;
+        icon: PageState.in-library ? Icons.favorite-fill : Icons.favorite;
+        ink: PageState.in-library ? Theme.primary : Theme.on-surface-variant;
+        clicked => { PageState.toggle-library(); }
+    }
+    GetButton { width: 56px; size: 48px; clicked => { PageState.menu("get", -1); } }
+}
+
 /// A manga, book series, novel or audiobook: cover, info, Start/Continue, chapters.
 export component ReadPageScreen inherits Page {
     in property <length> top-inset;
@@ -584,20 +599,11 @@ export component ReadPageScreen inherits Page {
                     spacing: 6px;
                     Label { text: PageState.title; font-family: Theme.display; font-weight: Type.bold; font-size: 24px; wrap: word-wrap; }
                     Label { text: PageState.sub; color: Theme.on-surface-variant; wrap: word-wrap; }
+                    if Room.low: VerticalLayout { padding-top: 6px; Reads { } }
                 }
             }
-            HorizontalLayout {
-                padding: 16px;
-                spacing: 8px;
-                FilledButton { big: true; text: PageState.resume-label; icon: Icons.menu-book; horizontal-stretch: 1; clicked => { PageState.resume(); } }
-                IconButton {
-                    y: (parent.height - self.height) / 2;
-                    icon: PageState.in-library ? Icons.favorite-fill : Icons.favorite;
-                    ink: PageState.in-library ? Theme.primary : Theme.on-surface-variant;
-                    clicked => { PageState.toggle-library(); }
-                }
-                GetButton { width: 56px; size: 48px; clicked => { PageState.menu("get", -1); } }
-            }
+            if !Room.low: VerticalLayout { padding: 16px; Reads { } }
+            if Room.low: Rectangle { height: 12px; }
             if PageState.warning != "": HorizontalLayout { padding-left: 16px; padding-right: 16px; padding-bottom: 12px; Label { text: PageState.warning; color: Theme.error; wrap: word-wrap; font-size: Type.body-small; } }
             if PageState.check != "": HorizontalLayout { padding: 16px; alignment: start; FilledButton { text: "Open the site"; icon: Icons.public; clicked => { PageState.open-check(); } } }
             if PageState.summary != "": VerticalLayout {

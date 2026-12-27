@@ -318,6 +318,11 @@ export component Pull inherits Rectangle {
 export struct Word { n: int, text: string }
 
 /// The parts of a tab, as big words over its light. The one you're in has a line under it (in Music a sound wave).
+/// The phone on its side: there's 384 dp from top to bottom, so everything that repeats is lower then.
+export global Room {
+    in-out property <bool> low;
+    out property <length> mini: root.low ? 54px : 68px;     // the small player
+}
 export component WordTabs inherits Rectangle {
     in property <[Word]> words;
     in property <int> current;
@@ -328,10 +333,11 @@ export component WordTabs inherits Rectangle {
     callback picked(int);
     height: 52px;
     HorizontalLayout {
+        x: 0; width: parent.width;    // (the letters go by the width, so the width can't go by the letters)
         padding-left: 8px;
         padding-right: 8px;
-        spacing: root.words.length < 4 ? 12px : 0px;
-        alignment: root.words.length < 4 ? start : space-between;
+        spacing: root.words.length < 4 || Room.low ? 12px : 0px;
+        alignment: root.words.length < 4 || Room.low ? start : space-between;
         for p in root.words: Rectangle {
             property <bool> on: root.current == p.n;
             width: w.preferred-width + 16px;
@@ -364,7 +370,7 @@ export component Hero inherits Rectangle {
     in property <image> placeholder: Icons.movie;
     callback clicked;
     callback held;
-    height: self.width * 0.64;
+    height: Room.low ? 186px : min(self.width * 0.64, 460px);
     border-radius: 28px;
     clip: true;
     background: @linear-gradient(130deg, Theme.vivid 0%, Theme.vivid2 100%);
@@ -410,12 +416,19 @@ export component TopBar inherits Rectangle {
     in property <bool> back: false;
     in property <color> bar-color: transparent;
     callback back-clicked;
-    height: 64px + top-inset;
+    // The page's own tabs: next to the buttons when the phone is on its side, instead of the title (a WordTabs under it otherwise).
+    in property <[Word]> words;
+    in property <int> current;
+    in property <bool> wave;
+    in property <length> wave-x;
+    callback picked(int);
+    property <bool> tabs: Room.low && root.words.length > 0;
+    height: (Room.low ? 52px : 64px) + top-inset;
     background: bar-color;
     HorizontalLayout {
-        padding-top: root.top-inset + 8px;
-        padding-bottom: 8px;
-        padding-left: root.back ? 4px : Theme.margin;
+        padding-top: root.top-inset + (Room.low ? 2px : 8px);
+        padding-bottom: Room.low ? 2px : 8px;
+        padding-left: root.back ? 4px : root.tabs ? 8px : Theme.margin;
         padding-right: 4px;
         spacing: 0px;
         alignment: stretch;
@@ -424,7 +437,8 @@ export component TopBar inherits Rectangle {
             ink: Theme.on-surface;
             clicked => { root.back-clicked(); }
         }
-        Label {
+        if root.tabs: Rectangle { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; WordTabs { y: 5px; width: parent.width; words: root.words; current: root.current; size: 20px; wave: root.wave; wave-x: root.wave-x; picked(n) => { root.picked(n); } } }
+        if !root.tabs: Label {
             text: root.title;
             font-family: Theme.display;
             font-weight: Type.bold;

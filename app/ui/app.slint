@@ -1,6 +1,6 @@
 // Lumen — the Android app's window: four tabs over a Material 3 navigation bar, edge to edge.
 import { Boxes } from "components.slint";
-import { SpaceState, Dialog, AppKeys, Art, Glow, TabInk, Hero, HeroCard, Tops, Places, Scroller, Pull, Past, Net, NetLine, TextButton, Touch } from "components.slint";
+import { Room, SpaceState, Dialog, AppKeys, Art, Glow, TabInk, Hero, HeroCard, Tops, Places, Scroller, Pull, Past, Net, NetLine, TextButton, Touch } from "components.slint";
 import { MenuState, MenuRow, MenuSheet } from "menu.slint";
 import { TrackState, TrackSvc, TrackHit, TrackSheet } from "track.slint";
 import { Warm } from "warm.slint";
@@ -201,6 +201,9 @@ export component AppWindow inherits Window {
 
     // The phone on its side: the tabs are at the left then.
     property <bool> sideways: root.width > root.height && root.height < 520px;
+    changed sideways => { Room.low = root.sideways; }
+    init => { Room.low = root.sideways; }
+    property <length> mini: root.tv-bar ? 68px : Room.mini;
     // (the order Ruy asked for; app/src/lib.rs has the numbers)
     property <[NavDest]> tabs: [
         { label: "Music", icon: Icons.music-note, icon-active: Icons.music-note-fill },
@@ -280,7 +283,7 @@ export component AppWindow inherits Window {
         visible: !PlayerState.open;
         // The small player stands under every page (not under what fills the screen itself: the reader and the big players).
         property <bool> bar: root.bar && root.covered && !root.over;
-        property <length> foot: self.bar ? 68px + root.bottom : 0px;
+        property <length> foot: self.bar ? root.mini + root.bottom : 0px;
         property <length> under: self.bar ? 0px : root.bottom;
         // Search & Discover over the tabs (kept alive under a title page so its results and scroll stay).
         if SearchState.open: SearchScreen {
@@ -390,7 +393,7 @@ export component AppWindow inherits Window {
         }
         if pages.bar: Rectangle {
             y: parent.height - self.height;
-            height: 68px + root.bottom;
+            height: root.mini + root.bottom;
             background: Theme.surface-container;
             if !root.tv-bar: MiniPlayer { y: 2px; }
             if root.tv-bar: CastBar { y: 2px; }
