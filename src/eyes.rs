@@ -387,7 +387,7 @@ pub async fn page(app: &App, page: Vec<u8>) -> Result<Option<Vec<u8>>> {
         // SAFETY: only lowers this thread's priority.
         unsafe { libc::setpriority(libc::PRIO_PROCESS as _, 0, 10); }
         let _ = tx.send((|| -> Result<Option<Vec<u8>>> {
-            let mut img = image::load_from_memory(&page)?.to_rgb8();
+            let mut img = image::load_from_memory(&crate::reader::known_kind(&page))?.to_rgb8();
             let mut e = EYES.lock();
             if e.is_none() { *e = Some(Eyes::open(&models)?); }
             let said = look(e.as_mut().unwrap(), &img)?;

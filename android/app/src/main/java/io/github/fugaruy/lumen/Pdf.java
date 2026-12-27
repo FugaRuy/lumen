@@ -9,7 +9,7 @@ import android.os.ParcelFileDescriptor;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 
-/** Pages of a PDF, drawn by Android itself (app/src/jvm.rs, pdf_pages and pdf_page). */
+/** Pages of a PDF, drawn by Android itself, and pictures only Android can read (app/src/jvm.rs). */
 final class Pdf {
     private Pdf() {}
 
@@ -31,6 +31,26 @@ final class Pdf {
     /** How many pages; -1 = it has a password, -2 = it can't be read. */
     static synchronized int pages(String path) {
         try { return open(path).getPageCount(); } catch (SecurityException e) { return -1; } catch (Throwable e) { return -2; }
+    }
+
+    /** An AVIF, a HEIC or something enormous as a JPEG (a PNG when you can see through it). Null = this phone can't read it either. */
+    static byte[] picture(byte[] b) {
+        try {
+            // (a picture of 100 megapixels comes in half or a quarter of its size: more than any screen shows)
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeByteArray(b, 0, b.length, o);
+            o.inSampleSize = 1;
+            while ((long) o.outWidth * o.outHeight / o.inSampleSize / o.inSampleSize > 32_000_000L) o.inSampleSize *= 2;
+            o.inJustDecodeBounds = false;
+            Bitmap p = android.graphics.BitmapFactory.decodeByteArray(b, 0, b.length, o);
+            if (p == null) return null;
+            ByteArrayOutputStream out = new ByteArrayOutputStream(1 << 19);
+            if (p.getConfig() == Bitmap.Config.HARDWARE) p = p.copy(Bitmap.Config.ARGB_8888, false);
+            p.compress(p.hasAlpha() ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, 94, out);
+            p.recycle();
+            return out.toByteArray();
+        } catch (Throwable e) { android.util.Log.w("Lumen", "picture: " + e); return null; }
     }
 
     /** One page as a JPEG, `width` dots wide. Null = it can't be drawn. */

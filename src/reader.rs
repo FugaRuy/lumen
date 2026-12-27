@@ -37,10 +37,27 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 
 /// Who draws the pages of a PDF. On the phone that's Android (app/src/jvm.rs), and a PDF is read like a comic: a stack of
 /// pages. The PC leaves PDFs to the browser.
-pub struct PdfPages { pub count: fn(&Path) -> Result<usize>, pub page: fn(&Path, usize) -> Result<Vec<u8>> }
+pub struct PdfPages { pub count: fn(&Path) -> Result<usize>, pub page: fn(&Path, usize, u32) -> Result<Vec<u8>> }
 pub static PDF: std::sync::OnceLock<PdfPages> = std::sync::OnceLock::new();
+/// How wide a PDF's page is drawn, unless somebody zooms in.
+pub const PDF_WIDE: u32 = 1600;
+/// Pictures Lumen can't read itself (AVIF, HEIC): Android turns them into a JPEG or PNG (app/src/jvm.rs).
+pub static OTHER_PICTURES: std::sync::OnceLock<fn(&[u8]) -> Result<Vec<u8>>> = std::sync::OnceLock::new();
+/// The same picture in a kind that can be read.
+pub fn known_kind(b: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    let odd = b.get(4..8) == Some(b"ftyp") && b.get(8..12).is_some_and(|k| matches!(k, b"avif" | b"avis" | b"heic" | b"heix" | b"mif1" | b"msf1"));
+    match OTHER_PICTURES.get().filter(|_| odd).map(|f| f(b)) { Some(Ok(v)) => v.into(), Some(Err(e)) => { eprintln!("a picture couldn't be read: {e:#}"); b.into() } None => b.into() }
+}
 
 fn is_pdf(p: &Path) -> bool { ext_of(p) == "pdf" && p.is_file() }
+
+/// Comics in one file. What's really in it is seen from its first bytes: many a "cbr" is a zip.
+pub const COMIC_EXT: [&str; 8] = ["cbz", "zip", "cbr", "rar", "cb7", "7z", "cbt", "tar"];
+fn packed(path: &Path) -> Option<&'static str> {
+    let mut b = vec![];
+    std::fs::File::open(path).ok()?.take(300).read_to_end(&mut b).ok()?;
+    Some(if b.starts_with(b"PK") { "zip" } else if b.starts_with(b"Rar!") { "rar" } else if b.starts_with(b"7z\xBC\xAF") { "7z" } else if b.get(257..262) == Some(b"ustar") { "tar" } else { return None })
+}
 
 /// What kind of thing a file (or folder) is, for the reader.
 pub fn kind_of(path: &Path) -> &'static str {
@@ -48,7 +65,7 @@ pub fn kind_of(path: &Path) -> &'static str {
     match ext_of(path).as_str() {
         "epub" | "mobi" | "azw" | "azw3" | "prc" => "epub",
         "pdf" => if PDF.get().is_some() { "images" } else { "pdf" },
-        "cbz" | "zip" | "cbr" | "rar" | "cb7" | "7z" => "images",
+        e if COMIC_EXT.contains(&e) => "images",
         "txt" | "md" => "text",
         "html" | "htm" | "xhtml" => "html",
         e if AUDIO_EXT.contains(&e) => "audio",
@@ -576,7 +593,8 @@ pub static CONVERTED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 pub fn as_zip(path: &Path) -> Result<PathBuf> {
     let e = ext_of(path);
     let kindle = crate::kindle::EXT.contains(&e.as_str());
-    if !kindle && !matches!(e.as_str(), "cbr" | "rar" | "cb7" | "7z") { return Ok(path.to_path_buf()); }
+    let kind = if COMIC_EXT.contains(&e.as_str()) { packed(path).unwrap_or("zip") } else { "zip" };
+    if !kindle && kind == "zip" { return Ok(path.to_path_buf()); }
     let meta = std::fs::metadata(path).with_context(|| format!("Can't open {}", path.display()))?;
     let stamp = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
     use sha2::Digest;
@@ -589,41 +607,80 @@ pub fn as_zip(path: &Path) -> Result<PathBuf> {
     if out.exists() { return Ok(out); }
     std::fs::create_dir_all(&dir)?;
     if kindle { let part = out.with_extension("part"); crate::kindle::to_epub(path, &part)?; std::fs::rename(&part, &out)?; return Ok(out); }
-    let mut pages: Vec<(String, Vec<u8>)> = vec![];
-    if e == "cbr" || e == "rar" {
-        let mut a = unrar::Archive::new(path).open_for_processing().map_err(|x| anyhow::anyhow!("This RAR comic can't be read: {x}"))?;
-        while let Some(h) = a.read_header().map_err(|x| anyhow::anyhow!("This RAR comic is damaged: {x}"))? {
-            let name = h.entry().filename.to_string_lossy().replace('\\', "/");
-            a = if h.entry().is_file() && (is_image(&name) || name.to_lowercase().ends_with("comicinfo.xml")) {
-                let (data, rest) = h.read().map_err(|x| anyhow::anyhow!("This RAR comic is damaged: {x}"))?;
-                pages.push((name, data));
-                rest
-            } else { h.skip().map_err(|x| anyhow::anyhow!("This RAR comic is damaged: {x}"))? };
-        }
-    } else {
-        let mut r = sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty()).map_err(|x| anyhow::anyhow!("This 7z comic can't be read: {x}"))?;
-        r.for_each_entries(|en, rd| {
-            let name = en.name().replace('\\', "/");
-            if !en.is_directory() && (is_image(&name) || name.to_lowercase().ends_with("comicinfo.xml")) {
-                let mut b = vec![];
-                std::io::Read::read_to_end(rd, &mut b)?;
-                pages.push((name, b));
-            }
-            Ok(true)
-        }).map_err(|x| anyhow::anyhow!("This 7z comic is damaged: {x}"))?;
-    }
-    if !pages.iter().any(|p| is_image(&p.0)) { bail!("No pictures in this comic file"); }
     let part = out.with_extension("part");
-    {
-        let f = std::fs::File::create(&part)?;
-        let mut z = zip::ZipWriter::new(f);
-        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-        use std::io::Write;
-        for (n, b) in &pages { z.start_file(n.as_str(), opts)?; z.write_all(b)?; }
-        z.finish()?;
-    }
+    let r = repack(path, kind, &part);
+    if r.is_err() { let _ = std::fs::remove_file(&part); }
+    r?;
     std::fs::rename(&part, &out)?;
     Ok(out)
+}
+
+/// The pictures of a RAR, 7z or tar comic, one after the other into a zip. (Never all of them at once: a volume of half a
+/// gigabyte is more than a phone lets an app have.)
+fn repack(path: &Path, kind: &str, to: &Path) -> Result<()> {
+    let mut z = zip::ZipWriter::new(std::fs::File::create(to)?);
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut n = 0;
+    let wanted = |name: &str| is_image(name) || name.to_lowercase().ends_with("comicinfo.xml");
+    let mut put = |name: &str, b: &[u8]| -> Result<()> {
+        // (the same name twice can't be in one zip)
+        if z.start_file(name, opts).is_ok() { z.write_all(b)?; if is_image(name) { n += 1; } }
+        Ok(())
+    };
+    match kind {
+        "rar" => {
+            let mut a = unrar::Archive::new(path).open_for_processing().map_err(|x| if x.to_string().to_lowercase().contains("password") { anyhow!("This comic is locked with a password") } else { anyhow!("This RAR comic can't be read: {x}") })?;
+            while let Some(h) = a.read_header().map_err(|x| anyhow!("This RAR comic is damaged: {x}"))? {
+                let name = h.entry().filename.to_string_lossy().replace('\\', "/");
+                if h.entry().is_file() && h.entry().is_encrypted() { bail!("This comic is locked with a password"); }
+                a = if h.entry().is_file() && wanted(&name) {
+                    let (data, rest) = h.read().map_err(|x| anyhow!("This RAR comic is damaged: {x}"))?;
+                    put(&name, &data)?;
+                    rest
+                } else { h.skip().map_err(|x| anyhow!("This RAR comic is damaged: {x}"))? };
+            }
+        }
+        "7z" => {
+            let locked = |x: &dyn std::fmt::Display| { let t = x.to_string(); if t.to_lowercase().contains("password") { anyhow!("This comic is locked with a password") } else { anyhow!("This 7z comic can't be read: {t}") } };
+            let mut r = sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty()).map_err(|x| locked(&x))?;
+            let mut wrong = None;
+            r.for_each_entries(|en, rd| {
+                let name = en.name().replace('\\', "/");
+                if !en.is_directory() && wanted(&name) {
+                    let mut b = vec![];
+                    std::io::Read::read_to_end(rd, &mut b)?;
+                    if let Err(e) = put(&name, &b) { wrong = Some(e); return Ok(false); }
+                }
+                Ok(true)
+            }).map_err(|x| locked(&x))?;
+            if let Some(e) = wrong { return Err(e); }
+        }
+        _ => {
+            use std::io::{Seek, SeekFrom};
+            let mut f = std::io::BufReader::new(std::fs::File::open(path)?);
+            let text = |b: &[u8]| String::from_utf8_lossy(b.split(|c| *c == 0).next().unwrap_or(b)).trim().to_string();
+            let (mut head, mut long) = ([0u8; 512], None::<String>);
+            while f.read_exact(&mut head).is_ok() && head[0] != 0 {
+                let size = u64::from_str_radix(&text(&head[124..136]), 8).map_err(|_| anyhow!("This comic is damaged"))?;
+                let name = long.take().unwrap_or_else(|| { let (n, p) = (text(&head[..100]), text(&head[345..500])); if p.is_empty() { n } else { format!("{p}/{n}") } }).replace('\\', "/");
+                let after = (512 - size % 512) % 512;
+                match head[156] {
+                    // (a name that's too long for the header comes before the file itself)
+                    b'L' | b'x' if size < 1 << 16 => {
+                        let mut b = vec![0; size as usize];
+                        f.read_exact(&mut b)?;
+                        long = if head[156] == b'L' { Some(text(&b)) } else { String::from_utf8_lossy(&b).lines().find_map(|l| l.split_once(" path=").map(|x| x.1.to_string())) };
+                    }
+                    0 | b'0' if wanted(&name) && size < 1 << 29 => { let mut b = vec![0; size as usize]; f.read_exact(&mut b).map_err(|_| anyhow!("This comic is damaged"))?; put(&name, &b)?; }
+                    _ => { f.seek(SeekFrom::Current(size as i64))?; }
+                }
+                f.seek(SeekFrom::Current(after as i64))?;
+            }
+        }
+    }
+    if n == 0 { bail!("There are no pictures in this file"); }
+    z.finish()?;
+    Ok(())
 }
 
 pub fn image_list(path: &Path) -> Result<Vec<String>> {
@@ -654,9 +711,11 @@ pub fn image_list(path: &Path) -> Result<Vec<String>> {
     Ok(names)
 }
 
-pub fn read_page(path: &Path, name: &str) -> Result<Vec<u8>> {
+pub fn read_page(path: &Path, name: &str) -> Result<Vec<u8>> { read_page_wide(path, name, PDF_WIDE) }
+/// `wide`: how many dots a PDF's page gets across (other pictures are what they are).
+pub fn read_page_wide(path: &Path, name: &str, wide: u32) -> Result<Vec<u8>> {
     if name.split(['/', '\\']).any(|s| s == "..") { bail!("bad page"); }
-    if let Some(p) = PDF.get().filter(|_| is_pdf(path)) { return (p.page)(path, name.trim_end_matches(".jpg").parse()?); }
+    if let Some(p) = PDF.get().filter(|_| is_pdf(path)) { return (p.page)(path, name.trim_end_matches(".jpg").parse()?, wide); }
     if path.is_dir() { Ok(std::fs::read(path.join(name))?) } else { zip_read(&as_zip(path)?, name) }
 }
 
@@ -975,6 +1034,29 @@ mod tests {
         }
         assert_eq!(image_list(&cb7).unwrap().len(), 2);
         assert_eq!(read_page(&cb7, "a/01.png").unwrap(), png1);
+        // What's in it counts, not what it's called.
+        let wrong = dir.join("Really a rar.cbz");
+        std::fs::copy(&cbr, &wrong).unwrap();
+        assert_eq!(image_list(&wrong).unwrap(), vec!["p2.png", "p10.png"]);
+        let zip = dir.join("Really a zip.cbr");
+        { let mut z = zip::ZipWriter::new(std::fs::File::create(&zip).unwrap()); z.start_file("1.png", zip::write::SimpleFileOptions::default()).unwrap(); z.write_all(&png1).unwrap(); z.finish().unwrap(); }
+        assert_eq!(read_page(&zip, "1.png").unwrap(), png1);
+        // A tar, with a name that's too long for its header.
+        let long = format!("{}/01.png", "a long folder name ".repeat(8).trim());
+        let mut t = vec![];
+        for (name, kind, b) in [("././@LongLink", b'L', long.as_bytes()), (&long[..90], b'0', &png1[..]), ("notes.txt", b'0', b"hi"), ("x/02.png", b'0', &png2[..])] {
+            let mut h = [0u8; 512];
+            h[..name.len()].copy_from_slice(name.as_bytes());
+            h[124..135].copy_from_slice(format!("{:011o}", b.len()).as_bytes());
+            h[156] = kind;
+            h[257..262].copy_from_slice(b"ustar");
+            t.extend(h); t.extend(b); t.extend(vec![0; (512 - b.len() % 512) % 512]);
+        }
+        t.extend([0; 1024]);
+        let cbt = dir.join("Chapter 3.cbt");
+        std::fs::write(&cbt, t).unwrap();
+        assert_eq!((kind_of(&cbt), image_list(&cbt).unwrap()), ("images", vec![long.clone(), "x/02.png".into()]));
+        assert_eq!(read_page(&cbt, &long).unwrap(), png1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

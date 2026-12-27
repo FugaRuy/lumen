@@ -25,9 +25,13 @@ pub struct Open {
     pub restore: f64,        // fraction to scroll to after load
     // loaded page images (index → loaded)
     pub loaded: Vec<bool>,
+    /// Pages that were made sharper because you zoomed in, and how wide.
+    pub sharp: std::collections::HashMap<usize, u32>,
     pub width_px: u32,
     pub gen: u64,
     pub last_saved: f64,
+    /// Where you are exactly: saved when you stop for a moment, and when you leave.
+    pub now: Option<(f64, f64, bool)>,
     pub ended: bool,         // seen to the last bit
     pub anchor: Option<(usize, f32)>, // a place in a strip to go to, while the pages around it come in
     pub anchor_y: f32,
@@ -50,6 +54,7 @@ pub fn open(ui: &AppWindow, item: i64) {
     let Some(engine) = engine() else { return };
     let Some(it) = engine.app.db.item(item) else { return };
     let rs = ui.global::<ReaderState>();
+    keep_place();
     let gen = with(|o| { o.gen += 1; o.gen });
     CURRENT.store(gen, std::sync::atomic::Ordering::Relaxed);
     let width_px = (ui.window().size().width.max(720)).min(1600);
@@ -142,7 +147,7 @@ pub fn open(ui: &AppWindow, item: i64) {
                     };
                     // comics from the book side list page names; their images come from /page/n
                     let pages: Vec<String> = if it.section != "manga" { (0..pages.len()).map(|i| format!("/api/read/item/{item}/page/{i}")).collect() } else { pages };
-                    if pages.is_empty() { rs.set_loading(false); rs.set_error("This chapter has no pages".into()); return; }
+                    if pages.is_empty() { rs.set_loading(false); rs.set_error(if it.section == "manga" { "This chapter has no pages" } else { "There are no pictures in this file" }.into()); return; }
                     let n = pages.len();
                     let start = if it.watched { 0 } else { (it.position as usize).min(n - 1) };
                     with(|o| { o.pages = pages; o.loaded = vec![false; n]; o.english = vec![false; n]; });
@@ -199,6 +204,11 @@ async fn fetch(engine: &lumen::Embedded, item: i64, gen: u64) -> Result<(), Stri
     }
 }
 
+/// How much of a strip is on the screen (zoomed in: less of it).
+fn view_height(ui: &AppWindow) -> f32 {
+    let rs = ui.global::<ReaderState>();
+    ui.window().size().height as f32 / ui.window().scale_factor() / if rs.get_kind() == "images" { rs.get_zoom().max(1.0) } else { 1.0 }
+}
 /// Webtoon: scroll so page `p` is at the top.
 pub fn jump_to(ui: &AppWindow, p: usize) { jump_in(ui, p, 0.0); }
 /// … or a part of it (0..1). Its height, and of those above it, is a guess until they're loaded: `settle` puts it right then.
@@ -206,7 +216,7 @@ fn jump_in(ui: &AppWindow, p: usize, part: f32) {
     let rs = ui.global::<ReaderState>();
     with(|o| o.anchor = Some((p, part)));
     rs.set_anchored(true);
-    let view = ui.window().size().height as f32 / ui.window().scale_factor();
+    let view = view_height(&ui);
     let y = strip_y(ui, p, part).min(strip_y(ui, usize::MAX, 0.0) + 160.0 - view).max(0.0);
     with(|o| o.anchor_y = y);
     book::book(|b| b.y = y);
@@ -220,7 +230,7 @@ fn strip_y(ui: &AppWindow, p: usize, part: f32) -> f32 {
 }
 /// The slider under a strip: a part of all of it, not a page.
 pub fn strip_to(ui: &AppWindow, f: f32) {
-    let view = ui.window().size().height as f32 / ui.window().scale_factor();
+    let view = view_height(&ui);
     let (at, part) = strip_at(ui, f * (strip_y(ui, usize::MAX, 0.0) - view).max(0.0));
     jump_in(ui, at, part);
 }
@@ -262,7 +272,7 @@ fn load_around(ui: &AppWindow, at: usize) {
     for i in 0..n {
         if (i + back + 2 < at || i > at + on + 2) && with(|o| o.loaded.get(i).copied().unwrap_or(false)) {
             if let Some(mut p) = model.row_data(i) { p.image = Default::default(); p.parts = Default::default(); p.has_image = false; model.set_row_data(i, p); }
-            with(|o| { o.loaded[i] = false; if let Some(x) = o.english.get_mut(i) { *x = false; } });
+            with(|o| { o.loaded[i] = false; o.sharp.remove(&i); if let Some(x) = o.english.get_mut(i) { *x = false; } });
         }
     }
     let todo: Vec<usize> = want.into_iter().filter(|i| !with(|o| o.loaded.get(*i).copied().unwrap_or(true))).collect();
@@ -317,6 +327,49 @@ fn load_around(ui: &AppWindow, at: usize) {
     });
 }
 
+/// Zoomed in: the pages on the screen once more, sharper. A PDF is drawn again, and a picture that was bigger than the screen
+/// gets its own size. (Only those: such a page takes 50 MB.)
+fn sharpen(ui: &AppWindow) {
+    let Some(engine) = engine() else { return };
+    let rs = ui.global::<ReaderState>();
+    let zoom = rs.get_zoom();
+    if zoom < 1.3 || rs.get_kind() != "images" { return; }
+    let webtoon = rs.get_mode() == "webtoon";
+    let (gen, base) = with(|o| (o.gen, o.width_px));
+    let width = ((base as f32 * zoom) as u32).min(if webtoon { 2400 } else { 3200 });
+    if width < base + base / 5 { return; }
+    let cut = rs.get_cut() && !webtoon;
+    let at = if webtoon { let (p, _) = strip_at(ui, book::book(|b| b.y)); vec![p, p + 1] } else { vec![rs.get_page().max(0) as usize, rs.get_second().max(0) as usize] };
+    let l: Vec<(usize, String)> = with(|o| at.into_iter().filter(|i| o.loaded.get(*i) == Some(&true) && o.sharp.get(i).is_none_or(|w| *w < width) && o.english.get(*i) != Some(&true)).filter_map(|i| Some((i, o.pages.get(i)?.clone()))).collect());
+    let mut l = l;
+    l.dedup_by_key(|x| x.0);
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        for (i, path) in l {
+            let path = if path.starts_with("/api/read/item/") { format!("{path}?w={width}") } else { path };
+            let Ok(b) = engine.bytes(&path).await else { continue };
+            let Some((pix, ratio)) = tokio::task::spawn_blocking(move || pieces(&b, width, cut)).await.ok().flatten() else { continue };
+            let _ = w.upgrade_in_event_loop(move |ui| {
+                let rs = ui.global::<ReaderState>();
+                if with(|o| o.gen != gen || o.loaded.get(i) != Some(&true)) || rs.get_zoom() < 1.3 { return; }
+                let m = rs.get_pages();
+                let Some(mut p) = m.row_data(i).filter(|p| p.has_image && (p.ratio - ratio).abs() < 0.03) else { return };
+                if pix.len() == 1 { p.image = pix[0].to_image(); p.parts = Default::default(); }
+                else { p.tall = pix.iter().map(|x| x.h as i32).sum(); p.parts = ModelRc::from(Rc::new(VecModel::from(pix.iter().map(|x| x.to_image()).collect::<Vec<_>>()))); }
+                m.set_row_data(i, p);
+                with(|o| { o.sharp.insert(i, width); });
+            });
+        }
+    });
+}
+/// Zoomed out, or on to other pages: the ones that were sharpened get their normal size back.
+fn unsharpen(ui: &AppWindow) {
+    let l = with(|o| std::mem::take(&mut o.sharp));
+    if l.is_empty() { return; }
+    with(|o| for i in l.keys() { if let Some(x) = o.loaded.get_mut(*i) { *x = false; } });
+    load_around(ui, with(|o| o.at));
+}
+
 /// Every page again as it came.
 pub fn again(ui: &AppWindow) { with(|o| { o.loaded.iter_mut().for_each(|x| *x = false); o.english.iter_mut().for_each(|x| *x = false); }); load_around(ui, with(|o| o.at)); }
 
@@ -356,12 +409,14 @@ fn without_borders(img: image::DynamicImage) -> image::DynamicImage {
 
 /// A page for the screen; a long strip in pieces, so its letters stay sharp.
 fn pieces(b: &[u8], width: u32, cut: bool) -> Option<(Vec<crate::images::Pixels>, f32)> {
+    let b = &*lumen::reader::known_kind(b);
     const MOST: u32 = 4096;
     let (w0, h0) = image::ImageReader::new(std::io::Cursor::new(b)).with_guessed_format().ok()?.into_dimensions().ok()?;
     let tw = w0.min(width).max(1);
     if (tw as f32 * h0 as f32 / w0.max(1) as f32) < 8000.0 { let (p, r) = decode_page(b, width, cut)?; return Some((vec![p], r)); }
     let (img, _one) = crate::images::decode(b)?;
     let img = img.to_rgba8();
+    let ((w0, h0), tw) = (img.dimensions(), tw.min(img.width()));
     // Each piece gets its own part of the strip, made as wide as the screen.
     let each = (MOST as u64 * w0 as u64 / tw as u64).max(1) as u32;
     let mut out = vec![];
@@ -388,6 +443,20 @@ pub fn decode_page(b: &[u8], width: u32, cut: bool) -> Option<(crate::images::Pi
     let img = if tw != w0 { img.resize_exact(tw, th, image::imageops::FilterType::Triangle) } else { img };
     let rgba = img.to_rgba8();
     Some((crate::images::Pixels::new(rgba.width(), rgba.height(), &rgba), ratio))
+}
+
+/// This is where you are now.
+fn here(pos: f64, of: f64, end: bool) {
+    thread_local! { static SOON: slint::Timer = slint::Timer::default(); }
+    with(|o| o.now = Some((pos, of, end)));
+    SOON.with(|t| t.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(900), keep_place));
+}
+/// Saves it. (It was only kept to a tenth of a page: in a long strip that's three screens back.)
+fn keep_place() {
+    let Some((pos, of, end)) = with(|o| o.now.take()) else { return };
+    if (with(|o| o.last_saved) - pos).abs() < 0.0005 { return; }
+    with(|o| o.last_saved = pos);
+    save_progress(pos, of, end);
 }
 
 fn save_progress(position: f64, duration: f64, watched: bool) {
@@ -491,7 +560,7 @@ pub fn wire(ui: &AppWindow) {
         let rs = ui.global::<ReaderState>();
         // (the pages were put in a moment ago, and the strip doesn't have their height yet)
         if rs.get_kind() == "images" && ((h - 160.0 - strip_y(&ui, usize::MAX, 0.0)).abs() > 4.0 || with(|o| o.anchor.is_some() && (-y - o.anchor_y).abs() > 3.0)) { return; }
-        let view = ui.window().size().height as f32 / ui.window().scale_factor();
+        let view = view_height(&ui);
         let max = (h - view).max(1.0);
         let frac = (-y / max).clamp(0.0, 1.0) + 0.0;      // (never "-0%")
         rs.set_scroll(frac);
@@ -518,7 +587,9 @@ pub fn wire(ui: &AppWindow) {
             let pos = if top == at { top as f64 + (part as f64).min(0.99) } else { at as f64 };
             let end = at + 1 >= n && frac > 0.98 && m.row_data(at).is_some_and(|p| p.has_image);
             // (not while the pages above still come in and push it down)
-            let save = !with(|o| o.anchor.is_some() && !(0..=at).all(|i| m.row_data(i).is_some_and(|p| p.has_image || p.ratio != 1.45))) && with(|o| { let d = turned || (pos - o.last_saved).abs() > 0.1 || end && !o.ended; if d { o.last_saved = pos; } o.ended |= end; d });
+            let sure = !with(|o| o.anchor.is_some() && !(0..=at).all(|i| m.row_data(i).is_some_and(|p| p.has_image || p.ratio != 1.45)));
+            if sure { here(pos, n as f64, end); }
+            let save = sure && with(|o| { let d = turned || (pos - o.last_saved).abs() > 0.1 || end && !o.ended; if d { o.last_saved = pos; } o.ended |= end; d });
             if save { save_progress(pos, n as f64, end); }
         } else {
             book::moved(&ui);
@@ -526,6 +597,7 @@ pub fn wire(ui: &AppWindow) {
             let pc = (frac * 100.0).round();
             rs.set_where_label(if n > 1 { format!("Chapter {} of {} · {pc}%", ch + 1, n) } else { format!("{pc}%") }.into());
             let pos = ch as f64 + (frac as f64).min(0.999);
+            here(pos, n as f64, ch + 1 == n && frac > 0.98 && with(|o| o.next.is_none()));
             let changed = with(|o| { let d = (pos - o.last_saved).abs() > 0.02; if d { o.last_saved = pos; } d });
             if changed { save_progress(pos, n as f64, ch + 1 == n && frac > 0.98 && with(|o| o.next.is_none())); }
         }
@@ -544,7 +616,7 @@ pub fn wire(ui: &AppWindow) {
         // another library item (next / previous chapter)
         let target = with(|o| if d > 0 { o.next } else { o.prev });
         if let Some(t) = target {
-            if d > 0 { let n = rs.get_pages().row_count(); if rs.get_kind() == "images" { save_progress(n as f64, n as f64, true); } }
+            if d > 0 { with(|o| o.now = None); let n = rs.get_pages().row_count(); if rs.get_kind() == "images" { save_progress(n as f64, n as f64, true); } }
             open(&ui, t);
         }
     });
@@ -555,6 +627,8 @@ pub fn wire(ui: &AppWindow) {
         for i in 0..m.row_count() { if let Some(mut p) = m.row_data(i).filter(|p| p.failed) { p.failed = false; m.set_row_data(i, p); with(|o| o.loaded[i] = false); } }
         load_around(&ui, ui.global::<ReaderState>().get_page().max(0) as usize);
     });
+    let w = ui.as_weak();
+    rs.on_zoomed(move || { if let Some(ui) = w.upgrade() { if ui.global::<ReaderState>().get_zoom() < 1.05 { unsharpen(&ui); } else { sharpen(&ui); } } });
     let w = ui.as_weak();
     rs.on_set_mode(move |m| {
         let Some(ui) = w.upgrade() else { return };
@@ -597,6 +671,7 @@ pub fn wire(ui: &AppWindow) {
 }
 
 pub fn close(ui: &AppWindow) {
+    keep_place();
     let rs = ui.global::<ReaderState>();
     rs.set_open(false);
     rs.set_pages(ModelRc::default());

@@ -1,0 +1,10 @@
+exec(open('/tmp/w/r69.py').read().split("import sys\nonly")[0])
+ID={os.path.basename(f)[:2]:i for i,f,t in l}
+go({"to":"read","id":ID['20']},5); s('z0')
+tap(192,300,.08); tap(192,300,1); s('z1'); time.sleep(2); s('z1b'); drag(300,500,60,300,.6); s('z2'); drag(300,600,60,100,.8); s('z2b'); tap(192,400,.8); s('z3'); tap(192,400,1.0); tap(192,400,.08); tap(192,400,.8); s('z4'); tap(350,400,1.5); s('z5'); back(2)
+for n in('10','11','12'): go({"to":"read","id":ID[n]},4); s('y'+n); back(2)
+go({"to":"read","id":ID['04']},3)
+for k in range(6): tap(330,400,1)
+time.sleep(1.5); s('avif'); back(2)
+go({"to":"read","id":ID['06']},9); s('huge'); tap(192,300,.08); tap(192,300,6); s('hugez'); back(2)
+subprocess.run(['montage',*P,'-tile','8x','-geometry','330x+3+3','-background','gray','/tmp/s/z.png']); print(alive(),log('panic|broke|picture'))

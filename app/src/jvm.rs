@@ -159,7 +159,27 @@ fn sys_string(name: &str) -> Option<String> {
 }
 
 /// PDFs are drawn by Android (Pdf.java), as pages for the reader. (The preview on a computer uses pdftoppm.)
-pub fn draw_pdfs() { let _ = lumen::reader::PDF.set(lumen::reader::PdfPages { count: pdf_pages, page: pdf_page }); }
+pub fn draw_pdfs() { let _ = lumen::reader::PDF.set(lumen::reader::PdfPages { count: pdf_pages, page: pdf_page }); let _ = lumen::reader::OTHER_PICTURES.set(other_picture); }
+/// A picture Lumen can't read itself (AVIF, HEIC), as a JPEG or PNG.
+fn other_picture(b: &[u8]) -> anyhow::Result<Vec<u8>> {
+    if cfg!(target_os = "android") {
+        let r = with_activity(|env, act| {
+            let cls = pdf_class(env, act)?;
+            let a = env.byte_array_from_slice(b)?;
+            let r = env.call_static_method(&cls, "picture", "([B)[B", &[JValue::Object(&a)])?.l()?;
+            if r.is_null() { return Ok(vec![]); }
+            env.convert_byte_array(jni::objects::JByteArray::from(r))
+        })?;
+        if r.is_empty() { anyhow::bail!("this phone doesn't know that kind of picture") } else { Ok(r) }
+    } else {
+        let f = std::env::temp_dir().join(format!("lumen-pic-{}-{}.avif", std::process::id(), b.len()));
+        std::fs::write(&f, b)?;
+        let o = std::process::Command::new("ffmpeg").args(["-loglevel", "error", "-i"]).arg(&f).args(["-frames:v", "1", "-vf", "scale='min(3200,iw)':-2", "-c:v", "mjpeg", "-q:v", "2", "-f", "image2pipe", "-"]).output();
+        let _ = std::fs::remove_file(&f);
+        let o = o?;
+        if o.stdout.is_empty() { anyhow::bail!("{}", String::from_utf8_lossy(&o.stderr).trim()) } else { Ok(o.stdout) }
+    }
+}
 fn pdf_class<'a>(env: &mut jni::JNIEnv<'a>, act: &JObject) -> jni::errors::Result<jni::objects::JClass<'a>> {
     let cl = env.call_method(act, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
     let name = env.new_string("io.github.fugaruy.lumen.Pdf")?;
@@ -178,19 +198,18 @@ fn pdf_pages(f: &Path) -> anyhow::Result<usize> {
     };
     match n { -1 => anyhow::bail!("This PDF is locked with a password, so Lumen can't open it"), n if n < 1 => anyhow::bail!("This PDF is damaged, or isn't really a PDF"), n => Ok(n as usize) }
 }
-fn pdf_page(f: &Path, n: usize) -> anyhow::Result<Vec<u8>> {
-    const WIDTH: i32 = 1600; // as wide as the reader shows pages
+fn pdf_page(f: &Path, n: usize, wide: u32) -> anyhow::Result<Vec<u8>> {
     if cfg!(target_os = "android") {
         with_activity(|env, act| {
             let cls = pdf_class(env, act)?;
             let p = env.new_string(f.to_string_lossy())?;
-            let r = env.call_static_method(&cls, "page", "(Ljava/lang/String;II)[B", &[JValue::Object(&p), JValue::Int(n as i32), JValue::Int(WIDTH)])?.l()?;
+            let r = env.call_static_method(&cls, "page", "(Ljava/lang/String;II)[B", &[JValue::Object(&p), JValue::Int(n as i32), JValue::Int(wide as i32)])?.l()?;
             if r.is_null() { return Ok(vec![]); }
             env.convert_byte_array(jni::objects::JByteArray::from(r))
         }).and_then(|b| if b.is_empty() { Err(anyhow::anyhow!("This page can't be shown")) } else { Ok(b) })
     } else {
         let p = (n + 1).to_string();
-        let o = std::process::Command::new("pdftoppm").args(["-jpeg", "-f", &p, "-l", &p, "-scale-to-x", &WIDTH.to_string(), "-scale-to-y", "-1"]).arg(f).output()?;
+        let o = std::process::Command::new("pdftoppm").args(["-jpeg", "-f", &p, "-l", &p, "-scale-to-x", &wide.to_string(), "-scale-to-y", "-1"]).arg(f).output()?;
         if o.stdout.is_empty() { anyhow::bail!("This page can't be shown") } else { Ok(o.stdout) }
     }
 }

@@ -1890,12 +1890,14 @@ async fn read_file(State(app): State<App>, Path((id, path)): Path<(i64, String)>
     }
 }
 
-async fn read_page(State(app): State<App>, Path((id, n)): Path<(i64, usize)>) -> Response {
+/// `w`: how wide a PDF's page is drawn (when you zoom in).
+async fn read_page(State(app): State<App>, Path((id, n)): Path<(i64, usize)>, q: Q) -> Response {
+    let wide = qs(&q, "w").and_then(|w| w.parse::<u32>().ok()).unwrap_or(crate::reader::PDF_WIDE).clamp(200, 4096);
     let Some((_, p)) = item_path(&app, id) else { return StatusCode::NOT_FOUND.into_response() };
     let res = tokio::task::spawn_blocking(move || -> anyhow::Result<(String, Vec<u8>)> {
         let list = crate::reader::image_list(&p)?;
         let name = list.get(n).ok_or_else(|| anyhow::anyhow!("no page"))?;
-        Ok((crate::reader::mime_of(name).to_string(), crate::reader::read_page(&p, name)?))
+        Ok((crate::reader::mime_of(name).to_string(), crate::reader::read_page_wide(&p, name, wide)?))
     }).await;
     match res {
         Ok(Ok((mime, body))) => bytes_response(&mime, body, false),

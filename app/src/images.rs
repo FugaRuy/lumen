@@ -149,11 +149,14 @@ pub async fn several<K: Send + 'static>(engine: &std::sync::Arc<lumen::Embedded>
 /// until you're done with the first), and what no phone can hold isn't opened.
 pub fn decode(bytes: &[u8]) -> Option<(DynamicImage, Option<parking_lot::MutexGuard<'static, ()>>)> {
     static ONE: Mutex<()> = Mutex::new(());
+    let bytes = &*lumen::reader::known_kind(bytes);
     let (w, h) = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()?;
     let size = w as u64 * h as u64;
-    if size > 120_000_000 { eprintln!("a picture of {w} × {h} isn't opened"); return None; }
     let one = (size > 6_000_000).then(|| ONE.lock());
-    Some((image::load_from_memory(bytes).ok()?, one))
+    // (an enormous one is made smaller while it's opened: whole, it takes more than a phone gives an app)
+    let less = if size > 80_000_000 { lumen::reader::OTHER_PICTURES.get().and_then(|f| f(bytes).ok()) } else { None };
+    if size > 120_000_000 && less.is_none() { eprintln!("a picture of {w} × {h} isn't opened"); return None; }
+    Some((image::load_from_memory(less.as_deref().unwrap_or(bytes)).ok()?, one))
 }
 
 pub fn prepare(bytes: &[u8], w: u32, h: u32, slot: Slot) -> Option<Pixels> {

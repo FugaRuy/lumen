@@ -124,6 +124,7 @@ export global ReaderState {
     in-out property <bool> cut: true;
     callback paging-changed();
     callback resized();                          // the phone was turned
+    callback zoomed();                           // in or out, and the fingers are gone
     out property <[color]> inks: [#ffd54f, #81c784, #64b5f6, #f48fb1];
     callback close();
     callback go(int);           // page (images)
@@ -256,7 +257,17 @@ export component ReaderScreen inherits Rectangle {
             }
             if !coming.there && (coming.on ? ReaderState.has-next : ReaderState.has-prev): Label { text: coming.on ? "Next chapter" : "Previous chapter"; color: #bbbbbb; }
         }
-        // pinch / double-tap zoom with panning
+        // pinch / double-tap zoom with panning: what's under your fingers stays there
+        function zoom-to(z: float, px: length, py: length) {
+            let was = ReaderState.zoom;
+            let fx = (px - zf.content-x) / was;
+            let fy = (py - zf.content-y) / was;
+            ReaderState.zoom = z;
+            zf.content-x = clamp(px - fx * z, zf.width * (1 - z), 0px);
+            zf.content-y = clamp(py - fy * z, zf.height * (1 - z), 0px);
+        }
+        property <bool> plain: ReaderState.zoom <= 1.01;
+        changed plain => { if self.plain { zf.content-x = 0px; zf.content-y = 0px; ReaderState.zoomed(); } }
         zf := Flickable {
             x: pager.pull;
             width: root.width; height: root.height;
@@ -269,13 +280,21 @@ export component ReaderScreen inherits Rectangle {
                 PageView { width: parent.width / 2; side: right; p: ReaderState.pages[ReaderState.mode == "rtl" ? ReaderState.second : ReaderState.page]; }
                 PageView { width: parent.width / 2; side: left; p: ReaderState.pages[ReaderState.mode == "rtl" ? ReaderState.page : ReaderState.second]; }
             }
+            // (in here, so that dragging moves the page: on top of it, it kept the page where it was)
+            if !pager.plain: TouchArea {
+                width: parent.content-width; height: parent.content-height;
+                clicked => { ReaderState.controls = !ReaderState.controls; }
+                double-clicked => { ReaderState.zoom = 1; }
+            }
         }
         // turns the pages by itself
         Timer { interval: 1000ms * (15 - ReaderState.speed * 1.3); running: ReaderState.auto && ReaderState.zoom <= 1.01 && ReaderState.panel == "" && !ReaderState.controls; triggered => { pager.turn(1); } }
         ScaleRotateGestureHandler {
             property <float> start;
             started => { self.start = ReaderState.zoom; pager.rest(); }
-            updated => { ReaderState.zoom = clamp(self.start * self.scale, 1, 4); }
+            updated => { pager.zoom-to(clamp(self.start * self.scale, 1, 5), self.center.x, self.center.y); }
+            ended => { ReaderState.zoomed(); }
+            cancelled => { ReaderState.zoomed(); }
         }
         TouchArea {
             enabled: ReaderState.zoom <= 1.01;
@@ -303,33 +322,62 @@ export component ReaderScreen inherits Rectangle {
                 else if self.mouse-x > self.width * 2 / 3 { pager.turn(pager.rtl ? -1 : 1); }
                 else { ReaderState.controls = !ReaderState.controls; }
             }
-            double-clicked => { if pager.leaving == 0 { ReaderState.zoom = 2; zf.content-x = -(self.mouse-x); zf.content-y = -(self.mouse-y); } }
-        }
-        if ReaderState.zoom > 1.01: TouchArea {
-            double-clicked => { ReaderState.zoom = 1; zf.content-x = 0; zf.content-y = 0; }
+            double-clicked => { if pager.leaving == 0 { pager.zoom-to(2.2, self.mouse-x, self.mouse-y); ReaderState.zoomed(); } }
         }
     }
 
     // ---------------- webtoon (long strip)
-    if ReaderState.kind == "images" && ReaderState.mode == "webtoon": wf := Flickable {
-        content-height: strip.preferred-height;
-        property <length> j: ReaderState.jump-y;
-        init => { self.content-y = -ReaderState.jump-y; }
-        changed j => { self.content-y = -self.j; }
-        changed content-height => { if ReaderState.anchored { self.content-y = -self.j; } ReaderState.scrolled(self.content-y, self.content-height); }
-        changed content-y => { ReaderState.scrolled(self.content-y, self.content-height); }
-        // (moved by a finger: from here on nothing has to be put right)
-        flicked => { ReaderState.let-go(); }
-        Rolling { at: wf.content-y; end: wf.height - wf.content-height + 160px; move(y) => { ReaderState.let-go(); wf.content-y = y; } }
-        strip := VerticalLayout {
-            for p in ReaderState.pages: PageView { height: root.width * p.ratio; p: p; }
-            Rectangle {
-                height: 160px;
-                if ReaderState.has-next: TextButton { text: "Next chapter"; ink: #ffffff; clicked => { ReaderState.chapter-step(1); } }
-                if !ReaderState.has-next: Label { text: "That's the last chapter"; color: #bbbbbb; }
+    if ReaderState.kind == "images" && ReaderState.mode == "webtoon": strips := Rectangle {
+        clip: true;
+        function zoom-to(z: float, px: length, py: length) {
+            let was = ReaderState.zoom;
+            let fx = (px - wf.content-x) / was;
+            let fy = (py - wf.content-y) / was;
+            ReaderState.let-go();
+            ReaderState.zoom = z;
+            wf.content-x = clamp(px - fx * z, wf.width * (1 - z), 0px);
+            wf.content-y = min(0px, py - fy * z);
+        }
+        property <bool> plain: ReaderState.zoom <= 1.01;
+        changed plain => { if self.plain { ReaderState.zoomed(); } }
+        wf := Flickable {
+            content-width: self.width * ReaderState.zoom;
+            content-height: strip.preferred-height;
+            property <length> j: ReaderState.jump-y;
+            function tell() { ReaderState.scrolled(self.content-y / ReaderState.zoom, self.content-height / ReaderState.zoom); }
+            init => { self.content-y = -ReaderState.jump-y * ReaderState.zoom; }
+            changed j => { self.content-y = -self.j * ReaderState.zoom; }
+            changed content-height => { if ReaderState.anchored { self.content-y = -self.j * ReaderState.zoom; } self.tell(); }
+            changed content-y => { self.tell(); }
+            // (moved by a finger: from here on nothing has to be put right)
+            flicked => { ReaderState.let-go(); }
+            Rolling { at: wf.content-y; end: wf.height - wf.content-height + 160px * ReaderState.zoom; move(y) => { ReaderState.let-go(); wf.content-y = y; } }
+            strip := VerticalLayout {
+                width: wf.width * ReaderState.zoom;
+                for p in ReaderState.pages: PageView { height: wf.width * ReaderState.zoom * p.ratio; p: p; }
+                Rectangle {
+                    height: 160px * ReaderState.zoom;
+                    if ReaderState.has-next: TextButton { text: "Next chapter"; ink: #ffffff; clicked => { ReaderState.chapter-step(1); } }
+                    if !ReaderState.has-next: Label { text: "That's the last chapter"; color: #bbbbbb; }
+                }
+            }
+            TouchArea {
+                width: wf.content-width; height: wf.content-height;
+                clicked => { ReaderState.controls = !ReaderState.controls; }
+                double-clicked => {
+                    if ReaderState.zoom > 1.01 { strips.zoom-to(1, wf.width / 2, self.mouse-y + wf.content-y); }
+                    else { strips.zoom-to(2, self.mouse-x + wf.content-x, self.mouse-y + wf.content-y); }
+                    ReaderState.zoomed();
+                }
             }
         }
-        TouchArea { clicked => { ReaderState.controls = !ReaderState.controls; } }
+        ScaleRotateGestureHandler {
+            property <float> start;
+            started => { self.start = ReaderState.zoom; }
+            updated => { strips.zoom-to(clamp(self.start * self.scale, 1, 4), self.center.x, self.center.y); }
+            ended => { ReaderState.zoomed(); }
+            cancelled => { ReaderState.zoomed(); }
+        }
     }
 
     if ReaderState.kind == "images" && ReaderState.pages.length > 0 && ReaderState.pages[ReaderState.page].failed && !ReaderState.controls: VerticalLayout {
