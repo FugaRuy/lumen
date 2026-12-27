@@ -92,6 +92,7 @@ pub fn back(app: &App, id: u64) -> Result<()> {
     })();
     crate::manga::sources_changed();
     write_journal(app);
+    if r.is_ok() { crate::jobs::resume(app); } // (what was still coming in goes on)
     r
 }
 

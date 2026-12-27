@@ -215,7 +215,7 @@ pub const FULL: &str = "There's no room left for this one. Settings → Storage 
 
 // ------------------------------------------------------------------ parts that are left behind
 
-fn desk(app: &App, item: i64) -> PathBuf { app.data.join("getting").join(item.to_string()) }
+pub fn desk(app: &App, item: i64) -> PathBuf { app.data.join("getting").join(item.to_string()) }
 
 /// Cancelled or done: what came in goes away.
 pub fn clean(app: &App, item: i64) {
@@ -223,7 +223,7 @@ pub fn clean(app: &App, item: i64) {
     for e in std::fs::read_dir(&d).into_iter().flatten().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")) {
         // (a plain file comes in next to where it'll be, and what ffmpeg makes is there too)
         let v: Value = std::fs::read(e.path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        if let Some(f) = v["file"].as_str().map(Path::new).filter(|f| f.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&format!(".lumen-{item}.")))) { let _ = std::fs::remove_file(f); }
+        if let Some(f) = v["file"].as_str().map(Path::new).filter(|f| f.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&format!(".lumen-{item}.")))) { let _ = if f.is_dir() { std::fs::remove_dir_all(f) } else { std::fs::remove_file(f) }; }
     }
     let _ = std::fs::remove_dir_all(d);
 }
@@ -238,20 +238,31 @@ pub fn tidy(app: &App) {
 // ------------------------------------------------------------------ the whole thing
 
 /// What ffmpeg is making, next to where it'll be. Noted, so that it goes when it isn't finished.
-fn unfinished(app: &App, item: i64, dir: &Path) -> Result<PathBuf> {
-    let t = dir.join(format!(".lumen-{item}.temp"));
+fn unfinished(app: &App, item: i64, dir: &Path) -> Result<PathBuf> { beside(app, item, dir, "temp") }
+/// A place for something unfinished of this item (a file or a folder), next to where it'll be. `clean` takes it away.
+pub fn beside(app: &App, item: i64, dir: &Path, what: &str) -> Result<PathBuf> {
+    let t = dir.join(format!(".lumen-{item}.{what}"));
     std::fs::create_dir_all(dir)?;
     std::fs::create_dir_all(desk(app, item))?;
-    std::fs::write(desk(app, item).join("temp.json"), json!({ "file": t }).to_string())?;
+    std::fs::write(desk(app, item).join(format!("{what}.json")), json!({ "file": t }).to_string())?;
     Ok(t)
 }
+
+/// The file is about to get its own name. Noted, so that it isn't fetched a second time when Lumen is closed before the library
+/// knows about it (there were two of the same film then, and one of them belonged to nobody).
+pub fn about_to_be(app: &App, item: i64, out: &Path) {
+    let d = desk(app, item);
+    let _ = std::fs::create_dir_all(&d).and_then(|_| std::fs::write(d.join("made.txt"), out.to_string_lossy().as_bytes()));
+}
+pub fn made_already(app: &App, item: i64) -> Option<PathBuf> { std::fs::read_to_string(desk(app, item).join("made.txt")).ok().map(PathBuf::from).filter(|p| p.exists()) }
 
 /// Where it goes. `name`: a tidy name for a song; otherwise it gets the video's own.
 #[derive(Clone)]
 pub struct Place<'a> { pub dir: &'a Path, pub name: Option<String> }
 
-/// Gets an item. None: not something this can do (another site, a live video, YouTube only gives the small file): yt-dlp's turn.
+/// Gets an item. (What it made on the way stays until the library has the file: `clean`.) None: not something this can do (another site, a live video, YouTube only gives the small file): yt-dlp's turn.
 pub async fn run(app: &App, job: &Job, item: &Item, preset: &Preset, to: Place<'_>, direct: &Value) -> Result<Option<PathBuf>> {
+    if let Some(f) = made_already(app, item.id) { return Ok(Some(f)); }
     let Some(w) = wish(preset) else { return Ok(None) };
     app.jobs.update(job.id, |j| j.stage = "getting ready".into());
     // A song from another list: the same one on YouTube Music.
@@ -311,7 +322,6 @@ async fn youtube(app: &App, job: &Job, item: &Item, id: &str, w: Wish, to: Place
         app.jobs.update(job.id, |j| { j.stage = "processing".into(); j.progress = 100.0; });
         let pic = cover.and_then(|b| { let p = d.join("cover.jpg"); std::fs::write(&p, b).ok().map(|_| p) });
         let out = to_sound(app, item.id, &parts[0].path, sound["aac"] == true, kind, &tags, pic.as_deref(), to.dir, &stem).await?;
-        clean(app, item.id);
         return Ok(Some(out));
     }
     let Wish::Video(max) = w else { return Ok(None) };
@@ -362,9 +372,9 @@ async fn youtube(app: &App, job: &Job, item: &Item, id: &str, w: Wish, to: Place
         ffmpeg_run(c).await.inspect_err(|_| { let _ = std::fs::remove_file(&temp); clean(app, item.id); })?;
     }
     r.inspect_err(|_| { let _ = std::fs::remove_file(&temp); clean(app, item.id); })?;
+    about_to_be(app, item.id, &out);
     std::fs::rename(&temp, &out)?;
     for (lang, text) in subs { let _ = std::fs::write(to.dir.join(format!("{stem}.{lang}.vtt")), if cuts.is_empty() { text } else { cut_vtt(&text, &cuts) }); }
-    clean(app, item.id);
     Ok(Some(out))
 }
 
@@ -400,14 +410,13 @@ async fn plain(app: &App, job: &Job, item: &Item, w: Wish, to: Place<'_>, direct
         if !is_sound || (music && ext != kind) {
             let tags: Vec<(&str, String)> = [("title", item.title.clone()), ("artist", item.artist.clone()), ("album", item.album.clone())].into_iter().filter(|t| !t.1.is_empty()).collect();
             let out = to_sound(app, item.id, &parts[0].path, false, kind, &tags, None, to.dir, &stem).await?;
-            clean(app, item.id);
             return Ok(Some(out));
         }
     }
     let mut out = to.dir.join(format!("{stem}.{ext}"));
     if out.exists() { out = to.dir.join(format!("{stem} ({}).{ext}", item.id)); }
+    about_to_be(app, item.id, &out);
     std::fs::rename(&parts[0].path, &out)?;
-    clean(app, item.id);
     Ok(Some(out))
 }
 
@@ -468,6 +477,7 @@ async fn to_sound(app: &App, item: i64, from: &Path, aac: bool, kind: &str, tags
     };
     c.arg(&temp);
     if let Err(e) = ffmpeg_run(c).await { let _ = std::fs::remove_file(&temp); return Err(e); }
+    about_to_be(app, item, &out);
     std::fs::rename(&temp, &out)?;
     Ok(out)
 }

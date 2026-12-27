@@ -527,9 +527,10 @@ pub async fn download_chapter(app: &App, job: &Job, it: &crate::db::Item, dir: &
         let n = match num { Some(n) if !starts_num && !t.to_lowercase().contains(&format!("{}", n as i64)) => format!("{:04} ", n), _ => String::new() };
         safe_name(&format!("{n}{t}"))
     };
-    let tmp = dir.join(format!(".{name}.part"));
+    // (by its number: two groups can each have a "Chapter 5", and their pages ended up in one)
+    let tmp = crate::fetch::beside(app, it.id, dir, "pages")?;
     std::fs::create_dir_all(&tmp)?;
-    let have: HashSet<String> = std::fs::read_dir(&tmp).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().split('.').next().unwrap_or("").to_string()).collect();
+    let have: HashSet<String> = std::fs::read_dir(&tmp).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| !n.ends_with(".half")).map(|n| n.split('.').next().unwrap_or("").to_string()).collect();
     let total = pages.len();
     let done = AtomicUsize::new(have.len().min(total));
     let width = 4.max(total.to_string().len());
@@ -545,7 +546,9 @@ pub async fn download_chapter(app: &App, job: &Job, it: &crate::db::Item, dir: &
             match r {
                 Ok((b, mime)) => {
                     let path = tmp.join(format!("{:0width$}.{}", i + 1, msrc::ext_for(&mime), width = width));
-                    tokio::fs::write(&path, &b).await.map(|_| b.len()).map_err(|e| anyhow!("{e}"))
+                    // (whole, or not at all: Lumen can be closed at any moment)
+                    let half = path.with_extension("half");
+                    match tokio::fs::write(&half, &b).await { Ok(()) => tokio::fs::rename(&half, &path).await.map(|_| b.len()).map_err(|e| anyhow!("{e}")), Err(e) => Err(anyhow!("{e}")) }
                 }
                 Err(e) => Err(e),
             }
@@ -581,10 +584,10 @@ pub async fn download_chapter(app: &App, job: &Job, it: &crate::db::Item, dir: &
         xml(&it.title), xml(&m.title), num.map(|n| format!("  <Number>{}</Number>\n", n)).unwrap_or_default(), xml(&info.0), xml(&info.1), xml(&info.2), xml(&info.3), xml(&it.url), files.len(), xml(&it.uploader));
     let out = if app.settings().manga_cbz {
         let dest = unique(dir.join(format!("{name}.cbz")));
-        let (tmp2, dest2, files2) = (tmp.clone(), dest.clone(), files.clone());
+        let (tmp2, dest2, files2, part) = (tmp.clone(), dest.clone(), files.clone(), crate::fetch::beside(app, it.id, dir, "cbz")?);
+        crate::fetch::about_to_be(app, it.id, &dest);
         tokio::task::spawn_blocking(move || -> Result<()> {
             use std::io::Write;
-            let part = dest2.with_extension("cbz.part");
             let f = std::fs::File::create(&part)?;
             let mut z = zip::ZipWriter::new(f);
             let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
@@ -600,6 +603,7 @@ pub async fn download_chapter(app: &App, job: &Job, it: &crate::db::Item, dir: &
     } else {
         std::fs::write(tmp.join("ComicInfo.xml"), comicinfo)?;
         let dest = unique(dir.join(&name));
+        crate::fetch::about_to_be(app, it.id, &dest);
         std::fs::rename(&tmp, &dest)?;
         dest
     };

@@ -764,6 +764,7 @@ fn dest_dir(app: &App, section: &str, shelf: &str) -> PathBuf {
 pub async fn download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<()> {
     let item_id = job.item_id.ok_or_else(|| anyhow!("missing item"))?;
     let it = app.db.item(item_id).ok_or_else(|| anyhow!("Item was removed"))?;
+    if it.status == "done" && Path::new(&it.file).exists() { return Ok(()); } // (stopped at the very end, and wanted after all)
     let section = if it.section.is_empty() { "book".to_string() } else { it.section.clone() };
     let src = it.source_id.and_then(|x| app.db.source(x));
     let shelf = src.as_ref().filter(|s| !s.url.starts_with("lumen:")).map(|s| s.title.clone()).unwrap_or_default();
@@ -771,14 +772,15 @@ pub async fn download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
     std::fs::create_dir_all(&dir).ok();
     app.db.set_status(item_id, "downloading", None, "");
     let file = match job.preset.as_str() {
+        _ if crate::fetch::made_already(app, item_id).is_some() => crate::fetch::made_already(app, item_id).unwrap_or_default(),
         "gallery" => gallery_chapter(app, job, &it, &dir, cancel).await?,
         "webnovel" | "webnovel-chain" => novel_chapter(app, job, &it, &dir, cancel).await?,
         "msrc" => crate::manga::download_chapter(app, job, &it, &dir, cancel).await?,
         _ => direct_file(app, job, &it, &dir, cancel).await?,
     };
-    if let Err(msg) = crate::protect::check_file(app, &file, false).await { bail!("{msg}"); }
+    if let Err(msg) = crate::protect::check_file(app, &file, false).await { crate::fetch::clean(app, item_id); bail!("{msg}"); }
     app.db.set_done(item_id, &file.to_string_lossy(), &json!([]), section == "audiobook");
-    Ok(())
+    jobs::settled(app, item_id, &file)
 }
 
 fn numbered(it: &crate::db::Item, width: usize) -> String {
@@ -805,7 +807,8 @@ async fn direct_file(app: &App, job: &Job, it: &crate::db::Item, dir: &Path, mut
     } else if !it.artist.is_empty() || !it.uploader.is_empty() {
         safe_name(&format!("{} - {}", if it.artist.is_empty() { &it.uploader } else { &it.artist }, it.title))
     } else { safe_name(&it.title) };
-    let part = dir.join(format!("{base_name}.part"));
+    // (by its number: the EPUB and the PDF of one book have the same name, and came in the same file)
+    let part = crate::fetch::beside(app, it.id, dir, "part")?;
     let have = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
     let whole = req.try_clone();
     if have > 0 { req = req.header("Range", format!("bytes={have}-")); }
@@ -848,6 +851,7 @@ async fn direct_file(app: &App, job: &Job, it: &crate::db::Item, dir: &Path, mut
     // What it is stands in the file itself; sites are often wrong or silent about it.
     let ext = sniff(&part).map(String::from).unwrap_or_else(|| guess_ext(&ct));
     let dest = unique(dir.join(format!("{base_name}.{ext}")));
+    crate::fetch::about_to_be(app, it.id, &dest);
     std::fs::rename(&part, &dest)?;
     Ok(dest)
 }

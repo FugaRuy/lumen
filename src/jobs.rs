@@ -303,7 +303,9 @@ pub fn enqueue_download(app: &App, item_id: i64, preset: &str) -> Option<u64> {
     if it.status == "done" && Path::new(&it.file).exists() {
         return None;
     }
-    let preset = if preset.is_empty() { app.settings().default_preset } else { preset.to_string() };
+    // (a chapter or a book has its own way of coming in, whoever asks for it)
+    let reading = matches!(it.section.as_str(), "manga" | "comic" | "book" | "novel" | "audiobook") && !it.preset.is_empty();
+    let preset = if !preset.is_empty() { preset.to_string() } else if reading { it.preset.clone() } else { app.settings().default_preset };
     app.db.set_status(item_id, "queued", Some(&preset), "");
     let title = title_of(&it);
     Some(app.jobs.add(Job {
@@ -311,14 +313,28 @@ pub fn enqueue_download(app: &App, item_id: i64, preset: &str) -> Option<u64> {
     }))
 }
 
+/// These are being removed: what's still coming in for them stops. (Those went on, and left files that belonged to nothing.)
+pub fn stop_for(app: &App, items: &[i64]) {
+    let l: std::collections::HashSet<i64> = items.iter().copied().collect();
+    for j in app.jobs.snapshot().iter().filter(|j| j.finished == 0 && j.kind != "export" && j.item_id.is_some_and(|i| l.contains(&i))) { app.jobs.cancel(j.id); }
+}
+/// It's in the library: the file is there to stay. (Not when it was removed in the meantime.)
+pub fn settled(app: &App, item: i64, file: &Path) -> Result<()> {
+    crate::fetch::clean(app, item);
+    if app.db.item(item).is_some() { return Ok(()); }
+    let _ = if file.is_dir() { std::fs::remove_dir_all(file) } else { std::fs::remove_file(file) };
+    bail!("Item was removed")
+}
+
 pub fn enqueue_gallery(app: &App, url: &str) -> u64 {
     app.jobs.add(Job { kind: "gallery".into(), url: url.into(), title: url.into(), ..Default::default() })
 }
 
-/// Re-queue anything that was queued or downloading when the app last closed.
+/// Re-queue anything that was queued or downloading when the app last closed, or when it was removed and that's undone.
 pub fn resume(app: &App) {
     let mut l = vec![];
-    for it in app.db.pending().into_iter().filter(|i| !i.url.starts_with("torrent:")) {
+    let there: std::collections::HashSet<i64> = app.jobs.snapshot().iter().filter(|j| j.finished == 0).filter_map(|j| j.item_id).collect();
+    for it in app.db.pending().into_iter().filter(|i| !i.url.starts_with("torrent:") && !there.contains(&i.id)) {
         // (as they were in the list: nothing to look up or to write for each of a thousand chapters)
         if it.status == "downloading" { app.db.set_status(it.id, "queued", None, ""); }
         let preset = if it.preset.is_empty() { app.settings().default_preset } else { it.preset.clone() };
@@ -352,6 +368,8 @@ pub async fn dispatcher(app: App) {
         let none = NO_NET.load(Ordering::Relaxed);
         if none { app.jobs.hold_running(|j| j.kind == "download" || j.kind == "gallery", NET); }
         look_for_room(&app, false);
+        // (removed some other way: a site that took a chapter down, a list that was tidied)
+        for j in app.jobs.snapshot().iter().filter(|j| j.status == "running" && j.kind == "download") { if j.item_id.is_some_and(|i| !app.db.has_item(i)) { app.jobs.cancel(j.id); } }
         let full = NO_ROOM.load(Ordering::Relaxed);
         let not_yet = |j: &Job| (none || full) && (j.kind == "download" || j.kind == "gallery") || too_soon(j.id);
         if held { app.jobs.hold_running(uses_data, WIFI); }
@@ -362,12 +380,16 @@ pub async fn dispatcher(app: App) {
             let mut l = app.jobs.lock();
             let mut going = app.jobs.going.lock();
             let mut ids = vec![];
-            for j in l.iter_mut().filter(|j| j.status == "queued" && is_now(j) && !not_yet(j) && !going.contains(&j.id)) { j.status = "running".into(); ids.push(j.id); }
+            // (one that was stopped is still putting its things away: the same film again waits for that)
+            let mut at: std::collections::HashSet<i64> = l.iter().filter(|j| going.contains(&j.id)).filter_map(|j| j.item_id).collect();
+            let free = |at: &std::collections::HashSet<i64>, j: &Job| !going.contains(&j.id) && j.item_id.is_none_or(|i| !at.contains(&i));
+            for j in l.iter_mut().filter(|j| j.status == "queued" && is_now(j) && !not_yet(j)) { if !free(&at, j) { continue; } at.extend(j.item_id); j.status = "running".into(); ids.push(j.id); }
             let mut lanes = Lanes { limit, ..Default::default() };
             for j in l.iter().filter(|j| j.status == "running" && !is_now(j)) { lanes.count(j); }
-            for j in l.iter_mut().filter(|j| j.status == "queued" && !(held && uses_data(j)) && !big(j) && !not_yet(j) && !going.contains(&j.id)) {
+            for j in l.iter_mut().filter(|j| j.status == "queued" && !(held && uses_data(j)) && !big(j) && !not_yet(j)) {
                 if lanes.full() { break; }
-                if lanes.room(j) {
+                if lanes.room(j) && free(&at, j) {
+                    at.extend(j.item_id);
                     lanes.count(j);
                     j.status = "running".into();
                     ids.push(j.id);
@@ -408,6 +430,8 @@ async fn run(app: App, id: u64) {
     if let Some(i) = job.item_id { NOW.lock().remove(&i); }
     // Paused and resumed again while it was still stopping: it's in the queue, and goes on from there.
     if app.jobs.get(id).is_some_and(|j| j.status == "queued") { return; }
+    // (paused just when it was ready: then it's ready)
+    if res.is_ok() { app.jobs.update(id, |j| if j.status == "paused" { j.status = "running".into(); }); }
     let paused = app.jobs.get(id).is_some_and(|j| j.status == "paused");
     if paused && app.jobs.get(id).is_some_and(|j| j.stage == WIFI || j.stage == NIGHT || j.stage == NET) {
         if let Some(item) = job.item_id {
@@ -431,7 +455,14 @@ async fn run(app: App, id: u64) {
             j.speed.clear();
             j.eta.clear();
         }),
-        Ok(()) => {}
+        // Stopped just when it was ready: you didn't want it, so it goes. (Unless you asked for it again meanwhile.)
+        Ok(()) => if let Some(it) = job.item_id.filter(|i| job.kind == "download" && !app.jobs.active_for(*i) && app.jobs.paused_for(*i).is_none()).and_then(|i| app.db.item(i)).filter(|i| i.status == "done") {
+            if !it.url.starts_with("file:") {
+                let subs = it.subs.as_array().into_iter().flatten().filter_map(|s| s["path"].as_str());
+                for f in subs.chain([it.file.as_str()]).map(Path::new) { let _ = if f.is_dir() { std::fs::remove_dir_all(f) } else { std::fs::remove_file(f) }; }
+                app.db.clear_file(it.id);
+            }
+        },
         Err(e) if !cancelled && passing(&format!("{e:#}")) && {
             let mut a = AGAIN.lock();
             let n = a.get(&id).map_or(0, |a| a.0);
@@ -454,8 +485,9 @@ async fn run(app: App, id: u64) {
             if msg.starts_with("The site gave something else") { msg += "; if it keeps failing, Settings → Advanced → yt-dlp → Update often fixes it"; }
             if let Some(item) = job.item_id {
                 if cancelled {
+                    // (asked for again meanwhile: that one starts afresh when this is out of the way)
                     crate::fetch::clean(&app, item);
-                    app.db.set_status(item, "remote", None, "");
+                    if !app.jobs.active_for(item) && app.jobs.paused_for(item).is_none() { app.db.set_status(item, "remote", None, ""); }
                 } else {
                     app.db.set_status(item, "error", None, &msg);
                 }
@@ -551,6 +583,8 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
     if ["file", "gallery", "webnovel", "webnovel-chain", "msrc"].contains(&job.preset.as_str()) {
         return crate::books::download(app, job, cancel).await;
     }
+    // (stopped at the very end and wanted after all: it's there)
+    if item.status == "done" && Path::new(&item.file).exists() { return Ok(()); }
     let s = app.settings();
     let preset = s.preset(&job.preset);
     app.db.set_status(item_id, "downloading", None, "");
@@ -574,8 +608,9 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
     std::fs::create_dir_all(&outdir).ok();
     let direct = item_direct(app, job);
     let done = |file: PathBuf| async move {
-        if let Err(msg) = crate::protect::check_file(app, &file, false).await { bail!("{msg}"); }
+        if let Err(msg) = crate::protect::check_file(app, &file, false).await { crate::fetch::clean(app, item_id); bail!("{msg}"); }
         app.db.set_done(item_id, &file.to_string_lossy(), &find_subs(&file), preset.audio);
+        settled(app, item_id, &file)?;
         if !preset.audio { crate::subs::after_download(app, item_id); }
         Ok(())
     };
@@ -629,6 +664,9 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
         }
         a.push("-P".into());
         a.push(outdir.to_string_lossy().into());
+        // (unfinished pieces stay with Lumen's own, and go when you stop it: they were left between your videos)
+        let desk = crate::fetch::desk(app, item_id);
+        if std::fs::create_dir_all(&desk).is_ok() { a.extend(["-P".into(), format!("temp:{}", desk.to_string_lossy())]); }
         if let Some(ff) = &app.tools.ffmpeg_dir {
             a.push("--ffmpeg-location".into());
             a.push(ff.to_string_lossy().into());
@@ -1011,6 +1049,25 @@ mod wifi_tests {
         app.jobs.update(l[1].id, |j| { j.status = "done".into(); j.finished = 5; });
         app.jobs.clear_finished();
         assert_eq!(app.jobs.snapshot().len(), 4);
+    }
+
+    /// Removed while it was coming in: the download stops, and Undo brings it back with the rest.
+    #[test]
+    fn removed_and_back() {
+        let app = crate::test_app();
+        let sid = app.db.upsert_section_source("manga", "https://m/1", "One", "manga", "", "", "").unwrap();
+        let ids: Vec<i64> = (0..3).map(|n| app.db.insert_reading(sid, "manga", &crate::db::Entry { url: format!("https://m/c/{n}"), title: format!("Chapter {n}"), idx: n, ..Default::default() }, "msrc").unwrap().0).collect();
+        for i in &ids { assert!(super::enqueue_download(&app, *i, "").is_some()); }
+        assert!(app.jobs.snapshot().iter().all(|j| j.preset == "msrc"), "a chapter comes in as a chapter");
+        crate::undo::begin(&app);
+        super::stop_for(&app, &ids);
+        app.db.delete_source(sid).unwrap();
+        let n = crate::undo::end(&app).unwrap();
+        assert!(app.jobs.snapshot().iter().all(|j| j.status == "cancelled"));
+        crate::undo::back(&app, n).unwrap();
+        assert_eq!(app.jobs.snapshot().iter().filter(|j| j.status == "queued").count(), 3);
+        super::resume(&app);
+        assert_eq!(app.jobs.snapshot().iter().filter(|j| j.status == "queued").count(), 3, "once each");
     }
 
     #[test]

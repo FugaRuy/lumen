@@ -714,6 +714,7 @@ impl Db {
         let _ = c.execute("DELETE FROM playlist_items WHERE item_id NOT IN (SELECT id FROM items)", []);
         let _ = c.execute("DELETE FROM track_links WHERE source_id NOT IN (SELECT id FROM sources)", []);
     }
+    pub fn has_item(&self, id: i64) -> bool { self.c().query_row("SELECT 1 FROM items WHERE id=?1", params![id], |_| Ok(())).is_ok() }
     pub fn delete_item(&self, id: i64) {
         let _ = self.c().execute("DELETE FROM items WHERE id=?1", params![id]);
     }

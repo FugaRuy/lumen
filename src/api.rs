@@ -668,6 +668,7 @@ async fn remove_file(State(app): State<App>, Path(id): Path<i64>) -> R {
 
 async fn delete_item(State(app): State<App>, Path(id): Path<i64>) -> R {
     if let Some(it) = app.db.item(id) {
+        jobs::stop_for(&app, &[id]);
         remove_files(&app, &it);
         app.db.delete_item(id);
     }
@@ -702,6 +703,7 @@ async fn bulk(State(app): State<App>, Json(b): Json<BulkB>) -> R {
             }
         }
         "delete" => {
+            jobs::stop_for(&app, &b.ids);
             for id in &b.ids {
                 if let Some(it) = app.db.item(*id) { remove_files(&app, &it); app.db.delete_item(*id); n += 1; }
             }
@@ -742,6 +744,7 @@ async fn delete_source(State(app): State<App>, Path(id): Path<i64>, Query(q): Qu
         }
     }
     let items = app.db.delete_source(id)?;
+    jobs::stop_for(&app, &items.iter().map(|i| i.id).collect::<Vec<_>>());
     if q.files.unwrap_or(false) {
         items.iter().for_each(|i| remove_files(&app, i));
     }
