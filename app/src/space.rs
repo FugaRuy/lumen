@@ -143,7 +143,7 @@ pub fn returned() {
         if !s.get_open() || !s.get_covered() { return; }
         s.set_covered(false);
         if !long { s.set_open(false); return; }
-        if ui.global::<PlayerState>().get_open() && !ui.global::<PlayerState>().get_paused() { ui.global::<PlayerState>().invoke_toggle_play(); }
+        if (ui.global::<PlayerState>().get_open() || ui.global::<PlayerState>().get_small()) && !ui.global::<PlayerState>().get_paused() { ui.global::<PlayerState>().invoke_toggle_play(); }
         if s.get_finger() { finger(ui); }
     });
 }

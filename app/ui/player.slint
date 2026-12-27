@@ -6,7 +6,7 @@
 // (playpanel.slint).
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, Label, StateLayer } from "components.slint";
+import { IconButton, Label, StateLayer, Room } from "components.slint";
 import { ClipState, ClipPanel } from "clip.slint";
 import { PlayPanel, PanelState, Track } from "playpanel.slint";
 
@@ -567,6 +567,12 @@ component Player inherits Rectangle {
 /// Everything the player shows and every action it reports; Rust sets and handles these.
 export global PlayerState {
     in-out property <bool> open;
+    /// A watch page made small: it plays on in the bar at the bottom, over every page.
+    in-out property <bool> small;
+    in-out property <image> small-picture;
+    callback make-small();
+    callback make-big();
+    callback close-small();
     in-out property <string> title;
     in-out property <string> loading-text: "Loading…";
     in-out property <bool> loading-slow;
@@ -799,4 +805,51 @@ export component PlayerScreen inherits Rectangle {
         init => { ClipState.high = self.height; ClipState.wide = self.width; }
     }
     if PlayerState.sheet != "": PlayPanel { width: 100%; height: 100%; clear: !PlayerState.page && (PlayerState.sheet == "sub" || PlayerState.sheet == "audio" || PlayerState.sheet == "look" || PlayerState.sheet == "picture"); beside: root.width > root.height; bottom-inset: root.bottom-inset; side-inset: root.side-inset; }
+}
+
+/// The video that plays on while you look around: tap or push it up for the whole page, push it down to stop it.
+export component SmallVideo inherits Rectangle {
+    height: Room.mini;
+    property <length> h: Room.low ? 48px : 60px;
+    property <length> pushed: ta.pressed ? ta.mouse-y - ta.pressed-y : 0px;
+    card := Rectangle {
+        x: 8px;
+        y: 2px + clamp(root.pushed, -20px, 40px) * 0.5;
+        width: parent.width - 16px;
+        height: root.h;
+        border-radius: 16px;
+        clip: true;
+        opacity: 1 - clamp(root.pushed / 120px, 0, 0.6);
+        background: Theme.surface-container-highest;
+        ta := TouchArea {
+            clicked => { if abs(self.mouse-y - self.pressed-y) <= 14px { PlayerState.make-big(); } }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                    if self.mouse-y - self.pressed-y < -24px { PlayerState.make-big(); }
+                    if self.mouse-y - self.pressed-y > 24px { PlayerState.close-small(); }
+                }
+            }
+        }
+        HorizontalLayout {
+            padding-right: 2px;
+            Rectangle {
+                width: root.h * 16 / 9;
+                background: #000000;
+                Image { source: PlayerState.small-picture; width: 100%; height: 100%; image-fit: fill; }
+                if PlayerState.loading && PlayerState.error == "": Rectangle { background: #00000080; Turning { width: 26px; height: 26px; } }
+            }
+            Rectangle { width: 12px; }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 1px;
+                Label { text: PlayerState.title; font-size: 14px; font-weight: Type.medium; overflow: elide; }
+                Label { text: PlayerState.error != "" ? "It stopped. Tap to see why" : PlayerState.subtitle; font-size: 12px; color: Theme.on-surface-variant; overflow: elide; }
+            }
+            IconButton { icon: PlayerState.ended ? Icons.replay : PlayerState.paused ? Icons.play-arrow-fill : Icons.pause-fill; icon-size: 28px; ink: Theme.on-surface; y: (root.h - 48px) / 2; clicked => { PlayerState.toggle-play(); } }
+            IconButton { icon: Icons.close; icon-size: 24px; ink: Theme.on-surface; y: (root.h - 48px) / 2; clicked => { PlayerState.close-small(); } }
+        }
+        Rectangle { x: 0; y: parent.height - 3px; height: 3px; background: Theme.on-surface.with-alpha(0.16); }
+        Rectangle { x: 0; y: parent.height - 3px; height: 3px; width: parent.width * (PlayerState.duration > 0 ? min(1, PlayerState.position / PlayerState.duration) : 0); background: Theme.primary; }
+    }
 }

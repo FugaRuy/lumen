@@ -12,7 +12,7 @@ import { Icons } from "icons.slint";
 import { Card, Shelf, NavDest, NavBar, NavRail, TopBar, IconButton, ShelfRow, EmptyState, Label, StateLayer } from "components.slint";
 import { ClipState } from "clip.slint";
 import { SpaceScreen } from "space.slint";
-import { PlayerScreen, PlayerState, Piece } from "player.slint";
+import { SmallVideo, PlayerScreen, PlayerState, Piece } from "player.slint";
 import { PanelState, Track } from "playpanel.slint";
 import { DetailScreen, DetailState, Episode, SrcItem, StoryCard } from "detail.slint";
 import { SearchScreen, SearchState } from "search.slint";
@@ -126,7 +126,7 @@ export component AppWindow inherits Window {
     preferred-height: 832px;
     /// A bar at the bottom: what plays on a TV, else the song.
     property <bool> tv-bar: CastState.on && !CastState.sound;
-    property <bool> bar: root.tv-bar || (NowState.has && !NowState.full);
+    property <bool> bar: root.tv-bar || PlayerState.small || (NowState.has && !NowState.full);
 
     in-out property <int> tab: 0;
     in property <[Shelf]> watch-shelves;
@@ -263,7 +263,8 @@ export component AppWindow inherits Window {
             if root.tab == 3: ReadTab { top-inset: root.top; }
             if root.tab == 4 && !SettingsState.open: SettingsScreen { top-inset: root.top; }
         }
-        if root.bar && !root.tv-bar: MiniPlayer { }
+        if root.bar && !root.tv-bar && !PlayerState.small: MiniPlayer { }
+        if PlayerState.small && !root.tv-bar: SmallVideo { }
         if root.tv-bar: CastBar { }
         NetLine { }
         if !root.sideways: NavBar {
@@ -395,7 +396,8 @@ export component AppWindow inherits Window {
             y: parent.height - self.height;
             height: root.mini + root.bottom;
             background: Theme.surface-container;
-            if !root.tv-bar: MiniPlayer { y: 2px; }
+            if !root.tv-bar && !PlayerState.small: MiniPlayer { y: 2px; }
+            if PlayerState.small && !root.tv-bar: SmallVideo { y: 2px; }
             if root.tv-bar: CastBar { y: 2px; }
         }
         if NowState.full && NowState.kind != "" && !PlayerState.open: ListenScreen {

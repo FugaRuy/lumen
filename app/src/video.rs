@@ -26,12 +26,41 @@ struct Surface {
     gl: glow::Context,
     renderer: Option<Renderer>,
     size: (u32, u32),
+    /// The picture for the bar, while the video is small.
+    small: Option<Small>,
 }
+/// A picture mpv draws into and Slint shows: (what's drawn to, the picture, its size).
+struct Small { fb: glow::NativeFramebuffer, tex: glow::NativeTexture, size: (u32, u32) }
+
+/// How big the small video is, in pixels. (107 × 60 dp in the bar.)
+pub fn small_size(ui: &AppWindow) -> (u32, u32) { let h = (60.0 * ui.window().scale_factor()).round().clamp(60.0, 400.0) as u32; (h * 16 / 9, h) }
 
 impl Surface {
-    /// Lets mpv draw the current frame, leaving the GL state as Slint had it.
-    unsafe fn draw(&mut self, ui: &AppWindow) {
-        let Some(r) = &self.renderer else { return };
+    /// The picture the small video is drawn into; made when it's needed, and again when the size changed.
+    unsafe fn small_one(&mut self, ui: &AppWindow) {
+        let want = small_size(ui);
+        if self.small.as_ref().is_some_and(|s| s.size == want) { return; }
+        self.drop_small();
+        let gl = &self.gl;
+        let (Ok(tex), Ok(fb)) = (gl.create_texture(), gl.create_framebuffer()) else { return };
+        gl.active_texture(glow::TEXTURE0);
+        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+        gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, want.0 as i32, want.1 as i32, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(None));
+        for (k, v) in [(glow::TEXTURE_MIN_FILTER, glow::LINEAR), (glow::TEXTURE_MAG_FILTER, glow::LINEAR), (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE), (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE)] { gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32); }
+        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fb));
+        gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(tex), 0);
+        if gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE { eprintln!("video: no small picture on this phone"); gl.delete_framebuffer(fb); gl.delete_texture(tex); return; }
+        gl.disable(glow::SCISSOR_TEST);
+        gl.clear_color(0.0, 0.0, 0.0, 1.0);
+        gl.clear(glow::COLOR_BUFFER_BIT);
+        ui.global::<PlayerState>().set_small_picture(slint::BorrowedOpenGLTextureBuilder::new_gl_2d_rgba_texture(tex.0, want.into()).build());
+        self.small = Some(Small { fb, tex, size: want });
+    }
+    unsafe fn drop_small(&mut self) { if let Some(s) = self.small.take() { self.gl.delete_framebuffer(s.fb); self.gl.delete_texture(s.tex); } }
+
+    /// Lets mpv draw the current frame, leaving the GL state as Slint had it. `small`: into the picture for the bar.
+    unsafe fn draw(&mut self, ui: &AppWindow, small: bool) {
+        if self.renderer.is_none() { return; }
         let gl = &self.gl;
         let mut vp = [0i32; 4];
         gl.get_parameter_i32_slice(glow::VIEWPORT, &mut vp);
@@ -60,7 +89,10 @@ impl Surface {
         let unpack = gl.get_parameter_i32(glow::UNPACK_ALIGNMENT);
         let pack = gl.get_parameter_i32(glow::PACK_ALIGNMENT);
 
-        let skip = std::env::var("LUMEN_NO_VIDEO_DRAW").is_ok();
+        if small { self.small_one(ui); }
+        let into = self.small.as_ref().filter(|_| small).map(|s| (s.fb.0.get() as i32, s.size));
+        let (Some(r), gl) = (&self.renderer, &self.gl) else { return };
+        let skip = std::env::var("LUMEN_NO_VIDEO_DRAW").is_ok() || small && into.is_none();
         if !skip {
             // Hand mpv a clean state: whatever Slint drew last (clipping, blending, stencil) must not leak in.
             gl.bind_vertex_array(None);
@@ -80,9 +112,11 @@ impl Surface {
             gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, None);
             gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
             let e0 = if std::env::var("LUMEN_VIDEO_DEBUG").is_ok() { gl.get_error() } else { 0 };
-            let sample = DRAWS.load(std::sync::atomic::Ordering::Relaxed) % 12 == 0;
+            let sample = !small && DRAWS.load(std::sync::atomic::Ordering::Relaxed) % 12 == 0;
             // Straight into the window, under what Slint draws next (the controls).
-            if let Err(e) = r.render(prev_fb, self.size.0 as i32, self.size.1 as i32, prev_fb == 0) { eprintln!("video: {e}"); }
+            // (or into the small picture, which has its top at the top)
+            let (fb, (w, h), flip) = match into { Some((fb, size)) => (fb, size, false), None => (prev_fb, self.size, prev_fb == 0) };
+            if let Err(e) = r.render(fb, w as i32, h as i32, flip) { eprintln!("video: {e}"); }
             if std::env::var("LUMEN_VIDEO_DEBUG").is_ok() { let e1 = gl.get_error(); if e0 != 0 || e1 != 0 { eprintln!("gl error before {e0:#x} after {e1:#x}"); } }
             if sample {
                 // 5×5 points over the middle of the screen
@@ -95,8 +129,8 @@ impl Surface {
                 } }
                 BRIGHTEST.store(best as u32, std::sync::atomic::Ordering::Relaxed);
             }
-            crate::fit::look(ui, gl, prev_fb, self.size);
-            if SHOOT.swap(false, std::sync::atomic::Ordering::Relaxed) { shoot(ui, gl, prev_fb, self.size); }
+            if !small { crate::fit::look(ui, gl, prev_fb, self.size); }
+            if !small && SHOOT.swap(false, std::sync::atomic::Ordering::Relaxed) { shoot(ui, gl, prev_fb, self.size); }
             if std::env::var("LUMEN_VIDEO_DEBUG").is_ok() {
                 let mut px = [0u8; 4];
                 gl.read_pixels((self.size.0 / 4) as i32, (self.size.1 / 2) as i32, 1, 1, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px)));
@@ -127,6 +161,7 @@ impl Surface {
 
     unsafe fn free(&mut self) {
         self.renderer = None;
+        self.drop_small();
         self.size = (0, 0);
     }
 }
@@ -170,7 +205,7 @@ pub fn install(ui: &AppWindow, mpv: Arc<Mpv>) {
                     let gl = unsafe { glow::Context::from_loader_function_cstr(|s| get_proc_address(s)) };
                     // mpv's renderer must exist before a file loads, so it is made as soon as GL is ready.
                     let renderer = renderer(&ui, &mpv, *get_proc_address);
-                    *surface.borrow_mut() = Some(Surface { gl, renderer, size: (0, 0) });
+                    *surface.borrow_mut() = Some(Surface { gl, renderer, size: (0, 0), small: None });
                     crate::player::window_back(&ui);
                 }
             }
@@ -188,17 +223,19 @@ pub fn install(ui: &AppWindow, mpv: Arc<Mpv>) {
                     }
                 }
                 let ps = ui.global::<PlayerState>();
-                if !ps.get_open() { return; }
+                let small = ps.get_small();
+                if !ps.get_open() && !small { return; }
                 if s.renderer.is_none() { return; }
                 let size = ui.window().size();
                 s.size = (size.width.max(2), size.height.max(2));
-                unsafe { s.draw(&ui) };
+                unsafe { s.draw(&ui, small) };
             }
             RenderingState::AfterRendering => { crate::mark("first picture"); crate::smooth::after(); crate::look::FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
             RenderingState::RenderingTeardown => {
                 // First: mpv turns the picture off for good when its renderer goes.
                 crate::player::window_gone();
                 if let Some(mut s) = surface.borrow_mut().take() { unsafe { s.free() }; }
+                ui.global::<PlayerState>().set_small_picture(slint::Image::default());
             }
             _ => {}
         }

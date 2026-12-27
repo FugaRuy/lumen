@@ -289,6 +289,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(switch("sponsorblock", "Skip sponsors (SponsorBlock)", "Jumps over sponsors, self-promotion and subscribe reminders, and cuts them from downloads", b("sponsorblock")));
             v.push(switch("calm_titles", "Calmer titles and pictures", "Without shouting and bait: from viewers (DeArrow, dearrow.ajay.app). The video's own title is under …more", b("calm_titles")));
             v.push(switch("show_dislikes", "Dislikes", "About how many: an estimate by Return YouTube Dislike (returnyoutubedislike.com)", b("show_dislikes")));
+            v.push(switch("yt_small", "Plays on when you go back", "Small, at the bottom, while you look for the next one. Off: it stops", l["yt_small"] != false));
             v.push(switch("yt_autoplay", "Autoplay", "Plays the next video when one ends", yt_autoplay()));
             v.push(action("yt-test", "Videos or songs start slowly?", "Tries every way to play one and shows how long each takes", "Test", false));
             "YouTube"
@@ -480,7 +481,7 @@ pub fn wire(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return };
         if crate::space::set(&k, on) { load(&ui); return; }
         shown(&ui, &k, |r| r.on = on);
-        if matches!(k.as_str(), "small_window" | "output_button" | "casting" | "yt_autoplay" | "music_goes_on") {
+        if matches!(k.as_str(), "small_window" | "yt_small" | "output_button" | "casting" | "yt_autoplay" | "music_goes_on") {
             keep(k.as_str(), json!(on));
             if k == "output_button" { crate::jvm::media_plain(!on); }
             if k == "casting" { crate::cast::apply(&ui); }

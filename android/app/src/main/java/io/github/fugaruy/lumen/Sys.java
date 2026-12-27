@@ -460,9 +460,10 @@ public final class Sys {
                     if (in == null) throw new java.io.IOException("empty");
                     copy(in, o);
                     out.append(out.length() == 0 ? "" : "\n").append(f.getAbsolutePath());
-                } catch (Exception e) { f.delete(); }
+                } catch (Exception e) { android.util.Log.w("Lumen", "a file from another app: " + e); f.delete(); }
             }
-            picked = out.length() == 0 ? "!Couldn't read that (is the phone full?)" : out.toString();
+            String done = out.length() == 0 ? "!Couldn't read that (is the phone full?)" : out.toString();
+            synchronized (Sys.class) { picked = done; }
         }, "picked").start();
     }
 
@@ -487,7 +488,7 @@ public final class Sys {
     }
 
     /** The chosen files' copies, one per line, once ("" = nothing yet, "~" = copying, "!…" = what went wrong). */
-    public static String pickedFile(Activity a) {
+    public static synchronized String pickedFile(Activity a) {
         String p = picked;
         if (!p.isEmpty()) picked = "";
         return p;

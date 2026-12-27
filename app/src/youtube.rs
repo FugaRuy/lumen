@@ -458,7 +458,9 @@ fn rest_of_list(ui: &AppWindow) {
 pub fn play(ui: &AppWindow, v: Value) { play_from(ui, v, None) }
 
 /// `at`: go on at this second (back from listening); without it, where you left off.
-pub fn play_from(ui: &AppWindow, v: Value, at: Option<f64>) {
+pub fn play_from(ui: &AppWindow, v: Value, at: Option<f64>) { crate::player::stays_small(false); begin(ui, v, at) }
+/// (the next one by itself stays as big as the last one was)
+fn begin(ui: &AppWindow, v: Value, at: Option<f64>) {
     let Some(engine) = engine() else { return };
     let id = v["id"].as_str().unwrap_or("").to_string();
     if id.is_empty() { return; }
@@ -597,7 +599,8 @@ pub fn play_next(ui: &AppWindow, by_user: bool) -> bool {
     rest_of_list(ui);
     show_queue(ui);
     let page = ui.global::<PlayerState>().get_page();
-    play(ui, v);
+    crate::player::stays_small(ui.global::<PlayerState>().get_small());
+    begin(ui, v, None);
     if !page { ui.global::<PlayerState>().set_page(false); crate::player::layout(ui); }
     true
 }
@@ -702,7 +705,7 @@ pub fn wire(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return };
         let (id, title) = with(|s| (s.current["channel_id"].as_str().unwrap_or("").to_string(), s.current["channel"].as_str().unwrap_or("").to_string()));
         if id.is_empty() { return; }
-        crate::player::close(&ui);
+        crate::player::make_small(&ui);
         open_page(&ui, "channel", &id, &title);
     });
     let w = ui.as_weak();
@@ -812,7 +815,7 @@ fn held(ui: &AppWindow, w: Which, i: i32) {
         "get" => crate::get::video(ui, &v, false),
         "listen" => { crate::player::close(ui); crate::music::play_video_sound(ui, v, 0.0); }
         "channel" => {
-            crate::player::close(ui);
+            crate::player::make_small(ui);
             open_page(ui, "channel", v["channel_id"].as_str().unwrap_or(""), v["channel"].as_str().unwrap_or(""));
         }
         "link" => {

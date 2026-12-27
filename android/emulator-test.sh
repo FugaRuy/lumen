@@ -250,7 +250,13 @@ shot 12-youtube-home
 tap $((W / 2)) $(DP 200) ; sleep 10
 shot 13-youtube-watch
 timeout 30 adb logcat -d -s Lumen:* | grep -iE "player|mpv|youtube|stream" | tail -15
-timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 2
+# Back: it plays on, small, in the bar at the bottom. Then its cross.
+timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 4
+shot 13b-small-video
+tap $((W / 2)) $((NAVY - $(DP 66) + $(DP 0))) ; sleep 3 ; shot 13c-big-again
+timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 3
+timeout 30 adb logcat -d -s Lumen:* | grep -iE "no small picture|video:" | tail -3
+tap $((W - $(DP 34) + $(DP 0))) $((NAVY - $(DP 66) + $(DP 0))) ; sleep 2 ; shot 13d-small-closed
 # Music → Home (YouTube Music)
 tap $((W / 10)) $NAVY ; sleep 8
 shot 14-music-home
@@ -505,7 +511,7 @@ HAND=$(timeout 30 adb shell "content query --uri content://media/external/video/
 if [ -n "$HAND" ]; then
   timeout 60 adb shell am start -W -n $MAIN -a android.intent.action.VIEW -d "content://media/external/video/media/$HAND" -t video/mp4 --grant-read-uri-permission >/dev/null ; sleep 8
   shot 23b-open-with
-  if curl -s -m 20 "$B/api/items?q=handed&limit=20" | grep -q "handed-over.mp4"; then ok "a video opened from another app plays in Lumen"; else warn "a video opened from another app didn't open"; timeout 30 adb logcat -d -s Lumen:* | tail -12; fi
+  if curl -s -m 20 "$B/api/items?q=handed&limit=20" | grep -q "handed-over.mp4"; then ok "a video opened from another app plays in Lumen"; else warn "a video opened from another app didn't open"; echo "items: $(curl -s -m 20 -w ' [%{http_code}]' "$B/api/items?q=handed&limit=20" | tail -c 400)"; echo "all: $(curl -s -m 20 "$B/api/items?section=*&limit=3" | head -c 600)"; timeout 30 adb logcat -d -s Lumen:* | grep -v s_gl | tail -12; fi
   timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1 ; timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 else warn "the phone didn't see the new video"; fi
 
@@ -521,9 +527,9 @@ timeout 60 adb push /tmp/harbour.epub "/sdcard/Download/harbour.epub" >/dev/null
 timeout 30 adb shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null 2>&1 ; sleep 2
 BOOK=$(timeout 30 adb shell "content query --uri content://media/external/file --projection _id:_data" | grep "harbour.epub" | sed 's/.*_id=\([0-9]*\).*/\1/' | head -1)
 if [ -n "$BOOK" ]; then
-  timeout 60 adb shell am start -W -n $MAIN -a android.intent.action.VIEW -d "content://media/external/file/$BOOK" -t application/epub+zip --grant-read-uri-permission >/dev/null ; sleep 9
+  timeout 60 adb shell am start -W -n $MAIN -a android.intent.action.VIEW -d "content://media/external/file/$BOOK" -t application/epub+zip --grant-read-uri-permission | grep -iE "error|exception|status" ; sleep 12
   shot 23c-open-book
-  if curl -s -m 20 "$B/api/items?section=book&q=Handed&limit=20" | grep -q "The Handed Harbour"; then ok "a book opened from another app is in the library"; else warn "a book opened from another app didn't arrive"; timeout 30 adb logcat -d -s Lumen:* | tail -12; fi
+  if curl -s -m 20 "$B/api/items?section=book&q=Handed&limit=20" | grep -q "The Handed Harbour"; then ok "a book opened from another app is in the library"; else warn "a book opened from another app didn't arrive"; echo "books: $(curl -s -m 20 -w ' [%{http_code}]' "$B/api/items?section=book&limit=20" | tail -c 400)"; timeout 30 adb logcat -d -s Lumen:* | grep -v s_gl | tail -20; fi
   timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1 ; timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 else warn "the phone didn't see the new book"; fi
 

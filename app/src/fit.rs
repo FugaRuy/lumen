@@ -68,7 +68,9 @@ fn scale(mode: usize, room: (f32, f32), aspect: f32, bars: (f32, f32)) -> (f32, 
 pub fn apply(ui: &AppWindow, m: &Mpv) {
     let ps = ui.global::<PlayerState>();
     let size = ui.window().size();
-    let (w, h) = (size.width as f32, size.height as f32);
+    // (small, in the bar: that picture is its screen)
+    let small = ps.get_small();
+    let (w, h) = if small { let s = crate::video::small_size(ui); (s.0 as f32, s.1 as f32) } else { (size.width as f32, size.height as f32) };
     if w < 2.0 || h < 2.0 { return; }
     let (dw, dh) = (m.get_f64("dwidth").unwrap_or(0.0) as f32, m.get_f64("dheight").unwrap_or(0.0) as f32);
     let page = ps.get_page();
@@ -87,7 +89,7 @@ pub fn apply(ui: &AppWindow, m: &Mpv) {
     S.with_borrow_mut(|s| {
         // (a watch page shows the video as it is; beside a panel all of it is there, never stretched)
         let less = room.w < w - 1.0 || room.h < h - 1.0;
-        let (mode, bars) = if page { (0, (0.0, 0.0)) } else { (if less { 0 } else { s.mode }, s.bars) };
+        let (mode, bars) = if page || small { (0, (0.0, 0.0)) } else { (if less { 0 } else { s.mode }, s.bars) };
         let (sx, sy) = if dw > 0.0 && dh > 0.0 { scale(mode, (room.w, room.h), dw / dh, bars) } else { (1.0, 1.0) };
         set.push(("video-scale-x", format!("{sx:.4}")));
         set.push(("video-scale-y", format!("{sy:.4}")));

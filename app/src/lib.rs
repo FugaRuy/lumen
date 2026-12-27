@@ -377,6 +377,7 @@ fn picked_now(ui: &AppWindow, p: jvm::Picked) {
         jvm::Picked::Failed(e) => return toast(ui.as_weak(), e),
         jvm::Picked::Files(what, files) => (what, files),
     };
+    eprintln!("files for “{what}”: {}", files.len());
     match what.as_str() {
         "open" => opened(ui, files),
         "subtitle" => if let Some(f) = files.into_iter().next() { player::subs::picked(ui, f) },
@@ -536,7 +537,7 @@ mod tests {
             let l = line.trim();
             if !l.starts_with("if ") { continue; }
             let Some(what) = l.split(": ").find_map(|p| { let n = p.split([' ', '{']).next()?; (p.contains('{') && n.chars().next()?.is_ascii_uppercase()).then_some(n) }) else { continue };
-            if !["Rectangle", "MiniPlayer", "CastBar", "YtWatchPanel", "Label", "SpaceScreen", "WelcomeScreen", "ListenScreen"].contains(&what) && !drawn.contains(&what) { drawn.push(what); }
+            if !["Rectangle", "MiniPlayer", "SmallVideo", "CastBar", "YtWatchPanel", "Label", "SpaceScreen", "WelcomeScreen", "ListenScreen"].contains(&what) && !drawn.contains(&what) { drawn.push(what); }
         }
         // (a title page is drawn above these, but makes way for them: they're opened from it)
         let back: Vec<&str> = super::BACK.iter().map(|b| b.0).rev().collect();
