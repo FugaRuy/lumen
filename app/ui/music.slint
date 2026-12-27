@@ -1236,6 +1236,8 @@ export component MiniPlayer inherits Rectangle {
                 background: NowState.tint-ink.with-alpha(0.14);
                 if NowState.has-cover: Image { source: NowState.cover; width: parent.width; height: parent.height; image-fit: cover; }
                 if NowState.kind == "video": Rectangle { background: #00000070; Image { source: Icons.headphones; width: 22px; height: 22px; colorize: #ffffff; } }
+                // (no cover: a sign of what it is, not an empty block)
+                if !NowState.has-cover && NowState.kind != "video": Image { source: NowState.kind == "book" ? Icons.menu-book-fill : Icons.podcasts; width: 20px; height: 20px; colorize: NowState.tint-ink; }
             }
             if NowState.kind == "": SquareArt { width: root.art; height: root.art; y: (root.h - root.art) / 2; corner: 12px; image: NowState.cover; has-image: NowState.has-cover; paper: NowState.tint-ink.with-alpha(0.14); ink: NowState.tint-ink; }
             VerticalLayout {
@@ -1243,7 +1245,7 @@ export component MiniPlayer inherits Rectangle {
                 horizontal-stretch: 1;
                 spacing: 1px;
                 Label { text: NowState.title; font-size: 15px; font-weight: Type.medium; color: NowState.tint-ink; overflow: elide; }
-                if NowState.artist != "" || CastState.on: Label { text: CastState.on && CastState.sound ? "On " + CastState.device : NowState.artist; font-size: 13px; color: NowState.tint-ink.with-alpha(0.84); overflow: elide; }
+                if NowState.artist != "" || NowState.chapter != "" || CastState.on: Label { text: CastState.on && CastState.sound ? "On " + CastState.device : NowState.artist != "" ? NowState.artist : NowState.chapter; font-size: 13px; color: NowState.tint-ink.with-alpha(0.84); overflow: elide; }
             }
             IconButton { icon: NowState.playing ? Icons.pause-fill : Icons.play-arrow-fill; icon-size: 30px; ink: NowState.tint-ink; y: (root.h - 48px) / 2; clicked => { NowState.toggle(); } }
             if NowState.kind == "": IconButton { icon: Icons.skip-next-fill; icon-size: 28px; ink: NowState.tint-ink; y: (root.h - 48px) / 2; clicked => { NowState.next(); } }

@@ -675,4 +675,22 @@ What to keep to from now on:
 - **Mihon backups** (`src/mihon.rs`): the format is Mihon's own (`data/backup/models` in its code). AniList's score is 0 to 100 there.
   The stores in it are only added after a yes, and so are the sources (`/api/ext/waiting`, `manga::offer_sources`).
 - **Casting**: `Now.picture` says whether there's a screen; a video opened while a speaker plays, plays here (`cast::makes_way`).
+- **Asked again** (`src/again.rs`): `.again()` on a request that broke off. Not where there's a loop of its own (msrc.rs, pictures).
+- **Taps** (`patches/slint.py`): a finger that moved more than 24 dp doesn't tap. The manga pager moves with the finger (`turn/there/rest`).
+- **The small player** stands under every page: the `pages` container in app.slint gives `bar/foot/under`. A new page belongs in there, in
+  `covered` and in `BACK` (three tests look at that).
+- **Another order** (music.slint `Sorter`): it lies over the right edge of the list, so a quick pull moves the song and doesn't scroll.
+  Use `Touch.tick()` there: `Touch.felt()` ends the touch on purpose (for sheets). `Player` keeps `queue` in step with `order` (`in_step`).
+- **After the last song** (`goes_on`): songs like it, local key `music_goes_on`; not on mobile data after downloaded songs.
+- **What's here** (`export::here`, `/api/storage/here`): everything on the phone by show. Files you brought in have `own: false`: no bin.
+- **On its side** (`Room.low` in components.slint, 384 dp high): TopBar takes the page's `words` instead of its title; small player 54 dp.
+- **Pictures of a list**: `images::several` (six at a time, stops when its page is gone). Don't write a loop that waits for each one.
+- **Time**: `lumen::clock::Since`, not `Instant`, for anything longer than a moment: `Instant` stands still while the phone sleeps. The
+  private space, links of films and videos, and lists that get old go by it.
+- **Back after a while** (`again::left/returned`): after half an hour the tab looks again; the YouTube list after an hour (three when
+  you're halfway down it).
+- **Subtitles under the picture** (`fit.rs` `under/up`): margins of the screen plus `sub-pos`; the ones with a look of their own stay.
+- **Books**: `epub_info` keeps the last four books; never open the zip per chapter. `own::add_books` tells what's wrong with a file.
+- **Building here**: rustc for the app needs almost 6 GB, more than there is room for. `codegen-units=256`, no overflow checks and no
+  debug info get it through. The generated Slint code is 44 MB: a component used in many places makes it bigger everywhere.
 

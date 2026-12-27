@@ -1,26 +1,19 @@
 What's new in Lumen, for the screen after an update and for the download page. One line each, newest version only.
 
-- Nothing in a list is left out any more: all your songs, and all videos of a channel or podcast. It used to stop at 3,000 and 2,000
-- YouTube playlists play on after their first 100 videos, and you see what comes next. Long YouTube Music playlists open right away
-- Every tab, list and settings page stays where you left it. YouTube's home and your songs are there as soon as Lumen opens
-- Scrolling: Lumen only makes the rows and pictures you see, and no longer draws what lies under a page
-- Subtitles: Lumen finds them online by itself. Subtitle button → Find more, or choose a file of your own
-- A video that stood still at 99 % plays on. The next episode of a finished torrent starts, and a deleted episode can be downloaded again
-- Downloads go on in the background without Android's limit of 6 hours a day. Waiting for Wi-Fi no longer uses battery
-- When your phone is full, downloads wait for room instead of failing. A song or chapter doesn't have to wait behind a film
-- A damaged library repairs itself, or comes back from a copy that Lumen makes every day
-- Other apps on your phone can't reach your library any more
-- Your list in Watch: hold a poster, or tap the bookmark on its page, to keep it for later
-- Open or share videos, songs and books to Lumen from any app
-- Lock screen: like a song with the heart, swipe the card away, tap it to open the player
-- Books: slanted and bold words, footnotes in a card over the page, and links with a way back
-- Tracking: status, chapters and score of AniList and MyAnimeList in the three dots of a manga. Titles are found by themselves
-- AniList and MyAnimeList: their new return address is lumen://track/anilist and lumen://track/mal. Change it once in your app on their site
-- Manga stores: a button to look for updates now, and a site's "are you a person" page opens right from the search
-- Episodes say when they come out, and only count as new from that minute. Days change at midnight again
-- With the phone on its side, the tabs stand at the left, so more fits
-- Battery: Lumen rests when nothing plays and when it's not on the screen
-- Text and buttons follow the text size of your phone, or the size you choose (Settings, Colours and size)
-- Playing a podcast or a link doesn't download it any more. Only the download button does
-- Sleep timer: stops at the end of the chapter too, gets softer at the end, and you see that it's on
-- A Mihon backup brings its sources along: Lumen shows which ones your manga need, and installs them when you say so
+- Music: put songs in another order. In "Up next" and in your playlists you pull them up or down. Taking one out has an Undo
+- Music plays on when a list is over, with songs like the last one. The switch is under "Up next" and in Settings, Music
+- Storage: tap Videos, Manga, Books or Music to see everything of that kind on your phone, by show, with a bin for one episode or all of it
+- The private space always asks for its code after your phone has slept. It could stay open before
+- Covers come in much faster: six at a time instead of one after another
+- Subtitles can stand under the picture, in the black, when you hold the phone upright (Subtitles, How they look, Where)
+- Phone on its side: the tabs stand next to the buttons and the small player is lower, so you see much more of the page
+- Manga: pages follow your finger and turn with a swipe. A swipe is never taken for a tap any more, in the whole app
+- Books: a novel with thousands of chapters opens at once. A book from another app opens right away with "Open with Lumen"
+- A bad connection: what breaks off is asked again at once, and Lumen no longer says "sign in" when only the connection failed
+- The small player stands under every page, not only under the tabs. With an audiobook it says which chapter you hear
+- Episodes: the list opens at the one you're in, and one that isn't out yet says when it comes
+- Come back after a while and the page is fresh: no more videos of yesterday
+- "Not now" at the YouTube sign-in means not this week, instead of every time you open Lumen
+- Your own songs in the music search show that they're on your phone, and can be downloaded
+- Search fields have a cross to empty them. "Add to playlist" shows the lists you used last at the top
+- Without internet, a row shows only what's really on your phone

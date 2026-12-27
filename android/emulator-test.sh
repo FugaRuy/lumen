@@ -509,6 +509,24 @@ if [ -n "$HAND" ]; then
   timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1 ; timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 else warn "the phone didn't see the new video"; fi
 
+# A book from a file app: in the library, and open at once.
+python3 - <<'EOF'
+import zipfile
+z = zipfile.ZipFile("/tmp/harbour.epub", "w"); z.writestr("mimetype", "application/epub+zip")
+z.writestr("META-INF/container.xml", '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+z.writestr("c.opf", '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>The Handed Harbour</dc:title></metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>')
+z.writestr("a.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>The quay</h1>' + "<p>The harbour was quiet, and nobody had lit the lamp.</p>" * 30 + "</body></html>"); z.close()
+EOF
+timeout 60 adb push /tmp/harbour.epub "/sdcard/Download/harbour.epub" >/dev/null
+timeout 30 adb shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null 2>&1 ; sleep 2
+BOOK=$(timeout 30 adb shell "content query --uri content://media/external/file --projection _id:_data" | grep "harbour.epub" | sed 's/.*_id=\([0-9]*\).*/\1/' | head -1)
+if [ -n "$BOOK" ]; then
+  timeout 60 adb shell am start -W -n $MAIN -a android.intent.action.VIEW -d "content://media/external/file/$BOOK" -t application/epub+zip --grant-read-uri-permission >/dev/null ; sleep 9
+  shot 23c-open-book
+  if curl -s -m 20 "$B/api/items?section=book&q=Handed&limit=20" | grep -q "The Handed Harbour"; then ok "a book opened from another app is in the library"; else warn "a book opened from another app didn't arrive"; timeout 30 adb logcat -d -s Lumen:* | tail -12; fi
+  timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1 ; timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
+else warn "the phone didn't see the new book"; fi
+
 # Signing in to YouTube: the question, and Google's page in its own window (nobody signs in here).
 timeout 60 adb shell "am start -W -n $MAIN -a news --es news '{\"to\":\"sign-in\"}'" >/dev/null ; sleep 4
 shot 26-sign-in-question
