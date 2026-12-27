@@ -1,11 +1,11 @@
 //! "Tracking" of a manga or show (app/ui/track.slint): its status, progress and score on AniList and MyAnimeList, and which
 //! title it is there. Titles with the very same name are found by themselves (src/track.rs of the engine, `find_itself`).
+use crate::model;
 use crate::{AppWindow, TrackHit, TrackState, TrackSvc};
 use serde_json::{json, Value};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 
 #[derive(Default)]
 struct St { source: i64, kind: String, links: Vec<Value>, services: Vec<(String, String)>, found: Vec<Value>, turn: u64 }
@@ -75,9 +75,9 @@ fn show(ui: &AppWindow, v: &Value, turn: u64, more: bool) {
     }).map(|r: TrackSvc| now.iter().find(|n| n.link == r.link).cloned().unwrap_or(r)).collect();
     with(|s| { s.links = links; s.services = services; s.kind = if manga { "manga" } else { "anime" }.into(); });
     t.set_unit(if manga { "Chapters read" } else { "Episodes watched" }.into());
-    t.set_statuses(ModelRc::from(Rc::new(VecModel::from([if manga { "Reading" } else { "Watching" }, "Finished", "Paused", "Dropped", "Planned"].map(slint::SharedString::from).to_vec()))));
+    t.set_statuses(model([if manga { "Reading" } else { "Watching" }, "Finished", "Paused", "Dropped", "Planned"].map(slint::SharedString::from).to_vec()));
     t.set_busy(more);
-    t.set_services(ModelRc::from(Rc::new(VecModel::from(rows))));
+    t.set_services(model(rows));
 }
 
 fn search(ui: &AppWindow) {
@@ -101,7 +101,7 @@ fn search(ui: &AppWindow) {
                 Ok(v) => {
                     let l = v.as_array().cloned().unwrap_or_default();
                     if l.is_empty() { t.set_note(format!("Nothing there called “{q}”. Try the Japanese name, or fewer words.").into()); }
-                    t.set_hits(ModelRc::from(Rc::new(VecModel::from(l.iter().map(hit).collect::<Vec<_>>()))));
+                    t.set_hits(model(l.iter().map(hit).collect::<Vec<_>>()));
                     with(|s| s.found = l);
                 }
                 Err(e) => t.set_note(lumen::words::clear(&e.to_string()).into()),

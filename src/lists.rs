@@ -33,7 +33,7 @@ pub fn read(name: &str, bytes: &[u8]) -> Result<Vec<List>> {
             let inner = f.name().replace('\\', "/");
             if f.is_dir() || inner.contains("__MACOSX/") || ![".csv", ".tsv", ".m3u", ".m3u8", ".txt"].iter().any(|e| inner.to_lowercase().ends_with(e)) { continue; }
             let mut b = vec![];
-            if std::io::Read::read_to_end(&mut std::io::Read::take(f, 20 << 20), &mut b).is_err() { continue; }
+            if std::io::Read::read_to_end(&mut std::io::Read::take(f, 20 << 20), &mut b).is_err() || b.starts_with(b"PK\x03\x04") { continue; }
             if let Ok(l) = read(inner.rsplit('/').next().unwrap_or(&inner), &b) { out.extend(l); }
         }
     } else {
@@ -242,10 +242,9 @@ pub fn add(app: &App, lists: Vec<List>) -> Result<Vec<Value>> {
 /// A playlist behind a link, as one of your own. (An album, a song or another site: `music::add`.)
 pub async fn from_link(app: &App, url: &str) -> Result<Option<Value>> {
     if let Some((kind, id)) = crate::music::spotify_ref(url).filter(|r| r.0 == "playlist") {
-        let (name, cover, tracks) = crate::music::spotify_tracks(app, &kind, &id).await?;
+        let (name, _, tracks) = crate::music::spotify_tracks(app, &kind, &id).await?;
         // Its page only ever shows the first hundred.
         let part = tracks.len() == 100;
-        let _ = cover;
         let songs = tracks.into_iter().map(|t| Line { at: t.url.split('|').next().unwrap_or("").to_string(), title: t.title, artist: t.artist, album: t.album, seconds: t.duration, thumb: String::new() }).collect();
         let mut v = add(app, vec![List { name, songs }])?.remove(0);
         v["part"] = json!(part);

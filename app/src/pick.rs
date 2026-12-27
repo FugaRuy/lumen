@@ -1,8 +1,9 @@
 //! "Pick for me" (src/pick.rs of the engine draws the cards and which one it will be; the strip on the screen only shows it).
+use crate::model;
 use crate::{images, AppWindow, PickCard, PickState};
 use serde_json::{json, Value};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
-use std::{cell::RefCell, rc::Rc};
+use slint::{ComponentHandle, Model, ModelRc};
+use std::cell::RefCell;
 
 #[derive(Default)]
 struct St { cards: Vec<Value>, gen: u64, next: Option<Value>, used: bool }
@@ -43,7 +44,7 @@ fn show(ui: &AppWindow, v: Value) {
     let s = |c: &Value, k: &str| c[k].as_str().unwrap_or("").to_string();
     p.set_pick(v["pick"].as_i64().unwrap_or(0) as i32);
     p.set_at(0); p.set_landed(false);
-    p.set_cards(ModelRc::from(Rc::new(VecModel::from(cards.iter().map(|c| PickCard { title: s(c, "title").into(), sub: s(c, "sub").into(), because: s(c, "because").into(), why: s(c, "why").into(), image: Default::default(), has_image: false }).collect::<Vec<_>>()))));
+    p.set_cards(model(cards.iter().map(|c| PickCard { title: s(c, "title").into(), sub: s(c, "sub").into(), because: s(c, "because").into(), why: s(c, "why").into(), image: Default::default(), has_image: false }).collect::<Vec<_>>()));
     let gen = with(|x| { x.gen += 1; x.cards = cards.clone(); x.used = false; x.gen });
     let Some(engine) = crate::ENGINE.get().cloned() else { return };
     let (w, f, square) = (ui.as_weak(), ui.window().scale_factor(), p.get_kind() == 2);

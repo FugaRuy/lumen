@@ -7,11 +7,11 @@ pub mod menu;
 #[path = "subs.rs"]
 pub mod subs;
 
+use crate::model;
 use crate::mpv::{Event, Mpv};
 use crate::{AppWindow, PlayerState, Track};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc};
 use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::Relaxed};
 use parking_lot::Mutex;
 use std::sync::{Arc, OnceLock};
@@ -563,7 +563,7 @@ pub fn make_big(ui: &AppWindow) {
 }
 
 /// The bar in one piece: no chapters (yet).
-fn whole_bar(ps: &PlayerState) { ps.set_pieces(ModelRc::from(Rc::new(VecModel::from(vec![crate::Piece { a: 0.0, b: 1.0 }])))); }
+fn whole_bar(ps: &PlayerState) { ps.set_pieces(model(vec![crate::Piece { a: 0.0, b: 1.0 }])); }
 
 /// Shows an error in the open player.
 pub fn fail(ui: slint::Weak<AppWindow>, msg: String) {
@@ -1089,7 +1089,7 @@ fn start_polling(ui: &AppWindow) {
             at.dedup_by(|b, a| *b - *a < 0.004);
             if at.is_empty() { ps.set_has_chapters(false); }
             let ends = at.iter().copied().chain([1.0]);
-            ps.set_pieces(ModelRc::from(Rc::new(VecModel::from([0.0].into_iter().chain(at.iter().copied()).zip(ends).map(|(a, b)| crate::Piece { a, b }).collect::<Vec<_>>()))));
+            ps.set_pieces(model([0.0].into_iter().chain(at.iter().copied()).zip(ends).map(|(a, b)| crate::Piece { a, b }).collect::<Vec<_>>()));
         }
         // The intro, a recap, the ending.
         if loaded {

@@ -2,6 +2,7 @@
 //! results as you type, and title pages (shared with library shows) with one-tap
 //! "play the best stream" and downloads.
 
+use crate::model;
 use crate::images::{self, Slot};
 use crate::{AppWindow, Card, DetailState, Episode, SearchState, Shelf};
 use serde_json::{json, Value};
@@ -482,7 +483,7 @@ fn open_page(ui: &AppWindow, m: Meta, from: Option<i64>) {
             let have_map: HashMap<String, Value> = have.as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
             // start at the season you go on in
             let start = next_season(&videos, &have_map).and_then(|s| seasons.iter().position(|x| *x == s)).or_else(|| seasons.iter().position(|s| videos.iter().any(|v| v["season"].as_i64() == Some(*s) && !have_map.get(v["id"].as_str().unwrap_or("")).is_some_and(|h| h["watched"] == true)))).unwrap_or(0);
-            ds.set_seasons(ModelRc::from(Rc::new(VecModel::from(seasons.iter().map(|s| SharedString::from(season_label(*s))).collect::<Vec<_>>()))));
+            ds.set_seasons(model(seasons.iter().map(|s| SharedString::from(season_label(*s))).collect::<Vec<_>>()));
             ds.set_season(start as i32);
             ds.set_loading(false);
             crate::detail::with_title(|t| { t.videos = videos; t.seasons = seasons; t.have = have_map; t.poster = poster_ui; });
@@ -553,7 +554,7 @@ pub fn show_season(ui: &AppWindow, i: usize) {
             image: Default::default(), has_image: false,
         }
     }).collect();
-    ui.global::<DetailState>().set_episodes(ModelRc::from(Rc::new(VecModel::from(eps))));
+    ui.global::<DetailState>().set_episodes(model(eps));
     let w = ui.as_weak();
     let size = ((114.0 * scale) as u32, (64.0 * scale) as u32);
     let thumbs: Vec<_> = list.iter().enumerate().filter_map(|(row, (_, v, _))| Some((row, v["thumbnail"].as_str()?.to_string(), size, Slot::Shaped))).collect();
@@ -999,8 +1000,8 @@ fn show_sources(ui: &AppWindow) {
     for (key, status, pct) in crate::get::of_title(&vid) {
         for i in items.iter_mut().filter(|i| crate::get::same_source(&i.key, &key)) { i.status = status.into(); i.pct = pct; }
     }
-    ds.set_src_filters(ModelRc::from(Rc::new(VecModel::from(filters.into_iter().map(SharedString::from).collect::<Vec<_>>()))));
-    ds.set_sources(ModelRc::from(Rc::new(VecModel::from(items))));
+    ds.set_src_filters(model(filters.into_iter().map(SharedString::from).collect::<Vec<_>>()));
+    ds.set_sources(model(items));
     ds.set_src_total(total as i32);
 }
 

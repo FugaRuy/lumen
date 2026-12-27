@@ -1,12 +1,12 @@
 //! "My sources": which of them work, how fast, and what to do about the ones that don't (src/probe.rs does the testing).
 
+use crate::model;
 use crate::{menu, AppWindow, Icons, TestRow, TestState, TestStep};
 use futures::StreamExt;
 use serde_json::{json, Value};
-use slint::{ComponentHandle, Image, ModelRc, VecModel};
+use slint::{ComponentHandle, Image};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 
 /// How many are tested at the same time.
 const AT_ONCE: usize = 3;
@@ -22,7 +22,6 @@ thread_local! {
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
 fn enc(s: &str) -> String { crate::music::enc(s) }
-fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> { ModelRc::from(Rc::new(VecModel::from(v))) }
 fn secs(x: f64) -> String { if x < 9.95 { format!("{x:.1} s") } else { format!("{x:.0} s") } }
 
 pub fn open(ui: &AppWindow) {

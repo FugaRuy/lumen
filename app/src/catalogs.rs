@@ -1,9 +1,9 @@
 //! Book catalogs (OPDS): sections inside sections, books you read or keep.
+use crate::model;
 use crate::{AppWindow, CatRow, CatalogState};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
-use std::rc::Rc;
 
 /// One page on the way in: its address, name, what's on it, and where it goes on.
 #[derive(Clone, Default)]
@@ -68,7 +68,7 @@ fn show(ui: &AppWindow) {
     let Some(l) = with(|x| { x.asked.clear(); x.levels.last().cloned() }) else { return };
     c.set_title(l.title.as_str().into());
     if l.entries.is_empty() { c.set_note("Nothing here".into()); }
-    c.set_rows(ModelRc::from(Rc::new(VecModel::from(l.entries.iter().map(row).collect::<Vec<_>>()))));
+    c.set_rows(model(l.entries.iter().map(row).collect::<Vec<_>>()));
     pictures(ui, 0);
 }
 

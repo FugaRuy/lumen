@@ -1,6 +1,7 @@
 //! A show / movie / channel / podcast page: cover, Play or Continue, Download, follow, seasons and
 //! episodes with their download state (kept up to date while the page is open).
 
+use crate::model;
 use crate::images::{self, Slot};
 use crate::{AppWindow, DetailState, Episode};
 use lumen::db::{Item, ItemQuery};
@@ -156,7 +157,7 @@ fn turn(ui: &AppWindow) {
         Some((p.groups.iter().map(|g| SharedString::from(g.0.as_str())).collect::<Vec<_>>(), resume_label(&p.items)))
     });
     let Some((names, label)) = names else { return };
-    if !names.is_empty() { ds.set_seasons(ModelRc::from(Rc::new(VecModel::from(names)))); ds.set_season(0); }
+    if !names.is_empty() { ds.set_seasons(model(names)); ds.set_season(0); }
     ds.set_resume_label(label.into());
     show_season(ui, ds.get_season().max(0) as usize);
 }
@@ -183,7 +184,7 @@ fn show_library(ui: &AppWindow, src: lumen::db::Source, inside: Inside) {
     ds.set_has_cover(false);
     ds.set_has_backdrop(false);
     let names: Vec<SharedString> = if groups.is_empty() { seasons.iter().map(|s| SharedString::from(season_name(*s))).collect() } else { groups.iter().map(|g| g.0.as_str().into()).collect() };
-    ds.set_seasons(ModelRc::from(Rc::new(VecModel::from(names))));
+    ds.set_seasons(model(names));
     ds.set_square(talk);
     let feed = matches!(src.kind.as_str(), "feed" | "podcast" | "channel");
     ds.set_can_sift(items.len() > 12 && src.kind != "movie");

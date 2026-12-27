@@ -1,5 +1,6 @@
 //! What's in the player's panels (app/ui/playpanel.slint) and what a tap in them does; and what comes before and after
 //! this video. A part of player.rs: it uses everything in there.
+use crate::model;
 use super::*;
 use crate::PanelState;
 use serde_json::Value;
@@ -61,7 +62,7 @@ pub fn show(ui: &AppWindow) {
         s.set_put(s.get_put() + 1);
     }
     // (also when some come in or go: a new list would lose the tap that's under your finger)
-    if ps.get_sheet() != kind.as_str() { s.set_rows(ModelRc::from(Rc::new(VecModel::from(rows)))); }
+    if ps.get_sheet() != kind.as_str() { s.set_rows(model(rows)); }
     else if let Some(m) = crate::downloads::update_rows(old, rows) { s.set_rows(m); }
     ps.set_sheet(kind.into());
     layout(ui);
@@ -72,7 +73,7 @@ pub fn tick(ui: &AppWindow) {
     if live && !ui.global::<PlayerState>().get_sheet().is_empty() { show(ui); }
 }
 
-fn list(l: &[&str]) -> ModelRc<SharedString> { ModelRc::from(Rc::new(VecModel::from(l.iter().map(|x| SharedString::from(*x)).collect::<Vec<_>>()))) }
+fn list(l: &[&str]) -> ModelRc<SharedString> { model(l.iter().map(|x| SharedString::from(*x)).collect::<Vec<_>>()) }
 
 // ---------------------------------------------------------------- the rows
 

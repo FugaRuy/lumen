@@ -1,12 +1,12 @@
 //! "Add a link": YouTube and other sites (yt-dlp), podcast feeds, magnet / .torrent links,
 //! and picture galleries (gallery-dl).
 
+use crate::model;
 use crate::images::{self, Slot};
 use crate::{AddState, AppWindow, Pick};
 use serde_json::{json, Value};
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString};
 use std::cell::RefCell;
-use std::rc::Rc;
 
 /// What the last look-up found.
 enum Found {
@@ -256,7 +256,7 @@ fn show_media(a: &AddState, v: Value, settings: &Value) {
         Pick { title: e["title"].as_str().unwrap_or("").into(), sub: s.join(" · ").into(), selected: !have || entries.len() == 1, have }
     }).collect();
     a.set_picked(picks.iter().filter(|p| p.selected).count() as i32);
-    a.set_picks(ModelRc::from(Rc::new(VecModel::from(picks))));
+    a.set_picks(model(picks));
     // Qualities from the settings' presets; podcasts default to audio.
     let presets = settings["presets"].as_array().cloned().unwrap_or_default();
     let default = settings["default_preset"].as_str().unwrap_or("best");
@@ -265,7 +265,7 @@ fn show_media(a: &AddState, v: Value, settings: &Value) {
     let want = if all_audio || kind == "feed" { "audio" } else { default };
     a.set_quality(ids.iter().position(|i| i == want).unwrap_or(0) as i32);
     PRESETS.with(|p| *p.borrow_mut() = ids);
-    a.set_qualities(ModelRc::from(Rc::new(VecModel::from(names))));
+    a.set_qualities(model(names));
     a.set_can_follow(kind != "single" || entries.len() > 1);
     a.set_follow(kind == "feed");
     a.set_mode("media".into());
@@ -284,7 +284,7 @@ fn show_torrent(a: &AddState, v: Value) {
         Pick { title: path.rsplit('/').next().unwrap_or(path).into(), sub: s.join(" · ").into(), selected: f["selected"] == true, have: false }
     }).collect();
     a.set_picked(picks.iter().filter(|p| p.selected).count() as i32);
-    a.set_picks(ModelRc::from(Rc::new(VecModel::from(picks))));
+    a.set_picks(model(picks));
     a.set_mode("torrent".into());
     FOUND.with(|f| *f.borrow_mut() = Found::Torrent(v));
 }

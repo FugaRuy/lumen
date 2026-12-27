@@ -1,11 +1,11 @@
 //! Settings screen: playback, downloads, music, reading, torrents, add-ons, tracking, appearance, about.
 //! Rows are built here from the engine's settings; changes are saved straight away.
 
+use crate::model;
 use crate::{AppWindow, SetRow, SetTile, SettingsState};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
 
 thread_local! {
     static CUR: RefCell<Value> = const { RefCell::new(Value::Null) };
@@ -63,7 +63,7 @@ fn r(key: &str, kind: &str, title: &str, sub: &str) -> SetRow {
 pub fn header(t: &str) -> SetRow { r("", "header", t, "") }
 pub fn switch(key: &str, title: &str, sub: &str, on: bool) -> SetRow { SetRow { on, ..r(key, "switch", title, sub) } }
 fn choice(key: &str, title: &str, sub: &str, value: &str, options: &[&str]) -> SetRow {
-    SetRow { value: value.into(), options: ModelRc::from(Rc::new(VecModel::from(options.iter().map(|o| SharedString::from(*o)).collect::<Vec<_>>()))), ..r(key, "choice", title, sub) }
+    SetRow { value: value.into(), options: model(options.iter().map(|o| SharedString::from(*o)).collect::<Vec<_>>()), ..r(key, "choice", title, sub) }
 }
 pub fn choice_row(key: &str, title: &str, sub: &str, value: &str, options: &[String]) -> SetRow { let o: Vec<&str> = options.iter().map(|x| x.as_str()).collect(); choice(key, title, sub, value, &o) }
 /// "96": the number in the name of the file it was installed from.
@@ -148,7 +148,7 @@ pub fn page(key: &str, icon: slint::Image, title: &str, sub: &str) -> SetRow {
 /// A group of icons in a row; the last ones of a group that isn't full leave room.
 fn tiles(title: &str, l: Vec<SetRow>) -> SetRow {
     let l: Vec<SetTile> = l.into_iter().map(|p| SetTile { key: p.key, title: p.title, sub: p.sub, icon: p.icon, tab: p.tab, on: p.on }).collect();
-    SetRow { tiles: ModelRc::from(Rc::new(VecModel::from(l))), ..r("", "tiles", title, "") }
+    SetRow { tiles: model(l), ..r("", "tiles", title, "") }
 }
 
 pub use page as page_row;
@@ -860,7 +860,7 @@ fn shown(ui: &AppWindow, key: &str, f: impl Fn(&mut SetRow)) {
 /// The rows of a page that's already there: only what changed is made anew, so a switch slides over instead of being replaced.
 fn put_rows(ss: &SettingsState, new: Vec<SetRow>) {
     let old = ss.get_rows();
-    let Some(m) = old.as_any().downcast_ref::<VecModel<SetRow>>() else { ss.set_rows(ModelRc::from(Rc::new(VecModel::from(new)))); return };
+    let Some(m) = old.as_any().downcast_ref::<VecModel<SetRow>>() else { ss.set_rows(model(new)); return };
     let same = |a: &SetRow, b: &SetRow| a.kind == b.kind && a.key == b.key && (!a.key.is_empty() || a.title == b.title);
     let was: Vec<SetRow> = m.iter().collect();
     let head = was.iter().zip(&new).take_while(|(a, b)| same(a, b)).count();
@@ -926,7 +926,7 @@ fn load(ui: &AppWindow) {
             }
             DEEP.set(deep);
             ss.set_title(title.into());
-            if same { put_rows(&ss, rows); } else { ss.set_rows(ModelRc::from(Rc::new(VecModel::from(rows)))); ss.set_put(ss.get_put() + 1); }
+            if same { put_rows(&ss, rows); } else { ss.set_rows(model(rows)); ss.set_put(ss.get_put() + 1); }
             // Seen now; the marks stay until the list is opened again.
             if here == "news" { lumen::news::mark_seen(&engine2.app); crate::news::bell(&ui); }
         });

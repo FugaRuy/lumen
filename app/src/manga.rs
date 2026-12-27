@@ -1,6 +1,7 @@
 //! Manga extras: the sources and categories pages in Settings → Manga, Mihon backups, search in
 //! every source at once, and moving a series to another source.
 
+use crate::model;
 use crate::images::{self, Slot};
 use crate::settings::{action, header, info, page_row, switch, text};
 use crate::{AppWindow, FindState, PageState, Row, SetRow, SettingsState};
@@ -312,7 +313,7 @@ pub fn choose_cats(ui: &AppWindow) {
                 Row { id: cid as i32, title: s(c, "name").into(), read: mine.contains(&cid), ..Default::default() }
             }).collect();
             let ps = ui.global::<PageState>();
-            ps.set_cats(ModelRc::from(Rc::new(VecModel::from(rows))));
+            ps.set_cats(model(rows));
             ps.set_picking_cats(true);
         });
     });
@@ -462,7 +463,7 @@ fn show_found(w: &slint::Weak<AppWindow>, engine: &std::sync::Arc<lumen::Embedde
             all.push(Row { id: all.len() as i32, title: s(it, "title").into(), sub: SharedString::from(name.as_str()), badge: if it["in_library"] == true && it["mine"] != true { "In library".into() } else { "".into() }, ..Default::default() });
             FOUND.with(|f| f.borrow_mut().push((id.clone(), it.clone())));
         }
-        ui.global::<FindState>().set_results(ModelRc::from(Rc::new(VecModel::from(all))));
+        ui.global::<FindState>().set_results(model(all));
         // covers
         let w3 = ui.as_weak();
         crate::rt().spawn(async move {

@@ -2,6 +2,7 @@
 //! and audiobooks (shelves, continue reading, free catalogs), the page for each series, source
 //! browsing and book search.
 
+use crate::model;
 use crate::covers::{carry, covers, near};
 use crate::images::{self, Slot};
 use crate::{AppWindow, Icons, BookSearchState, BrowseState, Card, PageState, ReadState, Row};
@@ -42,7 +43,6 @@ thread_local! {
 }
 fn with<R>(f: impl FnOnce(&mut St) -> R) -> R { S.with(|s| f(&mut s.borrow_mut())) }
 fn engine() -> Option<Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
-fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> { ModelRc::from(Rc::new(VecModel::from(v))) }
 
 fn card(id: i64, title: &str, sub: String, badge: String, progress: f32, offline: bool) -> Card {
     Card { id: id as i32, is_source: true, title: title.into(), sub: sub.into(), badge: badge.into(), duration: "".into(), progress, offline, image: Default::default(), has_image: false }

@@ -2,11 +2,11 @@
 //! web novels and text. Pages load just ahead of where you are and are dropped behind you, so long
 //! chapters don't fill the phone's memory. Progress is saved as you read.
 
+use crate::model;
 use crate::{book, AppWindow, PageImg, ReaderState};
 use serde_json::{json, Value};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc};
 use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
 
 /// What's open.
@@ -160,7 +160,7 @@ pub fn open(ui: &AppWindow, item: i64) {
                     let part = if it.watched { 0.0 } else { it.position.fract() };
                     with(|o| o.restore = part);
                     rs.set_mode(m.as_str().into());
-                    rs.set_pages(ModelRc::from(Rc::new(VecModel::from(vec![PageImg { ratio: 1.45, ..Default::default() }; n]))));
+                    rs.set_pages(model(vec![PageImg { ratio: 1.45, ..Default::default() }; n]));
                     rs.set_page(start as i32);
                     pair(&ui);
                     book::moved(&ui);
@@ -264,15 +264,15 @@ fn load_around(ui: &AppWindow, at: usize) {
     let cut = ui.global::<ReaderState>().get_cut() && ui.global::<ReaderState>().get_mode() != "webtoon";
     let n = pages.len();
     let rs = ui.global::<ReaderState>();
-    let model = rs.get_pages();
+    let there = rs.get_pages();
     // (one long strip is as much as ten pages)
-    let long = model.row_data(at).is_some_and(|p| p.has_image && p.ratio > 4.0);
+    let long = there.row_data(at).is_some_and(|p| p.has_image && p.ratio > 4.0);
     let (back, on) = if long { (1, 3) } else { (2, 6) };
     let want: Vec<usize> = (at.saturating_sub(back)..(at + on).min(n)).collect();
     // drop far pages
     for i in 0..n {
         if (i + back + 2 < at || i > at + on + 2) && with(|o| o.loaded.get(i).copied().unwrap_or(false)) {
-            if let Some(mut p) = model.row_data(i) { p.image = Default::default(); p.parts = Default::default(); p.has_image = false; model.set_row_data(i, p); }
+            if let Some(mut p) = there.row_data(i) { p.image = Default::default(); p.parts = Default::default(); p.has_image = false; there.set_row_data(i, p); }
             with(|o| { o.loaded[i] = false; o.sharp.remove(&i); if let Some(x) = o.english.get_mut(i) { *x = false; } });
         }
     }
@@ -314,7 +314,7 @@ fn load_around(ui: &AppWindow, at: usize) {
                             m.set_row_data(i, p.clone());
                             if i < at || i == at && part > 0.0 && with(|o| o.anchor.is_some()) { let keep = with(|o| o.anchor.is_some()); jump_in(&ui, at, part); if !keep { with(|o| o.anchor = None); rs.set_anchored(false); } }
                         }
-                        if pix.len() == 1 { p.image = pix[0].to_image(); p.parts = Default::default(); } else { p.tall = pix.iter().map(|x| x.h as i32).sum(); p.parts = ModelRc::from(Rc::new(VecModel::from(pix.iter().map(|x| x.to_image()).collect::<Vec<_>>()))); }
+                        if pix.len() == 1 { p.image = pix[0].to_image(); p.parts = Default::default(); } else { p.tall = pix.iter().map(|x| x.h as i32).sum(); p.parts = model(pix.iter().map(|x| x.to_image()).collect::<Vec<_>>()); }
                         p.has_image = true; p.ratio = ratio; p.failed = false;
                     }
                     None => { p.failed = true; with(|o| o.loaded[i] = false); }
@@ -356,7 +356,7 @@ fn sharpen(ui: &AppWindow) {
                 let m = rs.get_pages();
                 let Some(mut p) = m.row_data(i).filter(|p| p.has_image && (p.ratio - ratio).abs() < 0.03) else { return };
                 if pix.len() == 1 { p.image = pix[0].to_image(); p.parts = Default::default(); }
-                else { p.tall = pix.iter().map(|x| x.h as i32).sum(); p.parts = ModelRc::from(Rc::new(VecModel::from(pix.iter().map(|x| x.to_image()).collect::<Vec<_>>()))); }
+                else { p.tall = pix.iter().map(|x| x.h as i32).sum(); p.parts = model(pix.iter().map(|x| x.to_image()).collect::<Vec<_>>()); }
                 m.set_row_data(i, p);
                 with(|o| { o.sharp.insert(i, width); });
             });
@@ -495,7 +495,7 @@ pub fn load_chapter(ui: &AppWindow) {
             if blocks.is_empty() && n == 1 { rs.set_error("There's nothing in this file.".into()); return; }
             if !title.is_empty() && n > 1 { rs.set_chapter(title.as_str().into()); }
             let restore = with(|o| std::mem::take(&mut o.restore));
-            rs.set_blocks(ModelRc::from(Rc::new(VecModel::from(blocks.iter().enumerate().map(|(i, (k, t))| book::row(k, t, runs.get(i).map(Vec::as_slice).unwrap_or_default())).collect::<Vec<_>>()))));
+            rs.set_blocks(model(blocks.iter().enumerate().map(|(i, (k, t))| book::row(k, t, runs.get(i).map(Vec::as_slice).unwrap_or_default())).collect::<Vec<_>>()));
             let asked = book::book(|b| { b.blocks = blocks; b.anchors = anchors; b.runs = runs; b.goto.is_some() });
             rs.set_where_label(if n > 1 { format!("Chapter {} of {}", ch + 1, n) } else { String::new() }.into());
             // scroll to the saved place (or the top) once the text is laid out, then let go

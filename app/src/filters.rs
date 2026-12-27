@@ -1,9 +1,9 @@
 //! The filters of a source made for Mihon: what it offers, as rows; your choices go back with the search.
+use crate::model;
 use crate::{AppWindow, FilterRow, FilterState};
 use serde_json::{json, Value};
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString};
 use std::cell::RefCell;
-use std::rc::Rc;
 
 /// (source, its filters with the choices in them, the filters as they came, for each row where it is, open groups)
 #[derive(Default)]
@@ -45,7 +45,7 @@ fn row(f: &Value, inside: bool, open: bool) -> FilterRow {
     let state = match kind { "check" => (f["state"] == true) as i32, "group" => open as i32, _ => f["state"].as_i64().unwrap_or(0) as i32 };
     let options: Vec<SharedString> = f["options"].as_array().into_iter().flatten().map(|o| o.as_str().unwrap_or("").into()).collect();
     let state = if kind == "select" && options.is_empty() { -1 } else { state };
-    FilterRow { kind: kind.into(), name: f["name"].as_str().unwrap_or("").into(), state, up: f["up"] == true, text: if kind == "text" { f["state"].as_str().unwrap_or("").into() } else { "".into() }, options: ModelRc::from(Rc::new(VecModel::from(options))), inside }
+    FilterRow { kind: kind.into(), name: f["name"].as_str().unwrap_or("").into(), state, up: f["up"] == true, text: if kind == "text" { f["state"].as_str().unwrap_or("").into() } else { "".into() }, options: model(options), inside }
 }
 fn rows(ui: &AppWindow) {
     let l = with(|s| {
@@ -60,7 +60,7 @@ fn rows(ui: &AppWindow) {
         }
         out
     });
-    ui.global::<FilterState>().set_rows(ModelRc::from(Rc::new(VecModel::from(l))));
+    ui.global::<FilterState>().set_rows(model(l));
 }
 /// The filter behind a row.
 fn at(s: &mut St, i: usize) -> Option<&mut Value> {

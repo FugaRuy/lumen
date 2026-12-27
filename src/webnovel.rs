@@ -249,7 +249,7 @@ fn block(e: ElementRef, seen: &Seen, out: &mut Out) {
     if beside(e) || seen.hidden(e) { return; }
     match e.value().name() {
         "hr" => { out.end("p"); if !out.html.ends_with("<hr/>\n") && !out.html.is_empty() { out.html += "<hr/>\n"; } }
-        n @ ("h1" | "h2" | "h3" | "h4" | "h5" | "h6") => { let _ = n; inline(e, seen, out, "h3"); out.end("h3"); }
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => { inline(e, seen, out, "h3"); out.end("h3"); }
         // (in these the whole of it is one thing, however it's built inside)
         n @ ("blockquote" | "ul" | "ol") => {
             out.end("p");

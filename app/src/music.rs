@@ -2,6 +2,7 @@
 //! (its own mpv, no video) with queue, shuffle, repeat, lyrics, sleep timer, and the
 //! notification / lock-screen / headphone controls (Playback.java).
 
+pub use crate::model;
 use crate::images::{self, Slot};
 use crate::mpv::{Event, Mpv};
 use crate::tunes;
@@ -9,9 +10,8 @@ pub use crate::tunes::refresh;
 use crate::{AppWindow, ListState, MusicSearchState, MusicState, NowState, Song, SongMenu};
 use lumen::db::{Item, ItemQuery};
 use serde_json::{json, Value};
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString};
 use std::cell::RefCell;
-use std::rc::Rc;
 use parking_lot::Mutex;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -449,7 +449,6 @@ pub fn song_of(q: &Q, current: Option<i64>) -> Song {
     }
 }
 
-pub fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> { ModelRc::from(Rc::new(VecModel::from(v))) }
 
 /// Where a song's picture comes from: the file's own cover if downloaded, else its thumbnail.
 pub fn art_path(q: &Q) -> String { if q.video || q.thumb.starts_with("/api/own-cover/") { q.thumb.clone() } else if q.talk { format!("/api/cover/i/{}", q.id) } else if q.offline { format!("/api/music/cover/{}", q.id) } else { q.thumb.clone() } }

@@ -1,9 +1,9 @@
 //! The sheet with things to do for what you held your finger on: an episode, a video, a manga.
 
+use crate::model;
 use crate::{AppWindow, MenuRow, MenuState, Touch};
-use slint::{ComponentHandle, Image, ModelRc, VecModel};
+use slint::{ComponentHandle, Image};
 use std::cell::RefCell;
-use std::rc::Rc;
 
 type Pick = Box<dyn FnOnce(&AppWindow, &str)>;
 thread_local! { static PICK: RefCell<Option<Pick>> = const { RefCell::new(None) }; }
@@ -26,7 +26,7 @@ pub fn read(ui: &AppWindow, title: &str, sub: &str, body: &str, rows: Vec<MenuRo
     m.set_title(title.into());
     m.set_sub(sub.into());
     m.set_body(body.into());
-    m.set_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
+    m.set_rows(model(rows));
     m.set_open(true);
 }
 pub fn close(ui: &AppWindow) { ui.global::<MenuState>().set_open(false); PICK.with(|p| *p.borrow_mut() = None); }

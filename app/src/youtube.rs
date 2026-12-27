@@ -2,6 +2,7 @@
 //! Everything comes straight from YouTube through the engine (no yt-dlp). Pictures load just
 //! around where you are and are dropped far behind, so long feeds stay light.
 
+use crate::model;
 use crate::{AppWindow, Comment, Icons, PlayerState, Vid, YtPage, YtState, YtWatch};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -61,7 +62,7 @@ enum Which { Feed, Page, Related }
 fn list<R>(w: Which, f: impl FnOnce(&mut List) -> R) -> R {
     with(|s| f(match w { Which::Feed => &mut s.feed, Which::Page => &mut s.page, Which::Related => &mut s.related }))
 }
-fn model(ui: &AppWindow, w: Which) -> ModelRc<Vid> {
+fn listed(ui: &AppWindow, w: Which) -> ModelRc<Vid> {
     match w { Which::Feed => ui.global::<YtState>().get_feed(), Which::Page => ui.global::<YtPage>().get_items(), Which::Related => ui.global::<YtWatch>().get_related() }
 }
 fn set_model(ui: &AppWindow, w: Which, m: ModelRc<Vid>) {
@@ -87,7 +88,7 @@ fn vid(v: &Value) -> Vid {
 
 /// Puts results into a list (replacing or adding a page).
 fn fill(ui: &AppWindow, w: Which, items: Vec<Value>, next: Option<String>, append: bool) {
-    let m = model(ui, w);
+    let m = listed(ui, w);
     if w == Which::Feed && !append { crate::places::forget(&format!("yt{}", ui.global::<YtState>().get_view())); }
     // no repeats across pages
     let known: std::collections::HashSet<String> = if append { list(w, |l| l.items.iter().filter_map(|x| x["id"].as_str().map(String::from)).collect()) } else { Default::default() };
@@ -103,7 +104,7 @@ fn fill(ui: &AppWindow, w: Which, items: Vec<Value>, next: Option<String>, appen
     // More of it goes under what's there. (A whole new list makes everything on the screen again, in the middle of scrolling.)
     match m.as_any().downcast_ref::<VecModel<Vid>>() {
         Some(old) if append => old.extend(rows),
-        _ => set_model(ui, w, ModelRc::from(Rc::new(VecModel::from(rows)))),
+        _ => set_model(ui, w, model(rows)),
     }
     // (where you are, not where the new ones begin: that took away the pictures you were looking at)
     pictures(ui, w, list(w, |l| if append { l.first } else { 0 }));
@@ -123,7 +124,7 @@ fn pictures(ui: &AppWindow, w: Which, first: usize) {
         for i in &drop { l.loaded[*i] = false; }
         (want.iter().map(|i| l.items[*i].clone()).collect(), l.gen, want, drop)
     });
-    let m = model(ui, w);
+    let m = listed(ui, w);
     for i in drop { if let Some(mut v) = m.row_data(i) { v.image = Default::default(); v.has_image = false; m.set_row_data(i, v); } }
     if todo.is_empty() { return; }
     let scale = ui.window().scale_factor();
@@ -156,7 +157,7 @@ fn pictures(ui: &AppWindow, w: Which, first: usize) {
                     let _ = slint::invoke_from_event_loop(move || {
                         let Some(ui) = weak.upgrade() else { return };
                         if list(w, |l| l.gen) != gen || !list(w, |l| l.loaded.get(i).copied().unwrap_or(false)) { return; }
-                        let m = model(&ui, w);
+                        let m = listed(&ui, w);
                         if let Some(mut x) = m.row_data(i) { x.image = px.to_image(); x.has_image = true; m.set_row_data(i, x); }
                     });
                 } };
@@ -170,7 +171,7 @@ fn pictures(ui: &AppWindow, w: Which, first: usize) {
                     let _ = slint::invoke_from_event_loop(move || {
                         let Some(ui) = weak.upgrade() else { return };
                         if list(w, |l| { let ok = l.gen == gen && l.items.get(i).is_some_and(|x| x["id"] == vid.as_str()); if ok { l.items[i]["was"] = json!(title); l.items[i]["title"] = json!(t); } ok }) {
-                            let m = model(&ui, w);
+                            let m = listed(&ui, w);
                             if let Some(mut x) = m.row_data(i) { x.title = t.as_str().into(); m.set_row_data(i, x); }
                         }
                     });
@@ -206,7 +207,7 @@ fn load_channels(ui: &AppWindow) {
         let same = l.clone();
         let _ = w.upgrade_in_event_loop(move |ui| {
             if with(|s| s.channels == same) && !same.is_empty() && ui.global::<YtState>().get_channels().row_count() > 0 { return; }
-            ui.global::<YtState>().set_channels(ModelRc::from(Rc::new(VecModel::from(same.iter().map(vid).collect::<Vec<_>>()))));
+            ui.global::<YtState>().set_channels(model(same.iter().map(vid).collect::<Vec<_>>()));
             with(|s| s.channels = same);
         });
         let l = l.iter().enumerate().map(|(i, c)| ((i, c["id"].clone()), c["thumb"].as_str().unwrap_or("").to_string(), (px, px), crate::images::Slot::Square)).collect();
@@ -392,7 +393,7 @@ fn suggest(ui: &AppWindow, q: String) {
     let gen = with(|s| { s.suggest_gen += 1; s.suggest_gen });
     let low = q.trim().to_lowercase();
     let before: Vec<SharedString> = ui.global::<crate::Past>().get_youtube().iter().filter(|p| p.to_lowercase().contains(&low) && p.to_lowercase() != low).take(3).collect();
-    yp.set_suggestions(ModelRc::from(Rc::new(VecModel::from(before.clone()))));
+    yp.set_suggestions(model(before.clone()));
     let w = ui.as_weak();
     let t = slint::Timer::default();
     t.start(slint::TimerMode::SingleShot, Duration::from_millis(200), move || {
@@ -406,7 +407,7 @@ fn suggest(ui: &AppWindow, q: String) {
                 let Some(ui) = w.upgrade() else { return };
                 if with(|s| s.suggest_gen) != gen { return; }
                 let yp = ui.global::<YtPage>();
-                if yp.get_typing() { yp.set_suggestions(ModelRc::from(Rc::new(VecModel::from(list)))); }
+                if yp.get_typing() { yp.set_suggestions(model(list)); }
             });
         });
     });
@@ -777,7 +778,7 @@ pub fn wire(ui: &AppWindow) {
 
 fn show_queue(ui: &AppWindow) {
     let l: Vec<Vid> = with(|s| in_line(s).into_iter().map(|i| vid(&s.queue[i])).collect());
-    ui.global::<YtWatch>().set_queue(ModelRc::from(Rc::new(VecModel::from(l))));
+    ui.global::<YtWatch>().set_queue(model(l));
     if active() { update_next(ui); }
 }
 /// The place in the line of the n-th one you added yourself.
@@ -1011,7 +1012,7 @@ fn wire_more(ui: &AppWindow) {
             let m = ui.global::<YtWatch>().get_comments();
             let mut rows: Vec<Comment> = m.iter().collect();
             if rows.len() > i + n { rows.drain(i + 1..i + 1 + n); rows[i].answers = with(|s| comment(&s.comments[i])).answers; }
-            ui.global::<YtWatch>().set_comments(ModelRc::from(Rc::new(VecModel::from(rows))));
+            ui.global::<YtWatch>().set_comments(model(rows));
             return;
         }
         let Some((id, next, gen)) = with(|s| { let gen = s.com_gen; let c = s.comments.get_mut(i)?; let n = c["more"].as_str()?.to_string(); c["more"] = Value::Null; Some((c["id"].clone(), n, gen)) }) else { return };
@@ -1076,7 +1077,7 @@ pub fn demo_page(ui: &AppWindow) {
     fill(ui, Which::Related, items, None, false);
     let ps = ui.global::<PlayerState>();
     ps.set_page(true);
-    ps.set_marks(ModelRc::from(Rc::new(VecModel::from(vec![0.2f32, 0.3]))));
+    ps.set_marks(model(vec![0.2f32, 0.3]));
     crate::player::layout(ui);
 }
 

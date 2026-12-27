@@ -394,8 +394,6 @@ async fn play(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<PlayQ
     Ok(Json(json!({ "local": false, "src": src, "subs": [], "audio": it.is_audio, "caching": caching, "mode": "direct" })))
 }
 
-/// For players that read everything themselves (the Android app's mpv): where to read the video,
-/// where to resume, and subtitle files next to it. No repackaging or transcoding.
 // ---------------- YouTube / YouTube Music (no yt-dlp) ----------------
 
 type Q = Query<HashMap<String, String>>;
@@ -495,6 +493,8 @@ async fn subs_do(State(app): State<App>, Path(id): Path<i64>, Json(b): Json<Valu
     }))
 }
 
+/// For players that read everything themselves (the Android app's mpv): where to read the video,
+/// where to resume, and subtitle files next to it. No repackaging or transcoding.
 async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option<Json<Value>>) -> R {
     let want = body.as_ref().and_then(|b| b["quality"].as_u64());
     let limit = body.as_ref().and_then(|b| b["limit"].as_u64()).filter(|l| *l > 0);

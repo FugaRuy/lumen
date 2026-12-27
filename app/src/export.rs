@@ -1,13 +1,13 @@
 //! "Export": turns downloads into normal files in the phone's Downloads/Lumen folder. The engine
 //! converts (a job in Downloads); this shows the choices and starts it.
 
+use crate::model;
 use crate::{AppWindow, ExportKind, ExportState};
 use lumen::db::{Item, ItemQuery};
 use serde_json::json;
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::path::PathBuf;
-use std::rc::Rc;
 
 thread_local! {
     /// What's waiting for a choice in the sheet.
@@ -52,7 +52,7 @@ pub fn open(ui: &AppWindow, items: Vec<Item>, title: &str) {
     let es = ui.global::<ExportState>();
     es.set_title(title.into());
     es.set_sub(format!("{}Goes to Downloads → Lumen", if n == 1 { String::new() } else { format!("{n} downloaded files · ") }).into());
-    es.set_kinds(ModelRc::from(Rc::new(VecModel::from(kinds.into_iter().map(|(k, a, b)| ExportKind { key: k.into(), name: a.into(), hint: b.into() }).collect::<Vec<_>>()))));
+    es.set_kinds(model(kinds.into_iter().map(|(k, a, b)| ExportKind { key: k.into(), name: a.into(), hint: b.into() }).collect::<Vec<_>>()));
     es.set_open(true);
     WHAT.with(|w| *w.borrow_mut() = items);
 }
@@ -69,7 +69,7 @@ fn sizes(ui: &AppWindow) {
     }).collect();
     let es = ui.global::<ExportState>();
     es.set_sub(if kinds.is_empty() { "It's too long for a small file. A clip of the best part does fit: three dots in the player → Make a clip.".into() } else { format!("It's {} now. Converting can take a while.", lumen::measure::size((now * 1e6) as u64)).into() });
-    es.set_kinds(ModelRc::from(Rc::new(VecModel::from(kinds))));
+    es.set_kinds(model(kinds));
     es.set_open(true);
 }
 

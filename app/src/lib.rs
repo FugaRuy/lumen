@@ -426,6 +426,9 @@ thread_local! {
     static TOAST_N: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// A list for the screen.
+pub fn model<T: Clone + 'static>(v: Vec<T>) -> slint::ModelRc<T> { slint::ModelRc::from(std::rc::Rc::new(slint::VecModel::from(v))) }
+
 /// A short message at the bottom (Material snackbar), gone after 3 s.
 pub fn toast(ui: slint::Weak<AppWindow>, msg: String) {
     if msg.is_empty() { return; }

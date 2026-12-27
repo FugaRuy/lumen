@@ -1,12 +1,12 @@
 //! Storage screen: disk use, what uses it, clean-ups and the biggest downloads.
 
+use crate::model;
 use lumen::measure::size;
 use crate::{AppWindow, Job, StorageState, StoreRow};
 use serde_json::{json, Value};
-use slint::{ComponentHandle, ModelRc, VecModel};
-use std::rc::Rc;
+use slint::{ComponentHandle, ModelRc};
 
-fn rows(v: Vec<StoreRow>) -> ModelRc<StoreRow> { ModelRc::from(Rc::new(VecModel::from(v))) }
+fn rows(v: Vec<StoreRow>) -> ModelRc<StoreRow> { model(v) }
 fn row(key: &str, title: &str, sub: String, action: &str) -> StoreRow { StoreRow { key: key.into(), title: title.into(), sub: sub.into(), action: action.into(), icon: Default::default(), tab: 4 } }
 thread_local! {
     /// The kind that's open (its label in the engine), what's in it, which ones are unfolded, and what each row stands for.
@@ -149,7 +149,7 @@ fn show_here(ui: &AppWindow) {
         (out, if n == 0 { String::new() } else { format!("{}, {}", files(n), size(all)) })
     });
     ss.set_kind_line(line.into());
-    ss.set_here(ModelRc::from(Rc::new(VecModel::from(rows))));
+    ss.set_here(model(rows));
 }
 
 pub fn open(ui: &AppWindow) {

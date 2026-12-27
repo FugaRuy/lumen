@@ -1,10 +1,10 @@
 //! What you searched for before, for each search screen. Kept on the phone (app-settings.json), each one can go, and
 //! Settings → Advanced can switch it off.
 
+use crate::model;
 use crate::{AppWindow, Past};
 use serde_json::{json, Value};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use std::rc::Rc;
+use slint::{ComponentHandle, SharedString};
 
 const KEEP: usize = 20;
 const PLACES: [&str; 4] = ["watch", "youtube", "music", "read"];
@@ -39,7 +39,7 @@ pub fn add(ui: &AppWindow, of: &str, q: &str) {
 
 pub fn load(ui: &AppWindow) {
     let l = crate::settings::local();
-    let m = |of: &str| ModelRc::from(Rc::new(VecModel::from(list(&l, of).into_iter().map(SharedString::from).collect::<Vec<_>>())));
+    let m = |of: &str| model(list(&l, of).into_iter().map(SharedString::from).collect::<Vec<_>>());
     let p = ui.global::<Past>();
     p.set_watch(m("watch")); p.set_youtube(m("youtube")); p.set_music(m("music")); p.set_read(m("read"));
 }

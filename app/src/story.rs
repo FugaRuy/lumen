@@ -1,8 +1,9 @@
 //! "Same story" on a title's page: its manga, novel, book, opening and soundtrack (src/story.rs of the engine finds them).
+use crate::model;
 use crate::{images, AppWindow, DetailState, StoryCard};
 use serde_json::{json, Value};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
-use std::{cell::RefCell, rc::Rc};
+use slint::{ComponentHandle, Model, ModelRc};
+use std::cell::RefCell;
 
 thread_local! { static L: RefCell<(u64, Vec<Value>)> = const { RefCell::new((0, vec![])) }; }
 
@@ -20,7 +21,7 @@ pub fn load(ui: &AppWindow, path: String) {
         let _ = w.upgrade_in_event_loop(move |ui| {
             if L.with(|l| l.borrow().0) != gen { return; }
             let s = |c: &Value, k: &str| c[k].as_str().unwrap_or("").to_string();
-            ui.global::<DetailState>().set_story(ModelRc::from(Rc::new(VecModel::from(c2.iter().map(|c| StoryCard { title: s(c, "title").into(), sub: s(c, "sub").into(), kind: s(c, "kind").into(), image: Default::default(), has_image: false }).collect::<Vec<_>>()))));
+            ui.global::<DetailState>().set_story(model(c2.iter().map(|c| StoryCard { title: s(c, "title").into(), sub: s(c, "sub").into(), kind: s(c, "kind").into(), image: Default::default(), has_image: false }).collect::<Vec<_>>()));
             L.with(|l| l.borrow_mut().1 = c2);
         });
         let l = cards.iter().enumerate().map(|(i, c)| (i, c["cover"].as_str().unwrap_or("").to_string(), (px, px), images::Slot::Square)).collect();

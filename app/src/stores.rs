@@ -1,12 +1,12 @@
 //! The stores with sources for manga: search, language, install, update; and the page of an installed one (its own
 //! settings), which is a settings page.
+use crate::model;
 use crate::settings::{action, choice_row, header, info, switch, text};
 use crate::{AppWindow, SetRow, SettingsState, StoreItem, StoreState};
 use serde_json::{json, Value};
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString};
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::rc::Rc;
 
 #[derive(Default)]
 struct St { store: String, items: Vec<Value>, langs: Vec<String>, lang: String, n: u64, asked: HashSet<usize>, busy: HashSet<String> }
@@ -77,13 +77,13 @@ fn load(ui: &AppWindow) {
             // The list of languages stays as it is while you search.
             with(|x| if x.langs.is_empty() || x.langs.len() < langs.len() { x.langs = langs; });
             let names: Vec<SharedString> = std::iter::once("All".into()).chain(with(|x| x.langs.clone()).iter().map(|l| language(l).into())).collect();
-            st.set_langs(ModelRc::from(Rc::new(VecModel::from(names))));
+            st.set_langs(model(names));
             let h = l["hidden"].as_u64().unwrap_or(0);
             st.set_hidden(if h > 0 { if h == 1 { "1 source with only 18+ content is hidden".into() } else { format!("{h} sources with only 18+ content are hidden") }.into() } else { "".into() });
             st.set_note(if stores.is_empty() { "".into() } else { "Nothing found".into() });
             with(|x| { x.items = items; x.asked.clear(); });
             let rows: Vec<StoreItem> = with(|x| x.items.iter().map(|e| row(e, x.busy.contains(s(e, "pkg")))).collect());
-            st.set_items(ModelRc::from(Rc::new(VecModel::from(rows))));
+            st.set_items(model(rows));
             icons(&ui, 0);
         });
     });

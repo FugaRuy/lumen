@@ -1,10 +1,10 @@
 //! Watch tab: Continue watching, shows, movies, recently added, channels & podcasts.
 
+use crate::model;
 use crate::images::{self, Slot};
 use crate::{AppWindow, Card, HeroCard, Shelf};
 use lumen::db::{Item, ItemQuery, Source};
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
-use std::rc::Rc;
+use slint::{ComponentHandle, Model, ModelRc, SharedString};
 
 /// Plain data for one card (thread-safe; becomes a Slint `Card` on the UI thread).
 #[derive(Clone, Default)]
@@ -336,13 +336,13 @@ pub fn open_hero(ui: &AppWindow) { match HERO.get() { Some(id) => crate::open_it
 
 /// Puts the shelves on screen (UI thread).
 pub fn apply(ui: &AppWindow, shelves: &[ShelfData]) {
-    let model: Vec<Shelf> = shelves.iter().map(|s| Shelf {
+    let l: Vec<Shelf> = shelves.iter().map(|s| Shelf {
         title: s.title.as_str().into(),
         kind: SharedString::from(s.kind),
         key: s.key.as_str().into(),
-        cards: ModelRc::from(Rc::new(VecModel::from(s.cards.iter().map(to_card).collect::<Vec<_>>()))),
+        cards: model(s.cards.iter().map(to_card).collect::<Vec<_>>()),
     }).collect();
-    ui.set_watch_shelves(ModelRc::from(Rc::new(VecModel::from(model))));
+    ui.set_watch_shelves(model(l));
     crate::mark("Watch filled");
     ui.set_watch_loading(false);
 }
@@ -452,7 +452,7 @@ pub fn see_all(ui: &AppWindow, key: String) {
             gs.set_kind(data.kind.into());
             GRID.with(|g| *g.borrow_mut() = key);
             let cards = crate::covers::carry(gs.get_cards(), data.cards.iter().map(to_card).collect());
-            gs.set_cards(ModelRc::from(Rc::new(VecModel::from(cards))));
+            gs.set_cards(model(cards));
             crate::covers::size("grid", slot_px(data.kind, scale));
             crate::covers::covers(&ui, "grid", data.cards.iter().map(|c| c.cover.clone()).collect(), false);
         });

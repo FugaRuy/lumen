@@ -1,12 +1,12 @@
 //! Downloads tab: live list of jobs and torrents with pause / resume / cancel / retry,
 //! and the storage summary.
 
+use crate::model;
 use crate::{AppWindow, DownloadsState, Job};
 use lumen::measure::size;
 use serde_json::Value;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
-use std::rc::Rc;
 use std::time::Duration;
 
 thread_local! {
@@ -154,7 +154,7 @@ fn behind(id: i32) -> Vec<u64> { if id >= 0 { vec![id as u64] } else { GROUPS.wi
 
 /// The rows of a list that's already there, one by one: a new list would lose the tap that's under your finger. Some = it wasn't there yet.
 pub fn update_rows<T: Clone + PartialEq + 'static>(m: ModelRc<T>, rows: Vec<T>) -> Option<ModelRc<T>> {
-    let Some(old) = m.as_any().downcast_ref::<VecModel<T>>() else { return Some(ModelRc::from(Rc::new(VecModel::from(rows)))) };
+    let Some(old) = m.as_any().downcast_ref::<VecModel<T>>() else { return Some(model(rows)) };
     while old.row_count() > rows.len() { old.remove(old.row_count() - 1); }
     for (i, r) in rows.into_iter().enumerate() { if i >= old.row_count() { old.push(r); } else if old.row_data(i).as_ref() != Some(&r) { old.set_row_data(i, r); } }
     None

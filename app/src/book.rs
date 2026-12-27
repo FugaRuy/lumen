@@ -1,13 +1,13 @@
 //! Reading a book or novel: finding the word under a finger, marking sentences, bookmarks and notes, contents, and
 //! finding words. (Opening things, pages and progress: reader.rs. What is kept: src/reading.rs of the engine.)
 
+use crate::model;
 use crate::reader::{engine, with};
 use lumen::reader::Run;
 use crate::{AppWindow, Block, HitRow, Meaning, ReaderState, Spot, TocRow};
 use serde_json::{json, Value};
-use slint::{ComponentHandle, Model, ModelRc, StyledText, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, StyledText};
 use std::cell::RefCell;
-use std::rc::Rc;
 
 /// What belongs to the open book.
 #[derive(Default)]
@@ -189,7 +189,7 @@ pub fn paint(ui: &AppWindow) {
         let ((kind, text), runs) = book(|b| (b.blocks[i].clone(), b.runs.get(i).cloned().unwrap_or_default()));
         let lines = Lines::new(ui, kind, &text, &runs, w);
         let spots: Vec<Spot> = l.into_iter().flat_map(|(a, z, color)| lines.boxes(a, z).into_iter().map(move |(x, y, w, h)| Spot { x, y, w, h, color })).collect();
-        r.spots = ModelRc::from(Rc::new(VecModel::from(spots)));
+        r.spots = model(spots);
         m.set_row_data(i, r);
     }
 }
@@ -320,7 +320,7 @@ fn show_rows(ui: &AppWindow, tab: i32) {
         _ => { let (t, n) = (s(r, "text"), s(r, "note")); TocRow { title: if n.is_empty() { t.clone() } else { n.clone() }.into(), sub: if n.is_empty() { s(r, "chapter") } else { format!("“{}”", short(t, 160)) }.into(), deep: 0, here: false, color: r["color"].as_i64().unwrap_or(0) as i32 } }
     }).collect();
     book(|b| b.rows = rows);
-    rs.set_rows(ModelRc::from(Rc::new(VecModel::from(out))));
+    rs.set_rows(model(out));
 }
 
 /// The held words changed: their text, their mark, and the colour behind them.
@@ -361,7 +361,7 @@ fn look_up(ui: &AppWindow) {
                         Meaning { head: format!("{} · {}{}", s(m, "word"), s(m, "kind").to_lowercase(), if many { format!(" · {}", s(m, "lang")) } else { String::new() }).into(),
                             lines: if means.len() == 1 { means[0].to_string() } else { means.iter().enumerate().map(|(i, x)| format!("{}. {x}", i + 1)).collect::<Vec<_>>().join("\n") }.into() }
                     }).collect();
-                    rs.set_w_means(ModelRc::from(Rc::new(VecModel::from(rows))));
+                    rs.set_w_means(model(rows));
                 }
                 Err(e) => rs.set_w_none(e.to_string().into()),
             }
@@ -471,7 +471,7 @@ fn find(ui: &AppWindow, what: String) {
                 text: slint::StyledText::from_markdown(&format!("{}<font color=\"{ink}\">{}</font>{}", s(h, "before"), s(h, "hit"), s(h, "after"))).unwrap_or_else(|_| slint::StyledText::from_plain_text(h["hit"].as_str().unwrap_or(""))),
             }).collect();
             book(|b| b.hits = l);
-            rs.set_hits(ModelRc::from(Rc::new(VecModel::from(rows))));
+            rs.set_hits(model(rows));
         });
     });
 }
