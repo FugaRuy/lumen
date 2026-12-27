@@ -261,7 +261,7 @@ export component StoreScreen inherits Page {
             vertical-stretch: 0;
             padding-left: 16px;
             padding-right: 16px;
-            TextField { placeholder: "Search by name or site"; text <=> StoreState.query; edited(t) => { StoreState.typed(t); } accepted(t) => { StoreState.typed(t); } }
+            TextField { clears: true; placeholder: "Search by name or site"; text <=> StoreState.query; edited(t) => { StoreState.typed(t); } accepted(t) => { StoreState.typed(t); } }
         }
         Flickable {
             vertical-stretch: 0;
@@ -469,7 +469,7 @@ export component CatalogScreen inherits Page {
             padding-left: 16px;
             padding-right: 16px;
             padding-bottom: 8px;
-            TextField { placeholder: "Search this catalog"; text <=> CatalogState.query; accepted(t) => { CatalogState.search(t); } }
+            TextField { clears: true; placeholder: "Search this catalog"; text <=> CatalogState.query; accepted(t) => { CatalogState.search(t); } }
         }
         Rectangle { vertical-stretch: 0; height: 4px; if CatalogState.busy: LinearProgress { track: transparent; } }
         if CatalogState.rows.length == 0 && !CatalogState.busy: EmptyState { vertical-stretch: 1; icon: Icons.menu-book; title: CatalogState.note != "" ? CatalogState.note : "Nothing here"; body: ""; }

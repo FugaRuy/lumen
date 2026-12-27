@@ -780,7 +780,7 @@ component SongsPart inherits VerticalLayout {
     }
     if MusicState.songs-finding: HorizontalLayout {
         padding-left: 16px; padding-right: 16px; padding-top: 8px;
-        TextField { placeholder: "Title, artist or album"; text <=> MusicState.songs-query; init => { self.focus-input(); } edited(t) => { MusicState.arrange(); } }
+        TextField { clears: true; placeholder: "Title, artist or album"; text <=> MusicState.songs-query; init => { self.focus-input(); } edited(t) => { MusicState.arrange(); } }
     }
     if !root.any && MusicState.songs-query != "": EmptyState { vertical-stretch: 1; icon: Icons.search; title: "Not among your songs"; body: "The search button at the top looks on YouTube Music."; }
     if !root.any && MusicState.songs-query == "" && !MusicState.loading: EmptyState {

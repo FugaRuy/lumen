@@ -710,6 +710,7 @@ export component BrowseScreen inherits Page {
             spacing: 8px;
             TextField {
                 horizontal-stretch: 1;
+                clears: true;
                 placeholder: "Search this source";
                 text <=> BrowseState.query;
                 accepted(t) => { BrowseState.search(t); }

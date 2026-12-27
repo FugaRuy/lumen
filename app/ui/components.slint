@@ -968,6 +968,8 @@ export component TextField inherits Rectangle {
     in-out property <string> text;
     in property <bool> password: false;
     in property <InputType> input-type: InputType.text;
+    in property <bool> clears;          // to search with: a cross empties it, and says so with accepted("")
+    property <bool> cross: root.clears && root.text != "";
     callback accepted(string);
     callback edited(string);
     height: 56px;
@@ -978,9 +980,10 @@ export component TextField inherits Rectangle {
     public function focus-input() { input.focus-input(); }
     /// For another name: typing replaces what's there.
     public function select-input() { input.focus-input(); input.select-all(); }
+    if root.cross: IconButton { x: parent.width - 50px; y: (parent.height - self.height) / 2; icon: Icons.close; clicked => { root.text = ""; root.edited(""); root.accepted(""); input.focus-input(); } }
     VerticalLayout {
         padding-left: 16px;
-        padding-right: 16px;
+        padding-right: root.cross ? 48px : 16px;
         padding-top: root.label != "" ? 6px : 0;
         if root.label != "": Label { text: root.label; font-size: Type.body-small; color: input.has-focus ? Theme.primary : Theme.on-surface-variant; }
         Rectangle {

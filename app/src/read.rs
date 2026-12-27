@@ -885,7 +885,7 @@ pub fn wire(ui: &AppWindow) {
         ps.set_in_library(on);
         let w = w.clone();
         crate::rt().spawn(async move {
-            if manga && !on { crate::undo::call(w, "POST", &format!("/api/manga/m/{id}/library"), Some(json!({ "in": false })), |_| "Removed from your library".into(), |ui| { load_page(ui, false); refresh(ui); }).await; return; }
+            if manga && !on { crate::undo::call(w, "POST", &format!("/api/manga/m/{id}/library"), Some(json!({ "in": false })), move |_| removed(id as i64), |ui| { load_page(ui, false); refresh(ui); }).await; return; }
             let _ = if manga { engine.call("POST", &format!("/api/manga/m/{id}/library"), Some(json!({ "in": on }))).await }
                     else { engine.call("POST", &format!("/api/sources/{id}"), Some(json!({ "follow": on }))).await };
             crate::toast(w.clone(), if on { if manga { "In your library. New chapters show in Updates".into() } else { "Following. New ones download by themselves".into() } } else if manga { "Removed from your library".into() } else { "Not following".into() });
@@ -1167,9 +1167,22 @@ fn held_result(ui: &AppWindow, i: usize) {
     let has = it["in_library"] == true;
     let mut rows = vec![row("open", ic.get_menu_book(), "Open")];
     if !has { rows.push(row("add", ic.get_favorite(), "Put it in your library")); }
+    else if it["id"].is_i64() { rows.push(crate::menu::danger("out", ic.get_delete(), "Take it out of your library", "You can put it back with the heart")); }
     let t = it["title"].as_str().unwrap_or("").to_string();
     crate::menu::open(ui, &t, if has { "In your library" } else { "" }, rows, move |ui, k| {
         if k == "open" { return open_result(ui, i); }
+        if let ("out", Some(id)) = (k, it["id"].as_i64()) {
+            let w = ui.as_weak();
+            // (also after "Undo")
+            let after = move |ui: &AppWindow| {
+                let has = self::engine().is_some_and(|e| e.app.db.conn().query_row("SELECT in_library FROM sources WHERE id=?1", [id], |r| r.get::<_, i64>(0)).is_ok_and(|n| n == 1));
+                with(|s| if let Some(x) = s.browse_items.get_mut(i).filter(|x| x["id"].as_i64() == Some(id)) { x["in_library"] = json!(has); });
+                let m = ui.global::<BrowseState>().get_results();
+                if let Some(mut c) = m.row_data(i) { c.badge = if has { "In library" } else { "" }.into(); m.set_row_data(i, c); }
+            };
+            crate::rt().spawn(async move { crate::undo::call(w, "POST", &format!("/api/manga/m/{id}/library"), Some(json!({ "in": false })), move |_| removed(id as i64), after).await; });
+            return;
+        }
         let (Some(engine), w) = (self::engine(), ui.as_weak()) else { return };
         crate::rt().spawn(async move {
             let r = engine.call("POST", "/api/manga/open", Some(json!({ "src": src, "url": it["url"], "title": it["title"], "cover": it["cover"], "library": true }))).await;
@@ -1191,6 +1204,11 @@ fn held_result(ui: &AppWindow, i: usize) {
     });
 }
 
+/// "Removed", and that its chapters are still here if they are. (They'd be forgotten otherwise: you don't see it any more.)
+fn removed(id: i64) -> String {
+    let n = engine().and_then(|e| e.app.db.conn().query_row("SELECT COUNT(*) FROM items WHERE source_id=?1 AND status='done'", [id], |r| r.get::<_, i64>(0)).ok()).unwrap_or(0);
+    match n { 0 => "Removed from your library".into(), 1 => "Removed. Its downloaded chapter stays on your phone (Storage)".into(), n => format!("Removed. Its {n} downloaded chapters stay on your phone (Storage)") }
+}
 fn close_page(ui: &AppWindow) {
     ui.global::<PageState>().set_open(false);
     with(|s| s.timer = None);
