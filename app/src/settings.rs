@@ -373,6 +373,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
                 if n > 0 { v.push(action("backup-redownload", "Download everything again", &format!("{n} {} in your backup, but not on this phone", if n == 1 { "file was" } else { "files were" }), "Download", false)); }
                 if lumen::backup::can_undo(&e.app) { v.push(action("backup-undo", "Undo the last restore", "Goes back to the library from before it", "Undo", false)); }
             }
+            if engine().is_some_and(|e| lumen::news::write_opml(&e.app).is_some()) { v.push(action("podcasts-out", "Podcasts for another app", "A file with the podcasts you follow (OPML). Other podcast apps read it", "Save", false)); }
             v.push(header("What's in it"));
             v.push(info("Library, progress, history, playlists, sources and settings", "And covers you chose yourself. Not what you downloaded: that can be downloaded again. You sign in to YouTube, Trakt, AniList and MyAnimeList again."));
             let (n, bytes, left) = extra["books"].as_array().map(|a| (a[0].as_u64().unwrap_or(0), a[1].as_u64().unwrap_or(0), a[2].as_u64().unwrap_or(0))).unwrap_or_default();
@@ -665,6 +666,7 @@ pub fn wire(ui: &AppWindow) {
             _ if k.starts_with("own-") => crate::own::act(&ui, &k),
             "ears-delete" => { lumen::ears::delete(&engine.app); load(&ui); }
             "backup-now" => crate::backup::now(&ui),
+            "podcasts-out" => { let w = ui.as_weak(); crate::rt().spawn_blocking(move || { let r = crate::backup::podcasts(); crate::toast(w, match r { Ok(()) => "Saved in Downloads → Lumen: Podcasts.opml".into(), Err(e) => format!("Couldn't save it: {e}") }); }); }
             "backup-restore" => crate::backup::choose(),
             "restore-yes" => crate::backup::restore(&ui),
             "backup-undo" => crate::backup::ask(&ui, "undo-yes", "Undo the last restore?", "Your library goes back to how it was before you restored a backup. Lumen restarts.", "Undo"),

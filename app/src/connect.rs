@@ -132,6 +132,39 @@ fn refresh(ui: &AppWindow) {
 }
 
 /// An .apk source was chosen on the phone: what it is, before it's installed.
+/// The podcasts of another app (an OPML file): says which, and follows them after a yes.
+fn podcasts(ui: &AppWindow, f: PathBuf) {
+    let Some(engine) = engine() else { return };
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        let r = engine.call("POST", "/api/podcasts/file", Some(json!({ "file": f, "look": true }))).await;
+        let _ = w.clone().upgrade_in_event_loop(move |ui| {
+            let v = match r { Ok(v) => v, Err(e) => return crate::toast(w, e.to_string()) };
+            let n = v["n"].as_u64().unwrap_or(0);
+            let names: Vec<&str> = v["names"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|s| !s.is_empty()).collect();
+            let sub = format!("{}{}", names.join(", "), if n as usize > names.len() { format!(" and {} more", n as usize - names.len()) } else { String::new() });
+            let rows = vec![crate::menu::row2("yes", ui.global::<crate::Icons>().get_podcasts(), if n == 1 { "Follow it" } else { "Follow them" }, "In Watch, with a message when there's a new episode")];
+            crate::menu::open(&ui, &if n == 1 { "1 podcast".to_string() } else { format!("{n} podcasts") }, &sub, rows, move |ui, _| {
+                let w = ui.as_weak();
+                crate::toast(w.clone(), "Getting the episodes…".into());
+                crate::rt().spawn(async move {
+                    let r = engine.call("POST", "/api/podcasts/file", Some(json!({ "file": f }))).await;
+                    if cfg!(target_os = "android") { let _ = std::fs::remove_file(&f); }
+                    let words = match r { Err(e) => e.to_string(), Ok(v) => followed(&v) };
+                    crate::toast(w.clone(), words);
+                    crate::watch::refresh(w);
+                });
+            });
+        });
+    });
+}
+fn followed(v: &Value) -> String {
+    let (new, known, bad) = (v["new"].as_u64().unwrap_or(0), v["known"].as_u64().unwrap_or(0), v["failed"].as_array().cloned().unwrap_or_default());
+    let mut s = match new { 0 if known > 0 && bad.is_empty() => "You follow them all already".to_string(), 0 => "None of them could be added".into(), 1 => "1 podcast added. It's in Watch".into(), n => format!("{n} podcasts added. They're in Watch") };
+    if !bad.is_empty() { s += &format!(". Didn't answer: {}", bad.iter().filter_map(Value::as_str).take(3).collect::<Vec<_>>().join(", ")); if bad.len() > 3 { s += &format!(" and {} more", bad.len() - 3); } }
+    s
+}
+
 pub fn file(ui: &AppWindow, f: PathBuf) {
     let Some(engine) = engine() else { return };
     let c = ui.global::<ConnectState>();
@@ -142,6 +175,8 @@ pub fn file(ui: &AppWindow, f: PathBuf) {
     let n = turn();
     let w = ui.as_weak();
     crate::rt().spawn(async move {
+        let start = std::fs::File::open(&f).and_then(|x| { let mut b = vec![]; std::io::Read::read_to_end(&mut std::io::Read::take(x, 4096), &mut b).map(|_| b) }).unwrap_or_default();
+        if String::from_utf8_lossy(&start).to_lowercase().contains("<opml") { let _ = w.upgrade_in_event_loop(move |ui| { ui.global::<ConnectState>().set_open(false); podcasts(&ui, f); }); return; }
         let r = engine.call("POST", "/api/ext/file", Some(json!({ "path": f }))).await;
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = w.upgrade() else { return };

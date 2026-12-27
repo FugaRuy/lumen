@@ -395,6 +395,7 @@ fn opened(ui: &AppWindow, files: Vec<PathBuf>) {
     let name = |f: &PathBuf| f.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     if let Some(f) = files.iter().find(|f| ext(f) == "tachibk" || name(f).ends_with(".proto.gz")) { read::show(ui, "manga"); return manga::mihon(ui, f.clone()); }
     if let Some(f) = files.iter().find(|f| ext(f) == "zip" && name(f).contains("lumen") && name(f).contains("backup")) { return backup::chosen(ui, f.clone()); }
+    if let Some(f) = files.iter().find(|f| ext(f) == "opml") { return connect::file(ui, f.clone()); }
     if let Some(f) = files.iter().find(|f| ["m3u", "m3u8", "csv", "tsv"].contains(&ext(f).as_str())) { return lists::file(ui, f.clone()); }
     if let Some((f, kind)) = files.first().map(|f| (f.clone(), lumen::own::kind_of(f))).filter(|x| !x.1.is_empty()) { return own::play_file(ui, kind.into(), f, true); }
     let Some(section) = files.first().map(|f| if ["cbz", "cbr", "cb7", "cbt"].contains(&ext(f).as_str()) { "manga" } else { "book" }) else { return };

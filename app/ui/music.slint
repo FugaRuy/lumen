@@ -1273,6 +1273,63 @@ export component MiniPlayer inherits Rectangle {
     }
 }
 
+/// What's up next: pull a row by its handle, take one out with the cross. For songs, and for episodes and chapters (listen.slint).
+export component QueueList inherits Rectangle {
+    clip: true;
+    ql := Flickable {
+        content-height: NowState.queue.length * 66px + (NowState.can-go-on ? 84px : 8px);
+        content-y: -max(0, NowState.index - 1) * 66px;
+        interactive: sorter.from < 0;
+        for block in ceil(NowState.queue.length / 12): Rectangle {
+            y: block * 792px;
+            width: ql.width;
+            height: 792px;
+            if self.y < ql.height - ql.content-y + 134px && self.y > -ql.content-y - 926px: Rectangle {
+                for k in min(12, NowState.queue.length - block * 12): SongRow {
+                    property <int> i: block * 12 + k;
+                    y: k * 66px + sorter.shift(self.i);
+                    animate y { duration: sorter.from < 0 ? 0ms : 160ms; easing: ease-out; }
+                    opacity: sorter.from == self.i ? 0 : 1;
+                    song: NowState.queue[self.i];
+                    property <int> anew: MusicState.anew;
+                    init => { MusicState.seen("queue", self.i); }
+                    changed anew => { MusicState.seen("queue", self.i); }
+                    show-get: false;
+                    show-more: NowState.queue.length > 1;
+                    more-icon: Icons.close;
+                    handle: NowState.queue.length > 1;
+                    holds: false;
+                    clicked => { NowState.play-at(self.i); }
+                    more => { NowState.remove-at(self.i); }
+                }
+            }
+        }
+    }
+    if NowState.can-go-on: HorizontalLayout {
+        y: ql.content-y + NowState.queue.length * 66px + 8px;
+        height: 68px;
+        padding-left: 20px; padding-right: 20px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Label { text: "Keep playing"; font-size: Type.body-large; font-weight: Type.medium; }
+            Label { text: "Songs like the last one, when this is over"; font-size: 13px; color: Theme.on-surface-variant; wrap: word-wrap; }
+        }
+        VerticalLayout { alignment: center; Switch { own: false; checked: NowState.goes-on; toggled(on) => { NowState.go-on(on); } } }
+    }
+    sorter := Sorter {
+        visible: NowState.queue.length > 1;
+        songs: NowState.queue;
+        first: ql.content-y;
+        roll: max(0px, NowState.queue.length * 66px + ql.content-y - ql.height + 8px);
+        roll-back: -ql.content-y;
+        scroll(d) => { ql.content-y += d; }
+        move(a, b) => { NowState.move(a, b); }
+    }
+}
+
 /// How far the song is: what's been heard is a sound wave, which runs while it plays and lies flat when it's paused.
 component Seek inherits Rectangle {
     height: 40px;
@@ -1472,61 +1529,7 @@ export component FullPlayer inherits Rectangle {
                     }
                 }
             }
-            if NowState.view == "queue": Rectangle {
-                clip: true;
-                ql := Flickable {
-                    content-height: NowState.queue.length * 66px + (NowState.can-go-on ? 84px : 8px);
-                    content-y: -max(0, NowState.index - 1) * 66px;
-                    interactive: sorter.from < 0;
-                    for block in ceil(NowState.queue.length / 12): Rectangle {
-                        y: block * 792px;
-                        width: ql.width;
-                        height: 792px;
-                        if self.y < ql.height - ql.content-y + 134px && self.y > -ql.content-y - 926px: Rectangle {
-                            for k in min(12, NowState.queue.length - block * 12): SongRow {
-                                property <int> i: block * 12 + k;
-                                y: k * 66px + sorter.shift(self.i);
-                                animate y { duration: sorter.from < 0 ? 0ms : 160ms; easing: ease-out; }
-                                opacity: sorter.from == self.i ? 0 : 1;
-                                song: NowState.queue[self.i];
-                                property <int> anew: MusicState.anew;
-                                init => { MusicState.seen("queue", self.i); }
-                                changed anew => { MusicState.seen("queue", self.i); }
-                                show-get: false;
-                                show-more: NowState.queue.length > 1;
-                                more-icon: Icons.close;
-                                handle: NowState.queue.length > 1;
-                                holds: false;
-                                clicked => { NowState.play-at(self.i); }
-                                more => { NowState.remove-at(self.i); }
-                            }
-                        }
-                    }
-                }
-                if NowState.can-go-on: HorizontalLayout {
-                    y: ql.content-y + NowState.queue.length * 66px + 8px;
-                    height: 68px;
-                    padding-left: 20px; padding-right: 20px;
-                    spacing: 16px;
-                    VerticalLayout {
-                        alignment: center;
-                        horizontal-stretch: 1;
-                        spacing: 2px;
-                        Label { text: "Keep playing"; font-size: Type.body-large; font-weight: Type.medium; }
-                        Label { text: "Songs like the last one, when this is over"; font-size: 13px; color: Theme.on-surface-variant; wrap: word-wrap; }
-                    }
-                    VerticalLayout { alignment: center; Switch { own: false; checked: NowState.goes-on; toggled(on) => { NowState.go-on(on); } } }
-                }
-                sorter := Sorter {
-                    visible: NowState.queue.length > 1;
-                    songs: NowState.queue;
-                    first: ql.content-y;
-                    roll: max(0px, NowState.queue.length * 66px + ql.content-y - ql.height + 8px);
-                    roll-back: -ql.content-y;
-                    scroll(d) => { ql.content-y += d; }
-                    move(a, b) => { NowState.move(a, b); }
-                }
-            }
+            if NowState.view == "queue": QueueList { }
             if NowState.view == "lyrics": Flickable {
                 content-height: ll.preferred-height;
                 content-y: NowState.lyric-line > 2 ? -(NowState.lyric-line - 2) * 52px : 0;

@@ -82,6 +82,8 @@ struct Player {
     broke: (i64, f64),
     /// Chapters inside the file (an audiobook in one piece): where they begin and what they're called.
     chapters: Vec<(f64, String)>,
+    /// How many you put after the one that's on now (its number, how many).
+    lined: (i64, usize),
     /// The current song waits for a YouTube sign-in.
     after_sign_in: bool,
     /// The place last saved for a podcast or audiobook (item, 5-second step).
@@ -166,6 +168,30 @@ pub fn play_talk(ui: &AppWindow, id: i64) {
     // (a book goes on: its chapters aren't things of their own)
     if it.section != "audiobook" && !crate::settings::engine_flag("autoplay_next") { ids.truncate(1); }
     play_ids(ui, ids, 0, false);
+}
+
+/// Is something on after which another one can come? (Not when it's this one.)
+pub fn something_on(id: i64) -> bool { with(|p| !p.order.is_empty() && current(p).is_some_and(|q| q.id != id)) }
+/// "Play next": after what's on now, and after what you put there before it.
+pub fn line_up(ui: &AppWindow, id: i64) {
+    let Some(q) = engine().and_then(|e| e.app.db.item(id)).map(|i| q_of(&i)) else { return };
+    if !something_on(id) { return play_talk(ui, id); }
+    let title = q.title.clone();
+    with(|p| {
+        // (already in it, further on: it comes forward)
+        if let Some(row) = p.order.iter().position(|i| p.queue.get(*i).is_some_and(|x| x.id == id)).filter(|r| *r > p.at) { let i = p.order.remove(row); p.queue.remove(i); for o in p.order.iter_mut().filter(|o| **o > i) { *o -= 1; } }
+        let now = current(p).map(|q| q.id).unwrap_or(0);
+        let after = if p.lined.0 == now { p.lined.1 } else { 0 };
+        p.lined = (now, after + 1);
+        let at = (p.at + 1 + after).min(p.order.len());
+        // (in the list itself after the one it follows: with shuffle off that's the order)
+        let i = p.order.get(at.saturating_sub(1)).map_or(p.queue.len(), |o| o + 1);
+        for o in p.order.iter_mut().filter(|o| **o >= i) { *o += 1; }
+        p.queue.insert(i, q);
+        p.order.insert(at, i);
+    });
+    show_queue(ui);
+    crate::toast(ui.as_weak(), format!("Plays next: {title}"));
 }
 
 fn talk_speed() -> f64 { crate::settings::local()["talk_speed"].as_f64().unwrap_or(1.0).clamp(0.5, 3.0) }
@@ -1025,7 +1051,10 @@ fn events(w: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                     let Some(ui) = w.upgrade() else { return };
                     let ns = ui.global::<NowState>();
                     ns.set_loading(false);
-                    let l = if ns.get_talk() && l.len() > 1 { l } else { vec![] };
+                    let l = if !ns.get_talk() { vec![] } else if l.len() > 1 { l } else {
+                        // No chapters in the file: the times in what's written with the episode.
+                        with(|p| current(p)).filter(|q| !q.video).and_then(|q| Some(lumen::news::times(&engine()?.app.db.about(q.id), q.duration))).unwrap_or_default()
+                    };
                     ns.set_chapters(l.len() as i32);
                     with(|p| p.chapters = l);
                 });

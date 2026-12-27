@@ -220,6 +220,9 @@ pub fn rss(xml: &str) -> Option<(Head, Vec<crate::db::Entry>)> {
         // (the longest of the places where makers write it)
         let about = [it.children().find(|c| c.tag_name().name() == "encoded").and_then(|c| c.text()).map(String::from), plain("description"), itunes("summary")].into_iter().flatten().map(|h| crate::links::words(&h, 6000)).max_by_key(|t| t.len()).unwrap_or_default();
         let thumb = it.children().find(|c| c.tag_name().name() == "image").and_then(|c| c.attribute("href")).unwrap_or("").to_string();
+        // Chapters written next to it, for those that don't have the times in their words.
+        let marks: Vec<String> = it.descendants().filter(|c| c.tag_name().name() == "chapter").filter_map(|c| Some(format!("{} {}", c.attribute("start")?.split('.').next()?, c.attribute("title")?.trim()))).collect();
+        let about = if marks.len() > 1 && times(&about, 0.0).is_empty() { format!("{about}\n\n{}", marks.join("\n")).trim().to_string() } else { about };
         out.push(crate::db::Entry {
             url, title: plain("title").or_else(|| itunes("title")).unwrap_or_else(|| "New episode".into()), uploader: author.clone(), duration,
             episode: itunes("episode").and_then(|e| e.parse().ok()), season: itunes("season").and_then(|e| e.parse().ok()), audio, date: ts, about, thumb, ..Default::default()
@@ -227,6 +230,68 @@ pub fn rss(xml: &str) -> Option<(Head, Vec<crate::db::Entry>)> {
     }
     Some((head, out))
 }
+/// The chapters in what an episode is about: "00:30 The start" on lines of their own. `long`: how long it is (0: not known).
+pub fn times(about: &str, long: f64) -> Vec<(f64, String)> {
+    let at = |t: &str| t.split(':').map(|x| x.parse::<f64>().ok()).try_fold(0.0, |a, x| Some(a * 60.0 + x?));
+    let mut l: Vec<(f64, String)> = vec![];
+    for line in about.lines() {
+        let first = crate::re!(r"^[\s•*·–—-]*[\(\[]?(\d{1,2}(?::\d{2}){1,2})(?:[.,]\d+)?(?:\s*[-–—]\s*\d{1,2}(?::\d{2}){1,2})?[\)\]]?[\s:–—-]*(.*)$").captures(line).map(|c| (c[1].to_string(), c[2].to_string()));
+        let last = || crate::re!(r"^[\s•*·–—-]*(.+?)[\s:–—-]*[\(\[]?\b(\d{1,2}(?::\d{2}){1,2})[\)\]]?\s*$").captures(line).map(|c| (c[2].to_string(), c[1].to_string()));
+        let Some((t, name)) = first.filter(|x| !x.1.trim().is_empty()).or_else(last) else { continue };
+        let (Some(s), name) = (at(&t), name.trim()) else { continue };
+        // (a sentence with a time of the day in it isn't a chapter)
+        if name.chars().count() > 160 || long > 0.0 && s >= long { continue; }
+        if l.last().is_some_and(|p| s <= p.0) { continue; }
+        l.push((s, name.chars().take(120).collect()));
+    }
+    if l.len() < 2 { return vec![]; }
+    if l[0].0 > 0.5 { l.insert(0, (0.0, "The beginning".into())); }
+    l
+}
+
+// ---------------------------------------------------------------- the podcasts of another app (OPML)
+
+/// The podcasts in an OPML file: name and feed.
+pub fn opml(xml: &str) -> Option<Vec<(String, String)>> {
+    let opt = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    // (some apps forget to write "&amp;" in an address)
+    let fixed = crate::re!(r"&(?:(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)?").replace_all(xml.trim_start_matches('\u{feff}').trim_start(), |c: &regex::Captures| if c.get(1).is_some() { c[0].to_string() } else { "&amp;".to_string() }).into_owned();
+    let doc = roxmltree::Document::parse_with_options(&fixed, opt).ok().filter(|d| d.root_element().tag_name().name().eq_ignore_ascii_case("opml"))?;
+    let mut out: Vec<(String, String)> = vec![];
+    for n in doc.descendants().filter(|n| n.tag_name().name() == "outline") {
+        let attr = |k: &str| n.attributes().find(|a| a.name().eq_ignore_ascii_case(k)).map(|a| a.value().trim().to_string()).filter(|v| !v.is_empty());
+        let Some(url) = attr("xmlUrl").map(|u| u.replacen("feed://", "https://", 1)).filter(|u| u.starts_with("http")) else { continue };
+        if !out.iter().any(|x| x.1 == url) { out.push((attr("title").or_else(|| attr("text")).unwrap_or_default(), url)); }
+    }
+    Some(out)
+}
+/// Follows them. The ones you have already stay as they are. What comes back: how many are new, known, and which didn't answer.
+pub async fn add_podcasts(app: &App, list: Vec<(String, String)>) -> Value {
+    use futures::StreamExt;
+    let l = futures::stream::iter(list.into_iter().map(|(name, url)| { let app = app.clone(); async move {
+        // (here already, but only listened to: from now on it's followed)
+        if let Some(s) = app.db.sources().unwrap_or_default().into_iter().find(|s| s.url == url) { let _ = app.db.update_source(s.id, &json!({ "follow": true })); return (if s.follow { 0 } else { 1 }, name); }
+        let Ok(Some((head, entries))) = jobs::podcast(&app, &url).await else { return (2, if name.is_empty() { url } else { name }) };
+        let title = if head.title.is_empty() { name } else { head.title.clone() };
+        let done = (|| -> anyhow::Result<()> {
+            let s = app.db.upsert_source(&url, &title, "feed", &head.image)?;
+            app.db.update_source(s, &json!({ "follow": true }))?;
+            for (n, e) in entries.iter().enumerate() { app.db.insert_item(s, &crate::db::Entry { idx: n as i64 + 1, ..e.clone() })?; }
+            app.db.touch_source(s);
+            Ok(())
+        })();
+        (if done.is_ok() { 1 } else { 2 }, title)
+    } })).buffer_unordered(4).collect::<Vec<(i32, String)>>().await;
+    json!({ "new": l.iter().filter(|x| x.0 == 1).count(), "known": l.iter().filter(|x| x.0 == 0).count(), "failed": l.iter().filter(|x| x.0 == 2).map(|x| x.1.clone()).collect::<Vec<_>>() })
+}
+/// The podcasts you follow, for another app. None: there aren't any.
+pub fn write_opml(app: &App) -> Option<String> {
+    let q = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+    let l: Vec<String> = app.db.sources().unwrap_or_default().iter().filter(|s| s.kind == "feed" && s.url.starts_with("http") && !s.url.contains("youtube.com/"))
+        .map(|s| format!("    <outline type=\"rss\" text=\"{0}\" title=\"{0}\" xmlUrl=\"{1}\"/>\n", q(&s.title), q(&s.url))).collect();
+    (!l.is_empty()).then(|| format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\">\n  <head><title>Podcasts from Lumen</title></head>\n  <body>\n{}  </body>\n</opml>\n", l.concat()))
+}
+
 /// The address without yt-dlp's note at the end.
 pub fn bare(url: &str) -> &str { url.split("#__youtubedl_smuggle=").next().unwrap_or(url) }
 /// Like Python's json.dumps: anything that isn't ASCII is written as \uXXXX.
@@ -296,5 +361,25 @@ mod tests {
         assert!(take(&app).is_none(), "told once");
         assert_eq!((list(&app, 50).len(), unseen(&app)), (5, 4));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chapters_in_the_notes() {
+        let t = "In this one: 25 stories & a song.\n\n• 00:30 The start\n• 12:10 – Halfway\n(1:02:03) The end\nWe met at 10:30 in the evening, and what happened then is a very long story that nobody in the whole wide world would ever call a chapter, whatever the clock said to them.";
+        assert_eq!(times(t, 0.0), vec![(0.0, "The beginning".into()), (30.0, "The start".into()), (730.0, "Halfway".into()), (3723.0, "The end".into())]);
+        assert_eq!(times("Intro 0:00\nThe guest - 4:20\nGoodbye [58:01]", 0.0), vec![(0.0, "Intro".into()), (260.0, "The guest".into()), (3481.0, "Goodbye".into())]);
+        assert_eq!(times("0:00 a\n5:00 b\n9:00 c", 400.0).len(), 2, "past its end isn't in it");
+        assert!(times("Only 12:30 here", 0.0).is_empty());
+        assert!(times("No times at all.\nNone.", 0.0).is_empty());
+    }
+    #[test]
+    fn podcasts_of_another_app() {
+        let x = "\u{feff}<?xml version=\"1.0\"?><opml version=\"1.0\"><head/><body><outline text=\"All\"><outline type=\"rss\" text=\"Small &amp; Machines\" xmlUrl=\"https://a.example/feed?x=1&y=2\"/><outline text=\"B\" xmlurl=\"feed://b.example/rss\"/><outline text=\"twice\" xmlUrl=\"https://a.example/feed?x=1&amp;y=2\"/><outline text=\"no feed\"/></outline></body></opml>";
+        assert_eq!(opml(x).unwrap(), vec![("Small & Machines".to_string(), "https://a.example/feed?x=1&y=2".to_string()), ("B".into(), "https://b.example/rss".into())]);
+        assert!(opml("<rss/>").is_none() && opml("not xml").is_none());
+        let app = crate::test_app();
+        assert!(write_opml(&app).is_none());
+        app.db.upsert_source("https://a.example/feed?x=1&y=2", "Small & \"Machines\"", "feed", "").unwrap();
+        assert_eq!(opml(&write_opml(&app).unwrap()).unwrap(), vec![("Small & \"Machines\"".to_string(), "https://a.example/feed?x=1&y=2".to_string())]);
     }
 }

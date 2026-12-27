@@ -4,9 +4,8 @@ import { Boxes } from "components.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
 import { CastState, CastButton } from "cast.slint";
-import { ListView } from "std-widgets.slint";
 import { IconButton, Label, Lines, StateLayer, FilledButton, Chip, LinearProgress } from "components.slint";
-import { NowState, SleepDialog } from "music.slint";
+import { NowState, SleepDialog, QueueList } from "music.slint";
 
 global Clock {
     pure public function text(s: float) -> string {
@@ -165,27 +164,7 @@ export component ListenScreen inherits Rectangle {
                 Big { text: Clock.text(bar.at); font-size: root.wide ? 48px : 64px; horizontal-alignment: center; color: bar.held ? Theme.primary : Theme.on-surface; }
                 Label { text: NowState.duration > 0 ? Clock.text(max(0, NowState.duration - bar.at)) + " left" : ""; font-size: 16px; horizontal-alignment: center; color: Theme.on-surface-variant; }
             }
-            if NowState.view == "queue": ql := ListView {
-        mouse-drag-pan-enabled: true;
-                y: 16px;
-                height: parent.height - 16px;
-                for q[i] in NowState.queue: Rectangle {
-                    height: 60px;
-                    StateLayer { pressed: qt.pressed; }
-                    qt := TouchArea { clicked => { NowState.play-at(i); } }
-                    HorizontalLayout {
-                        padding-left: 24px;
-                        padding-right: 24px;
-                        spacing: 14px;
-                        Rectangle { width: 8px; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: i == NowState.index ? Theme.primary : transparent; } }
-                        VerticalLayout {
-                            alignment: center;
-                            Label { text: q.title; font-size: Type.body-large; overflow: elide; color: i == NowState.index ? Theme.primary : Theme.on-surface; }
-                            if q.duration != "": Label { text: q.duration; font-size: Type.body-small; color: Theme.on-surface-variant; }
-                        }
-                    }
-                }
-            }
+            if NowState.view == "queue": QueueList { y: 8px; height: parent.height - 8px; }
         }
 
         low := VerticalLayout {

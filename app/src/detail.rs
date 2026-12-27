@@ -11,6 +11,8 @@ use std::time::Duration;
 
 thread_local! {
     static PAGE: RefCell<Option<Page>> = const { RefCell::new(None) };
+    /// Which list of episodes is on the screen: its pictures are still wanted.
+    static TURN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 struct Page {
@@ -130,6 +132,7 @@ fn read(engine: &lumen::Embedded, src: &lumen::db::Source) -> Inside {
     // A podcast goes by the day (its makers number seasons and episodes as they like), the newest first.
     if talk { items.sort_by_key(|i| (std::cmp::Reverse(dates.get(&i.id).copied().unwrap_or(0)), i.idx, i.id)); }
     else { items.sort_by_key(|i| (i.season.unwrap_or(0), i.episode.unwrap_or(i.idx), i.id)); }
+    if turned(engine, source) { items.reverse(); }
     let mut seasons: Vec<Option<i64>> = if talk { vec![None] } else { items.iter().map(|i| i.season).collect() };
     seasons.dedup();
     seasons.sort_by_key(|s| match s { Some(0) => i64::MAX, Some(n) => *n, None => -1 }); // specials last
@@ -137,6 +140,25 @@ fn read(engine: &lumen::Embedded, src: &lumen::db::Source) -> Inside {
     let groups = if seasons.len() <= 1 { in_groups(&items, &dates) } else { vec![] };
     Inside { items, dates, talk, seasons, groups }
 }
+/// You want this one with the oldest first.
+fn turned(e: &lumen::Embedded, source: i64) -> bool { e.app.db.kv(&format!("turned:{source}")).as_deref() == Some("1") }
+/// The other way round, from now on.
+fn turn(ui: &AppWindow) {
+    let (Some(e), ds) = (crate::ENGINE.get(), ui.global::<DetailState>()) else { return };
+    let names = PAGE.with(|p| {
+        let mut p = p.borrow_mut();
+        let p = p.as_mut()?;
+        e.app.db.set_kv(&format!("turned:{}", p.source), if ds.get_turned() { "1" } else { "" });
+        p.items.reverse();
+        if !p.groups.is_empty() { p.groups = in_groups(&p.items, &p.dates); }
+        Some((p.groups.iter().map(|g| SharedString::from(g.0.as_str())).collect::<Vec<_>>(), resume_label(&p.items)))
+    });
+    let Some((names, label)) = names else { return };
+    if !names.is_empty() { ds.set_seasons(ModelRc::from(Rc::new(VecModel::from(names)))); ds.set_season(0); }
+    ds.set_resume_label(label.into());
+    show_season(ui, ds.get_season().max(0) as usize);
+}
+
 fn show_library(ui: &AppWindow, src: lumen::db::Source, inside: Inside) {
     let Some(engine) = crate::ENGINE.get().cloned() else { return };
     let (ds, source) = (ui.global::<DetailState>(), src.id);
@@ -160,6 +182,12 @@ fn show_library(ui: &AppWindow, src: lumen::db::Source, inside: Inside) {
     let names: Vec<SharedString> = if groups.is_empty() { seasons.iter().map(|s| SharedString::from(season_name(*s))).collect() } else { groups.iter().map(|g| g.0.as_str().into()).collect() };
     ds.set_seasons(ModelRc::from(Rc::new(VecModel::from(names))));
     ds.set_square(talk);
+    let feed = matches!(src.kind.as_str(), "feed" | "podcast" | "channel");
+    ds.set_can_sift(items.len() > 12 && src.kind != "movie");
+    ds.set_can_turn(feed);
+    ds.set_turned(feed && turned(&engine, source));
+    ds.set_finding(false); ds.set_find_text("".into()); ds.set_only_new(false); ds.set_only_here(false);
+    ds.set_new_words(if talk { "Not heard" } else { "Not watched" }.into());
     ds.set_removing(false);
     ds.set_can_remove(!src.url.starts_with("local:")); // your own folders: Settings → My files
     ds.set_can_follow(src.kind != "movie");
@@ -249,6 +277,14 @@ fn show_season(ui: &AppWindow, i: usize) {
     let (list, source) = PAGE.with(|p| {
         let p = p.borrow();
         let Some(p) = p.as_ref() else { return (vec![], 0) };
+        // Looking for something: in all of it, not only in this year or season.
+        let ds = ui.global::<DetailState>();
+        let (text, new, here) = (ds.get_find_text().to_lowercase(), ds.get_only_new(), ds.get_only_here());
+        let words: Vec<&str> = text.split_whitespace().collect();
+        if ds.get_can_sift() && (new || here || !words.is_empty()) {
+            let fits = |it: &&Item| (!new || !it.watched) && (!here || it.status == "done") && { let t = it.title.to_lowercase(); words.iter().all(|w| t.contains(w)) };
+            return (p.items.iter().filter(fits).cloned().collect(), p.source);
+        }
         if let Some(g) = p.groups.get(i) { let of: std::collections::HashSet<i64> = g.1.iter().copied().collect(); return (p.items.iter().filter(|it| of.contains(&it.id)).cloned().collect(), p.source); }
         let want = p.seasons.get(i).copied().flatten();
         let all = p.seasons.len() <= 1;
@@ -260,23 +296,18 @@ fn show_season(ui: &AppWindow, i: usize) {
     // pictures
     let scale = ui.window().scale_factor();
     let w = ui.as_weak();
-    let ids: Vec<i64> = list.iter().map(|i| i.id).collect();
-    let statuses: Vec<String> = list.iter().map(|i| i.status.clone()).collect();
     let wide = if ui.global::<DetailState>().get_square() { 64.0 } else { 114.0 };
+    let l: Vec<_> = list.iter().enumerate().take(500).map(|(n, i)| ((n, i.id), format!("/api/cover/i/{}?v={}", i.id, i.status), ((wide * scale) as u32, (64.0 * scale) as u32), Slot::Shaped)).collect();
+    let turn = TURN.get() + 1;
+    TURN.set(turn);
     crate::rt().spawn(async move {
-        for (n, (id, st)) in ids.into_iter().zip(statuses).enumerate() {
-            let path = format!("/api/cover/i/{id}?v={st}");
-            if let Some(px) = images::load(&engine, &path, (wide * scale) as u32, (64.0 * scale) as u32, Slot::Shaped).await {
-                let w = w.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    let Some(ui) = w.upgrade() else { return };
-                    let ds = ui.global::<DetailState>();
-                    if PAGE.with(|p| p.borrow().as_ref().map(|p| p.source)) != Some(source) { return; }
-                    let eps = ds.get_episodes();
-                    if let Some(mut e) = eps.row_data(n) { if e.id as i64 == id { e.image = px.to_image(); e.has_image = true; eps.set_row_data(n, e); } }
-                });
-            }
-        }
+        images::several(&engine, &w, l, move |ui, (n, id), img| {
+            // (another season, another page: those pictures aren't needed any more)
+            if TURN.get() != turn || PAGE.with(|p| p.borrow().as_ref().map(|p| p.source)) != Some(source) { return false; }
+            let eps = ui.global::<DetailState>().get_episodes();
+            if let Some(mut e) = eps.row_data(n).filter(|e| e.id as i64 == id) { e.image = img; e.has_image = true; eps.set_row_data(n, e); }
+            true
+        }).await;
     });
 }
 
@@ -344,6 +375,7 @@ pub fn open_title(ui: &AppWindow, title: crate::discover::Title) {
     OPENING.set((OPENING.get().0 + 1, false));
     PAGE.with(|p| *p.borrow_mut() = Some(Page { source: 0, items: vec![], seasons: vec![], groups: vec![], dates: Default::default(), title: Some(title), _timer: timer, looking: false }));
     ui.global::<DetailState>().set_square(false);
+    ui.global::<DetailState>().set_can_sift(false);
     ui.global::<DetailState>().set_can_remove(false);
     ui.global::<DetailState>().set_can_move(false);
     ui.global::<DetailState>().set_removing(false);
@@ -397,6 +429,7 @@ fn hold(ui: &AppWindow, id: i32) {
         "later" => {}
         _ => own.push(crate::menu::row("get", ic.get_download(), "Download")),
     }
+    if talk && crate::music::something_on(id as i64) { own.insert(0, crate::menu::row("line", ic.get_playlist_play(), "Play next")); }
     if title { own.insert(0, crate::menu::row2("source", ic.get_tune(), "Choose a source", "Another quality, or when this one doesn't work")); }
     l.splice(0..0, own);
     if e.progress > 0.01 || e.watched { l.push(crate::menu::row("start", ic.get_replay(), "Play from the start")); }
@@ -409,6 +442,7 @@ fn hold(ui: &AppWindow, id: i32) {
         "get" => ui.global::<DetailState>().invoke_download(id),
         "export" => ui.global::<DetailState>().invoke_export(id),
         "stop" | "gone" => let_go(ui, id, k == "gone"),
+        "line" => crate::music::line_up(ui, id as i64),
         _ => mark(ui, vec![id], false, true),
     });
 }
@@ -455,7 +489,8 @@ fn mark(ui: &AppWindow, ids: Vec<i32>, on: bool, play: bool) {
         ("/api/discover/seen", serde_json::json!({ "ids": vids, "seen": on }))
     } else { ("/api/items/bulk", serde_json::json!({ "ids": ids, "action": if on { "watched" } else { "unwatched" } })) };
     let (w, n, first) = (ui.as_weak(), ids.len(), ids.first().copied().unwrap_or(0));
-    let words = if play { String::new() } else { match (n, on) { (1, true) => "Marked as watched".into(), (1, false) => "Marked as not watched".into(), (n, true) => format!("{n} marked as watched"), (n, false) => format!("{n} marked as not watched") } };
+    let seen = if ui.global::<DetailState>().get_square() { "heard" } else { "watched" };
+    let words = if play { String::new() } else { match (n, on) { (1, true) => format!("Marked as {seen}"), (1, false) => format!("Marked as not {seen}"), (n, true) => format!("{n} marked as {seen}"), (n, false) => format!("{n} marked as not {seen}") } };
     crate::rt().spawn(async move {
         crate::undo::call(w.clone(), "POST", path, Some(body), move |_| words, update).await;
         if play { let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { if title { crate::discover::play(&ui, first as usize); } else { crate::open_item(&ui, first as i64); } } }); }
@@ -476,6 +511,17 @@ fn mark_film(ui: &AppWindow) {
 /// The open Discover title, if any (to read or change it).
 pub fn with_title<R>(f: impl FnOnce(&mut crate::discover::Title) -> R) -> Option<R> {
     PAGE.with(|p| p.borrow_mut().as_mut().and_then(|p| p.title.as_mut()).map(f))
+}
+
+fn get_all(ui: &AppWindow, ids: Vec<i64>, unit: &'static str) {
+    let Some(engine) = crate::ENGINE.get().cloned() else { return };
+    let (n, w) = (ids.len(), ui.as_weak());
+    crate::rt().spawn(async move {
+        match engine.call("POST", "/api/items/bulk", Some(serde_json::json!({ "ids": ids, "action": "download" }))).await {
+            Ok(_) => crate::toast(w, format!("Downloading {n} {unit}{}", if n == 1 { "" } else { "s" })),
+            Err(e) => crate::toast(w, format!("Couldn't download: {e}")),
+        }
+    });
 }
 
 fn current_ids(ui: &AppWindow) -> Vec<i64> {
@@ -524,6 +570,10 @@ pub fn wire(ui: &AppWindow) {
     ds.on_close_sheet(move || { if let Some(ui) = w.upgrade() { crate::discover::close_sheet(&ui); } });
     let w = ui.as_weak();
     ds.on_pick_season(move |i| { if let Some(ui) = w.upgrade() { ui.global::<DetailState>().set_season(i); show_season(&ui, i as usize); } });
+    let w = ui.as_weak();
+    ds.on_sift(move || { if let Some(ui) = w.upgrade() { show_season(&ui, ui.global::<DetailState>().get_season().max(0) as usize); } });
+    let w = ui.as_weak();
+    ds.on_turn(move || { if let Some(ui) = w.upgrade() { turn(&ui); } });
     let w = ui.as_weak();
     ds.on_download(move |id| {
         let Some(ui) = w.upgrade() else { return };
@@ -610,14 +660,17 @@ pub fn wire(ui: &AppWindow) {
         let ids: Vec<i64> = current_ids(&ui).into_iter()
             .filter(|id| engine.app.db.item(*id).is_some_and(|i| i.status != "done")).collect();
         if ids.is_empty() { crate::toast(w.clone(), "Everything here is already offline.".into()); return; }
-        let n = ids.len();
-        let w2 = w.clone();
-        crate::rt().spawn(async move {
-            match engine.call("POST", "/api/items/bulk", Some(serde_json::json!({ "ids": ids, "action": "download" }))).await {
-                Ok(_) => crate::toast(w2, format!("Downloading {n} {}", if n == 1 { "video" } else { "videos" })),
-                Err(e) => crate::toast(w2, format!("Couldn't download: {e}")),
-            }
-        });
+        // Thirty episodes of an hour, by one tap: asked first.
+        let ds = ui.global::<DetailState>();
+        let unit = if ds.get_square() || PAGE.with(|p| p.borrow().as_ref().is_some_and(|p| p.items.iter().any(|i| i.episode.is_some()))) { "episode" } else { "video" };
+        if ids.len() <= 8 { return get_all(&ui, ids, unit); }
+        let new: Vec<i64> = ds.get_episodes().iter().filter(|e| !e.watched && ids.contains(&(e.id as i64))).map(|e| e.id as i64).collect();
+        let five: Vec<i64> = if new.len() >= 5 { &new } else { &ids }.iter().take(5).copied().collect();
+        let ic = ui.global::<crate::Icons>();
+        let newest = ds.get_can_turn() && !ds.get_turned();
+        let rows = vec![crate::menu::row2("five", ic.get_download(), if newest { "The 5 newest" } else { "The next 5" }, if new.len() >= 5 { if ds.get_square() { "That you haven't heard" } else { "That you haven't watched" } } else { "" }),
+            crate::menu::row("all", ic.get_done_all(), &format!("All {} {unit}s", ids.len()))];
+        crate::menu::open(&ui, "Download", &ds.get_title(), rows, move |ui, k| get_all(ui, if k == "five" { five } else { ids }, unit));
     });
     let w = ui.as_weak();
     ds.on_toggle_follow(move || {

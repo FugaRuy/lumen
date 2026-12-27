@@ -1,7 +1,7 @@
 // A show, movie, channel or podcast: cover, Play/Continue, Download all, follow, seasons, episodes.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { HoldArea, IconButton, GetButton, Lines, Label, StateLayer, FilledButton, Chip, OutlinedButton, LinearProgress, Dialog, Page, SpaceState } from "components.slint";
+import { TextField, HoldArea, IconButton, GetButton, Lines, Label, StateLayer, FilledButton, Chip, OutlinedButton, LinearProgress, Dialog, Page, SpaceState } from "components.slint";
 
 /// Something else with the same story.
 export struct StoryCard { title: string, sub: string, kind: string, image: image, has-image: bool }
@@ -48,6 +48,17 @@ export global DetailState {
     in-out property <[Episode]> episodes;
     in-out property <string> resume-label: "Play";
     in-out property <bool> can-follow;
+    // A long list: finding in it, only what's new to you or on the phone, the other way round.
+    in-out property <bool> can-sift;
+    in-out property <bool> can-turn;
+    in-out property <bool> finding;
+    in-out property <string> find-text;
+    in-out property <bool> only-new;
+    in-out property <bool> only-here;
+    in-out property <bool> turned;
+    in-out property <string> new-words: "Not watched";
+    callback sift();
+    callback turn();
     in-out property <bool> follow;
     in-out property <bool> all-offline;
     in-out property <string> getting;       // "33 %" while it downloads
@@ -357,7 +368,7 @@ export component DetailScreen inherits Page {
                 SourceList { }
             }
             // Seasons
-            if DetailState.seasons.length > 1: Flickable {
+            if DetailState.seasons.length > 1 && !(DetailState.can-sift && (DetailState.only-new || DetailState.only-here || DetailState.find-text != "")): Flickable {
                 height: 60px;
                 content-width: chips.preferred-width;
                 chips := HorizontalLayout {
@@ -374,6 +385,22 @@ export component DetailScreen inherits Page {
                     }
                 }
             }
+            if DetailState.can-sift: Flickable {
+                height: 56px;
+                content-width: sieve.preferred-width;
+                sieve := HorizontalLayout {
+                    padding-left: Theme.margin; padding-right: Theme.margin; padding-top: 10px; padding-bottom: 10px; spacing: 8px; alignment: start;
+                    Chip { text: "Find"; has-icon: true; icon: Icons.search; selected: DetailState.finding; clicked => { DetailState.finding = !DetailState.finding; if !DetailState.finding && DetailState.find-text != "" { DetailState.find-text = ""; DetailState.sift(); } } }
+                    Chip { text: DetailState.new-words; selected: DetailState.only-new; clicked => { DetailState.only-new = !DetailState.only-new; DetailState.sift(); } }
+                    Chip { text: "On this phone"; has-icon: true; icon: Icons.download-done; selected: DetailState.only-here; clicked => { DetailState.only-here = !DetailState.only-here; DetailState.sift(); } }
+                    if DetailState.can-turn: Chip { text: "Oldest first"; selected: DetailState.turned; clicked => { DetailState.turned = !DetailState.turned; DetailState.turn(); } }
+                }
+            }
+            if DetailState.can-sift && DetailState.finding: HorizontalLayout {
+                padding-left: Theme.margin; padding-right: Theme.margin; padding-bottom: 8px;
+                TextField { clears: true; placeholder: "Words from the title"; text <=> DetailState.find-text; init => { self.focus-input(); } edited(t) => { DetailState.sift(); } }
+            }
+            if DetailState.can-sift && DetailState.episodes.length == 0 && !DetailState.loading: Label { text: DetailState.find-text != "" ? "Nothing with those words" : DetailState.only-here ? "Nothing here is on this phone" : "You've had them all"; color: Theme.on-surface-variant; horizontal-alignment: center; height: 96px; vertical-alignment: center; }
             Rectangle { height: 8px; }
             // Only the rows near the screen are made, 16 at a time: some seasons have more than a thousand episodes.
             eps := Rectangle {

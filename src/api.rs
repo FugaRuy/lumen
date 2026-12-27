@@ -64,6 +64,7 @@ pub fn router(app: App) -> Router {
         .route("/api/probe", post(probe))
         .route("/api/add", post(add))
         .route("/api/gallery", post(gallery))
+        .route("/api/podcasts/file", post(podcast_file))
         .route("/api/podcasts", get(podcasts))
         .route("/api/jobs", get(list_jobs))
         .route("/api/jobs/clear", post(clear_jobs))
@@ -818,6 +819,15 @@ async fn gallery(State(app): State<App>, Json(b): Json<UrlB>) -> R {
 
 #[derive(Deserialize)]
 struct SearchQ { q: String }
+
+/// The podcasts in a file of another app. `look`: only what's in it.
+async fn podcast_file(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(b): Json<Value>) -> R {
+    pc_only(local)?;
+    let t = crate::subs::letters(&std::fs::read(b["file"].as_str().unwrap_or("")).map_err(|e| anyhow::anyhow!("Couldn't read the file: {e}"))?, "");
+    let l = crate::news::opml(&t).filter(|l| !l.is_empty()).ok_or_else(|| anyhow::anyhow!("There are no podcasts in this file"))?;
+    if b["look"] == true { return Ok(Json(json!({ "n": l.len(), "names": l.iter().take(4).map(|x| x.0.clone()).collect::<Vec<_>>() }))); }
+    Ok(Json(crate::news::add_podcasts(&app, l).await))
+}
 
 async fn podcasts(State(app): State<App>, Query(q): Query<SearchQ>) -> R {
     Ok(Json(ytdlp::podcast_search(&app, &q.q).await?))

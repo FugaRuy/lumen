@@ -57,6 +57,17 @@ pub fn auto() {
     });
 }
 
+/// The podcasts you follow, as a file in Downloads that other podcast apps read.
+pub fn podcasts() -> anyhow::Result<()> {
+    let app = &crate::ENGINE.get().ok_or_else(|| anyhow::anyhow!("Lumen is still starting"))?.app;
+    let f = app.data.join("tmp").join("Podcasts.opml");
+    std::fs::create_dir_all(app.data.join("tmp"))?;
+    std::fs::write(&f, lumen::news::write_opml(app).unwrap_or_default())?;
+    let r = crate::jvm::save_to_downloads(&f, "", "Podcasts.opml");
+    let _ = std::fs::remove_file(&f);
+    r
+}
+
 /// "Restore": choose a file; `chosen` gets it.
 pub fn choose() { crate::jvm::pick_files("backup", false); }
 
