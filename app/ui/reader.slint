@@ -111,6 +111,7 @@ export global ReaderState {
     callback pick-range(int);
     callback pick-color(int);
     callback save-note(string);
+    in-out property <string> w-draft;            // the note as you're typing it: Back keeps it too
     callback copy-it();
     callback find-it();
     callback close-panel();
@@ -651,7 +652,7 @@ export component ReaderScreen inherits Rectangle {
     if ReaderState.panel == "note": Rectangle {
         background: Theme.surface;
         TouchArea { }
-        init => { nt.focus(); }
+        init => { ReaderState.w-draft = ReaderState.w-note; nt.focus(); }
         VerticalLayout {
             padding-top: root.top-inset + 8px; padding-left: 4px; padding-right: 4px; spacing: 8px; alignment: start;
             HorizontalLayout {
@@ -670,13 +671,23 @@ export component ReaderScreen inherits Rectangle {
             HorizontalLayout {
                 padding-left: 16px; padding-right: 16px;
                 Rectangle {
-                    height: 180px; border-radius: 18px; background: Theme.surface-container-highest; clip: true;
+                    height: 200px; border-radius: 18px; background: Theme.surface-container-highest; clip: true;
                     TouchArea { clicked => { nt.focus(); } }
-                    nt := TextInput {
+                    // (a long note goes along with where you're typing)
+                    nf := Flickable {
                         x: 16px; y: 14px; width: parent.width - 32px; height: parent.height - 28px;
-                        text: ReaderState.w-note; single-line: false; wrap: word-wrap;
-                        font-size: Type.body-large; color: Theme.on-surface;
-                        selection-background-color: Theme.primary-container; selection-foreground-color: Theme.on-primary-container;
+                        content-width: self.width; content-height: max(self.height, nt.preferred-height);
+                        nt := TextInput {
+                            width: nf.width; height: max(nf.height, self.preferred-height);
+                            text: ReaderState.w-note; single-line: false; wrap: word-wrap;
+                            font-size: Type.body-large; color: Theme.on-surface;
+                            selection-background-color: Theme.primary-container; selection-foreground-color: Theme.on-primary-container;
+                            edited => { ReaderState.w-draft = self.text; }
+                            cursor-position-changed(p) => {
+                                if p.y + 28px > nf.height - nf.content-y { nf.content-y = nf.height - p.y - 28px; }
+                                else if p.y < -nf.content-y { nf.content-y = -p.y; }
+                            }
+                        }
                     }
                     if nt.text == "": Label { x: 16px; y: 14px; text: "What do you want to remember?"; color: Theme.on-surface-variant; font-size: Type.body-large; }
                 }

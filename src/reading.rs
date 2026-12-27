@@ -71,7 +71,8 @@ pub fn find(path: &std::path::Path, title: &str, what: &str) -> anyhow::Result<V
             let name = parts.iter().filter(|p| p.0 <= (ch, block)).max_by_key(|p| p.0).map(|p| p.1).unwrap_or("");
             for (from, to) in places(t, what) {
                 let a: String = { let s: Vec<char> = t[..from].chars().rev().take(48).collect(); let whole = t[..from].chars().count() <= 48; let s: String = s.into_iter().rev().collect(); if whole { s } else { format!("…{}", s.split_once(' ').map(|x| x.1.to_string()).unwrap_or(s)) } };
-                let b: String = t[to..].chars().take(90).collect();
+                // (not in the middle of a word)
+                let b: String = { let mut b: String = t[to..].chars().take(90).collect(); if b.len() < t.len() - to { if let Some(i) = b.rfind(' ').filter(|i| *i > 40) { b.truncate(i); } b.push('…'); } b };
                 out.push(json!({ "ch": ch, "block": block, "from": from, "to": to, "before": a, "hit": &t[from..to], "after": b, "chapter": name }));
                 if out.len() >= 300 { return Ok(out); }
             }

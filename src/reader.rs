@@ -259,17 +259,22 @@ fn epub_read(path: &Path) -> Result<Value> {
     let known: std::collections::HashSet<&String> = spine.iter().collect();
     let toc: Vec<(String, String, String, usize)> = toc.into_iter().filter(|t| !t.0.is_empty() && known.contains(&t.1)).collect();
     // (looked up once: opening the book for each of its fifteen hundred chapters took half a minute)
-    let long: std::collections::HashSet<String> = {
+    let size: std::collections::HashMap<String, u64> = {
         let mut z = open_zip(path)?;
-        (0..z.len()).filter_map(|i| { let f = z.by_index_raw(i).ok()?; (f.size() >= LONG as u64).then(|| f.name().to_string()) }).collect()
+        (0..z.len()).filter_map(|i| { let f = z.by_index_raw(i).ok()?; Some((f.name().to_lowercase(), f.size())) }).collect()
     };
+    let size = |f: &str| size.get(&f.to_lowercase()).copied().unwrap_or(1).max(1);
     let (spine, toc) = in_parts(spine, toc, |f| {
-        if !long.contains(f) { return None; }
+        if size(f) < LONG as u64 { return None; }
         Some(blocks(&text_of(&zip_read(path, f).ok()?), &dir_of(f), ""))
     });
     // Fallback cover: the first image in the book.
     let cover = cover.or_else(|| manifest.values().find(|(p, mt)| mt.starts_with("image/") && p.to_lowercase().contains("cover")).map(|x| x.0.clone()));
-    Ok(json!({ "type": "epub", "title": title, "author": author, "lang": meta("language"), "spine": spine, "toc": toc, "cover": cover }))
+    // How long each part is, so you can be told how far you are in the whole book.
+    let mut parts: std::collections::HashMap<&str, u64> = Default::default();
+    for f in &spine { *parts.entry(part_of(f).0).or_default() += 1; }
+    let sizes: Vec<u64> = spine.iter().map(|f| { let f = part_of(f).0; (size(f) / parts[f]).max(1) }).collect();
+    Ok(json!({ "type": "epub", "title": title, "author": author, "lang": meta("language"), "spine": spine, "sizes": sizes, "toc": toc, "cover": cover }))
 }
 
 /// A chapter as the reader shows it.
@@ -1126,6 +1131,7 @@ mod tests {
         assert_eq!(info["title"], "My Novel");
         assert_eq!(info["author"], "Me");
         assert_eq!(info["spine"].as_array().unwrap().len(), 2);
+        assert!(info["sizes"].as_array().is_some_and(|s| s.len() == 2 && s.iter().all(|x| x.as_u64() > Some(20))), "{}", info["sizes"]);
         assert_eq!(info["toc"][0]["title"], "One & Two");
         let page = String::from_utf8(zip_read(&ep, info["spine"][0].as_str().unwrap()).unwrap()).unwrap();
         assert!(page.contains("Hello &lt;world&gt;"));

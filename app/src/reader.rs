@@ -21,6 +21,8 @@ pub struct Open {
     // text
     pub base: String,        // "/api/read/item/{id}/f/"
     pub spine: Vec<String>,
+    pub sizes: Vec<u64>,     // how long each part is (when it's known)
+    pub letters: usize,      // … and the one on the screen, for how long you still need
     pub chapter: usize,
     pub restore: f64,        // fraction to scroll to after load
     // loaded page images (index → loaded)
@@ -173,7 +175,8 @@ pub fn open(ui: &AppWindow, item: i64) {
                     let spine: Vec<String> = v["spine"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
                     if spine.is_empty() { rs.set_loading(false); rs.set_error("This book has no chapters".into()); return; }
                     let (ch, frac) = if it.watched { (0, 0.0) } else { (it.position.floor() as usize, it.position.fract()) };
-                    with(|o| { o.spine = spine.clone(); o.base = format!("/api/read/item/{item}/f/"); o.chapter = ch.min(spine.len() - 1); o.restore = frac; });
+                    let sizes: Vec<u64> = v["sizes"].as_array().into_iter().flatten().filter_map(|x| x.as_u64()).collect();
+                    with(|o| { o.sizes = sizes; o.spine = spine.clone(); o.base = format!("/api/read/item/{item}/f/"); o.chapter = ch.min(spine.len() - 1); o.restore = frac; });
                     rs.set_kind("text".into());
                     rs.set_pictures(false);
                     load_chapter(&ui);
@@ -470,6 +473,19 @@ fn save_progress(position: f64, duration: f64, watched: bool) {
 
 // ---------------------------------------------------------------- text
 
+/// "34% of the book · 6 min left in this chapter". (In a novel every chapter is a book of its own: "34% · 6 min left")
+fn where_in_book(frac: f32) -> String {
+    with(|o| {
+        let (n, frac) = (o.spine.len(), frac.clamp(0.0, 1.0) as f64);
+        let sizes: Vec<f64> = if o.sizes.len() == n { o.sizes.iter().map(|s| *s as f64).collect() } else { vec![1.0; n] };
+        let whole = (sizes.iter().take(o.chapter).sum::<f64>() + sizes.get(o.chapter).copied().unwrap_or(1.0) * frac) / sizes.iter().sum::<f64>().max(1.0);
+        // (about 230 words a minute, of 6 letters)
+        let left = ((o.letters as f64 * (1.0 - frac)) / 1380.0).ceil() as usize;
+        let left = if left == 0 || frac > 0.985 { String::new() } else { format!(" · {left} min left{}", if n > 1 { " in this chapter" } else { "" }) };
+        format!("{}%{}{left}", (whole * 100.0).round(), if n > 1 { " of the book" } else { "" })
+    })
+}
+
 pub fn load_chapter(ui: &AppWindow) {
     let Some(engine) = engine() else { return };
     let (path, gen, ch, n, base, width) = with(|o| (format!("{}{}", o.base, o.spine[o.chapter]), o.gen, o.chapter, o.spine.len(), o.base.clone(), o.width_px));
@@ -497,7 +513,9 @@ pub fn load_chapter(ui: &AppWindow) {
             let restore = with(|o| std::mem::take(&mut o.restore));
             rs.set_blocks(model(blocks.iter().enumerate().map(|(i, (k, t))| book::row(k, t, runs.get(i).map(Vec::as_slice).unwrap_or_default())).collect::<Vec<_>>()));
             let asked = book::book(|b| { b.blocks = blocks; b.anchors = anchors; b.runs = runs; b.goto.is_some() });
-            rs.set_where_label(if n > 1 { format!("Chapter {} of {}", ch + 1, n) } else { String::new() }.into());
+            let letters = book::book(|b| b.blocks.iter().filter(|b| b.0 != "img").map(|b| b.1.chars().map(|c| if c as u32 > 0x2E80 { 3 } else { 1 }).sum::<usize>()).sum());
+            with(|o| o.letters = letters);
+            rs.set_where_label(where_in_book(restore as f32).into());
             // scroll to the saved place (or the top) once the text is laid out, then let go
             if asked { rs.set_restore_frac(-1.0); } else { rs.set_text_y(rs.get_text_y() + 0.01); rs.set_restore_frac(restore as f32); }
             book::shown(&ui);
@@ -595,8 +613,8 @@ pub fn wire(ui: &AppWindow) {
         } else {
             book::moved(&ui);
             let (ch, n) = with(|o| (o.chapter, o.spine.len()));
-            let pc = (frac * 100.0).round();
-            rs.set_where_label(if n > 1 { format!("Chapter {} of {} · {pc}%", ch + 1, n) } else { format!("{pc}%") }.into());
+            let t = where_in_book(frac);
+            if rs.get_where_label() != t.as_str() { rs.set_where_label(t.into()); }
             let pos = ch as f64 + (frac as f64).min(0.999);
             here(pos, n as f64, ch + 1 == n && frac > 0.98 && with(|o| o.next.is_none()));
             let changed = with(|o| { let d = (pos - o.last_saved).abs() > 0.02; if d { o.last_saved = pos; } d });

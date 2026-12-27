@@ -160,7 +160,7 @@ pub fn sentence(t: &str, at: usize) -> (usize, usize) {
             // "Mr. Hyde", "J. R. R. Tolkien", and "What?" he said: the sentence goes on
             let next = c[k..].iter().map(|x| x.1).find(|x| !x.is_whitespace());
             if next.is_some_and(|n| n.is_lowercase()) { continue; }
-            if c[i].1 == '.' { let w = t[..c[i].0].rsplit(|x: char| x.is_whitespace() || matches!(x, '(' | '“' | '"')).next().unwrap_or("").to_lowercase(); if SHORT.contains(&w.as_str()) || w.chars().count() == 1 && w != "i" { continue; } }
+            if c[i].1 == '.' { let w = t[..c[i].0].rsplit(|x: char| x.is_whitespace() || matches!(x, '(' | '“' | '"')).next().unwrap_or("").to_lowercase(); if SHORT.contains(&w.as_str()) && (w != "no" || next.is_some_and(|n| n.is_ascii_digit())) || w.chars().count() == 1 && w != "i" { continue; } }
         }
         ends.push(c.get(k).map(|x| x.0).unwrap_or(t.len()));
     }
@@ -381,6 +381,8 @@ fn mark(ui: &AppWindow, color: i32, note: Option<String>) {
 pub fn close_panel(ui: &AppWindow) {
     let rs = state(ui);
     let was = rs.get_panel();
+    // (typed, and left with Back: it's kept)
+    if was == "note" && rs.get_w_draft() != rs.get_w_note() { let t = rs.get_w_draft().trim().to_string(); mark(ui, rs.get_w_color().max(0), Some(t)); crate::toast(ui.as_weak(), "Note saved".into()); }
     rs.set_panel(if was == "note" { "word" } else { "" }.into());
     if was != "note" { book(|b| b.held = None); paint(ui); }
     ui.invoke_focus_keys();
@@ -542,6 +544,8 @@ pub fn wire(ui: &AppWindow) {
     on!(on_save_note, |ui, t| {
         let c = state(ui).get_w_color().max(0);
         mark(ui, c, Some(t.trim().to_string()));
+        let note = state(ui).get_w_note();
+        state(ui).set_w_draft(note);
         close_panel(ui);
     });
     on!(on_copy_it, |ui| { crate::jvm::set_clipboard(&state(ui).get_w_text()); crate::toast(ui.as_weak(), "Copied".into()); close_panel(ui); });
