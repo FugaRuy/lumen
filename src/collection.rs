@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
 fn kept(app: &App, key: &str) -> Value { app.db.kv(key).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null) }
-fn age(v: &Value) -> i64 { crate::db::now() - v["at"].as_i64().unwrap_or(0) }
+fn age(v: &Value) -> i64 { crate::clock::ago(v["at"].as_i64().unwrap_or(0)) }
 const DAY: i64 = 24 * 3600;
 
 /// The artists you said you like, then the ones you play most (at least twice), 14 at most: (name, liked).

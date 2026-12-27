@@ -381,7 +381,7 @@ pub async fn suggestions(app: &App, q: &str) -> Result<Vec<String>> {
 /// Only for who it was made for, and not when it's days old.
 pub fn kept_home(app: &App) -> Vec<Value> {
     let k: Value = app.db.kv("yt_home").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
-    if k["who"] != json!(crate::ytaccount::current(app, false).map(|a| a.id).unwrap_or_default()) || crate::db::now() - k["at"].as_i64().unwrap_or(0) > 3 * 86_400 { return vec![]; }
+    if k["who"] != json!(crate::ytaccount::current(app, false).map(|a| a.id).unwrap_or_default()) || crate::clock::ago(k["at"].as_i64().unwrap_or(0)) > 3 * 86_400 { return vec![]; }
     k["items"].as_array().cloned().unwrap_or_default()
 }
 pub async fn home(app: &App, cont: Option<&str>) -> Result<Value> {

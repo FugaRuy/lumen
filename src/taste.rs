@@ -51,7 +51,7 @@ pub async fn for_you(app: &App, fresh: bool) -> Result<Value> {
     // (older ones too, with a sign that it's time for others: something to play at once is better than an empty page)
     if !fresh && have {
         let mut r = reply(kept["songs"].clone());
-        r["old"] = json!(crate::db::now() - kept["at"].as_i64().unwrap_or(0) > 12 * 3600);
+        r["old"] = json!(crate::clock::ago(kept["at"].as_i64().unwrap_or(0)) > 12 * 3600);
         return Ok(r);
     }
     let seeds = seeds(app, &t, &recent).await;

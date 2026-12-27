@@ -100,7 +100,7 @@ pub async fn find(app: &App, typ: &str, id: &str) -> Vec<Value> {
     let id = addons::split_video_id(id).0;
     let key = format!("story2:{typ}:{id}");
     let old: Value = app.db.kv(&key).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
-    if crate::db::now() - old["at"].as_i64().unwrap_or(0) < 14 * 86400 { return old["l"].as_array().cloned().unwrap_or_default(); }
+    if crate::clock::ago(old["at"].as_i64().unwrap_or(0)) < 14 * 86400 { return old["l"].as_array().cloned().unwrap_or_default(); }
     let meta = addons::meta(app, typ, &id).await.unwrap_or(Value::Null);
     let name = s(&meta, "name").to_string();
     let year = meta["releaseInfo"].as_str().or(meta["year"].as_str()).unwrap_or("").chars().take(4).collect::<String>().parse().unwrap_or(0);

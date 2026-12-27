@@ -739,13 +739,15 @@ pub async fn get_next_ahead(app: &App, typ: &str, vid: &str) -> Result<Option<St
 /// Followed shows: tells about newly aired episodes, and downloads them (Settings → Notifications).
 pub async fn check_follows(app: &App, hours: i64, how: crate::news::How) {
     for (typ, id, name, poster, added_at, last_check) in app.db.follows() {
-        if typ == "movie" || now() - last_check < hours * 3600 { continue; } // (a movie in your list is just that)
+        if typ == "movie" || crate::clock::ago(last_check) < hours * 3600 { continue; } // (a movie in your list is just that)
         let download = app.settings().follow_download;
         // While Lumen is closed nothing can download, so it looks again at the next start.
         if !(how.light && download) { app.db.follow_checked(&id); }
-        let Ok(m) = meta_newer(app, &typ, &id, 60).await else { continue };
+        // (nobody answered: once more in half an hour)
+        let Ok(m) = meta_newer(app, &typ, &id, 60).await else { app.db.follow_again(&id, now() - hours * 3600 + 1800); continue };
         // Only episodes that air on or after the day you followed the show.
-        let since = added_at.div_euclid(86_400) * 86_400;
+        let since = added_at.min(now()).div_euclid(86_400) * 86_400;
+        let seen: std::collections::HashSet<String> = app.db.seen(&id).into_iter().collect();
         let mut eps: Vec<Value> = m["videos"].as_array().cloned().unwrap_or_default().into_iter()
             .filter(|v| v["season"].as_i64().unwrap_or(0) > 0 && aired(v, Some(since))).collect();
         eps.sort_by_key(|v| (v["season"].as_i64().unwrap_or(0), v["episode"].as_i64().unwrap_or(0)));
@@ -758,7 +760,8 @@ pub async fn check_follows(app: &App, hours: i64, how: crate::news::How) {
                 let open = json!({ "to": "show", "type": typ, "id": id, "name": name, "poster": poster });
                 crate::news::add(app, crate::news::News { kind: "shows", key: &format!("ep:{vid}"), title: &name, text, open }, how);
             }
-            if how.light || !download { continue; }
+            // (not one you've seen already, and not again and again what you removed a month ago)
+            if how.light || !download || seen.contains(&vid) || !aired(&v, Some(now() - 21 * 86_400)) { continue; }
             match grab(app, &typ, &vid, &title, &Filters::default()).await {
                 Ok(_) => protect::log(app, "info", &format!("New episode downloading: {title}")),
                 Err(e) => protect::log(app, "info", &format!("{title}: {e}")),

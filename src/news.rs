@@ -46,6 +46,7 @@ pub fn init(app: &App) {
         "CREATE TABLE IF NOT EXISTS news(key TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, open TEXT NOT NULL,
            at INTEGER NOT NULL, sent INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0);");
     let _ = app.db.conn().execute("DELETE FROM news WHERE at<?1", params![now() - 60 * 86_400]);
+    app.db.no_future();
 }
 
 pub fn wanted(app: &App, kind: &str) -> bool {
@@ -82,6 +83,13 @@ pub fn clear(app: &App) { let _ = app.db.conn().execute("UPDATE news SET seen=2,
 pub fn take(app: &App) -> Option<String> {
     let new = rows(app, "SELECT key,kind,title,text,open,at,seen FROM news WHERE sent=?1 ORDER BY at, rowid", 0);
     if new.is_empty() { return None; }
+    // A new one about the same show takes the place of the last one. What that one told since yesterday, and you didn't look at,
+    // is told along with it.
+    let told = rows(app, "SELECT key,kind,title,text,open,at,seen FROM news WHERE sent=1 AND seen=0 AND at>?1 ORDER BY at, rowid", now() - 86_400);
+    let mut new = new;
+    let at = new.len();
+    new.splice(0..0, told.into_iter().filter(|o| new.iter().any(|n| n["kind"] == o["kind"] && n["title"] == o["title"])).collect::<Vec<_>>());
+    if new.len() > at { new.sort_by_key(|n| n["at"].as_i64().unwrap_or(0)); }
     let _ = app.db.conn().execute("UPDATE news SET sent=1 WHERE sent=0", []);
     let groups: Vec<Value> = KINDS.iter().filter(|k| wanted(app, k.0)).filter_map(|(kind, name, one, many)| {
         let of: Vec<&Value> = new.iter().filter(|n| n["kind"] == *kind).collect();
@@ -114,10 +122,15 @@ pub fn flush(app: &App) {
 pub async fn check(app: &App, how: How, force: bool) {
     static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _one = ONE.lock().await;
+    if jobs::NO_NET.load(std::sync::atomic::Ordering::Relaxed) { return; } // (when it's back, everything that was due still is)
     let hours = if force { 0 } else { app.settings().check_hours.max(1) as i64 };
     for src in app.db.sources().unwrap_or_default() {
-        if src.follow && now() - src.last_checked >= hours * 3600 {
-            if let Err(e) = jobs::check_source(app, src.id, how).await { eprintln!("check {}: {e}", src.title); }
+        if src.follow && crate::clock::ago(src.last_checked) >= hours * 3600 {
+            if let Err(e) = jobs::check_source(app, src.id, how).await {
+                eprintln!("check {}: {e}", src.title);
+                // (a lost connection counts for nothing: once more in half an hour. A feed that's gone waits its turn.)
+                if jobs::passing(&format!("{e:#}")) { app.db.touch_source_at(src.id, now() - hours.max(1) * 3600 + 1800); }
+            }
         }
     }
     crate::addons::check_follows(app, hours, how).await;
@@ -130,12 +143,12 @@ async fn youtube(app: &App, hours: i64, how: How) {
     use futures::StreamExt;
     if !wanted(app, "videos") { return; }
     let last: i64 = app.db.kv("news_yt_at").and_then(|s| s.parse().ok()).unwrap_or(0);
-    if now() - last < hours * 3600 { return; }
+    if crate::clock::ago(last) < hours * 3600 { return; }
     // When each channel was first looked at: only later uploads are news. "" = the account's own feed.
     let mut since: serde_json::Map<String, Value> = app.db.kv("news_yt_since").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let mut found: Vec<(Value, i64)> = vec![];
     if let Some(items) = crate::yt::account_subscriptions(app).await {
-        let from = since.entry("").or_insert(json!(now())).as_i64().unwrap_or(0);
+        let from = since.entry("").or_insert(json!(now())).as_i64().unwrap_or(0).min(now());
         for v in items { let ts = now() - ago_secs(v["published"].as_str().unwrap_or("")); if ts > from { found.push((v, ts)); } }
     }
     let channels: Vec<String> = crate::yt::subs_list(app).iter().filter_map(|s| s["id"].as_str().map(String::from)).collect();
@@ -145,7 +158,7 @@ async fn youtube(app: &App, hours: i64, how: How) {
     while let Some((c, r)) = feeds.next().await {
         let Ok(list) = r else { continue };
         reached = true;
-        let from = since.entry(c).or_insert(json!(now())).as_i64().unwrap_or(0);
+        let from = since.entry(c).or_insert(json!(now())).as_i64().unwrap_or(0).min(now());
         for v in list { let ts = v["ts"].as_i64().unwrap_or(0); if ts > from { found.push((v, ts)); } }
     }
     if !reached { return; } // no internet: try again next time
@@ -381,5 +394,37 @@ mod tests {
         assert!(write_opml(&app).is_none());
         app.db.upsert_source("https://a.example/feed?x=1&y=2", "Small & \"Machines\"", "feed", "").unwrap();
         assert_eq!(opml(&write_opml(&app).unwrap()).unwrap(), vec![("Small & \"Machines\"".to_string(), "https://a.example/feed?x=1&y=2".to_string())]);
+    }
+
+    /// Episode 5 took the place of the notification about episode 4, which nobody had seen yet.
+    #[test]
+    fn a_second_one_doesnt_hide_the_first() {
+        let app = crate::test_app();
+        init(&app);
+        app.settings.write().notify_shows = true;
+        let one = |k: &str, t: &str, x: &str| add(&app, News { kind: "shows", key: k, title: t, text: x, open: json!({ "to": "show" }) }, How::default());
+        let said = || take(&app).map(|t| serde_json::from_str::<Value>(&t).unwrap()[0]["items"].as_array().unwrap().iter().map(|i| format!("{}: {}", i["title"].as_str().unwrap(), i["text"].as_str().unwrap())).collect::<Vec<_>>());
+        one("a4", "Lamp", "E4"); one("b1", "Quay", "E1");
+        assert_eq!(said().unwrap(), ["Lamp: E4", "Quay: E1"]);
+        assert_eq!(said(), None);
+        one("a5", "Lamp", "E5");
+        assert_eq!(said().unwrap(), ["Lamp: 2 new episodes"]);
+        mark_seen(&app);
+        one("a6", "Lamp", "E6");
+        assert_eq!(said().unwrap(), ["Lamp: E6"]);
+    }
+
+    /// The phone's clock was a year ahead for a day, and Lumen looked for new things then.
+    #[test]
+    fn the_clock_was_wrong() {
+        let app = crate::test_app();
+        let src = app.db.upsert_source("https://x/feed", "Talk", "feed", "").unwrap();
+        app.db.touch_source_at(src, now() + 300 * 86_400);
+        assert!(crate::clock::ago(app.db.source(src).unwrap().last_checked) > 86_400 * 1000);
+        let (id, _) = app.db.insert_item(src, &crate::db::Entry { url: "https://x/1.mp3".into(), title: "One".into(), ..Default::default() }).unwrap();
+        app.db.conn().execute("UPDATE items SET last_played=?1", params![now() + 300 * 86_400]).unwrap();
+        app.db.no_future();
+        assert_eq!((app.db.source(src).unwrap().last_checked, app.db.item(id).unwrap().last_played <= now()), (0, true));
+        assert_eq!((crate::clock::ago(now()), crate::clock::ago(now() - 50)), (0, 50));
     }
 }

@@ -29,6 +29,10 @@ fn awake_or_not() -> std::time::Duration {
     FROM.elapsed()
 }
 
+/// How many seconds ago that was. A moment that still has to come (the clock was wrong when it was written down) was a very
+/// long time ago: Lumen didn't look for new episodes any more until that day.
+pub fn ago(t: i64) -> i64 { let d = now() - t; if d < -120 { i64::MAX / 4 } else { d.max(0) } }
+
 /// The number of a day (0 = 1 January 1970), and back (Howard Hinnant's "days from civil").
 pub fn number(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };

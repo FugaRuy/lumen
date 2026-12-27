@@ -79,6 +79,7 @@ pub fn act(ui: &AppWindow, key: &str) {
     match key {
         "notify-phone" => crate::jvm::notify_settings(),
         "news-clear" => { lumen::news::clear(&e.app); crate::settings::reload(ui.as_weak()); }
+        "news-check" if crate::net::off() => crate::toast(ui.as_weak(), "No internet. Lumen looks by itself when it's back".into()),
         "news-check" => {
             ui.global::<SettingsState>().set_busy(true);
             let w = ui.as_weak();

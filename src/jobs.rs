@@ -903,12 +903,15 @@ pub async fn check_source(app: &App, source_id: i64, how: crate::news::How) -> R
         crate::links::probe(app, &src.url, Some(30)).await?.entries.into_iter().map(|e| (e, 0)).collect()
     };
     let mut new_ids = vec![];
+    let mut news = vec![];
     for (e, ts) in entries.iter().filter(|(e, _)| !app.db.has_url(&e.url)) {
         if let Ok((id, true)) = app.db.insert_item(source_id, e) {
             new_ids.push((id, e.audio));
-            if src.last_checked > 0 || src.total > 0 { crate::news::from_source(app, &src, id, e, *ts, how); }
+            if src.last_checked > 0 || src.total > 0 { news.push((id, e, *ts)); }
         }
     }
+    // (feeds have the newest on top; told in the order they came out)
+    for (id, e, ts) in news.into_iter().rev() { crate::news::from_source(app, &src, id, e, ts, how); }
     let n = new_ids.len();
     let most = if app.settings().follow_download { src.auto_max.max(0) as usize } else { 0 };
     for (id, audio) in new_ids.into_iter().take(most) {

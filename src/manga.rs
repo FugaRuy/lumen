@@ -683,7 +683,7 @@ pub async fn update_due(app: &App, how: crate::news::How) {
 fn due(app: &App) -> bool {
     let hours = app.settings().manga_update_hours as i64;
     let last: i64 = app.db.kv("manga_last_update").and_then(|s| s.parse().ok()).unwrap_or(0);
-    hours > 0 && now() - last >= hours * 3600 && !updating()
+    hours > 0 && !crate::jobs::NO_NET.load(Ordering::Relaxed) && crate::clock::ago(last) >= hours * 3600 && !updating()
 }
 
 fn begin_update(app: &App, cat: Option<i64>, only: Option<Vec<i64>>) -> Option<Vec<i64>> {
@@ -739,8 +739,11 @@ async fn run_update(app: &App, ids: Vec<i64>, how: crate::news::How) {
         }
     }
     let u = upd();
-    // Nothing could be reached while Lumen is closed: try again next time.
-    if how.light && u.errors.lock().len() >= u.total.load(Ordering::SeqCst).max(1) { return; }
+    // Nothing could be reached: try again next time (or in half an hour, while Lumen is open).
+    if u.errors.lock().len() >= u.total.load(Ordering::SeqCst).max(1) {
+        if !how.light { app.db.set_kv("manga_last_update", &(now() - app.settings().manga_update_hours.max(1) as i64 * 3600 + 1800).to_string()); }
+        return;
+    }
     u.last.store(now(), Ordering::SeqCst);
     app.db.set_kv("manga_last_update", &now().to_string());
 }
@@ -1358,7 +1361,7 @@ async fn repos_list(State(app): State<App>) -> R {
     let mut available = vec![];
     for (url, name, idx, checked) in repos {
         // refresh lists older than 6 hours
-        let index = if now() - checked > 6 * 3600 {
+        let index = if crate::clock::ago(checked) > 6 * 3600 {
             match fetch_json(&url).await {
                 Ok(v) => { exec(&app, "UPDATE mrepos SET index_json=?2, checked_at=?3, name=CASE WHEN ?4='' THEN name ELSE ?4 END WHERE url=?1", &[&url, &v.to_string(), &now(), &v["name"].as_str().unwrap_or("")]); v }
                 Err(_) => serde_json::from_str(&idx).unwrap_or(json!({})),

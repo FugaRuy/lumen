@@ -458,6 +458,15 @@ impl Db {
         Ok(())
     }
 
+    /// The clock was ahead for a while: moments that still have to come become now, so that what you played then doesn't stay on
+    /// top for years, and what was looked at then is looked at again.
+    pub fn no_future(&self) {
+        let (c, t) = (self.c(), now());
+        for (table, col, to) in [("items", "last_played", t), ("items", "added_at", t), ("sources", "added_at", t), ("sources", "last_checked", 0), ("follows", "added_at", t), ("follows", "last_check", 0), ("news", "at", t), ("seen", "at", t)] {
+            let _ = c.execute(&format!("UPDATE {table} SET {col}=?1 WHERE {col}>?2"), params![to, t + 3600]);
+        }
+    }
+    pub fn touch_source_at(&self, id: i64, at: i64) { let _ = self.c().execute("UPDATE sources SET last_checked=?2 WHERE id=?1", params![id, at]); }
     pub fn touch_source(&self, id: i64) {
         let _ = self.c().execute("UPDATE sources SET last_checked=?2 WHERE id=?1", params![id, now()]);
     }
@@ -877,6 +886,7 @@ impl Db {
         st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
             .map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
     }
+    pub fn follow_again(&self, meta_id: &str, at: i64) { let _ = self.c().execute("UPDATE follows SET last_check=?2 WHERE meta_id=?1", params![meta_id, at]); }
     pub fn follow_checked(&self, meta_id: &str) {
         let _ = self.c().execute("UPDATE follows SET last_check=?2 WHERE meta_id=?1", params![meta_id, now()]);
     }

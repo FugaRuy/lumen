@@ -405,7 +405,7 @@ fn stores(app: &App) -> Vec<(Store, i64)> {
 pub async fn refresh_stores(app: &App, older_than: i64) -> Vec<String> {
     let mut trouble = vec![];
     for (old, checked) in stores(app) {
-        if now() - checked < older_than { continue; }
+        if crate::clock::ago(checked) < older_than { continue; }
         match read_one(&old.url, 0).await {
             Ok(n) if n.key != old.key => trouble.push(format!("{} signs its sources with another key than before, so Lumen kept the old list. If you trust the change, remove the store and add it again", old.name)),
             Ok(mut n) => { n.url = old.url.clone(); save_store(app, &n); }

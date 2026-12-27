@@ -99,7 +99,7 @@ enum Known { Next(Value), Last, Asked }
 fn known(app: &App, typ: &str, vid: &str, ask: &mut Vec<(String, String)>) -> Known {
     let base = split_video_id(vid).0;
     let v: Value = app.db.kv(&format!("next:{base}")).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
-    let old = now() - v["at"].as_i64().unwrap_or(0) > 6 * 3600;
+    let old = crate::clock::ago(v["at"].as_i64().unwrap_or(0)) > 6 * 3600;
     if v["after"] == vid {
         if v["vid"].is_string() { return Known::Next(v); }
         if !old { return Known::Last; }

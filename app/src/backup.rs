@@ -42,7 +42,7 @@ pub fn auto() {
     static GOING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     use std::sync::atomic::Ordering::Relaxed;
     let l = crate::settings::local();
-    if GOING.load(Relaxed) || crate::space::inside() || l["auto_backup"] == false || lumen::db::now() - l["last_auto_backup"].as_i64().unwrap_or(0) < DAY { return; }
+    if GOING.load(Relaxed) || crate::space::inside() || l["auto_backup"] == false || lumen::clock::ago(l["last_auto_backup"].as_i64().unwrap_or(0)) < DAY { return; }
     let Some(e) = crate::ENGINE.get() else { return };
     // Nothing worth keeping yet (a fresh install must not replace a good backup with an empty one).
     if e.app.db.sources().map(|s| s.is_empty()).unwrap_or(true) { return; }

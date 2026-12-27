@@ -469,7 +469,7 @@ pub async fn find_itself(app: &App, source_id: i64) {
         if links_json(app, source_id).as_array().is_some_and(|l| l.iter().any(|x| x["service"] == svc)) { continue; }
         // (one try a week)
         let key = format!("linktry:{source_id}:{svc}");
-        if app.db.kv(&key).and_then(|t| t.parse::<i64>().ok()).is_some_and(|t| now() - t < 7 * 86400) { continue; }
+        if app.db.kv(&key).and_then(|t| t.parse::<i64>().ok()).is_some_and(|t| crate::clock::ago(t) < 7 * 86400) { continue; }
         let Ok(found) = search(app, svc, kind, &src.title).await else { continue };
         app.db.set_kv(&key, &now().to_string());
         let list = found.as_array().cloned().unwrap_or_default();

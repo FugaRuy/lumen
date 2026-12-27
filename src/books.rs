@@ -515,7 +515,7 @@ fn file_title(url: &str) -> String {
 /// Look for new chapters of followed manga / web novels and download them.
 pub async fn check_follows(app: &App, hours: i64, how: crate::news::How) {
     for src in app.db.reading_follows() {
-        if now() - src.last_checked < hours * 3600 || src.url.starts_with("lumen:") { continue; }
+        if crate::clock::ago(src.last_checked) < hours * 3600 || src.url.starts_with("lumen:") { continue; }
         let section = app.db.source_section(src.id);
         // Manga in the library are kept up to date by library updates (manga.rs).
         if section == "manga" { continue; }
@@ -527,7 +527,7 @@ pub async fn check_follows(app: &App, hours: i64, how: crate::news::How) {
             ("manga", _) | ("book", "series") => gallery_probe(app, &src.url).await.map(|p| p.chapters),
             _ => Ok(vec![]),
         };
-        let Ok(chs) = found else { continue };
+        let Ok(chs) = found else { app.db.touch_source_at(src.id, now() - hours * 3600 + 1800); continue };
         let base = app.db.items(&crate::db::ItemQuery { source: Some(src.id), limit: Some(100_000), ..Default::default() }).map(|v| v.len()).unwrap_or(0) as i64;
         let preset = if section == "novel" { "webnovel" } else { "gallery" };
         let download = app.settings().follow_download;
@@ -664,7 +664,7 @@ async fn new_chapters(app: &App, src: &crate::db::Source) -> Result<Vec<(String,
         return Ok(out);
     }
     let key = format!("novelall:{}", src.id);
-    let all = app.db.kv(&key).and_then(|t| t.parse::<i64>().ok()).is_none_or(|t| now() - t > 86_400);
+    let all = app.db.kv(&key).and_then(|t| t.parse::<i64>().ok()).is_none_or(|t| crate::clock::ago(t) > 86_400);
     let (ix, _) = webnovel::read_index(&src.url, |u| app.db.has_url(u), all).await?;
     if all { app.db.set_kv(&key, &now().to_string()); }
     Ok(ix.chapters)
