@@ -18,7 +18,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if p=='/manifest.json': b=json.dumps(MAN).encode()
         elif p.startswith('/catalog/'): k=p.split('/')[2]; b=json.dumps({"metas":[m(k,i) for i in range(10)]}).encode()
         elif p.startswith('/meta/'):
-            k,i=p.split('/')[2],int(p.split('/')[3].split('.')[0][3:]); x=m(k,i); x.update({"background":f"{B}/back/{x['name']}","description":"A lighthouse keeper finds a radio that only plays tomorrow's news, and has one night to decide who should hear it.","releaseInfo":"2025","genres":["Drama","Mystery"],"imdbRating":"7.8","runtime":"112 min"})
+            k,i=p.split('/')[2],int(p.split('/')[3].split('.')[0][3:]); i==77 and __import__('time').sleep(6); x=m(k,i%10); x['id']=f'zz{k[0]}{i}'; x.update({"background":f"{B}/back/{x['name']}","description":"A lighthouse keeper finds a radio that only plays tomorrow's news, and has one night to decide who should hear it.","releaseInfo":"2025","genres":["Drama","Mystery"],"imdbRating":"7.8","runtime":"112 min"})
             if k=='series': x["videos"]=[{"id":f"{x['id']}:{a}:{e}","season":a,"episode":e,"title":f"{covers.SONGS[(a*7+e)%20]}","released":"2025-02-0%dT00:00:00.000Z"%e,"thumbnail":f"{B}/back/{x['name']}{a}{e}"} for a in (1,2) for e in range(1,8)]
             b=json.dumps({"meta":x}).encode()
         elif p.startswith('/stream/') and FILE and p.split('/')[3].split(':')[0].split('.')[0].endswith('9'): b=json.dumps({"streams":[{"name":"Direct\n1080p","title":"Made.Up.Title.1080p.mkv","url":f"{B}/file/{p.split('/')[3][:-5]}-{open(LIVE).read().strip() if os.path.exists(LIVE) else 1}.mkv"}]}).encode()

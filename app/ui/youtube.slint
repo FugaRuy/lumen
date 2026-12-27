@@ -211,6 +211,7 @@ export component VideoRow inherits Rectangle {
     callback clicked();
     callback get();
     callback held();
+    property <length> pic: min(144px, root.width * 0.375);      // (big letters, or a small phone: more room for the title)
     height: 106px;
     StateLayer { pressed: ta.pressed; }
     ta := HoldArea { tapped => { root.clicked(); } held => { root.held(); } }
@@ -220,13 +221,13 @@ export component VideoRow inherits Rectangle {
         padding-right: 4px;
         spacing: 12px;
         if root.v.kind == "channel": Rectangle {
-            width: 144px;
+            width: root.pic;
             Rectangle {
                 width: 80px; height: 80px; border-radius: 40px; clip: true; background: Theme.surface-container-highest;
                 if root.v.has-image: Image { source: root.v.image; width: parent.width; height: parent.height; image-fit: cover; }
             }
         }
-        if root.v.kind != "channel": Thumb { width: 144px; height: 81px; y: 12px; corner: 12px; v: root.v; }
+        if root.v.kind != "channel": Thumb { width: root.pic; height: root.pic * 9 / 16; y: 12px; corner: 12px; v: root.v; }
         VerticalLayout {
             alignment: root.v.kind == "channel" ? center : start;
             spacing: 4px;
@@ -558,6 +559,7 @@ component Comments inherits Page {
 export component YtWatchPanel inherits Page {
     in property <length> bottom-inset;
     TouchArea { }
+    property <image> no-icon;
     wf := Flickable {
         content-height: wcol.preferred-height;
         changed content-y => { YtWatch.scrolled(Math.floor(max(0, -self.content-y - 300px) / 106px)); }
@@ -619,7 +621,7 @@ export component YtWatchPanel inherits Page {
                     }
                     VerticalLayout {
                         alignment: center;
-                        FilledButton { text: YtWatch.subscribed ? "Subscribed" : "Subscribe"; tonal: YtWatch.subscribed; icon: YtWatch.subscribed ? Icons.check : Icons.add; clicked => { YtWatch.subscribe(); } }
+                        FilledButton { text: YtWatch.subscribed ? "Subscribed" : "Subscribe"; tonal: YtWatch.subscribed; icon: root.width < 340px ? no-icon : YtWatch.subscribed ? Icons.check : Icons.add; clicked => { YtWatch.subscribe(); } }
                     }
                 }
                 TouchArea { width: parent.width - 140px; x: 0; clicked => { YtWatch.open-channel(); } }

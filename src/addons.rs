@@ -299,20 +299,22 @@ async fn meta_newer(app: &App, typ: &str, id: &str, secs: u64) -> Result<Value> 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     // The first of your add-ons that knows it. One that's slow, or has nothing, doesn't hold up the next.
     let (mut next, mut busy) = (0, 0);
+    let mut wrong = None; // (one that didn't answer isn't one that doesn't know it)
     loop {
         if let Some(url) = list.get(next) {
             let (app, url, tx) = (app.clone(), url.clone(), tx.clone());
-            tokio::spawn(async move { let _ = tx.send(get_json(&app, &url, Duration::from_secs(secs)).await.ok().map(|v| v["meta"].clone()).filter(Value::is_object)); });
+            tokio::spawn(async move { let _ = tx.send(get_json(&app, &url, Duration::from_secs(secs)).await.map(|v| Some(v["meta"].clone()).filter(Value::is_object))); });
             next += 1;
             busy += 1;
         } else if busy == 0 { break; }
         match tokio::time::timeout(if next < list.len() { PATIENCE } else { Duration::from_secs(60) }, rx.recv()).await {
-            Ok(Some(Some(mut m))) => { normalize_videos(&mut m); tidy(&mut m); return Ok(m); }
-            Ok(Some(None)) => busy -= 1,
+            Ok(Some(Ok(Some(mut m)))) => { normalize_videos(&mut m); tidy(&mut m); return Ok(m); }
+            Ok(Some(r)) => { busy -= 1; if let Err(e) = r { if !e.to_string().contains("(404)") { wrong = Some(e); } } }
             Ok(None) => break,
             Err(_) => if next >= list.len() { break },
         }
     }
+    if let Some(e) = wrong { return Err(e); }
     bail!("None of your add-ons knows this title. Add one with descriptions, like Cinemeta, in Settings → Add-ons")
 }
 

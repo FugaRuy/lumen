@@ -217,8 +217,10 @@ component EpisodeRow inherits Rectangle {
         padding-bottom: 12px;
         spacing: 16px;
         Rectangle {
-            width: DetailState.square ? 64px : 114px;
-            height: 64px;
+            // (big letters, or a small phone: less picture, more title)
+            width: DetailState.square ? 64px : min(114px, root.width * 0.3);
+            height: DetailState.square ? 64px : self.width * 0.5614;
+            y: (parent.height - self.height) / 2;
             border-radius: 12px;
             clip: true;
             background: Theme.surface-container-high;
@@ -315,6 +317,7 @@ export component DetailScreen inherits Page {
                 FilledButton { big: true; text: DetailState.resume-label; icon: Icons.play-arrow-fill; horizontal-stretch: 1; min-width: root.width < 350px ? 0px : 100px; clicked => { DetailState.play-resume(); } }
                 FilledButton {
                     big: true;
+                    min-width: root.width < 350px ? 64px : 120px;    // (the room is for the words of the one before it)
                     text: DetailState.getting != "" ? DetailState.getting : root.width < 350px ? "" : DetailState.all-offline ? "Offline" : "Download";   // (narrow: the icon says it)
                     icon: DetailState.all-offline ? Icons.download-done : Icons.download;
                     tonal: true;

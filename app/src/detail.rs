@@ -122,6 +122,8 @@ thread_local! {
     /// The page being opened: its number, and whether it's only to look at.
     static OPENING: std::cell::Cell<(u64, bool)> = const { std::cell::Cell::new((0, false)) };
 }
+/// The number of the page that's open. An answer that comes later than you went on belongs to another page: it isn't shown then.
+pub fn number() -> u64 { OPENING.get().0 }
 /// What's in a source, in the order and the groups in which its page shows it.
 struct Inside { items: Vec<Item>, dates: std::collections::HashMap<i64, i64>, talk: bool, seasons: Vec<Option<i64>>, groups: Vec<(String, Vec<i64>)> }
 fn read(engine: &lumen::Embedded, src: &lumen::db::Source) -> Inside {
@@ -226,12 +228,13 @@ fn show_library(ui: &AppWindow, src: lumen::db::Source, inside: Inside) {
     let scale = ui.window().scale_factor();
     let w = ui.as_weak();
     let e2 = engine.clone();
+    let page = number();
     crate::rt().spawn(async move {
         let path = format!("/api/cover/s/{source}");
         let poster = if talk { images::load(&e2, &path, (132.0 * scale) as u32, (132.0 * scale) as u32, Slot::Square).await } else { images::load(&e2, &path, (120.0 * scale) as u32, (180.0 * scale) as u32, Slot::Shaped).await };
         let back = images::load(&e2, &path, (412.0 * scale).min(1440.0) as u32, (220.0 * scale).min(769.0) as u32, Slot::Square).await;
         let _ = slint::invoke_from_event_loop(move || {
-            if let Some(ui) = w.upgrade() {
+            if let Some(ui) = w.upgrade().filter(|_| number() == page) {
                 let ds = ui.global::<DetailState>();
                 if let Some(p) = poster { ds.set_cover(p.to_image()); ds.set_has_cover(true); crate::look::page(&ui, "title", Some(&p)); }
                 if let Some(b) = back { ds.set_backdrop(b.to_image()); ds.set_has_backdrop(true); }

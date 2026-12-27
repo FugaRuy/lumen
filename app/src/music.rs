@@ -513,7 +513,7 @@ pub fn open_list(ui: &AppWindow, playlist: bool, id: i64) {
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = w2.upgrade() else { return };
             let ls = ui.global::<ListState>();
-            if ls.get_id() != id as i32 { return; }
+            if ls.get_id() != id as i32 || ls.get_is_playlist() != playlist { return; } // (a playlist and an album can have the same number)
             ls.set_loading(false);
             ls.set_title(title.as_str().into());
             ls.set_sub(sub.join(" · ").into());

@@ -432,6 +432,7 @@ fn open_page(ui: &AppWindow, m: Meta, from: Option<i64>) {
     crate::detail::open_title(ui, Title { typ: m.typ.clone(), id: m.id.clone(), name: m.name.clone(), poster: m.poster.clone(), videos: vec![], seasons: vec![], season: 0, shown: vec![], have: HashMap::new() });
     let w = ui.as_weak();
     let scale = ui.window().scale_factor();
+    let page = crate::detail::number();
     crate::rt().spawn(async move {
         let meta = engine.call("GET", &format!("/api/discover/meta/{}/{}", enc(&m.typ), enc(&m.id)), None).await;
         let have = engine.call("GET", &format!("/api/discover/have/{}", enc(&m.id)), None).await.unwrap_or(json!({}));
@@ -442,14 +443,15 @@ fn open_page(ui: &AppWindow, m: Meta, from: Option<i64>) {
             let _ = w.upgrade_in_event_loop(move |ui| if crate::detail::with_title(|t| t.id == m.id) == Some(true) { crate::detail::open_library(&ui, source); });
             return;
         }
-        let meta = match meta { Ok(v) => v, Err(e) => { crate::toast(w.clone(), format!("Couldn't load this title: {e}")); json!({}) } };
+        let (meta, trouble) = match meta { Ok(v) => (v, None), Err(e) => (json!({}), Some(format!("Couldn't load this title: {e}"))) };
         let poster = meta["poster"].as_str().unwrap_or(&m.poster).to_string();
         let background = meta["background"].as_str().unwrap_or("").to_string();
         let meta2 = meta.clone();
         let w2 = w.clone();
         let poster_ui = poster.clone();
         let _ = slint::invoke_from_event_loop(move || {
-            let Some(ui) = w2.upgrade() else { return };
+            let Some(ui) = w2.upgrade().filter(|_| crate::detail::number() == page) else { return }; // (you went on to another title)
+            if let Some(t) = trouble { crate::toast(ui.as_weak(), t); }
             let ds = ui.global::<DetailState>();
             let meta = meta2;
             // Sub line: year · genres · runtime
@@ -483,7 +485,7 @@ fn open_page(ui: &AppWindow, m: Meta, from: Option<i64>) {
             let p = images::load(&engine, &path_p, (120.0 * scale) as u32, (180.0 * scale) as u32, Slot::Shaped).await;
             let b = images::load(&engine, if background.is_empty() { &path_p } else { &background }, (412.0 * scale).min(1440.0) as u32, (220.0 * scale).min(769.0) as u32, Slot::Square).await;
             let _ = slint::invoke_from_event_loop(move || {
-                let Some(ui) = w.upgrade() else { return };
+                let Some(ui) = w.upgrade().filter(|_| crate::detail::number() == page) else { return };
                 let ds = ui.global::<DetailState>();
                 if let Some(p) = p { ds.set_cover(p.to_image()); ds.set_has_cover(true); crate::look::page(&ui, "title", Some(&p)); }
                 if let Some(b) = b { ds.set_backdrop(b.to_image()); ds.set_has_backdrop(true); }
