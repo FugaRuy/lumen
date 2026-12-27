@@ -61,13 +61,8 @@ pub fn show(ui: &AppWindow) {
         s.set_put(s.get_put() + 1);
     }
     // (also when some come in or go: a new list would lose the tap that's under your finger)
-    match old.as_any().downcast_ref::<VecModel<Track>>().filter(|_| ps.get_sheet() == kind.as_str()) {
-        Some(old) => {
-            while old.row_count() > rows.len() { old.remove(old.row_count() - 1); }
-            for (i, r) in rows.into_iter().enumerate() { if i >= old.row_count() { old.push(r); } else if old.row_data(i).as_ref() != Some(&r) { old.set_row_data(i, r); } }
-        }
-        None => s.set_rows(ModelRc::from(Rc::new(VecModel::from(rows)))),
-    }
+    if ps.get_sheet() != kind.as_str() { s.set_rows(ModelRc::from(Rc::new(VecModel::from(rows)))); }
+    else if let Some(m) = crate::downloads::update_rows(old, rows) { s.set_rows(m); }
     ps.set_sheet(kind.into());
     layout(ui);
 }

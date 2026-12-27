@@ -4,7 +4,7 @@ import { Places, Boxes } from "components.slint";
 import { DownloadsButton } from "downloads.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Art, EmptyState, IconButton, Lines, Label, TopBar, ListHeader, Switch, TextButton, Dialog, TextField, StateLayer, LinearProgress, Page } from "components.slint";
+import { Art, EmptyState, IconButton, Lines, Label, TopBar, ListHeader, Switch, TextButton, Dialog, TextField, SearchBar, StateLayer, LinearProgress, Page } from "components.slint";
 
 /// One icon in a grid: its page, a name and what's in there.
 export struct SetTile {
@@ -39,6 +39,7 @@ export global SettingsState {
     in-out property <bool> busy;
     in-out property <[SetRow]> rows;
     in-out property <string> title: "Settings";
+    in-out property <string> query;          // what you're looking for (page "find")
     /// A question before something big ("" = none); yes runs action(confirm-key).
     in-out property <string> confirm-key;
     in-out property <string> confirm-title;
@@ -48,6 +49,7 @@ export global SettingsState {
     callback set-switch(string, bool);
     callback set-value(string, string);
     callback action(string);
+    callback find(string);
 }
 
 component TileButton inherits Rectangle {
@@ -223,7 +225,17 @@ export component SettingsScreen inherits Page {
     TouchArea { }
 
     VerticalLayout {
-        TopBar { title: SettingsState.title; top-inset: root.top-inset; back: SettingsState.open || SettingsState.deep; back-clicked => { SettingsState.back(); }
+        if SettingsState.page == "find": SearchBar {
+            top-inset: root.top-inset;
+            hint: "Find a setting";
+            text <=> SettingsState.query;
+            edited(t) => { SettingsState.find(t); }
+            accepted(t) => { SettingsState.find(t); }
+            back => { SettingsState.back(); }
+            init => { self.focus-input(); }
+        }
+        if SettingsState.page != "find": TopBar { title: SettingsState.title; top-inset: root.top-inset; back: SettingsState.open || SettingsState.deep; back-clicked => { SettingsState.back(); }
+            if !SettingsState.deep: IconButton { icon: Icons.search; ink: Theme.on-surface; clicked => { SettingsState.action("page:find"); } }
             if !SettingsState.open && !SettingsState.deep: DownloadsButton { }
         }
         Rectangle { height: 4px; if SettingsState.busy: LinearProgress { track: transparent; } }

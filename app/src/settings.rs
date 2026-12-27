@@ -125,8 +125,10 @@ pub fn empty(icon: slint::Image, title: &str, sub: &str) -> SetRow { SetRow { ic
 pub fn info(title: &str, sub: &str) -> SetRow { r("", "info", title, sub) }
 
 // Labels for the engine's values.
-const QUALITY: &[(&str, &str)] = &[("2160", "4K"), ("1080", "1080p"), ("720", "720p"), ("480", "480p"), ("any", "Any")];
-const SEED: &[(&str, &str)] = &[("stop", "Stop when done"), ("ratio", "Until ratio reached"), ("always", "Keep seeding")];
+const QUALITY: &[(&str, &str)] = &[("2160", "4K"), ("1440", "1440p"), ("1080", "1080p"), ("720", "720p"), ("480", "480p"), ("any", "Any")];
+const SEED: &[(&str, &str)] = &[("stop", "Stop"), ("ratio", "Share back, then stop"), ("always", "Keep sharing")];
+/// The most on mobile data.
+const MOBILE: &[(&str, &str)] = &[("", "The same"), ("720p", "720p"), ("480p", "480p"), ("360p", "360p")];
 const MUSIC: &[(&str, &str)] = &[("m4a", "M4A (AAC)"), ("opus", "Opus"), ("mp3", "MP3"), ("flac", "FLAC (when available)")];
 
 /// "Delete what I've watched".
@@ -153,6 +155,61 @@ pub use page as page_row;
 
 /// Leaves the page on screen (its subject is about to go).
 pub fn leave_page() { STACK.with(|s| { s.borrow_mut().pop(); }); }
+
+// ---------------------------------------------------------------- finding a setting
+
+thread_local! {
+    /// Every page with its rows, for the search. Filled when that opens, and again after a change.
+    static ALL: RefCell<Vec<(String, Vec<SetRow>)>> = const { RefCell::new(Vec::new()) };
+    static WORDS: RefCell<String> = const { RefCell::new(String::new()) };
+}
+/// Other words for a setting than the ones it has on its page.
+const ALSO: &[(&str, &str)] = &[
+    ("oled", "dark mode night theme amoled"), ("tab_colours", "theme colors"), ("cover_colours", "theme colors"), ("size", "font letters bigger smaller zoom"),
+    ("wifi_only", "4g 5g cellular roaming"), ("mobile_quality", "4g 5g cellular resolution data saver"), ("pref_quality", "resolution hd 4k uhd"), ("dl_limit_kb", "bandwidth"), ("rate_limit", "bandwidth"),
+    ("casting", "chromecast airplay tv screen mirror"), ("output_button", "bluetooth"), ("small_window", "picture in picture pip popup background"), ("yt_small", "picture in picture pip mini player background"),
+    ("sponsorblock", "ads advertisements"), ("yt-account", "login log in sign in google password"), ("skip_parts", "opening outro credits recap"), ("black_bars", "zoom fill crop letterbox"),
+    ("sub_lang_1", "subtitles captions cc"), ("sub_lang_2", "subtitles captions cc"), ("auto_subs", "captions cc opensubtitles"), ("subtitles", "captions cc"), ("decoding", "hardware lag stutter battery hot"), ("ahead", "buffer cache"), ("cache_on_play", "cache offline"),
+    ("watched_at", "seen finished"), ("concurrency", "parallel simultaneous"), ("night_only", "schedule time charger"), ("delete_watched_days", "clean storage space free"), ("delete_read_days", "clean storage space free manga"),
+    ("killswitch", "kill switch ip address hide"), ("seed_mode", "seed seeding upload ratio"), ("ul_limit_kb", "seed upload"), ("music_format", "mp3 flac opus audio quality"), ("music_goes_on", "autoplay radio similar"),
+    ("yt_autoplay", "next video"), ("calm_titles", "clickbait thumbnails"), ("remember_searches", "history"), ("backup-now", "export save"), ("backup-restore", "import"), ("manga-mihon", "tachiyomi import"), ("podcasts-out", "export"),
+    ("notify_closed", "background"), ("page:track-trakt", "scrobble history"), ("page:track-anilist", "scrobble anime list"), ("page:track-mal", "scrobble anime list"),
+    ("addons", "stremio torrentio plugins extensions"), ("reading", "books mihon extensions"), ("own", "folder import local usb"), ("storage", "space memory free clear cache"), ("tools", "update downloader"), ("backup", "export import"), ("about", "version number licence"), ("tester", "test broken doesn't work"),
+];
+/// What fits the words you typed, each under the name of its page. They work right there.
+fn find(ic: &crate::Icons) -> Vec<SetRow> {
+    let words: Vec<String> = WORDS.with_borrow(|w| w.to_lowercase().split_whitespace().map(String::from).collect());
+    if words.is_empty() { return vec![empty(ic.get_search(), "Find a setting", "Type a word: Wi-Fi, subtitles, dark, sponsors…")]; }
+    let fits = |r: &SetRow| {
+        let mut t = format!("{} {} {}", r.title, r.sub, r.value).to_lowercase().replace("wi-fi", "wi-fi wifi");
+        for (_, a) in ALSO.iter().filter(|a| a.0 == r.key.as_str()) { t += " "; t += a; }
+        words.iter().all(|w| t.contains(w.as_str()))
+    };
+    ALL.with_borrow(|all| {
+        let mut out = vec![];
+        for (name, rows) in all {
+            let l: Vec<SetRow> = rows.iter().filter(|r| fits(r)).cloned().collect();
+            if !l.is_empty() { if !name.is_empty() { out.push(header(name)); } out.extend(l); }
+        }
+        if out.is_empty() { out.push(empty(ic.get_search(), "Nothing found", "Try another word, or a shorter one.")); }
+        out
+    })
+}
+/// Reads all pages for the search: the pages themselves first, then what's on them.
+fn read_all(s: &Value, addons: &Value, track: &Value, ic: &crate::Icons) {
+    let mut pages = vec![];
+    let mut all = vec![];
+    for at in ["", "advanced"] { for r in build(at, s, addons, track, &Value::Null, &Value::Null, ic).1 {
+        if r.kind == "page" { pages.push(r); } else if r.kind == "tiles" { pages.extend(r.tiles.iter().map(|t| SetRow { tab: t.tab, ..page(&t.key, t.icon, &t.title, &t.sub) })); }
+    } }
+    let on_them: Vec<(String, String)> = pages.iter().filter(|p| !matches!(p.key.as_str(), "storage" | "tester" | "private" | "news")).map(|p| (p.key.to_string(), p.title.to_string())).collect();
+    all.push((String::new(), pages));
+    for (key, _) in on_them {
+        let (title, rows) = build(&key, s, addons, track, &Value::Null, &Value::Null, ic);
+        all.push((title, rows.into_iter().filter(|r| matches!(r.kind.as_str(), "switch" | "choice" | "action" | "text" | "page") && !(r.kind == "page" && r.key == "sources")).collect()));
+    }
+    ALL.with_borrow_mut(|a| *a = all);
+}
 
 /// The settings pages: a short list of categories, each opening its own page (Advanced has its
 /// own categories inside). Returns the page title and its rows.
@@ -226,10 +283,12 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
         }
         "sources" => {
             let opts = labels(QUALITY);
-            v.push(choice("pref_quality", "Preferred quality", "What Play picks first, and the best match in the sources list", label(QUALITY, &quality), &opts.iter().map(String::as_str).collect::<Vec<_>>()));
+            v.push(choice("pref_quality", "Preferred quality", "What Play picks first for movies and shows, and the most YouTube starts with", label(QUALITY, &quality), &opts.iter().map(String::as_str).collect::<Vec<_>>()));
+            v.push(choice("mobile_quality", "On mobile data", "The most Lumen picks by itself then. 480p uses about a third of the data of 1080p.", label(MOBILE, &st("mobile_quality")), &MOBILE.iter().map(|m| m.1).collect::<Vec<_>>()));
+            v.push(header("In the list of sources"));
             v.push(amount("max_size_gb", "Largest file", "Bigger ones go to the end of the list", n("max_size_gb")));
             v.push(switch("prefer_dual", "Prefer dual audio", "Ranks streams with two languages higher", b("prefer_dual")));
-            v.push(switch("prefer_dub", "Prefer dubbed anime", "", b("prefer_dub")));
+            v.push(switch("prefer_dub", "Prefer dubbed anime", "Puts the English dub first, and plays that sound when a file has both", b("prefer_dub")));
             "Quality"
         }
         "addons" => {
@@ -282,10 +341,13 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             let days = n("delete_watched_days") as i64;
             let names: Vec<&str> = TIDY.iter().map(|d| d.1).collect();
             v.push(choice("delete_watched_days", "Delete what I've watched", "Downloaded videos and podcasts. What you haven't finished and your own files always stay.", TIDY.iter().find(|d| d.0 == days).map(|d| d.1).unwrap_or(names[0]), &names));
-            if let Some(t) = engine().and_then(|e| e.app.db.kv("tidied")).and_then(|t| serde_json::from_str::<Value>(&t).ok()) { v.push(info("Last time", &format!("{}: {} deleted, {} freed", lumen::clock::day(t["at"].as_i64().unwrap_or(0)), if t["n"] == 1 { "1 video".to_string() } else { format!("{} videos", t["n"]) }, lumen::measure::size(t["bytes"].as_u64().unwrap_or(0))))); }
+            let days = n("delete_read_days") as i64;
+            v.push(choice("delete_read_days", "Delete chapters I've read", "Downloaded ones, of manga and novels. Bookmarked chapters stay.", TIDY.iter().find(|d| d.0 == days).map(|d| d.1).unwrap_or(names[0]), &names));
+            if let Some(t) = engine().and_then(|e| e.app.db.kv("tidied")).and_then(|t| serde_json::from_str::<Value>(&t).ok()) { v.push(info("Last time", &format!("{}: {} deleted, {} freed", lumen::clock::day(t["at"].as_i64().unwrap_or(0)), t["n"], lumen::measure::size(t["bytes"].as_u64().unwrap_or(0))))); }
             "Downloads"
         }
         "youtube" => {
+            v.push(page("sources", ic.get_hd_fill(), "Quality", &format!("{}{}", label(QUALITY, &quality), match st("mobile_quality").as_str() { "" => ", also on mobile data".to_string(), m => format!(", on mobile data {m}") })));
             v.push(switch("sponsorblock", "Skip sponsors (SponsorBlock)", "Jumps over sponsors, self-promotion and subscribe reminders, and cuts them from downloads", b("sponsorblock")));
             v.push(switch("calm_titles", "Calmer titles and pictures", "Without shouting and bait: from viewers (DeArrow, dearrow.ajay.app). The video's own title is under …more", b("calm_titles")));
             v.push(switch("show_dislikes", "Dislikes", "About how many: an estimate by Return YouTube Dislike (returnyoutubedislike.com)", b("show_dislikes")));
@@ -359,6 +421,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             if t["has_keys"] == true && (id != "trakt" || t["has_secret"] == true) { v.push(SetRow { icon: ic.get_link(), ..big(&format!("track-on:{id}"), &format!("Connect {name}"), t["error"].as_str().filter(|e| !e.is_empty()).unwrap_or("Opens its page in your browser")) }); }
             return (name, v);
         }
+        "find" => { v = find(ic); "Settings" }
         "own" => { crate::own::rows(&mut v); "My files" }
         "notify" => { crate::news::rows(s, amount("check_hours", "How often", "Manga has its own: Settings → Manga", n("check_hours")), ic, &mut v); "Notifications" }
         "news" => { crate::news::list(ic, &mut v); "What's new" }
@@ -416,7 +479,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(action("vpn-check", "Check it", "Asks a website which address it sees", "Check", false));
             v.push(header("Downloading"));
             let opts = labels(SEED);
-            v.push(choice("seed_mode", "After downloading", "Share back, or stop when it's done", label(SEED, &st("seed_mode")), &opts.iter().map(String::as_str).collect::<Vec<_>>()));
+            v.push(choice("seed_mode", "After downloading", "A torrent can go on giving others what you have", label(SEED, &st("seed_mode")), &opts.iter().map(String::as_str).collect::<Vec<_>>()));
             if st("seed_mode") == "ratio" { v.push(amount("seed_ratio", "Share back", "How many times what you downloaded", n("seed_ratio"))); }
             v.push(switch("block_risky", "Skip risky files", "Never downloads programs and scripts from torrents", b("block_risky")));
             "Torrents"
@@ -571,7 +634,8 @@ pub fn wire(ui: &AppWindow) {
                     let id = s["presets"].as_array().into_iter().flatten().find(|p| p["name"].as_str() == Some(&val)).and_then(|p| p["id"].as_str()).unwrap_or("best").to_string();
                     s[k.as_str()] = json!(id);
                 }
-                "delete_watched_days" => s[k.as_str()] = json!(TIDY.iter().find(|d| d.1 == val).map(|d| d.0).unwrap_or(0)),
+                "mobile_quality" => s[k.as_str()] = json!(value_of(MOBILE, &val).unwrap_or_default()),
+                "delete_watched_days" | "delete_read_days" => s[k.as_str()] = json!(TIDY.iter().find(|d| d.1 == val).map(|d| d.0).unwrap_or(0)),
                 "night_from" | "night_to" => s[k.as_str()] = json!(val.split(':').next().and_then(|h| h.parse::<u32>().ok()).unwrap_or(0)),
                 "rate_limit" => s[k.as_str()] = json!(value_of(WEB_SPEED, &val).unwrap_or(val.clone())),
                 "sub_lang_1" | "sub_lang_2" => {
@@ -592,6 +656,12 @@ pub fn wire(ui: &AppWindow) {
         });
     });
     let w = ui.as_weak();
+    ss.on_find(move |t| {
+        let Some(ui) = w.upgrade() else { return };
+        WORDS.with_borrow_mut(|x| *x = t.to_string());
+        put_rows(&ui.global::<SettingsState>(), find(&ui.global::<crate::Icons>()));
+    });
+    let w = ui.as_weak();
     ss.on_action(move |k| {
         let Some(ui) = w.upgrade() else { return };
         let Some(engine) = engine() else { return };
@@ -603,6 +673,7 @@ pub fn wire(ui: &AppWindow) {
             if p == "storage" { crate::storage::open(&ui); return; }
             if p == "tester" { crate::tester::open(&ui); return; }
             if p.starts_with("news-open:") { crate::news::act(&ui, &p); return; }
+            if p == "find" { WORDS.with_borrow_mut(|x| x.clear()); ui.global::<SettingsState>().set_query("".into()); }
             STACK.with(|s| s.borrow_mut().push(p));
             load(&ui);
             return;
@@ -841,6 +912,7 @@ fn load(ui: &AppWindow) {
             let ss = ui.global::<SettingsState>();
             ss.set_busy(false);
             if s.is_null() || at() != here || TURN.get() != my { return; } // (another page, or something changed meanwhile)
+            if here == "find" { read_all(&s, &addons, &track, &ui.global::<crate::Icons>()); }
             let (title, rows) = build(&here, &s, &addons, &track, &info_v, &extra, &ui.global::<crate::Icons>());
             CUR.with(|c| *c.borrow_mut() = s);
             thread_local!(static ON_IT: RefCell<String> = const { RefCell::new(String::new()) });

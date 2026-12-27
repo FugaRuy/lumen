@@ -152,15 +152,12 @@ fn grouped(which: &str, rows: Vec<(Job, Of)>, done: &std::collections::HashMap<S
 /// The jobs behind a row.
 fn behind(id: i32) -> Vec<u64> { if id >= 0 { vec![id as u64] } else { GROUPS.with(|g| g.borrow().get((-1 - id) as usize).map(|g| g.1.clone())).unwrap_or_default() } }
 
-/// Updates a model's rows in place when the count matches (so lists don't jump);
-/// otherwise returns a new model to set.
-fn update_rows(m: ModelRc<Job>, rows: Vec<Job>) -> Option<ModelRc<Job>> {
-    if m.row_count() == rows.len() {
-        for (i, r) in rows.into_iter().enumerate() { if m.row_data(i).as_ref() != Some(&r) { m.set_row_data(i, r); } }
-        None
-    } else {
-        Some(ModelRc::from(Rc::new(VecModel::from(rows))))
-    }
+/// The rows of a list that's already there, one by one: a new list would lose the tap that's under your finger. Some = it wasn't there yet.
+pub fn update_rows<T: Clone + PartialEq + 'static>(m: ModelRc<T>, rows: Vec<T>) -> Option<ModelRc<T>> {
+    let Some(old) = m.as_any().downcast_ref::<VecModel<T>>() else { return Some(ModelRc::from(Rc::new(VecModel::from(rows)))) };
+    while old.row_count() > rows.len() { old.remove(old.row_count() - 1); }
+    for (i, r) in rows.into_iter().enumerate() { if i >= old.row_count() { old.push(r); } else if old.row_data(i).as_ref() != Some(&r) { old.set_row_data(i, r); } }
+    None
 }
 
 pub fn wire(ui: &AppWindow) {

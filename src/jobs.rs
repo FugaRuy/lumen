@@ -835,21 +835,23 @@ pub fn night_plans(app: &App) -> Option<u32> {
     some.then_some(s.night_from % 24)
 }
 
-/// "Delete what I've watched": downloads of videos and podcasts go so many days after you watched them. Never your own
-/// files, and never what you're still in the middle of. Returns how many went and how much room that made.
+/// "Delete what I've watched" (or read): downloads of videos and podcasts, and of chapters, go so many days after you watched
+/// or read them. Never your own files, never what you're still in the middle of, never a bookmarked chapter. Returns how many went and how much room that made.
 pub fn tidy_watched(app: &App) -> (usize, u64) {
-    let days = app.settings().delete_watched_days as i64;
-    if days == 0 { return (0, 0); }
+    let (seen, read) = { let s = app.settings(); (s.delete_watched_days as i64, s.delete_read_days as i64) };
+    if seen == 0 && read == 0 { return (0, 0); }
     let (mut n, mut bytes) = (0, 0);
     for it in app.db.downloaded_items() {
-        if !(it.section.is_empty() || it.section == "yt" || it.section == "audiobook") || !it.watched || it.last_played == 0 || now() - it.last_played < days * 86_400 || !crate::export::owned(app, &it) { continue; }
+        let chapter = matches!(it.section.as_str(), "manga" | "novel");
+        let days = if chapter { read } else if matches!(it.section.as_str(), "" | "yt" | "audiobook") { seen } else { 0 };
+        if days == 0 || chapter && app.db.is_bookmarked(it.id) || !it.watched || it.last_played == 0 || now() - it.last_played < days * 86_400 || !crate::export::owned(app, &it) { continue; }
         bytes += std::fs::metadata(&it.file).map(|m| m.len()).unwrap_or(0);
         crate::api::remove_files_pub(app, &it);
         app.db.clear_file(it.id);
         n += 1;
     }
     if n > 0 {
-        println!("  {n} watched downloads deleted ({})", crate::measure::size(bytes));
+        println!("  {n} watched or read downloads deleted ({})", crate::measure::size(bytes));
         app.db.set_kv("tidied", &serde_json::json!({ "at": now(), "n": n, "bytes": bytes }).to_string());
     }
     (n, bytes)
@@ -1073,6 +1075,36 @@ mod wifi_tests {
         assert_eq!(app.jobs.snapshot().iter().filter(|j| j.status == "queued").count(), 3, "once each");
     }
 
+    #[test]
+    fn read_chapters_go_and_bookmarked_ones_stay() {
+        let app = crate::test_app();
+        let sid = app.db.upsert_section_source("manga", "https://m/1", "One", "manga", "", "", "").unwrap();
+        let dir = std::path::PathBuf::from(app.settings().media_dir); std::fs::create_dir_all(&dir).unwrap();
+        let ids: Vec<i64> = (0..4).map(|n| {
+            let id = app.db.insert_reading(sid, "manga", &crate::db::Entry { url: format!("https://m/c/{n}"), title: format!("Chapter {n}"), idx: n, ..Default::default() }, "msrc").unwrap().0;
+            let f = dir.join(format!("Chapter {n}.cbz")); std::fs::write(&f, b"pages").unwrap();
+            app.db.conn().execute("UPDATE items SET status='done', file=?2, watched=?3, bookmark=?4, last_played=?5 WHERE id=?1", rusqlite::params![id, f.to_string_lossy(), n != 1, n == 2, super::now() - if n == 3 { 3600 } else { 3 * 86_400 }]).unwrap();
+            id
+        }).collect();
+        assert_eq!(super::tidy_watched(&app).0, 0, "never, unless you ask for it");
+        app.settings.write().delete_watched_days = 1;
+        assert_eq!(super::tidy_watched(&app).0, 0, "that one is about videos");
+        app.settings.write().delete_read_days = 1;
+        assert_eq!(super::tidy_watched(&app).0, 1);
+        let there: Vec<bool> = ids.iter().map(|i| app.db.item(*i).unwrap().status == "done").collect();
+        assert_eq!(there, [false, true, true, true], "read; not read; bookmarked; read an hour ago");
+    }
+    #[test]
+    fn less_on_mobile_data() {
+        let mut s = crate::db::Settings::default();
+        assert_eq!((s.lines_on(false), s.lines_on(true)), (Some(1080), Some(1080)));
+        s.mobile_quality = "480p".into();
+        assert_eq!((s.lines_on(false), s.lines_on(true)), (Some(1080), Some(480)));
+        s.pref_quality = "any".into();
+        assert_eq!((s.lines_on(false), s.lines_on(true)), (None, Some(480)));
+        s.pref_quality = "360p".into();
+        assert_eq!((s.lines_on(false), s.lines_on(true)), (Some(360), Some(360)));
+    }
     #[test]
     fn what_passes_by_itself() {
         for e in ["Couldn't reach x.com: error sending request", "x.com answered with an error (503 Service Unavailable)", "HTTP Error 429: Too Many Requests", "operation timed out", "Mock Scans: (502)"] { assert!(super::passing(e), "{e}"); }

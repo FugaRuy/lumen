@@ -89,6 +89,8 @@ pub struct Settings {
     pub night_to: u32,
     /// Downloaded videos and podcasts go this many days after you watched them (0 = they stay).
     pub delete_watched_days: u32,
+    /// The same for chapters of manga and novels you read. Bookmarked ones stay.
+    pub delete_read_days: u32,
     pub presets: Vec<Preset>,
     // --- torrents & protection ---
     pub torrent_dir: String,
@@ -113,6 +115,8 @@ pub struct Settings {
     pub auto_subs: bool,
     /// Quality the one-click buttons aim for: 2160p | 1080p | 720p | 480p
     pub pref_quality: String,
+    /// The most on mobile data: 720p | 480p | 360p ("" = the same as on Wi-Fi).
+    pub mobile_quality: String,
     /// Prefer releases with original + English audio ("dual audio").
     pub prefer_dual: bool,
     /// Largest size one-click downloads may pick, in GB (0 = no limit).
@@ -154,6 +158,15 @@ pub struct Settings {
     pub cover_lookup: bool,
 }
 
+impl Settings {
+    /// The quality to look for now, in lines (None = any): on mobile data maybe less.
+    pub fn lines(&self) -> Option<i64> { self.lines_on(crate::jobs::METERED.load(std::sync::atomic::Ordering::Relaxed)) }
+    pub fn lines_on(&self, mobile: bool) -> Option<i64> {
+        let n = |s: &str| s.trim_end_matches('p').parse::<i64>().ok();
+        let normal = if self.pref_quality == "any" { None } else { Some(n(&self.pref_quality).unwrap_or(1080)) };
+        match n(&self.mobile_quality).filter(|_| mobile) { Some(m) => Some(normal.map_or(m, |x| x.min(m))), None => normal }
+    }
+}
 impl Default for Settings {
     fn default() -> Self {
         let p = |id: &str, name: &str, args: &str, audio: bool| Preset {
@@ -186,6 +199,7 @@ impl Default for Settings {
             night_from: 1,
             night_to: 7,
             delete_watched_days: 0,
+            delete_read_days: 0,
             presets: vec![
                 p("best", "Best (up to 1080p)", "-f bv*+ba/b -S res:1080,vcodec:h264,acodec:m4a --merge-output-format mp4", false),
                 p("720", "Balanced (720p)", "-f bv*+ba/b -S res:720,vcodec:h264,acodec:m4a --merge-output-format mp4", false),
@@ -214,6 +228,7 @@ impl Default for Settings {
             prefer_dub: false,
             auto_subs: true,
             pref_quality: "1080p".into(),
+            mobile_quality: String::new(),
             prefer_dual: true,
             max_size_gb: 0.0,
             stream_profile: "fast".into(),

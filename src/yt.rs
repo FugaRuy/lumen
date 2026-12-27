@@ -869,7 +869,7 @@ fn side(f: &Value) -> u64 {
 /// Which size to play. `want`: picked by you (the biggest up to that). Otherwise by itself: up to your preferred
 /// quality, not more than the screen can show, and what the connection and the phone have shown they can keep up with.
 pub fn choose(app: &App, st: &Value, want: Option<u64>, limit: Option<u64>) -> Option<Value> {
-    let pref = match app.settings().pref_quality.trim_end_matches('p') { "2160" => 2160, "1440" => 1440, "720" => 720, "480" => 480, "any" => 4320, _ => 1080 }.min(limit.unwrap_or(4320));
+    let pref = app.settings().lines().map_or(4320, |l| l as u64).min(limit.unwrap_or(4320));
     pick(st["videos"].as_array()?, st["audio_rate"].as_u64().unwrap_or(0), want, pref, device::screen(), device::smooth(), device::speed()).cloned()
 }
 

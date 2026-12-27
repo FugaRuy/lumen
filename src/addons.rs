@@ -422,7 +422,7 @@ pub fn attrs(st: &Value) -> Value {
 
 /// Higher is better: your quality first, then dual audio / English dub, then healthy torrents.
 pub fn score(a: &Value, set: &crate::db::Settings) -> f64 {
-    let want: i64 = set.pref_quality.trim_end_matches('p').parse().unwrap_or(1080);
+    let want = match set.lines() { Some(1440) | None => 1080, Some(l) => l }; // (films hardly come in 1440 lines: that's for YouTube)
     let res = a["res"].as_i64().unwrap_or(0);
     let mut sc = match res {
         0 => 5.0,

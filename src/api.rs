@@ -255,7 +255,7 @@ async fn save_settings(State(app): State<App>, Extension(Local(local)): Extensio
             concurrency: s.concurrency, cache_on_play: s.cache_on_play, wifi_only: s.wifi_only, check_hours: s.check_hours, follow_download: s.follow_download,
             notify_shows: s.notify_shows, notify_podcasts: s.notify_podcasts, notify_videos: s.notify_videos, notify_chapters: s.notify_chapters, notify_closed: s.notify_closed,
             autoplay_next: s.autoplay_next, seed_mode: s.seed_mode, seed_ratio: s.seed_ratio,
-            prefer_dub: s.prefer_dub, auto_subs: s.auto_subs, stream_profile: s.stream_profile, pref_quality: s.pref_quality, prefer_dual: s.prefer_dual, max_size_gb: s.max_size_gb,
+            prefer_dub: s.prefer_dub, auto_subs: s.auto_subs, stream_profile: s.stream_profile, pref_quality: s.pref_quality, mobile_quality: s.mobile_quality, prefer_dual: s.prefer_dual, max_size_gb: s.max_size_gb,
             music_format: s.music_format,
             manga_update_hours: s.manga_update_hours, manga_skip_completed: s.manga_skip_completed, manga_auto_dl: s.manga_auto_dl,
             manga_ahead: s.manga_ahead, manga_delete_read: s.manga_delete_read, manga_cbz: s.manga_cbz, manga_cache_mb: s.manga_cache_mb, manga_nsfw: s.manga_nsfw,
