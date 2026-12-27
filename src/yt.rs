@@ -568,6 +568,24 @@ pub async fn resolve_url(app: &App, url: &str) -> Result<Value> {
     Ok(v["endpoint"].clone())
 }
 
+/// A link to a channel or a playlist → what it is and its id. Nothing: it's neither.
+pub async fn place(app: &App, url: &str) -> Result<Option<(&'static str, String)>> {
+    let u = url.trim();
+    if !u.contains("youtube.com/") || u.contains(char::is_whitespace) { return Ok(None); }
+    if let Some(id) = u.split(['?', '&']).skip(1).find_map(|p| p.strip_prefix("list=")).and_then(|l| l.split('#').next()).filter(|l| !l.is_empty()) { return Ok(Some(("playlist", id.to_string()))); }
+    let base = u.split(['?', '#']).next().unwrap_or(u);
+    let Some((_, path)) = base.split_once("youtube.com/") else { return Ok(None) };
+    let mut parts = path.split('/').filter(|p| !p.is_empty());
+    let first = match parts.next() {
+        Some("channel") => return Ok(parts.next().filter(|c| c.starts_with("UC")).map(|c| ("channel", c.to_string()))),
+        Some(h) if h.starts_with('@') => h.to_string(),
+        Some(k @ ("c" | "user")) => match parts.next() { Some(n) => format!("{k}/{n}"), None => return Ok(None) },
+        _ => return Ok(None),
+    };
+    let v = resolve_url(app, &format!("https://www.youtube.com/{first}")).await?;
+    v["browseEndpoint"]["browseId"].as_str().filter(|b| b.starts_with("UC")).map(|b| Some(("channel", b.to_string()))).ok_or_else(|| anyhow!("that channel isn't there"))
+}
+
 // ------------------------------------------------------------------ streams
 
 /// Kinds of client YouTube refused just now. They're left alone for a while: asking again and again only makes it worse.
@@ -1170,8 +1188,7 @@ pub fn video_id(url: &str) -> Option<String> {
     let u = url.trim();
     let id = if let Some(rest) = u.split("v=").nth(1).filter(|_| u.contains("youtube.com/watch")) { rest.split(['&', '#']).next()?.to_string() }
         else if let Some(rest) = u.split("youtu.be/").nth(1) { rest.split(['?', '&', '#', '/']).next()?.to_string() }
-        else {
-            let rest = u.split("/shorts/").nth(1).filter(|_| u.contains("youtube.com"))?; rest.split(['?', '&', '#', '/']).next()?.to_string() };
+        else { ["/shorts/", "/live/", "/embed/"].iter().filter(|_| u.contains("youtube.com")).find_map(|p| u.split(p).nth(1))?.split(['?', '&', '#', '/']).next()?.to_string() };
     (id.len() == 11 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).then_some(id)
 }
 
@@ -1481,6 +1498,7 @@ mod tests {
         assert_eq!(video_id("https://youtu.be/dQw4w9WgXcQ?si=x").as_deref(), Some("dQw4w9WgXcQ"));
         assert_eq!(video_id("https://youtube.com/shorts/dQw4w9WgXcQ").as_deref(), Some("dQw4w9WgXcQ"));
         assert_eq!(video_id("https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RD").as_deref(), Some("dQw4w9WgXcQ"));
+        assert_eq!(video_id("https://www.youtube.com/live/dQw4w9WgXcQ?feature=share").as_deref(), Some("dQw4w9WgXcQ"));
         assert!(video_id("https://example.com/watch?v=dQw4w9WgXcQ").is_none());
     }
 

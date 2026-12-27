@@ -1,7 +1,7 @@
 // Search & Discover: a Material search bar; popular catalogs while empty, results as you type.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Net, Card, Shelf, ShelfRow, IconButton, Label, EmptyState, Page, Past, PastChips, SearchBar } from "components.slint";
+import { Net, Card, Shelf, ShelfRow, IconButton, Label, EmptyState, Page, Past, PastChips, SearchBar, Elsewhere } from "components.slint";
 
 export global SearchState {
     in-out property <bool> open;
@@ -21,7 +21,7 @@ export global SearchState {
 export component SearchScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
-    init => { input.focus-input(); }
+    init => { if SearchState.query == "" { input.focus-input(); } }
 
     // Swallow touches so nothing under this screen reacts.
     TouchArea { }
@@ -58,7 +58,7 @@ export component SearchScreen inherits Page {
             vertical-stretch: 1;
             content-height: col.preferred-height;
             col := VerticalLayout {
-                padding-bottom: root.bottom-inset + 16px;
+                padding-bottom: root.bottom-inset + (SearchState.query != "" ? 64px : 16px);
                 spacing: 8px;
                 // Nothing typed yet: what you searched for before, one tap away.
                 if SearchState.query == "" && Past.watch.length > 0: PastChips { of: "watch"; list: Past.watch; width: root.width; picked(q) => { SearchState.query = q; SearchState.search(q); } }
@@ -72,4 +72,5 @@ export component SearchScreen inherits Page {
         }
     }
     }
+    if SearchState.query != "": Elsewhere { x: 0; width: root.width; y: root.height - self.height - root.bottom-inset; here: "watch"; query: SearchState.query; }
 }

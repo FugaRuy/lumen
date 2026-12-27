@@ -4,7 +4,7 @@ import { DownloadsButton } from "downloads.slint";
 import { AccountButton } from "account.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Room, Word, WordTabs, Places, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Page, Tops, Past, PastList, Net, HoldArea, ListHeader, SearchBar } from "components.slint";
+import { Elsewhere, Room, Word, WordTabs, Places, IconButton, GetButton, Label, TopBar, EmptyState, StateLayer, Chip, FilledButton, TextButton, LinearProgress, Page, Tops, Past, PastList, Net, HoldArea, ListHeader, SearchBar } from "components.slint";
 import { ListView } from "std-widgets.slint";
 
 export struct Vid {
@@ -334,7 +334,7 @@ export component YtPageScreen inherits Page {
             back => { YtPage.back(); }
             accepted(q) => { YtPage.search(q); }
             edited(q) => { YtPage.typed(q); }
-            init => { if YtPage.items.length == 0 { self.focus-input(); } }
+            init => { if YtPage.items.length == 0 && YtPage.query == "" { self.focus-input(); } }
         }
         if YtPage.kind != "search": TopBar { title: YtPage.kind == "playlist" ? YtPage.title : ""; top-inset: root.top-inset; back: true; back-clicked => { YtPage.back(); } }
         // channel header
@@ -438,6 +438,7 @@ export component YtPageScreen inherits Page {
         if YtPage.typing && YtPage.suggestions.length == 0: Rectangle { vertical-stretch: 1; }
     }
     }
+    if YtPage.query != "" && YtPage.kind == "search" && !YtPage.typing: Elsewhere { x: 0; width: root.width; y: root.height - self.height - root.bottom-inset; here: "youtube"; query: YtPage.query; }
 }
 
 component FilterLine inherits VerticalLayout {

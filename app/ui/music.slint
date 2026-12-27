@@ -1,7 +1,7 @@
 // Music. Home (your mix as a record, songs picked for you, artists, moods), your songs, playlists and albums; the pages of
 // an album, playlist or artist; search; the small player above the bottom bar and the big one (queue, lyrics).
 // The colours come from the covers (src/look.rs), and what moves only moves while music plays.
-import { Touch, Boxes } from "components.slint";
+import { Touch, Boxes, Elsewhere } from "components.slint";
 import { DownloadsButton } from "downloads.slint";
 import { AccountButton } from "account.slint";
 import { Theme, Type } from "theme.slint";
@@ -1125,7 +1125,7 @@ export component ListScreen inherits Page {
 export component MusicSearchScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
-    init => { input.focus-input(); }
+    init => { if MusicSearchState.query == "" { input.focus-input(); } }
     TouchArea { }
     FocusScope {
         key-pressed(e) => {
@@ -1184,7 +1184,7 @@ export component MusicSearchScreen inherits Page {
             content-height: rl.preferred-height;
             rl := VerticalLayout {
                 width: root.width;
-                padding-bottom: root.bottom-inset + 24px;
+                padding-bottom: root.bottom-inset + 64px;
                 for r[i] in MusicSearchState.results: Rectangle {
                     height: MusicSearchState.kind == 0 ? 66px : 76px;
                     if MusicSearchState.kind == 0: SongRow { song: r; clicked => { MusicSearchState.play(i); } get => { MusicSearchState.download(i); } more => { MusicSearchState.more(i); } }
@@ -1217,6 +1217,7 @@ export component MusicSearchScreen inherits Page {
         }
     }
     }
+    if MusicSearchState.query != "": Elsewhere { x: 0; width: root.width; y: root.height - self.height - root.bottom-inset; here: "music"; query: MusicSearchState.query; }
 }
 
 /// The small player above the bottom bar, in the colours of the cover. Swipe it sideways for the next or previous song.

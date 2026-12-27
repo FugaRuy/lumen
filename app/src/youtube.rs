@@ -271,6 +271,13 @@ fn load_feed(ui: &AppWindow, more: bool) {
 
 // ---------------------------------------------------------------- pages (search, channel, playlist)
 
+/// YouTube's search for these words, from another search.
+pub fn find(ui: &AppWindow, q: &str) {
+    open_page(ui, "search", "", "");
+    let yp = ui.global::<YtPage>();
+    yp.set_query(q.into());
+    yp.invoke_search(q.into());
+}
 fn open_page(ui: &AppWindow, kind: &str, id: &str, title: &str) {
     let yp = ui.global::<YtPage>();
     if !yp.get_open() { with(|s| s.trail.clear()); }
@@ -718,7 +725,13 @@ pub fn wire(ui: &AppWindow) {
         if q.is_empty() { return; }
         crate::past::add(&ui, "youtube", &q);
         // a pasted YouTube link plays straight away
-        if let Some(id) = lumen::yt::video_id(&q) { play(&ui, json!({ "kind": "video", "id": id, "title": "" })); return; }
+        if let Some(id) = lumen::yt::video_id(&q) {
+            let yp = ui.global::<YtPage>();
+            yp.set_query("".into()); yp.set_typing(false); with(|s| s.suggest_gen += 1);
+            play(&ui, json!({ "kind": "video", "id": id, "title": "" }));
+            return;
+        }
+        if is_page(&q) { ui.global::<YtPage>().set_query("".into()); ui.global::<YtPage>().set_typing(false); with(|s| s.suggest_gen += 1); ui.invoke_focus_keys(); go_to(&ui, q); return; }
         let yp = ui.global::<YtPage>();
         yp.set_query(q.as_str().into());
         yp.set_typing(false);
@@ -933,8 +946,26 @@ fn follow(ui: &AppWindow, l: &str) {
         if ps.get_duration() > 0.0 && t < ps.get_duration() { ps.invoke_seek(t); }
         return;
     }
-    // (another video opens here, anything else in your browser)
-    match lumen::yt::video_id(l) { Some(id) => play(ui, json!({ "kind": "video", "id": id, "title": "", "channel": "" })), None => crate::jvm::open_url(l) }
+    // (another video, a channel or a playlist opens here, anything else in your browser)
+    match lumen::yt::video_id(l) { Some(id) => play(ui, json!({ "kind": "video", "id": id, "title": "", "channel": "" })), None if is_page(l) => go_to(ui, l.to_string()), None => crate::jvm::open_url(l) }
+}
+
+/// A link to a channel or a playlist on YouTube.
+fn is_page(l: &str) -> bool { l.contains("youtube.com/") && !l.contains(char::is_whitespace) && ["/@", "/channel/", "/c/", "/user/", "list="].iter().any(|p| l.contains(p)) }
+/// Opens that page here (your browser, if YouTube doesn't know it).
+fn go_to(ui: &AppWindow, l: String) {
+    let (Some(engine), w) = (engine(), ui.as_weak()) else { return };
+    crate::rt().spawn(async move {
+        let r = lumen::yt::place(&engine.app, &l).await;
+        let _ = w.upgrade_in_event_loop(move |ui| match r {
+            Ok(Some((kind, id))) => {
+                crate::player::make_small(&ui);
+                open_page(&ui, kind, &id, "");
+            }
+            Ok(None) => crate::jvm::open_url(&l),
+            Err(e) => crate::toast(ui.as_weak(), lumen::words::clear(&format!("{e:#}"))),
+        });
+    });
 }
 
 fn comment(c: &Value) -> Comment {

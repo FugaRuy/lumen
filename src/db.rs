@@ -378,6 +378,9 @@ pub struct Db(Mutex<Connection>);
 pub const NEXT_ITEM: &str = "(SELECT MAX(IFNULL((SELECT MAX(id) FROM items),0), IFNULL((SELECT CAST(value AS INTEGER) FROM settings WHERE key='kv:top:items'),0))+1)";
 pub const NEXT_SOURCE: &str = "(SELECT MAX(IFNULL((SELECT MAX(id) FROM sources),0), IFNULL((SELECT CAST(value AS INTEGER) FROM settings WHERE key='kv:top:sources'),0))+1)";
 
+/// Words to look for with LIKE … ESCAPE '\\': % and _ count as the signs they are.
+fn like(q: &str) -> String { format!("%{}%", q.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")) }
+
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
         let c = Connection::open(path)?;
@@ -648,8 +651,8 @@ impl Db {
         }
         let mut args: Vec<rusqlite::types::Value> = vec![];
         if let Some(t) = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-            args.push(format!("%{t}%").into());
-            sql += &format!(" AND (i.title LIKE ?{0} OR s.title LIKE ?{0} OR i.uploader LIKE ?{0})", args.len());
+            args.push(like(t).into());
+            sql += &format!(" AND (i.title LIKE ?{0} ESCAPE '\\' OR s.title LIKE ?{0} ESCAPE '\\' OR i.uploader LIKE ?{0} ESCAPE '\\')", args.len());
         }
         if let Some(s) = q.source {
             args.push(s.into());
@@ -974,9 +977,9 @@ impl Db {
     /// The Songs list: your library's songs, and those you played (or downloaded) from YouTube Music.
     pub fn music_items(&self, q: &str, limit: i64) -> Vec<Item> {
         let c = self.c();
-        let like = format!("%{}%", q.trim());
+        let like = like(q);
         let Ok(mut st) = c.prepare(&format!(
-            "SELECT {ITEM_COLS} WHERE (i.section='music' OR (i.url LIKE 'https://music.youtube.com/watch?v=%' AND (i.last_played>0 OR i.status='done'))) AND (?1='%%' OR i.title LIKE ?1 OR i.artist LIKE ?1 OR i.album LIKE ?1)
+            "SELECT {ITEM_COLS} WHERE (i.section='music' OR (i.url LIKE 'https://music.youtube.com/watch?v=%' AND (i.last_played>0 OR i.status='done'))) AND (?1='%%' OR i.title LIKE ?1 ESCAPE '\\' OR i.artist LIKE ?1 ESCAPE '\\' OR i.album LIKE ?1 ESCAPE '\\')
              ORDER BY i.added_at DESC, i.album, COALESCE(i.track, i.idx) LIMIT ?2")) else { return vec![] };
         let mut all: Vec<Item> = st.query_map(params![like, limit], row_item).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default();
         // A song you saved and also played from YouTube Music shows once: the library's, unless only the other has a file.
@@ -1231,6 +1234,20 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn signs_in_a_search_are_signs() {
+        let p = std::env::temp_dir().join(format!("lumen-signs-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&p);
+        let d = Db::open(&p).unwrap();
+        let s = d.upsert_source("https://a", "A", "feed", "").unwrap();
+        for t in ["100% pure", "Plain", "snake_case", r"back\slash"] { d.insert_item(s, &Entry { url: t.into(), title: t.into(), ..Default::default() }).unwrap(); }
+        let look = |q: &str| d.items(&ItemQuery { q: Some(q.into()), ..Default::default() }).unwrap().into_iter().map(|i| i.title).collect::<Vec<_>>();
+        assert_eq!(look("%"), ["100% pure"]);
+        assert_eq!(look("_"), ["snake_case"]);
+        assert_eq!(look(r"k\s"), [r"back\slash"]);
+        assert_eq!(look("plain"), ["Plain"]);
+        let _ = std::fs::remove_file(&p);
+    }
     #[test]
     fn songs_in_a_playlist_can_be_moved() {
         let p = std::env::temp_dir().join(format!("lumen-move-{}.db", std::process::id()));

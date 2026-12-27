@@ -1164,3 +1164,31 @@ export component PastList inherits Flickable {
         }
     }
 }
+
+/// Looking for the same words in another part of Lumen.
+export global AlsoIn { callback go(string, string); }   // where, and what for
+/// At the bottom of every search: the same words in the other parts, one tap away.
+export component Elsewhere inherits Rectangle {
+    in property <string> here;
+    in property <string> query;
+    height: 60px;
+    background: @linear-gradient(180deg, Theme.surface.with-alpha(0) 0%, Theme.surface.with-alpha(0.94) 34%);
+    Flickable {
+        content-width: max(self.width, row.preferred-width);
+        row := HorizontalLayout {
+            padding-left: 16px; padding-right: 8px; padding-top: 16px; padding-bottom: 8px; alignment: start;
+            Label { text: "Also in  "; font-size: Type.body-small; color: Theme.on-surface-variant; vertical-alignment: center; }
+            for p in [
+                { k: "music", t: "Music", i: Icons.music-note-fill },
+                { k: "youtube", t: "YouTube", i: Icons.smart-display-fill },
+                { k: "watch", t: "Watch", i: Icons.movie-fill },
+                { k: "manga", t: "Manga", i: Icons.auto-stories },
+                { k: "books", t: "Books", i: Icons.menu-book-fill },
+            ]: Rectangle {
+                visible: p.k != root.here;
+                width: p.k != root.here ? chip.preferred-width + 8px : 0px;
+                chip := Chip { x: 0; text: p.t; icon: p.i; has-icon: true; clicked => { AlsoIn.go(p.k, root.query); } }
+            }
+        }
+    }
+}
