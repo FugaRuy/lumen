@@ -25,7 +25,7 @@ export struct Vid {
 export struct Comment {
     by: string,
     when: string,
-    text: string,
+    text: styled-text,   // (a time in it jumps there, a link opens)
     likes: string,
     answers: string,     // "4 answers" ("" = none, or they're shown)
     photo: image,
@@ -103,7 +103,9 @@ export global YtWatch {
     in-out property <image> avatar;
     in-out property <bool> has-avatar;
     in-out property <bool> subscribed;
-    in-out property <string> description;
+    in-out property <styled-text> description;
+    in-out property <bool> has-description;
+    callback link(string);
     in-out property <bool> desc-open;
     in-out property <string> likes;
     in-out property <string> id;
@@ -119,6 +121,7 @@ export global YtWatch {
     callback download();
     callback listen();                   // keep playing as audio (screen off / other apps)
     callback copy-link();
+    callback share();
     callback more();
     callback scrolled(int);
     callback held(int);
@@ -486,6 +489,11 @@ export component YtFilterSheet inherits Rectangle {
     }
 }
 
+/// Words of someone on YouTube, with times and links you can tap.
+component Said inherits StyledText {
+    default-font-family: Theme.font; default-font-size: Type.body-medium; default-color: Theme.on-surface; link-color: Theme.primary;
+    link-clicked(l) => { YtWatch.link(l); }
+}
 component CommentRow inherits Rectangle {
     in property <Comment> c;
     callback whole();
@@ -511,10 +519,10 @@ component CommentRow inherits Rectangle {
         Rectangle {
             height: root.long && !root.c.open ? 100px : tx.preferred-height;
             clip: true;
-            tx := Label { y: 0; width: parent.width; height: self.preferred-height; text: root.c.text; font-size: Type.body-medium; wrap: word-wrap; vertical-alignment: top; }
-            if root.long: TouchArea { clicked => { root.whole(); } }
+            tx := Said { y: 0; width: parent.width; height: self.preferred-height; text: root.c.text; }
+            if root.long && !root.c.open: TouchArea { clicked => { root.whole(); } }
         }
-        if root.long && !root.c.open: Label { text: "Read more"; font-size: 13px; font-weight: Type.medium; color: Theme.on-surface-variant; }
+        if root.long: Label { text: root.c.open ? "Show less" : "Read more"; font-size: 13px; font-weight: Type.medium; color: Theme.on-surface-variant; TouchArea { y: -8px; height: parent.height + 16px; clicked => { root.whole(); } } }
         HorizontalLayout {
             spacing: 6px; alignment: start; height: 32px;
             if root.c.likes != "": Image { source: Icons.thumb-up; width: 15px; height: 15px; y: 8px; colorize: Theme.on-surface-variant; }
@@ -581,7 +589,7 @@ export component YtWatchPanel inherits Page {
                     HorizontalLayout {
                         spacing: 8px;
                         Label { text: YtWatch.meta; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; horizontal-stretch: 1; }
-                        if YtWatch.description != "": Label { text: YtWatch.desc-open ? "less" : "…more"; font-size: Type.body-small; font-weight: Type.medium; }
+                        if YtWatch.has-description: Label { text: YtWatch.desc-open ? "less" : "…more"; font-size: Type.body-small; font-weight: Type.medium; }
                     }
                     if YtWatch.likes != "" || YtWatch.dislikes != "": HorizontalLayout {
                         height: 22px; spacing: 5px; alignment: start;
@@ -602,7 +610,7 @@ export component YtWatchPanel inherits Page {
                 border-radius: Theme.corner-m;
                 background: Theme.surface-container;
                 height: dl.preferred-height + 24px;
-                dl := Label { x: 12px; y: 12px; width: parent.width - 24px; text: YtWatch.description; font-size: Type.body-medium; wrap: word-wrap; }
+                dl := Said { x: 12px; y: 12px; width: parent.width - 24px; text: YtWatch.description; }
             }
             // channel row
             Rectangle {
@@ -636,6 +644,7 @@ export component YtWatchPanel inherits Page {
                         { key: "comments", label: "Comments", icon: Icons.comment, on: false },
                         { key: "later", label: "Later", icon: YtWatch.later ? Icons.check : Icons.schedule, on: YtWatch.later },
                         { key: "listen", label: "Listen", icon: Icons.headphones, on: false },
+                        { key: "share", label: "Share", icon: Icons.share, on: false },
                         { key: "link", label: "Copy link", icon: Icons.link, on: false },
                     ]: Rectangle {
                         height: 36px;
@@ -644,7 +653,7 @@ export component YtWatchPanel inherits Page {
                         border-radius: 18px;
                         background: Theme.surface-container-highest;
                         StateLayer { border-radius: 18px; pressed: ata.pressed; }
-                        ata := TouchArea { y: -5px; height: parent.height + 10px; clicked => { if a.key == "listen" { YtWatch.listen(); } else if a.key == "later" { YtWatch.toggle-later(); } else if a.key == "comments" { YtWatch.open-comments(); } else { YtWatch.copy-link(); } } }
+                        ata := TouchArea { y: -5px; height: parent.height + 10px; clicked => { if a.key == "listen" { YtWatch.listen(); } else if a.key == "later" { YtWatch.toggle-later(); } else if a.key == "comments" { YtWatch.open-comments(); } else if a.key == "share" { YtWatch.share(); } else { YtWatch.copy-link(); } } }
                         ar := HorizontalLayout {
                             x: 14px;
                             spacing: 6px;

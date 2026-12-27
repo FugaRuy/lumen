@@ -444,7 +444,8 @@ fn jump(ui: &AppWindow, ch: usize, g: Goto) {
 }
 
 /// "a*b" as it is, whatever it means to a markup.
-fn plain(t: &str) -> String { t.chars().flat_map(|c| if c.is_ascii_punctuation() { vec!['\\', c] } else { vec![c] }).collect() }
+/// As Markdown that means just these letters.
+pub fn plain(t: &str) -> String { t.chars().flat_map(|c| if c.is_ascii_punctuation() { vec!['\\', c] } else { vec![c] }).collect() }
 
 fn find(ui: &AppWindow, what: String) {
     let what = what.trim().to_string();

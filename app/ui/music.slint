@@ -1335,6 +1335,7 @@ component Seek inherits Rectangle {
     height: 40px;
     property <float> frac: NowState.duration > 0 ? clamp((ta.pressed ? root.drag : NowState.position) / NowState.duration, 0, 1) : 0;
     property <float> drag;
+    property <float> of;
     property <float> alive: NowState.playing && !ta.pressed ? 1 : 0;
     animate alive { duration: 300ms; easing: ease-in-out; }
     Rectangle { x: min(parent.width, parent.width * root.frac + 6px); y: 18px; height: 4px; border-radius: 2px; width: parent.width - self.x; background: Theme.on-surface.with-alpha(0.2); }
@@ -1349,8 +1350,9 @@ component Seek inherits Rectangle {
     Rectangle { x: parent.width * root.frac - self.width / 2; y: (parent.height - self.height) / 2; width: ta.pressed ? 8px : 5px; height: ta.pressed ? 30px : 22px; border-radius: self.width / 2; background: Theme.primary; animate width, height { duration: 100ms; } }
     ta := TouchArea {
         pointer-event(e) => {
-            if e.kind == PointerEventKind.down { root.drag = clamp(self.mouse-x / self.width, 0, 1) * NowState.duration; }
-            if e.kind == PointerEventKind.up { NowState.seek(root.drag); }
+            if e.kind == PointerEventKind.down { root.of = NowState.duration; root.drag = clamp(self.mouse-x / self.width, 0, 1) * NowState.duration; }
+            // (the next one began while you held it: that stays where it is)
+            if e.kind == PointerEventKind.up && abs(NowState.duration - root.of) < 3 { NowState.seek(root.drag); }
         }
         moved => { root.drag = clamp(self.mouse-x / self.width, 0, 1) * NowState.duration; }
     }

@@ -93,6 +93,10 @@ component SeekBar inherits Rectangle {
     property <float> frac: duration > 0 ? clamp((ta.pressed ? drag : root.held >= 0 ? root.held : position) / duration, 0, 1) : 0;
     property <float> ready: duration > 0 ? clamp((position + buffered) / duration, 0, 1) : 0;
     property <float> drag;
+    property <float> of;            // how long the video was when you took hold of it
+    // The finger is gone, however that went: the small picture goes too.
+    property <bool> touched: ta.pressed;
+    changed touched => { PlayerState.bar-held = root.touched; if !root.touched { root.let-go(); } }
     property <length> thick: root.active ? 14px : root.slim ? 6px : 9px;
     animate thick { duration: 160ms; easing: ease-out; }
     for p[i] in root.pieces: Rectangle {
@@ -123,13 +127,14 @@ component SeekBar inherits Rectangle {
     }
     ta := TouchArea {
         pointer-event(e) => {
-            if root.duration <= 0 { return; }
+            if e.kind == PointerEventKind.down { root.of = root.duration; PlayerState.bar-held = true; }
             // (only while it's held: right after a finger lifts there's one more "move", and the picture stayed because of it)
-            if e.kind == PointerEventKind.down || (e.kind == PointerEventKind.move && self.pressed) {
+            if root.duration > 0 && (e.kind == PointerEventKind.down || (e.kind == PointerEventKind.move && self.pressed)) {
                 root.drag = clamp(self.mouse-x / self.width, 0, 1) * root.duration;
                 root.seeking(root.drag);
             }
-            if e.kind == PointerEventKind.up { root.seek(root.drag); }
+            // (another video, or none for a moment: YouTube in another size. Then this place means nothing any more)
+            if e.kind == PointerEventKind.up { if root.duration > 0 && PlayerState.bar-held && abs(root.duration - root.of) < 3 { root.seek(root.drag); } else { root.let-go(); } }
             if e.kind == PointerEventKind.cancel { root.let-go(); }
         }
     }
@@ -605,6 +610,7 @@ export global PlayerState {
     in-out property <length> top-inset;
     in-out property <length> bottom-inset;
     in-out property <length> side-inset;
+    in-out property <bool> bar-held;             // a finger is on the slider
     in-out property <float> seek-preview: -1;
     /// A YouTube watch page: small player on top, details and related videos below.
     in-out property <bool> page;

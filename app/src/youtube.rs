@@ -480,7 +480,8 @@ fn begin(ui: &AppWindow, v: Value, at: Option<f64>) {
     yw.set_channel(v["channel"].as_str().unwrap_or("").into());
     yw.set_subs("".into());
     yw.set_has_avatar(false);
-    yw.set_description("".into());
+    yw.set_description(Default::default());
+    yw.set_has_description(false);
     yw.set_desc_open(false);
     yw.set_likes("".into());
     yw.set_dislikes("".into());
@@ -555,7 +556,9 @@ fn begin(ui: &AppWindow, v: Value, at: Option<f64>) {
             yw.set_channel(d["channel"].as_str().unwrap_or("").into());
             yw.set_subs(d["subs"].as_str().unwrap_or("").into());
             yw.set_subscribed(d["subscribed"] == true);
-            yw.set_description(d["description"].as_str().unwrap_or("").into());
+            let about = d["description"].as_str().unwrap_or("").trim();
+            yw.set_description(said(about));
+            yw.set_has_description(!about.is_empty());
             crate::player::youtube_chapters(&ui, &id2, &d["chapters"]);
             yw.set_likes(d["likes"].as_str().unwrap_or("").into());
             yw.set_later(d["later"] == true);
@@ -766,12 +769,27 @@ pub fn wire(ui: &AppWindow) {
         crate::music::play_video_sound(&ui, c, pos);
     });
     let w = ui.as_weak();
+    { let w = w.clone(); yw.on_share(move || {
+        let Some(ui) = w.upgrade() else { return };
+        let v = with(|s| s.current.clone());
+        share(&ui, v["title"].as_str().unwrap_or(""), &address("video", v["id"].as_str().unwrap_or("")));
+    }); }
     yw.on_copy_link(move || {
         let Some(ui) = w.upgrade() else { return };
         let id = with(|s| s.current["id"].as_str().unwrap_or("").to_string());
-        crate::jvm::set_clipboard(&format!("https://youtu.be/{id}"));
+        crate::jvm::set_clipboard(&address("video", &id));
         crate::toast(ui.as_weak(), "Link copied".into());
     });
+}
+
+/// The address of a video, a channel or a playlist.
+fn address(kind: &str, id: &str) -> String {
+    match kind { "channel" => format!("https://www.youtube.com/channel/{id}"), "playlist" => format!("https://www.youtube.com/playlist?list={id}"), _ => format!("https://youtu.be/{id}") }
+}
+
+/// To a friend, a note or another app: Android's own sheet.
+fn share(ui: &AppWindow, title: &str, link: &str) {
+    if !crate::jvm::share_text(format!("{title}\n{link}").trim_start()) { crate::jvm::set_clipboard(link); crate::toast(ui.as_weak(), "Link copied".into()); }
 }
 
 // ---------------------------------------------------------------- hold a video: next, later, download…
@@ -837,6 +855,7 @@ fn held(ui: &AppWindow, w: Which, i: i32) {
         if kind != "live" { rows.push(row("get", ic.get_download(), "Download")); rows.push(row("listen", ic.get_headphones(), "Listen")); }
     }
     if v["channel_id"].as_str().is_some_and(|c| !c.is_empty()) { rows.push(row2("channel", ic.get_person(), "Go to the channel", v["channel"].as_str().unwrap_or(""))); }
+    rows.push(row("share", ic.get_share(), "Share"));
     rows.push(row("link", ic.get_link(), "Copy link"));
     let history = w == Which::Feed && ui.global::<YtState>().get_view() == 2;
     if history { rows.push(crate::menu::danger("forget", ic.get_delete(), "Take it out of History", "")); }
@@ -853,9 +872,9 @@ fn held(ui: &AppWindow, w: Which, i: i32) {
             crate::player::make_small(ui);
             open_page(ui, "channel", v["channel_id"].as_str().unwrap_or(""), v["channel"].as_str().unwrap_or(""));
         }
+        "share" => share(ui, v["title"].as_str().unwrap_or(""), &address(&kind, v["id"].as_str().unwrap_or(""))),
         "link" => {
-            let id = v["id"].as_str().unwrap_or("");
-            crate::jvm::set_clipboard(&match kind.as_str() { "channel" => format!("https://www.youtube.com/channel/{id}"), "playlist" => format!("https://www.youtube.com/playlist?list={id}"), _ => format!("https://youtu.be/{id}") });
+            crate::jvm::set_clipboard(&address(&kind, v["id"].as_str().unwrap_or("")));
             crate::toast(ui.as_weak(), "Link copied".into());
         }
         "forget" => {
@@ -873,11 +892,41 @@ fn held(ui: &AppWindow, w: Which, i: i32) {
 
 // ---------------------------------------------------------------- comments
 
+/// A description or a comment: a time in it ("2:14") goes there, a link opens.
+fn said(t: &str) -> slint::StyledText { slint::StyledText::from_markdown(&with_links(t)).unwrap_or_else(|_| slint::StyledText::from_plain_text(t)) }
+fn with_links(t: &str) -> String {
+    let mut o = String::with_capacity(t.len() * 5 / 4);
+    for (n, line) in t.lines().enumerate() {
+        if n > 0 { o.push('\n'); }
+        if line.trim().is_empty() { o.push('\u{2060}'); continue; } // (an empty line would start another paragraph)
+        let mut at = 0;
+        for m in lumen::re!(r"https?://[^\s<>]*[^\s<>.,;:!?)\]]|\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b").find_iter(line) {
+            o += &crate::book::plain(&line[at..m.start()]);
+            at = m.end();
+            let x = m.as_str();
+            let to = if x.starts_with("http") { x.replace('(', "%28").replace(')', "%29") } else { format!("t:{}", x.split(':').fold(0u32, |a, p| a * 60 + p.parse::<u32>().unwrap_or(0))) };
+            o += &format!("[{}]({to})", crate::book::plain(x));
+        }
+        o += &crate::book::plain(&line[at..]);
+    }
+    o
+}
+/// One of those was tapped.
+fn follow(ui: &AppWindow, l: &str) {
+    if let Some(t) = l.strip_prefix("t:").and_then(|t| t.parse::<f32>().ok()) {
+        let ps = ui.global::<PlayerState>();
+        if ps.get_duration() > 0.0 && t < ps.get_duration() { ps.invoke_seek(t); }
+        return;
+    }
+    // (another video opens here, anything else in your browser)
+    match lumen::yt::video_id(l) { Some(id) => play(ui, json!({ "kind": "video", "id": id, "title": "", "channel": "" })), None => crate::jvm::open_url(l) }
+}
+
 fn comment(c: &Value) -> Comment {
     let s = |k: &str| c[k].as_str().unwrap_or("");
     let n = s("answers");
     Comment {
-        by: s("by").into(), when: s("when").into(), text: s("text").into(), likes: s("likes").into(),
+        by: s("by").into(), when: s("when").into(), text: said(s("text")), likes: s("likes").into(),
         answers: if c["shown"] == true { "Hide answers".into() } else if !c["more"].is_string() { "".into() } else if n == "1" { "1 answer".into() } else if n.is_empty() { "Answers".into() } else if n == "More" { "More answers".into() } else { format!("{n} answers").into() },
         photo: Default::default(), has_photo: false, answer: c["answer"] == true, pinned: c["pinned"] == true, maker: c["maker"] == true, open: false,
     }
@@ -1003,6 +1052,8 @@ fn wire_more(ui: &AppWindow) {
         load_comments(&ui);
     });
     let w = ui.as_weak();
+    yw.on_link(move |l| if let Some(ui) = w.upgrade() { follow(&ui, &l); });
+    let w = ui.as_weak();
     yw.on_answers(move |i| {
         let (Some(ui), Some(engine)) = (w.upgrade(), engine()) else { return };
         let i = i.max(0) as usize;
@@ -1069,7 +1120,8 @@ pub fn demo_page(ui: &AppWindow) {
     yw.set_meta("1.2M views · 3 days ago".into());
     yw.set_channel("Sample Channel".into());
     yw.set_subs("4.5M subscribers".into());
-    yw.set_description("This is the description.\nIt has a few lines.".into());
+    yw.set_description(said("This is the description.\nIt has a few lines."));
+    yw.set_has_description(true);
     yw.set_likes("52K".into());
     yw.set_skipped(1);
     with(|s| s.current = json!({ "id": "demodemo123", "title": "A sample video title that is long enough to wrap onto a second line", "channel": "Sample Channel", "duration": "40:00", "thumb": std::env::var("LUMEN_DEMO_THUMB").unwrap_or_default() }));
@@ -1086,4 +1138,14 @@ pub fn back(ui: &AppWindow) -> bool {
     let yp = ui.global::<YtPage>();
     if yp.get_open() { yp.invoke_back(); return true; }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn times_and_links_in_words() {
+        let t = super::with_links("0:00 Start\n1:02:03 *The* end_\n\nMore: https://example.org/a_(b)?x=1. At 12:5 no");
+        assert_eq!(t, "[0\\:00](t:0) Start\n[1\\:02\\:03](t:3723) \\*The\\* end\\_\n\u{2060}\nMore\\: [https\\:\\/\\/example\\.org\\/a\\_\\(b\\)\\?x\\=1](https://example.org/a_%28b%29?x=1)\\. At 12\\:5 no");
+        for x in [t.as_str(), &super::with_links("🎵 a [b](c) <i> # x\n- 1. y\n> z `q`"), ""] { assert!(slint::StyledText::from_markdown(x).is_ok(), "{x}"); }
+    }
 }

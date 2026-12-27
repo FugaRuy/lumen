@@ -27,6 +27,7 @@ component Bar inherits Rectangle {
     out property <bool> held: ta.pressed;
     out property <float> at: ta.pressed ? root.drag : NowState.position;
     property <float> drag;
+    property <float> of;
     property <float> frac: NowState.duration > 0 ? clamp(root.at / NowState.duration, 0, 1) : 0;
     Rectangle {
         y: (parent.height - self.height) / 2;
@@ -39,8 +40,9 @@ component Bar inherits Rectangle {
     }
     ta := TouchArea {
         pointer-event(e) => {
-            if e.kind == PointerEventKind.down { root.drag = clamp(self.mouse-x / self.width, 0, 1) * NowState.duration; }
-            if e.kind == PointerEventKind.up { NowState.seek(root.drag); }
+            if e.kind == PointerEventKind.down { root.of = NowState.duration; root.drag = clamp(self.mouse-x / self.width, 0, 1) * NowState.duration; }
+            // (the next one began while you held it: that stays where it is)
+            if e.kind == PointerEventKind.up && abs(NowState.duration - root.of) < 3 { NowState.seek(root.drag); }
         }
         moved => { root.drag = clamp(self.mouse-x / self.width, 0, 1) * NowState.duration; }
     }

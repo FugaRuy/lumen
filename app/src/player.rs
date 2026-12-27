@@ -284,6 +284,14 @@ fn in_small_window(ui: &AppWindow) {
 
 /// Where the last jump went, and when: taps in a row add up from there, not from where the picture still is.
 static TARGET: Mutex<Option<(f64, Instant)>> = Mutex::new(None);
+/// A jump made while the same video is coming in again (in another size, or after the connection broke): it goes there then.
+static LATER: Mutex<Option<f64>> = Mutex::new(None);
+/// Where the video goes on when it's opened again now: where it is, or where you just jumped to.
+fn going_to(at: f64) -> f64 {
+    if let Some(t) = *LATER.lock() { return t; }
+    let seeking = mpv().is_some_and(|m| m.get_flag("seeking").unwrap_or(false));
+    TARGET.lock().filter(|t| t.1.elapsed() < Duration::from_millis(900) || seeking && t.1.elapsed() < Duration::from_secs(20)).map_or(at, |t| t.0)
+}
 
 pub fn jump_by(m: &Mpv, d: f64) {
     if crate::cast::video_on() { crate::cast::jump_by(d); return; }
@@ -296,6 +304,7 @@ pub fn jump_to(t: f64) {
     jumped();
     let t = t.max(0.0);
     *TARGET.lock() = Some((t, Instant::now()));
+    if NOW.lock().as_ref().is_none_or(|n| !n.loaded) { *LATER.lock() = Some(t); return; }
     // On a thread of its own, one after the other: mpv may take a moment, and the screen shouldn't wait for it.
     static GO: std::sync::OnceLock<Mutex<std::sync::mpsc::Sender<f64>>> = std::sync::OnceLock::new();
     let go = GO.get_or_init(|| {
@@ -503,6 +512,8 @@ pub fn show_loading(ui: &AppWindow, title: &str, text: &str) -> u64 {
     ps.set_subtitle("".into());
     ps.set_position(0.0);
     ps.set_duration(0.0);
+    ps.set_bar_held(false);
+    ps.set_seek_preview(-1.0);
     ps.set_controls(true);
     ps.set_locked(false);
     ps.set_sheet("".into());
@@ -684,6 +695,7 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
     let waits = WAITS.swap(false, Relaxed);
     crate::music::pause();
     let other = LAST.swap(id, Relaxed) != id;
+    let from = match from { Some(at) if !other => Some(going_to(at)), _ => { *LATER.lock() = None; *TARGET.lock() = None; from } };
     let Some(engine) = crate::ENGINE.get().cloned() else { return };
     let it = engine.app.db.item(id);
     let shared = it.as_ref().is_some_and(|i| i.status != "done" && i.url.starts_with("torrent:"));
@@ -784,7 +796,8 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
         }
         if !is_turn(turn) { return; }
         if let Some(m) = mpv() {
-            let _ = m.set("start", &if now.start > 0.0 { format!("{}", now.start) } else { "none".into() });
+            let start = LATER.lock().take().unwrap_or(now.start);
+            let _ = m.set("start", &if start > 0.0 { format!("{start}") } else { "none".into() });
             // You left while it was being looked up: it waits for you.
             let away = AWAY.load(Relaxed);
             if away { WAS_PLAYING.store(true, Relaxed); }
@@ -954,6 +967,8 @@ fn events_thread(ui: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                 look_for_parts(ui.clone(), m.clone());
                 subs::loaded(ui.clone(), m.clone());
                 let caps = NOW.lock().as_mut().map(|n| { n.loaded = true; n.cap.clear(); n.caps.clone() }).unwrap_or_default();
+                let later = LATER.lock().take();
+                if let Some(t) = later { jump_to(t); }
                 // The language you last chose for YouTube stays on.
                 let want = crate::settings::local()["yt_subs"].as_str().unwrap_or("").to_string();
                 if !want.is_empty() { if let Some(c) = caps.iter().find(|c| lang_name(&c.1) == lang_name(&want)) { caption(ui.clone(), c.0.clone(), true); } }
@@ -1014,7 +1029,10 @@ fn start_polling(ui: &AppWindow) {
                 m.get_f64("frame-drop-count"), m.get_f64("decoder-frame-drop-count"), m.get_f64("vo-delayed-frame-count"),
                 m.get_flag("vo-configured"), m.get_f64("estimated-vf-fps"), crate::video::DRAWS.load(Relaxed));
         }
-        if ps.get_seek_preview() < 0.0 && TOUCH.with(|t| t.borrow().mode) != Mode::Seek { ps.set_position(pos as f32); }
+        // (no finger that's sliding: then there's no small picture either, whatever became of the touch)
+        let sliding = ps.get_bar_held() || TOUCH.with(|t| t.borrow().mode) == Mode::Seek;
+        if ps.get_seek_preview() >= 0.0 && !sliding { ps.set_seek_preview(-1.0); }
+        if ps.get_seek_preview() < 0.0 && !sliding { ps.set_position(pos as f32); }
         ps.set_duration(dur as f32);
         ps.set_paused(paused);
         if small { let c = ui.global::<crate::YtWatch>().get_channel(); if !c.is_empty() && ps.get_subtitle() != c { ps.set_subtitle(c); } }
