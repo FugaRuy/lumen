@@ -29,7 +29,8 @@ pub fn enqueue(app: &App, b: &Value) -> Result<u64> {
     if to <= 0.0 && media::input_for(app, &it).is_none_or(|i| i.starts_with("http")) { bail!("Download it first, then Lumen can make it fit"); }
     if kind == "gif" && to - from > 60.0 { bail!("A GIF can be a minute at most. Choose Video for a longer piece"); }
     // (a video opened from a link has no name of its own here: the player knows it)
-    let title = if it.title.trim().is_empty() { b["title"].as_str().unwrap_or("Clip").to_string() } else { it.title.clone() };
+    // (the file goes to the phone's own folders: from the private space without its name)
+    let title = if crate::space::is_private(&app.data) { "Lumen".into() } else if it.title.trim().is_empty() { b["title"].as_str().unwrap_or("Clip").to_string() } else { it.title.clone() };
     let what = if to > 0.0 { format!("{} to {}", crate::measure::time(from), crate::measure::time(to)) } else { format!("{mb:.0} MB") };
     let id = app.jobs.add(Job { kind: "export".into(), url: format!("item:{}", it.id), preset: format!("{TAG}{}", json!({ "from": from, "to": to, "kind": kind, "mb": mb, "title": title })), title: format!("{} → {} ({what})", title, match kind { "gif" => "GIF", "mp3" => "Sound", _ => if to > 0.0 { "Clip" } else { "Video" } }), ..Default::default() });
     Ok(id)

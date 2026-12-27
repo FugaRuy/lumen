@@ -101,6 +101,7 @@ class Chromecast:
             subs = [urllib.request.urlopen(x['trackContentId']).read().decode() for x in m.get('tracks', [])]
             log('cast: load', m['contentType'], f.get('format_name'), vc, ac, 'from', round(v.get('currentTime', 0), 1), 'subs:', (subs[0].split('-->')[0].split('\n')[-1].strip() if subs else None), 'ok' if ok else 'REFUSED')
             s.id += 1; s.media = m
+            if os.environ.get('MOCK_TITLES'): log('cast: shows', json.dumps(m.get('metadata')))
             if not ok: d.set('broken', 0); return s.say(k, dst, M, {'type': 'LOAD_FAILED', 'requestId': n})
             d.dur = float(m.get('duration') or os.environ.get('MOCK_LONG') or 0)  # (it only knows how long what's made on the way is when it's told)
             d.set('on', v.get('currentTime', 0)); return s.say(k, dst, M, s.status(n))

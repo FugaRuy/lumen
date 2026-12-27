@@ -127,7 +127,7 @@ pub async fn check(app: &App, how: How, force: bool) {
     for src in app.db.sources().unwrap_or_default() {
         if src.follow && crate::clock::ago(src.last_checked) >= hours * 3600 {
             if let Err(e) = jobs::check_source(app, src.id, how).await {
-                eprintln!("check {}: {e}", src.title);
+                eprintln!("check {}: {e}", src.id);
                 // (a lost connection counts for nothing: once more in half an hour. A feed that's gone waits its turn.)
                 if jobs::passing(&format!("{e:#}")) { app.db.touch_source_at(src.id, now() - hours.max(1) * 3600 + 1800); }
             }

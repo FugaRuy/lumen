@@ -565,7 +565,7 @@ pub async fn new_link(app: &App, it: &crate::db::Item) -> Option<crate::db::Item
         if tried > 5 { break; }
         if ready(app, st, &it.title).await.is_err() || !app.db.set_url(it.id, &s(st, "url")) { continue; }
         app.db.set_kv(&format!("direct:{}", it.id), &needs(st).to_string());
-        eprintln!("  a new link for {}", it.title);
+        eprintln!("  a new link for {}", it.id);
         return app.db.item(it.id);
     }
     None

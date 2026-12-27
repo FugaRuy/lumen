@@ -327,7 +327,9 @@ async fn one(app: &App, dev: &Device, link: &mut Link, door: &serve::Door, t: &m
     let subs = vtt.map(|v| if cast { door.share(serve::What::Text(v, "text/vtt; charset=utf-8"), "subtitles.vtt") } else { door.share(serve::What::Text(dlna::subtitles(&v), "application/x-subrip"), "video.srt") });
     if let Some(s) = &subs { door.captions(s); }
     let art = t.art.take().map(|a| match a { serve::What::Picture(b, m) => { t.art = Some(serve::What::Picture(b.clone(), m.clone())); serve::What::Picture(b, m) } serve::What::Web { url, headers, mime } => { t.art = Some(serve::What::Web { url: url.clone(), headers: headers.clone(), mime: mime.clone() }); serve::What::Web { url, headers, mime } } o => o }).map(|a| door.share(a, "cover.jpg"));
-    let m = Media { url: door.share(what, &format!("video.{ending}")), mime, title: t.title.clone(), sub: t.under.clone(), art, subs, duration: t.duration, live, video: t.video };
+    // A TV, and other phones on the same Wi-Fi, show what plays: not what's in the private space.
+    let (title, sub, art) = if crate::space::is_private(&app.data) { ("Lumen".into(), String::new(), None) } else { (t.title.clone(), t.under.clone(), art) };
+    let m = Media { url: door.share(what, &format!("video.{ending}")), mime, title, sub, art, subs, duration: t.duration, live, video: t.video };
     println!("cast: {} on {} ({}), {how:?}, {} from {:.1} s", if t.video { "a video" } else { "sound" }, if cast { "a Chromecast" } else { "a TV" }, dev.model, m.mime, if live { base } else { from });
     let next = |t: &Thing| t.src["next"]["id"].as_i64();
     let mut later: Vec<Do> = vec![];

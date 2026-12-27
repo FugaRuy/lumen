@@ -174,7 +174,7 @@ const ALSO: &[(&str, &str)] = &[
     ("killswitch", "kill switch ip address hide"), ("seed_mode", "seed seeding upload ratio"), ("ul_limit_kb", "seed upload"), ("music_format", "mp3 flac opus audio quality"), ("music_goes_on", "autoplay radio similar"),
     ("yt_autoplay", "next video"), ("calm_titles", "clickbait thumbnails"), ("remember_searches", "history"), ("backup-now", "export save"), ("backup-restore", "import"), ("manga-mihon", "tachiyomi import"), ("podcasts-out", "export"),
     ("notify_closed", "background"), ("page:track-trakt", "scrobble history"), ("page:track-anilist", "scrobble anime list"), ("page:track-mal", "scrobble anime list"),
-    ("addons", "stremio torrentio plugins extensions"), ("reading", "books mihon extensions"), ("own", "folder import local usb"), ("storage", "space memory free clear cache"), ("tools", "update downloader"), ("backup", "export import"), ("about", "version number licence"), ("tester", "test broken doesn't work"),
+    ("connect", "repository extension store link url manga site feed rss"), ("space-open", "hidden secret code lock vault"), ("addons", "stremio torrentio plugins extensions"), ("reading", "books mihon extensions"), ("own", "folder import local usb"), ("storage", "space memory free clear cache"), ("tools", "update downloader"), ("backup", "export import"), ("about", "version number licence"), ("tester", "test broken doesn't work"),
 ];
 /// What fits the words you typed, each under the name of its page. They work right there.
 fn find(ic: &crate::Icons) -> Vec<SetRow> {
@@ -200,7 +200,7 @@ fn read_all(s: &Value, addons: &Value, track: &Value, ic: &crate::Icons) {
     let mut pages = vec![];
     let mut all = vec![];
     for at in ["", "advanced"] { for r in build(at, s, addons, track, &Value::Null, &Value::Null, ic).1 {
-        if r.kind == "page" { pages.push(r); } else if r.kind == "tiles" { pages.extend(r.tiles.iter().map(|t| SetRow { tab: t.tab, ..page(&t.key, t.icon, &t.title, &t.sub) })); }
+        if r.kind == "page" { pages.push(r); } else if r.kind == "big" { pages.push(action(&r.key, &r.title, &r.sub, "Open", false)); } else if r.kind == "tiles" { pages.extend(r.tiles.iter().map(|t| SetRow { tab: t.tab, ..page(&t.key, t.icon, &t.title, &t.sub) })); }
     } }
     let on_them: Vec<(String, String)> = pages.iter().filter(|p| !matches!(p.key.as_str(), "storage" | "tester" | "private" | "news")).map(|p| (p.key.to_string(), p.title.to_string())).collect();
     all.push((String::new(), pages));
