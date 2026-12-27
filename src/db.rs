@@ -912,6 +912,19 @@ impl Db {
         Ok((id, new))
     }
 
+    /// A song from another list was found on YouTube Music. (Its address is there once: a second song with the same one says which.)
+    pub fn set_found(&self, id: i64, url: &str, v: &serde_json::Value, seconds: Option<f64>) {
+        let s = |k: &str| v[k].as_str().unwrap_or("");
+        let c = self.c();
+        if c.execute("UPDATE items SET url=?2 WHERE id=?1", params![id, url]).is_err() { let _ = c.execute("UPDATE items SET url=?2 WHERE id=?1", params![id, format!("{url}&n={id}")]); }
+        let _ = c.execute("UPDATE items SET thumb=CASE WHEN ?2='' THEN thumb ELSE ?2 END, album=CASE WHEN album='' THEN ?3 ELSE album END, artist=CASE WHEN artist='' THEN ?4 ELSE artist END, duration=COALESCE(?5, duration) WHERE id=?1",
+            params![id, s("thumb"), s("album"), s("artist"), seconds]);
+    }
+    /// What a song is called, when a list only had its number.
+    pub fn set_named(&self, id: i64, title: &str, artist: &str, thumb: &str) {
+        let _ = self.c().execute("UPDATE items SET title=?2, artist=?3, thumb=CASE WHEN thumb='' THEN ?4 ELSE thumb END WHERE id=?1", params![id, crate::links::one_line(title), crate::links::one_line(artist), thumb]);
+    }
+
     pub fn set_local_done(&self, id: i64, file: &str) {
         let _ = self.c().execute("UPDATE items SET status='done', file=?2 WHERE id=?1", params![id, file]);
     }

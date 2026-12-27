@@ -22,7 +22,7 @@ pub fn preset_for(fmt: &str) -> String {
     format!("music-{}", if FORMATS.contains(&f.as_str()) { f.as_str() } else { "mp3" })
 }
 
-fn enc(x: &str) -> String {
+pub fn enc(x: &str) -> String {
     jobs::urlenc(x)
 }
 
@@ -267,17 +267,19 @@ pub fn parse_spotify_embed(html: &str, kind: &str) -> Result<(String, String, Ve
             thumb: cover.clone(), ..Default::default()
         });
     }
-    if tracks.is_empty() { bail!("That Spotify link has no songs (is the playlist private?)"); }
+    if kind == "track" { tracks.truncate(1); }
+    if tracks.is_empty() { bail!("there are no songs in it, or it's private"); }
     Ok((title, cover, tracks))
 }
 
-async fn spotify_tracks(app: &App, kind: &str, id: &str) -> Result<(String, String, Vec<Track>)> {
-    let url = format!("https://open.spotify.com/embed/{kind}/{id}");
+pub async fn spotify_tracks(app: &App, kind: &str, id: &str) -> Result<(String, String, Vec<Track>)> {
+    // (the tests' own Spotify)
+    let url = format!("{}/embed/{kind}/{id}", std::env::var("LUMEN_SPOTIFY").unwrap_or_else(|_| "https://open.spotify.com".into()));
     let html = app.http.get(&url)
         .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
         .header("Accept-Language", "en")
         .again().await.map_err(|e| anyhow!("Couldn't reach Spotify: {e}"))?
-        .error_for_status().map_err(|e| anyhow!("Spotify said no: {e}"))?
+        .error_for_status().map_err(|e| if e.status().is_some_and(|s| s == 404) { anyhow!("it isn't on Spotify any more, or it's private") } else { anyhow!("Spotify said no: {e}") })?
         .text().await?;
     parse_spotify_embed(&html, kind)
 }

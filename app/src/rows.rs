@@ -69,6 +69,15 @@ pub fn moved(ui: &AppWindow, which: &str, a: usize, b: usize) {
     let ms = ui.global::<MusicState>();
     ms.set_anew(ms.get_anew() + 1);
 }
+/// A song that's known better now: its name, its cover.
+pub fn changed(ui: &AppWindow, which: &str, row: usize, s: Song, art: Art) {
+    let m = songs(ui, which);
+    let Some(old) = m.row_data(row).filter(|o| o.id == s.id) else { return };
+    LISTS.with(|x| if let Some(a) = x.borrow_mut().get_mut(which).and_then(|l| l.of.get_mut(row)) { *a = art; });
+    m.set_row_data(row, Song { status: old.status, pct: old.pct, image: old.image, has_image: old.has_image, current: old.current, ..s });
+}
+/// The rows on the screen ask for their pictures again.
+pub fn ask(ui: &AppWindow) { let ms = ui.global::<MusicState>(); ms.set_anew(ms.get_anew() + 1); }
 /// A song got another cover.
 pub fn forget(item: i64) { HAVE.with(|h| h.borrow_mut().0.retain(|_, v| v.0 != item)); }
 

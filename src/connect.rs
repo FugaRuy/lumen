@@ -52,7 +52,8 @@ pub async fn look(app: &App, link: &str) -> Result<Value> {
     }
     let host = u.host_str().unwrap_or("").trim_start_matches("www.").to_string();
     // Things you follow or play, not sources: the Add a link screen knows what to do with them.
-    if ["youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "vimeo.com", "soundcloud.com", "twitch.tv"].contains(&host.as_str()) { return Ok(found("link", 1, "A video or channel", "Opens in Add a link, where you can follow or download it".into(), &link)); }
+    if ["youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "vimeo.com", "soundcloud.com", "twitch.tv"].contains(&host.as_str()) && crate::music::spotify_ref(&link).is_none() && !(host == "music.youtube.com" && link.contains("list=")) { return Ok(found("link", 1, "A video or channel", "Opens in Add a link, where you can follow or download it".into(), &link)); }
+    if crate::music::spotify_ref(&link).is_some() || host == "music.youtube.com" { return Ok(found("link", 0, "Music", "Opens in Music. A playlist becomes one of your own".into(), &link)); }
     if host == "github.com" { if let Ok(v) = store(app, &link).await { return Ok(v); } }
     let g = get(&link, None).await?;
     understand(app, &link, g, 0).await

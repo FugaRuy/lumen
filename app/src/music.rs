@@ -710,6 +710,14 @@ fn load_current(ui: &AppWindow) {
             Ok(_) if there => if !is_turn() { return; },
             Ok(src) => {
                 if !is_turn() { return; }
+                // A song from another list was found on YouTube Music just now: its cover and its number.
+                if q.vid.is_empty() && !q.talk && !q.offline { if let Some(n) = engine.app.db.item(q.id).map(|i| q_of(&i)).filter(|n| !n.vid.is_empty()) {
+                    with(|p| for x in p.queue.iter_mut().filter(|x| x.id == n.id) { *x = n.clone(); });
+                    let (w2, w3, n2) = (w.clone(), w.clone(), n.clone());
+                    let e = engine.clone();
+                    crate::rt().spawn(show_cover(e, w3, n2, scale, turn));
+                    let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w2.upgrade() { if is_turn() { ui.global::<NowState>().set_album(n.album.as_str().into()); show_queue(&ui); mark_current(&ui); } } });
+                } }
                 let url = src["url"].as_str().unwrap_or("").to_string();
                 let _ = m.set("start", &if start_at > 1.0 { format!("{start_at}") } else { "none".to_string() });
                 let _ = m.set("user-agent", src["user_agent"].as_str().filter(|u| !u.is_empty()).unwrap_or("Mozilla/5.0 (Linux; Android 14) Lumen"));
@@ -750,8 +758,15 @@ fn load_current(ui: &AppWindow) {
         }
         // The next song's link ahead, so it follows without a pause.
         if let Some(n) = with(|p| p.order.get(p.at + 1).and_then(|i| p.queue.get(*i)).cloned()).filter(|n| !n.offline && !n.talk) {
-            let vid = n.yt.as_ref().and_then(|y| y["id"].as_str().map(String::from)).or_else(|| engine.app.db.item(n.id).and_then(|i| lumen::yt::video_id(&i.url)));
-            if let Some(vid) = vid { let e = engine.clone(); crate::rt().spawn(async move { tokio::time::sleep(Duration::from_secs(8)).await; if is_turn() { let _ = lumen::yt::stream(&e.app, &vid, true).await; } }); }
+            let vid = n.yt.as_ref().and_then(|y| y["id"].as_str().map(String::from));
+            let e = engine.clone();
+            crate::rt().spawn(async move {
+                tokio::time::sleep(Duration::from_secs(8)).await;
+                if !is_turn() { return; }
+                // (one from another list is looked up on YouTube Music first)
+                let vid = match (vid, e.app.db.item(n.id)) { (Some(v), _) => Some(v), (None, Some(i)) => lumen::lists::real(&e.app, i).await.ok().and_then(|i| lumen::yt::video_id(&i.url)), _ => None };
+                if let Some(vid) = vid { let _ = lumen::yt::stream(&e.app, &vid, true).await; }
+            });
         }
         if q.talk { return; }
         // lyrics
@@ -1028,7 +1043,26 @@ fn events(w: slint::Weak<AppWindow>, m: Arc<Mpv>) {
 const SOFTER: f64 = 15.0;
 
 /// Every 250 ms: position, lyrics line, notification, button presses, sleep timer.
+/// Songs of an imported list that were found on YouTube Music in the meantime: their covers and albums.
+fn found(ui: &AppWindow) {
+    let ids = std::mem::take(&mut *lumen::lists::FOUND.lock());
+    if ids.is_empty() { return; }
+    let (Some(e), ls) = (engine(), ui.global::<ListState>()) else { return };
+    let current = with(|p| p.loaded);
+    for id in ids {
+        let Some(q) = e.app.db.item(id).map(|i| q_of(&i)) else { continue };
+        let at = with(|p| { for x in p.queue.iter_mut().filter(|x| x.id == id) { *x = q.clone(); } p.order.iter().position(|i| p.queue.get(*i).is_some_and(|x| x.id == id)) });
+        if let Some(row) = at { crate::rows::changed(ui, "queue", row, song_of(&q, current), crate::rows::Art::of(&q)); }
+        if !ls.get_open() || ls.get_remote() { continue; }
+        if let Some(row) = LIST_IDS.with(|l| l.borrow().iter().position(|x| *x == id)) { crate::rows::changed(ui, "list", row, song_of(&q, current), crate::rows::Art::of(&q)); }
+    }
+    crate::rows::ask(ui);
+    // (nothing had a cover yet: now there may be one for the page)
+    if ls.get_open() && !ls.get_remote() && ls.get_is_playlist() && !ls.get_has_cover() && !ls.get_sorting() { open_list(ui, true, ls.get_id() as i64); }
+}
+
 fn tick(ui: &AppWindow) {
+    found(ui);
     let Some(m) = AUDIO.get().cloned() else { return };
     let ns = ui.global::<NowState>();
     // presses from the notification, lock screen or headphones
@@ -1128,11 +1162,7 @@ fn search(ui: &AppWindow, q: String, kind: i32, typing: bool) {
                 let ss = ui.global::<MusicSearchState>();
                 ss.set_busy(false);
                 match r {
-                    Ok(v) => {
-                        crate::toast(ui.as_weak(), format!("Added {} ({})", v["title"].as_str().unwrap_or("it"), songs_n(v["tracks"].as_i64().unwrap_or(0))));
-                        refresh(&ui);
-                        if let Some(sid) = v["source_id"].as_i64() { open_list(&ui, false, sid); }
-                    }
+                    Ok(v) => crate::lists::got(&ui, Ok(v)),
                     Err(e) => ss.set_note(lumen::words::once(&format!("Couldn't add that link: {e}")).into()),
                 }
             });
@@ -1366,6 +1396,9 @@ fn open_remote(ui: &AppWindow, id: String, title: String, thumb: String) {
     ls.set_open(true);
     REMOTE.with(|r| r.borrow_mut().clear());
     REMOTE_ID.with(|r| *r.borrow_mut() = id.clone());
+    // (a mix never ends, and is another one tomorrow)
+    let bare = id.trim_start_matches("VL");
+    ls.set_can_keep(kind == "playlist" && (!bare.starts_with("RD") || bare.starts_with("RDCLAK")));
     let w = ui.as_weak();
     let px = ((250.0 * ui.window().scale_factor()) as u32).min(960);
     crate::rt().spawn(async move {
@@ -1521,15 +1554,21 @@ pub fn wire(ui: &AppWindow) {
     ls.on_options(move || {
         let Some(ui) = w.upgrade() else { return };
         let ls = ui.global::<ListState>();
+        if ls.get_remote() {
+            let rows = vec![crate::menu::row2("keep", ui.global::<crate::Icons>().get_playlist_add(), "Keep as your own playlist", "You can change the order, add songs and rename it")];
+            return crate::menu::open(&ui, &ls.get_title(), &ls.get_sub(), rows, |ui, _| { let id = REMOTE_ID.with(|r| r.borrow().clone()); crate::lists::keep(ui, &id); });
+        }
         let (i, n, own) = (ui.global::<crate::Icons>(), ls.get_songs().row_count(), ls.get_kind() == "playlist");
         let mut rows = vec![];
         if n > 1 { rows.push(crate::menu::row2("order", i.get_drag_handle(), "Change the order", "Pull the songs up or down")); }
         if own { rows.push(crate::menu::row("rename", i.get_edit(), "Rename")); }
-        if n > 0 { rows.push(crate::menu::row2("export", i.get_folder_open(), "Export", "The songs as files on your phone")); }
+        if n > 0 { rows.push(crate::menu::row2("export", i.get_folder_open(), "Export the songs", "As files on your phone")); }
+        if n > 0 { rows.push(crate::menu::row2("file", i.get_format_list_bulleted(), "Save the list as a file", "For another app or music service")); }
         if own { rows.push(crate::menu::danger("delete", i.get_delete(), "Delete playlist", "The songs stay in your library")); }
         crate::menu::open(&ui, &ls.get_title(), &ls.get_sub(), rows, |ui, k| match k {
             "order" => ui.global::<ListState>().set_sorting(true),
             "export" => ui.global::<ListState>().invoke_export(),
+            "file" => { let ls = ui.global::<ListState>(); crate::lists::save(ui, ls.get_id() as i64, &ls.get_title()); }
             k => ui.global::<crate::Boxes>().set_open(if k == "rename" { "rename-list" } else { "delete-list" }.into()),
         });
     });

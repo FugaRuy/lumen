@@ -253,14 +253,10 @@ pub struct Place<'a> { pub dir: &'a Path, pub name: Option<String> }
 pub async fn run(app: &App, job: &Job, item: &Item, preset: &Preset, to: Place<'_>, direct: &Value) -> Result<Option<PathBuf>> {
     let Some(w) = wish(preset) else { return Ok(None) };
     app.jobs.update(job.id, |j| j.stage = "getting ready".into());
-    let id = match item.url.strip_prefix("spotify:") {
-        // A song from a Spotify list: the same one on YouTube Music.
-        Some(rest) => {
-            let q = rest.split_once('|').map(|x| x.1).unwrap_or(rest);
-            Some(yt::music_search(app, q, "songs").await?.iter().find_map(|s| s["id"].as_str().filter(|_| s["kind"] == "song").map(String::from)).ok_or_else(|| anyhow!("not found on YouTube Music"))?)
-        }
-        None => yt::video_id(&item.url),
-    };
+    // A song from another list: the same one on YouTube Music.
+    let found;
+    let item = if item.url.starts_with("spotify:") { found = crate::lists::real(app, item.clone()).await?; &found } else { item };
+    let id = yt::video_id(&item.url);
     match id {
         Some(id) => youtube(app, job, item, &id, w, to).await,
         None if item.url.starts_with("http") => plain(app, job, item, w, to, direct).await,

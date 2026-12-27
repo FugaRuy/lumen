@@ -82,6 +82,9 @@ export global MusicState {
     callback tile-seen(string, int);
     callback explore();
     callback new-playlist(string);
+    callback bring-in();                  // a playlist from a link or a file
+    callback bring-from(string);
+    in-out property <string> bring-link;
     // Songs
     in-out property <[Song]> songs;
     in-out property <string> songs-sub;          // "128 songs, 7 h 20 min"
@@ -129,6 +132,7 @@ export global ListState {
     in-out property <bool> remote;
     in-out property <bool> sorting;      // the rows have handles: another order for your playlist
     callback move(int, int);             // from which row to which
+    in-out property <bool> can-keep;      // someone else's playlist: it can become one of yours
     callback options();                  // the three dots at the top: rename, order, export, delete
     callback export();
     callback back();
@@ -852,7 +856,8 @@ component PlaylistsPart inherits Scroller {
         if MusicState.mixes.length > 0: Row { title: "Mixes"; tiles: MusicState.mixes; place: "mixes"; tile-width: 136px; one-line: true; scroll: root.content-y; view: root.height; }
         Head {
             text: "Your playlists";
-            TextButton { text: "New playlist"; clicked => { root.new(); } }
+            TextButton { text: "Import"; clicked => { MusicState.bring-in(); } }
+            TextButton { text: "New"; clicked => { root.new(); } }
         }
         if MusicState.playlists.length == 0: HorizontalLayout {
             padding-left: 16px; padding-right: 16px;
@@ -934,6 +939,14 @@ export component MusicTab inherits Rectangle {
         confirmed => { MusicState.new-playlist(root.new-name); Boxes.open = ""; }
         dismissed => { Boxes.open = ""; }
         TextField { label: "Name"; text <=> root.new-name; init => { self.focus-input(); } accepted(t) => { MusicState.new-playlist(t); Boxes.open = ""; } }
+    }
+    if Boxes.open == "import-list": Dialog {
+        title: "Import from a link";
+        body: "Paste the link of a playlist. In Spotify: Share, Copy link. The playlist has to be public.";
+        confirm: "Import";
+        confirmed => { Boxes.open = ""; MusicState.bring-from(MusicState.bring-link); }
+        dismissed => { Boxes.open = ""; }
+        TextField { label: "Link"; clears: true; text <=> MusicState.bring-link; init => { self.focus-input(); } accepted(t) => { Boxes.open = ""; MusicState.bring-from(t); } }
     }
 }
 
@@ -1083,7 +1096,7 @@ export component ListScreen inherits Page {
         IconButton { x: 4px; y: root.top-inset + 4px; icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { ListState.back(); } }
         Display { x: 56px; y: root.top-inset; height: 56px; width: parent.width - 116px; text: ListState.title; font-size: 19px; overflow: elide; vertical-alignment: center; opacity: clamp((-fl.content-y - root.art - 20px) / 60px, 0, 1); }
         if ListState.sorting: TextButton { x: parent.width - self.width - 8px; y: root.top-inset + 8px; width: self.preferred-width; text: "Done"; clicked => { ListState.sorting = false; } }
-        if ListState.is-playlist && !ListState.sorting: IconButton { x: parent.width - 52px; y: root.top-inset + 4px; icon: Icons.more-vert; ink: Theme.on-surface; clicked => { ListState.options(); } }
+        if (ListState.is-playlist || (ListState.remote && ListState.can-keep && ListState.songs.length > 0)) && !ListState.sorting: IconButton { x: parent.width - 52px; y: root.top-inset + 4px; icon: Icons.more-vert; ink: Theme.on-surface; clicked => { ListState.options(); } }
         if !ListState.is-playlist && !ListState.remote && ListState.songs.length > 0: IconButton { x: parent.width - 52px; y: root.top-inset + 4px; icon: Icons.folder-open; ink: Theme.on-surface; clicked => { ListState.export(); } }
     }
     if Boxes.open == "rename-list": Dialog {

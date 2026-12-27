@@ -180,8 +180,13 @@ fn look_up(ui: &AppWindow, url: String) {
         crate::connect::open(ui, &url);
         return;
     }
-    if url.contains("open.spotify.com") {
-        a.set_error("Spotify links go in Music → Import a Spotify playlist.".into());
+    // Spotify, or a playlist or album on YouTube Music: in Music.
+    if crate::lists::is_list(&url) {
+        a.set_url("".into());
+        a.set_open(false);
+        ui.invoke_focus_keys();
+        crate::go(ui, crate::TAB_MUSIC);
+        crate::lists::from_link(ui, &url);
         return;
     }
     if !is_torrent(&url) && reading(ui, &url) { return; }

@@ -165,6 +165,8 @@ pub fn router(app: App) -> Router {
         .route("/api/cover/i/{id}", get(cover_item))
         .route("/api/cover/s/{id}", get(cover_source))
         .route("/api/playlists", get(playlists_list).post(playlist_new))
+        .route("/api/playlists/file", post(playlist_from))
+        .route("/api/playlists/{id}/file", get(playlist_file))
         .route("/api/playlists/{id}", get(playlist_get).post(playlist_edit).delete(playlist_del))
         .route("/api/torrents", get(torrents_list))
         .route("/api/torrents/status", get(torrents_status))
@@ -339,7 +341,8 @@ async fn smart_play(app: &App, it: &crate::db::Item, input: &str, b: &PlayB) -> 
 
 async fn play(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<PlayQ>, body: Option<Json<PlayB>>) -> R {
     let b = body.map(|j| j.0).unwrap_or_default();
-    let it = app.db.item(id).ok_or_else(|| anyhow::anyhow!("Not found"))?;
+    let mut it = app.db.item(id).ok_or_else(|| anyhow::anyhow!("Not found"))?;
+    if media::input_for(&app, &it).is_none() { it = crate::lists::real(&app, it).await?; }
     app.db.touch_played(id);
     let torrent_blocked = it.url.starts_with("torrent:") && it.status != "done" && app.torrents.blocked.load(std::sync::atomic::Ordering::Relaxed);
     if torrent_blocked {
@@ -494,7 +497,9 @@ async fn subs_do(State(app): State<App>, Path(id): Path<i64>, Json(b): Json<Valu
 async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option<Json<Value>>) -> R {
     let want = body.as_ref().and_then(|b| b["quality"].as_u64());
     let limit = body.as_ref().and_then(|b| b["limit"].as_u64()).filter(|l| *l > 0);
-    let it = app.db.item(id).ok_or_else(|| anyhow::anyhow!("Not found"))?;
+    // (a song from another list: the one on YouTube Music, looked up now if that didn't happen yet)
+    let mut it = app.db.item(id).ok_or_else(|| anyhow::anyhow!("Not found"))?;
+    if media::input_for(&app, &it).is_none() { it = crate::lists::real(&app, it).await?; }
     app.db.touch_played(id);
     let dur = it.duration.unwrap_or(0.0);
     // (Watched, but stopped before the end: also there it goes on where you were.)
@@ -595,6 +600,7 @@ fn prefetch_next(app: &App, id: i64) {
     tokio::spawn(async move {
         if let Some(n) = app.db.next_item(id) {
             if n.status != "done" {
+                let Ok(n) = crate::lists::real(&app, n).await else { return };
                 if let Some(vid) = crate::yt::video_id(&n.url) { let _ = crate::yt::stream(&app, &vid, n.is_audio || n.section == "music").await; return; }
             }
             // (Other sites need yt-dlp for it: that never runs by itself, only once you play or download.)
@@ -1347,6 +1353,8 @@ struct MusicAddB {
 }
 
 async fn music_add(State(app): State<App>, Json(b): Json<MusicAddB>) -> R {
+    // A playlist becomes one of your own: with another order, more songs, another name.
+    if b.hint.is_none() && !b.download { if let Some(v) = crate::lists::from_link(&app, b.url.trim()).await? { return Ok(Json(json!({ "playlist": v["id"], "title": v["name"], "tracks": v["songs"], "added": v["added"], "new": v["new"], "part": v["part"] }))); } }
     let fmt = b.format.unwrap_or_else(|| app.settings().music_format);
     let a = crate::music::add(&app, &b.url, b.download, &fmt, b.hint).await?;
     Ok(Json(json!({ "source_id": a.source_id, "title": a.title, "tracks": a.tracks, "queued": a.queued, "ids": a.ids })))
@@ -1455,6 +1463,22 @@ async fn playlist_edit(State(app): State<App>, Path(id): Path<i64>, Json(b): Jso
     if let (Some(item), Some(to)) = (b["move"].as_i64(), b["to"].as_u64()) { app.db.playlist_move(id, item, to as usize)?; }
     app.db.playlist_used(id);
     Ok(Json(json!({ "ok": true, "added": added })))
+}
+
+/// Playlists from a file on this device.
+async fn playlist_from(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(b): Json<Value>) -> R {
+    pc_only(local)?;
+    let p = std::path::PathBuf::from(b["file"].as_str().unwrap_or(""));
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let l = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<Value>> { let b = std::fs::read(&p).map_err(|e| anyhow::anyhow!("Couldn't read the file: {e}"))?; crate::lists::add(&app, crate::lists::read(&name, &b)?) }).await??;
+    Ok(Json(json!(l)))
+}
+async fn playlist_file(State(app): State<App>, Path(id): Path<i64>, q: Q) -> Result<Response, ApiErr> {
+    let (name, b) = crate::lists::write(&app, id, qs(&q, "kind").unwrap_or("csv"))?;
+    let mut r = b.into_response();
+    r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename*=UTF-8''{}", crate::music::enc(&name))) { r.headers_mut().insert(header::CONTENT_DISPOSITION, v); }
+    Ok(r)
 }
 
 async fn playlist_del(State(app): State<App>, Path(id): Path<i64>) -> R {

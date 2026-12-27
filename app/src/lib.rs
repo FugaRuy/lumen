@@ -6,6 +6,7 @@ slint::include_modules!();
 pub mod account;
 pub mod addlink;
 mod rows;
+mod lists;
 mod size;
 mod again;
 mod catalogs;
@@ -180,6 +181,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     account::wire(&ui);
     settings::wire(&ui);
     music::wire(&ui);
+    lists::wire(&ui);
     read::wire(&ui);
     manga::wire(&ui);
     reader::wire(&ui);
@@ -357,6 +359,9 @@ fn reload_tab(ui: &AppWindow, t: i32) {
     match t { TAB_WATCH => { discover::popular_again(ui); watch::refresh(ui.as_weak()); } TAB_YOUTUBE => youtube::reselect(ui), TAB_MUSIC => tunes::again(ui), TAB_READ => read::again(ui), _ => {} }
 }
 
+/// To another tab, as if you tapped it.
+pub fn go(ui: &AppWindow, t: i32) { if ui.get_tab() != t { ui.set_tab(t); ui.invoke_tab_changed(t); } }
+
 /// A link another app shared with Lumen.
 fn shared(ui: &AppWindow, link: String) {
     let l = link.trim();
@@ -376,6 +381,7 @@ fn picked_now(ui: &AppWindow, p: jvm::Picked) {
         "open" => opened(ui, files),
         "subtitle" => if let Some(f) = files.into_iter().next() { player::subs::picked(ui, f) },
         "songcover" => if let Some(f) = files.into_iter().next() { songedit::picked(ui, f) },
+        "playlist" => if let Some(f) = files.into_iter().next() { lists::file(ui, f) },
         "mihon" | "backup" | "source" => if let Some(f) = files.into_iter().next() { match what.as_str() { "mihon" => manga::mihon(ui, f), "backup" => backup::chosen(ui, f), _ => connect::file(ui, f) } },
         _ => own::chosen(ui, what, files, false),
     }
@@ -389,6 +395,7 @@ fn opened(ui: &AppWindow, files: Vec<PathBuf>) {
     let name = |f: &PathBuf| f.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     if let Some(f) = files.iter().find(|f| ext(f) == "tachibk" || name(f).ends_with(".proto.gz")) { read::show(ui, "manga"); return manga::mihon(ui, f.clone()); }
     if let Some(f) = files.iter().find(|f| ext(f) == "zip" && name(f).contains("lumen") && name(f).contains("backup")) { return backup::chosen(ui, f.clone()); }
+    if let Some(f) = files.iter().find(|f| ["m3u", "m3u8", "csv", "tsv"].contains(&ext(f).as_str())) { return lists::file(ui, f.clone()); }
     if let Some((f, kind)) = files.first().map(|f| (f.clone(), lumen::own::kind_of(f))).filter(|x| !x.1.is_empty()) { return own::play_file(ui, kind.into(), f, true); }
     let Some(section) = files.first().map(|f| if ["cbz", "cbr", "cb7", "cbt"].contains(&ext(f).as_str()) { "manga" } else { "book" }) else { return };
     read::show(ui, section);
