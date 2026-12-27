@@ -377,7 +377,7 @@ fn picked_now(ui: &AppWindow, p: jvm::Picked) {
         "subtitle" => if let Some(f) = files.into_iter().next() { player::subs::picked(ui, f) },
         "songcover" => if let Some(f) = files.into_iter().next() { songedit::picked(ui, f) },
         "mihon" | "backup" | "source" => if let Some(f) = files.into_iter().next() { match what.as_str() { "mihon" => manga::mihon(ui, f), "backup" => backup::chosen(ui, f), _ => connect::file(ui, f) } },
-        _ => own::chosen(ui, what, files),
+        _ => own::chosen(ui, what, files, false),
     }
 }
 /// A book, comic or source opened with Lumen from another app.
@@ -392,7 +392,7 @@ fn opened(ui: &AppWindow, files: Vec<PathBuf>) {
     if let Some((f, kind)) = files.first().map(|f| (f.clone(), lumen::own::kind_of(f))).filter(|x| !x.1.is_empty()) { return own::play_file(ui, kind.into(), f, true); }
     let Some(section) = files.first().map(|f| if ["cbz", "cbr", "cb7", "cbt"].contains(&ext(f).as_str()) { "manga" } else { "book" }) else { return };
     read::show(ui, section);
-    own::chosen(ui, section.into(), files);
+    own::chosen(ui, section.into(), files, true);
 }
 
 /// Opens a library item the right way for what it is.

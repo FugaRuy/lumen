@@ -95,16 +95,31 @@ pub fn series_of(stem: &str) -> String {
 
 /// Copies chosen books or comics into Lumen's folder and adds them. `section`: book, novel, manga or audiobook.
 /// Returns how many are new and the names that can't be opened.
-pub async fn add_books(app: &App, section: &str, files: &[PathBuf]) -> Result<(usize, Vec<String>)> {
+/// `new`: how many weren't there yet. `items`: all of them, also those that were. `bad`: can't be read here. `broken`: which,
+/// and what's wrong with it.
+#[derive(Default, Debug)]
+pub struct Books { pub new: usize, pub items: Vec<i64>, pub bad: Vec<String>, pub broken: Vec<(String, String)> }
+/// What's wrong with a book, if something is. (An empty file, or half a download, was "added" and only failed when you opened it.)
+fn trouble(f: &Path, kind: &str) -> Option<String> {
+    if !std::fs::metadata(f).is_ok_and(|m| m.len() > 0) { return Some("There's nothing in that file".into()); }
+    match kind {
+        "epub" => crate::reader::book_info(f, "").err().map(|e| { let e = e.to_string(); if e.starts_with("This ") { e } else { "That file is damaged, or it isn't a book".into() } }),
+        "pdf" => { use std::io::Read; let mut b = vec![]; let ok = std::fs::File::open(f).is_ok_and(|f| f.take(1024).read_to_end(&mut b).is_ok()) && b.windows(4).any(|w| w == b"%PDF"); (!ok).then(|| "That file is damaged, or it isn't a PDF".into()) }
+        _ => None,
+    }
+}
+pub async fn add_books(app: &App, section: &str, files: &[PathBuf]) -> Result<Books> {
     let name = match section { "book" => "Books", "novel" => "Novels", "manga" => "Comics", "audiobook" => "Audiobooks", _ => bail!("Unknown section") };
     let root = PathBuf::from(app.settings().media_dir).join("My files").join(name);
     std::fs::create_dir_all(&root)?;
-    let (mut bad, mut back) = (vec![], 0);
+    let (mut r, mut back, mut placed) = (Books::default(), 0, vec![]);
     for f in files {
         let file = f.file_name().unwrap_or_default().to_string_lossy().to_string();
         let kind = crate::reader::kind_of(f);
         let ok = match section { "audiobook" => kind == "audio", "manga" => kind == "images" || kind == "pdf", _ => ["epub", "pdf", "text", "html", "images"].contains(&kind) };
-        if !ok { bad.push(file); let _ = std::fs::remove_file(f); continue; }
+        if !ok { r.bad.push(file); let _ = std::fs::remove_file(f); continue; }
+        let (f2, k) = (f.clone(), kind.to_string());
+        if let Some(why) = tokio::task::spawn_blocking(move || trouble(&f2, &k)).await? { r.broken.push((file, why)); let _ = std::fs::remove_file(f); continue; }
         // Chapters of one series go in a folder together, which becomes one title.
         let mut dir = root.clone();
         if section == "manga" || section == "audiobook" {
@@ -116,10 +131,12 @@ pub async fn add_books(app: &App, section: &str, files: &[PathBuf]) -> Result<(u
         // One that was in the library but whose file was gone: it's there again, with your place in it.
         if !to.exists() && app.db.has_url(&format!("file:{}", to.display())) { back += 1; }
         if std::fs::rename(f, &to).is_err() { std::fs::copy(f, &to)?; let _ = std::fs::remove_file(f); }
+        placed.push(to);
     }
-    if bad.len() == files.len() { return Ok((0, bad)); }
-    let r = crate::books::import_folder(app, section, &root.to_string_lossy()).await?;
-    Ok((r["added"].as_u64().unwrap_or(0) as usize + back, bad))
+    if placed.is_empty() { return Ok(r); }
+    r.new = crate::books::import_folder(app, section, &root.to_string_lossy()).await?["added"].as_u64().unwrap_or(0) as usize + back;
+    r.items = placed.iter().filter_map(|p| app.db.item_by_url(&format!("file:{}", p.display()))).collect();
+    Ok(r)
 }
 
 #[cfg(test)]
@@ -163,8 +180,19 @@ mod tests {
         let c = dir.join("My Manga - Chapter 1.cbz");
         { let mut z = zip::ZipWriter::new(std::fs::File::create(&c).unwrap()); z.start_file("1.png", zip::write::SimpleFileOptions::default()).unwrap(); z.finish().unwrap(); }
         let bad = dir.join("setup.exe"); std::fs::write(&bad, b"x").unwrap();
-        let (n, no) = add_books(&app, "manga", &[c, bad]).await.unwrap();
-        assert_eq!((n, no), (1, vec!["setup.exe".to_string()]));
+        let r = add_books(&app, "manga", &[c, bad]).await.unwrap();
+        assert_eq!((r.new, r.items.len(), r.bad, r.broken.len()), (1, 1, vec!["setup.exe".to_string()], 0));
+        // A book; the same again; a file with nothing in it, and one that only has the name of a book.
+        let (good, empty, fake) = (dir.join("good.txt"), dir.join("empty.epub"), dir.join("fake.epub"));
+        std::fs::write(&good, "Once upon a time.").unwrap();
+        std::fs::write(&empty, "").unwrap();
+        std::fs::write(&fake, "no book").unwrap();
+        let r = add_books(&app, "book", &[good.clone(), empty, fake]).await.unwrap();
+        assert_eq!((r.new, r.items.len(), r.broken.iter().map(|b| b.0.as_str()).collect::<Vec<_>>()), (1, 1, vec!["empty.epub", "fake.epub"]));
+        assert!(r.broken[0].1.contains("nothing in") && r.broken[1].1.contains("damaged"), "{:?}", r.broken);
+        std::fs::write(&good, "Once upon a time.").unwrap();
+        let again = add_books(&app, "book", &[good]).await.unwrap();
+        assert_eq!((again.new, again.items), (0, r.items), "it opens the one that's there");
         assert!(app.db.shelves("manga").iter().any(|s| s["title"] == "My Manga"), "{:?}", app.db.shelves("manga"));
         let _ = std::fs::remove_dir_all(dir);
     }

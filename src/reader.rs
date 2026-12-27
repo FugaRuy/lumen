@@ -156,7 +156,22 @@ fn xml_text(n: roxmltree::Node) -> String {
 }
 
 /// Title, author, chapters (spine), table of contents and cover of an EPUB.
+pub const LOCKED: &str = "This book has a lock on it (DRM). Only the app of the shop it's from can open it";
+/// What's in a book. Asked for again with each chapter you open, so the last few are remembered.
 pub fn epub_info(path: &Path) -> Result<Value> {
+    type Kept = (PathBuf, std::time::SystemTime, u64, Value);
+    static LAST: parking_lot::Mutex<Vec<Kept>> = parking_lot::Mutex::new(vec![]);
+    let m = std::fs::metadata(path)?;
+    let when = m.modified().unwrap_or(std::time::UNIX_EPOCH);
+    if let Some(k) = LAST.lock().iter().find(|k| k.0 == path && k.1 == when && k.2 == m.len()) { return Ok(k.3.clone()); }
+    let v = epub_read(path)?;
+    let mut l = LAST.lock();
+    l.retain(|k| k.0 != path);
+    l.push((path.to_path_buf(), when, m.len(), v.clone()));
+    if l.len() > 4 { l.remove(0); }
+    Ok(v)
+}
+fn epub_read(path: &Path) -> Result<Value> {
     let container = readable(text_of(&zip_read(path, "META-INF/container.xml")?));
     let cdoc = parse_xml(&container).context("This book is damaged (its container can't be read)")?;
     let opf_path = cdoc.descendants().find(|n| n.has_tag_name("rootfile")).and_then(|n| n.attribute("full-path"))
@@ -185,6 +200,12 @@ pub fn epub_info(path: &Path) -> Result<Value> {
         .filter(|n| n.attribute("linear") != Some("no"))
         .filter_map(|n| n.attribute("idref").and_then(|id| manifest.get(id)).map(|x| x.0.clone())).collect()).unwrap_or_default();
     if spine.is_empty() { bail!("This EPUB has no chapters"); }
+    // Bought in a shop that locks its books: the pages are scrambled, and only the shop's own app has the key. (Letters that
+    // are hidden, for a publisher's own typeface, are no lock.)
+    if let Ok(b) = zip_read(path, "META-INF/encryption.xml") {
+        let e = text_of(&b);
+        if spine.iter().any(|f| e.contains(&format!("\"{f}\"")) || e.contains(&format!("\"{}\"", f.replace(' ', "%20")))) { bail!("{LOCKED}"); }
+    }
 
     // Table of contents: EPUB 3 nav document, else the older NCX.
     // (title, file, the mark in it, how deep)
@@ -218,10 +239,15 @@ pub fn epub_info(path: &Path) -> Result<Value> {
             }
         }
     }
-    let toc: Vec<(String, String, String, usize)> = toc.into_iter().filter(|t| !t.0.is_empty() && spine.contains(&t.1)).collect();
+    let known: std::collections::HashSet<&String> = spine.iter().collect();
+    let toc: Vec<(String, String, String, usize)> = toc.into_iter().filter(|t| !t.0.is_empty() && known.contains(&t.1)).collect();
+    // (looked up once: opening the book for each of its fifteen hundred chapters took half a minute)
+    let long: std::collections::HashSet<String> = {
+        let mut z = open_zip(path)?;
+        (0..z.len()).filter_map(|i| { let f = z.by_index_raw(i).ok()?; (f.size() >= LONG as u64).then(|| f.name().to_string()) }).collect()
+    };
     let (spine, toc) = in_parts(spine, toc, |f| {
-        let mut z = open_zip(path).ok()?;
-        if z.by_name(f).ok()?.size() < LONG as u64 { return None; }
+        if !long.contains(f) { return None; }
         Some(blocks(&text_of(&zip_read(path, f).ok()?), &dir_of(f), ""))
     });
     // Fallback cover: the first image in the book.
@@ -464,6 +490,9 @@ pub fn blocks(html: &str, dir: &str, base: &str) -> Chapter {
                     if matches!(name, "script" | "style") { continue; }
                     let Some(ce) = ElementRef::wrap(c) else { continue };
                     // x² and H₂O
+                    // (how a Japanese word is said, in small letters above it: after it, in brackets)
+                    if name == "rp" { continue; }
+                    if name == "rt" { let mut t = String::new(); inline_text(ce, &mut t, look); if !t.trim().is_empty() { buf.push_str(&format!("（{}）", t.trim())); } continue; }
                     if matches!(name, "sup" | "sub") { let mut t = String::new(); inline_text(ce, &mut t, look); buf.push_str(&small(name, &t)); continue; }
                     inline(ce, buf, look);
                 }
@@ -493,6 +522,8 @@ pub fn blocks(html: &str, dir: &str, base: &str) -> Chapter {
                     if name == "br" { buf.push('\n'); continue; }
                     if !block(name) {
                         notes(ce, out.len(), marks);
+                        if name == "rp" { continue; }
+                        if name == "rt" { let mut t = String::new(); inline_text(ce, &mut t, look); if !t.trim().is_empty() { buf.push_str(&format!("（{}）", t.trim())); } continue; }
                         if matches!(name, "sup" | "sub") { let mut t = String::new(); inline_text(ce, &mut t, look); buf.push_str(&small(name, &t)); continue; }
                         // an inline element that holds pictures still shows them
                         if ce.select(&scraper::Selector::parse("img").unwrap()).next().is_some() { push_text(out, "p", whole(std::mem::take(&mut buf))); walk(ce, out, marks, dir, base, look); } else { inline(ce, &mut buf, look); }
@@ -817,6 +848,32 @@ fn right_now() -> String {
 mod tests {
     use super::*;
 
+    /// A web novel has thousands of chapters: its list has to come at once.
+    #[test]
+    fn a_book_with_two_thousand_chapters() {
+        use std::io::Write;
+        let p = std::env::temp_dir().join(format!("lumen-many-{}.epub", std::process::id()));
+        let o = zip::write::SimpleFileOptions::default();
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&p).unwrap());
+        let mut put = |n: &str, t: String| { z.start_file(n, o).unwrap(); z.write_all(t.as_bytes()).unwrap(); };
+        put("META-INF/container.xml", r#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>"#.into());
+        let n = 2000;
+        let items: String = (0..n).map(|i| format!(r#"<item id="c{i}" href="c{i}.xhtml" media-type="application/xhtml+xml"/>"#)).collect();
+        let refs: String = (0..n).map(|i| format!(r#"<itemref idref="c{i}"/>"#)).collect();
+        put("c.opf", format!(r#"<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Many</dc:title></metadata><manifest>{items}<item id="ncx" href="t.ncx"/></manifest><spine toc="ncx">{refs}</spine></package>"#));
+        put("t.ncx", format!("<ncx><navMap>{}</navMap></ncx>", (0..n).map(|i| format!(r#"<navPoint><navLabel><text>Chapter {i}</text></navLabel><content src="c{i}.xhtml"/></navPoint>"#)).collect::<String>()));
+        for i in 0..n { put(&format!("c{i}.xhtml"), "<html><body><p>Short.</p></body></html>".into()); }
+        z.finish().unwrap();
+        let t = std::time::Instant::now();
+        let v = epub_info(&p).unwrap();
+        assert_eq!((v["spine"].as_array().unwrap().len(), v["toc"].as_array().unwrap().len()), (n, n));
+        assert!(t.elapsed().as_secs() < 8, "{:?} (in a test build)", t.elapsed());
+        let t = std::time::Instant::now();
+        epub_info(&p).unwrap();
+        assert!(t.elapsed().as_millis() < 200, "again: {:?}", t.elapsed());
+        eprintln!("2000 chapters: ok");
+        let _ = std::fs::remove_file(p);
+    }
     #[test]
     fn text_of_any_age() {
         assert_eq!(text_of("Café".as_bytes()), "Café");
@@ -832,6 +889,7 @@ mod tests {
     }
     #[test]
     fn lists_tables_and_small_numbers() {
+        assert_eq!(blocks("<p><ruby>灯台<rp>(</rp><rt>とうだい</rt><rp>)</rp></ruby>の光</p>", "", "").blocks[0].1, "灯台（とうだい）の光");
         let c = blocks("<body><p>x<sup>2</sup>, H<sub>2</sub>O, 4<sup>th</sup></p><ol start='3'><li>Three</li><li><p>Four</p><p>more</p></li></ol><ul><li>One <b>bold</b><ul><li>In it</li></ul></li></ul><table><thead><tr><th>Name</th><th>Age</th></tr></thead><tr><td>Ada</td><td>31</td></tr></table></body>", "", "");
         let t: Vec<&str> = c.blocks.iter().map(|b| b.1.as_str()).collect();
         assert_eq!(t, ["x², H₂O, 4th", "3. Three", "4. Four", "more", "• One bold", "• In it", "Name · Age", "Ada · 31"]);

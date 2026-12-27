@@ -180,8 +180,8 @@ pub fn poll(ui: &AppWindow) {
     });
 }
 
-/// Files came back from the picker for a section.
-pub fn chosen(ui: &AppWindow, section: String, files: Vec<PathBuf>) {
+/// Files came back from the picker for a section. `open`: from another app, with "Open with Lumen": then you want to read it.
+pub fn chosen(ui: &AppWindow, section: String, files: Vec<PathBuf>, open: bool) {
     let Some(engine) = crate::ENGINE.get().cloned() else { return };
     let w = ui.as_weak();
     ui.global::<SettingsState>().set_busy(true);
@@ -191,14 +191,30 @@ pub fn chosen(ui: &AppWindow, section: String, files: Vec<PathBuf>) {
             let d = std::env::temp_dir().join("lumen-picked"); let _ = std::fs::create_dir_all(&d);
             files.iter().map(|f| { let t = d.join(f.file_name().unwrap_or_default()); let _ = std::fs::copy(f, &t); t }).collect()
         };
-        let msg = match lumen::own::add_books(&engine.app, &section, &files).await {
-            Ok((n, bad)) if bad.is_empty() => match n { 0 => "Already in your library".to_string(), 1 => "Added 1 file: see Read".into(), n => format!("Added {n} files: see Read") },
-            Ok((0, bad)) => format!("Lumen can't open that here: {}", bad.join(", ")),
-            Ok((n, bad)) => format!("Added {n}. Lumen can't open: {}", bad.join(", ")),
-            Err(e) => format!("Couldn't add it: {e}"),
-        };
-        crate::toast(w.clone(), msg);
-        crate::settings::reload(w);
+        let r = lumen::own::add_books(&engine.app, &section, &files).await;
+        crate::settings::reload(w.clone());
+        let r = match r { Ok(r) => r, Err(e) => return crate::toast(w, format!("Couldn't add it: {e}")) };
+        let mut no = vec![];
+        if !r.bad.is_empty() { no.push(format!("Lumen can't open {}", r.bad.join(", "))); }
+        match r.broken.as_slice() { [] => {} [one] => no.push(one.1.clone()), l => no.push(format!("Couldn't open {}", l.iter().map(|b| b.0.as_str()).collect::<Vec<_>>().join(", "))) }
+        let no = no.join(". ");
+        if let (&[one], true) = (r.items.as_slice(), no.is_empty()) {
+            let w2 = w.clone();
+            let _ = w.upgrade_in_event_loop(move |ui| {
+                if ui.get_tab() == crate::TAB_READ { crate::read::refresh(&ui); }
+                if open { return crate::open_item(&ui, one); }
+                let name = engine.app.db.item(one).map(|i| i.title).unwrap_or_default();
+                crate::toast_with(w2, format!("“{name}” {}", if r.new == 0 { "was in your library already" } else { "added" }), "Open", move |ui| crate::open_item(ui, one));
+            });
+            return;
+        }
+        let _ = w.upgrade_in_event_loop(|ui| if ui.get_tab() == crate::TAB_READ { crate::read::refresh(&ui); });
+        crate::toast(w, match (r.new, no.is_empty()) {
+            (0, true) => "Already in your library".to_string(),
+            (n, true) => format!("Added {n} files: see Read"),
+            (0, false) => no,
+            (n, false) => format!("Added {n}. {no}"),
+        });
     });
 }
 

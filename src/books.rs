@@ -948,8 +948,11 @@ pub async fn import_folder(app: &App, section: &str, folder: &str) -> Result<Val
                 app.db.upsert_section_source(section, u, t, "shelf", "", "", "")?
             };
             shelves.insert(sid);
+            // (one that's there already isn't opened again to read its title: adding a book to a shelf of five hundred took a minute)
+            let known = app.db.item_by_url(&format!("file:{}", p.display())).and_then(|i| app.db.item(i));
+            if known.as_ref().is_some_and(|i| i.status == "done" && Path::new(&i.file) == p) { continue; }
             let mut title = if section == "manga" { name_of(p) } else { nice_name(&name_of(p)) };
-            if kind == "epub" {
+            if let Some(k) = known { title = k.title; } else if kind == "epub" {
                 if let Ok(info) = reader::epub_info(p) {
                     let t = info["title"].as_str().unwrap_or("");
                     if !t.is_empty() { title = t.to_string(); }
