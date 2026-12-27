@@ -307,7 +307,7 @@ fn over(ui: &AppWindow, n: cast::Now) {
     // The player that was its remote control has the video itself again: going on when you asked for that, else waiting at the same place.
     // (a YouTube video whose page is closed gets that back too)
     let page = here && !ps.get_open() && crate::youtube::page_on_tv(ui, n.item);
-    if ps.get_open() || here { player::back_from_tv(ui, n.item, n.pos, here); if page { ps.set_page(true); } } else { crate::youtube::closed(); }
+    if ps.get_open() || here { player::back_from_tv(ui, n.item, n.pos, here); if page { ps.set_as_page(true); } } else { crate::youtube::closed(); }
 }
 
 /// The cover behind the buttons, and for the card in the notifications (item, file).

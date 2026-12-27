@@ -106,11 +106,6 @@ pub fn open_player_from_outside(id: i64) {
             let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { open_item(&ui, id); } });
             return;
         }
-        // LUMEN_DEMO_PAGE=1: show it on a YouTube-style watch page with sample details (layout testing)
-        if std::env::var("LUMEN_DEMO_PAGE").is_ok() {
-            let w2 = w.clone();
-            let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w2.upgrade() { youtube::demo_page(&ui); } });
-        }
         player::open(w, id);
     }
 }
@@ -514,6 +509,19 @@ const BACK: [(&str, fn(&AppWindow) -> bool); 35] = [
 
 #[cfg(test)]
 mod tests {
+    /// The wall between YouTube and movies, shows and files: only `wall` in player.rs says which of the two is in the player, and
+    /// without YouTube there's no watch page and no small video (they can't be set, they follow from it).
+    #[test]
+    fn a_movie_never_plays_on_youtubes_page() {
+        let slint = include_str!("../ui/player.slint");
+        for l in ["out property <bool> page: root.yt && root.as-page;", "out property <bool> small: root.yt && root.as-small;", "out property <bool> can-shrink: root.yt && root.as-can-shrink;"] { assert!(slint.contains(&format!("    {l}")), "{l}"); }
+        let set = concat!("set_", "yt(");
+        for (name, src) in [("player", include_str!("player.rs")), ("youtube", include_str!("youtube.rs")), ("cast", include_str!("cast.rs")), ("discover", include_str!("discover.rs")), ("lib", include_str!("lib.rs"))] {
+            assert_eq!(src.matches(set).count(), (name == "player") as usize, "{name}.rs moves the wall");
+        }
+        let p = include_str!("player.rs");
+        for f in ["pub fn show_loading(", "fn open_as(", "pub fn remote("] { let at = p.find(f).unwrap(); let end = p[at..].find("\n}\n").unwrap(); assert!(p[at..at + end].contains("wall("), "{f} opens a video without the wall"); }
+    }
     /// The player is see-through: the picture is drawn underneath it. A page that isn't in the box for pages (app.slint) lies over the
     /// movie, as "Pick for me" did. Only these may be outside of it.
     #[test]

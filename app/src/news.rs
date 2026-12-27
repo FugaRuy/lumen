@@ -107,6 +107,7 @@ pub fn act(ui: &AppWindow, key: &str) {
 pub fn tapped() -> Option<Value> { engine()?; serde_json::from_str(&crate::jvm::news_tap()?).ok() }
 pub fn follow(ui: &AppWindow, v: Value) {
     if v["to"] == "back1" { let r = ui.invoke_back(); println!("back: {r}"); return; } // (for tests: the Back gesture, once)
+    if v["to"] == "state" { println!("state: {}", crate::player::state(ui)); return; } // (for tests: what the player thinks)
     if v["to"] == "now" { if ui.global::<crate::PlayerState>().get_small() { return crate::player::make_big(ui); } let ns = ui.global::<crate::NowState>(); if ns.get_has() && !ui.global::<crate::PlayerState>().get_open() { ns.set_full(true); } return; } // (the card of what plays)
     if v["to"] == "panel" { crate::player::menu::open_panel(ui, v["page"].as_str().unwrap_or("more")); return; } // (for tests: over what's open)
     // Out of whatever is open (the same steps as Back, until there's nothing left to close).

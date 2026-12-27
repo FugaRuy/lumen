@@ -689,7 +689,7 @@ fn dead(st: &Value) -> bool { st["url"].as_str().is_some_and(|u| DEAD.lock().ite
 /// Finds the best stream (your preferred quality and size), adds it and plays it.
 pub fn play_best(ui: &AppWindow, typ: String, vid: String, title: String) {
     let Some(engine) = engine() else { return };
-    let turn = crate::player::show_loading(ui, &title, "Finding the best stream…");
+    let turn = crate::player::show_loading(ui, false, &title, "Finding the best stream…");
     let w = ui.as_weak();
     crate::rt().spawn(async move {
         // (the add-ons that answer quickly; the slow ones only count when those have nothing that plays)
@@ -1109,7 +1109,7 @@ fn src_take(ui: &AppWindow, row: usize, download: bool) {
         crate::get::show_source(ui, &key, "queued", 0.0);
     }
     let w = ui.as_weak();
-    let turn = if download { 0 } else { crate::player::show_loading(ui, &label, "Looking for people who share this…") };
+    let turn = if download { 0 } else { crate::player::show_loading(ui, false, &label, "Looking for people who share this…") };
     if !download { crate::player::slow_turn(ui.as_weak(), std::time::Duration::from_secs(20), turn); }
     crate::rt().spawn(async move {
         let body = json!({ "stream": st, "title": name, "download": download, "meta_type": typ, "meta_id": vid });

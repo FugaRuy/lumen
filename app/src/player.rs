@@ -265,17 +265,18 @@ pub fn around_the_edges(ui: &AppWindow, speed: f64, pos: f64, dur: f64) {
     if ps.get_ends() != ends.as_str() { ps.set_ends(ends.into()); }
 }
 
+/// The phone's own small window. 1: it was full screen before, 2: a watch page, 3: the bar at the bottom.
+static SMALL: AtomicU8 = AtomicU8::new(0);
 /// In the small window: only the picture (a watch page comes back when it's big again).
 fn in_small_window(ui: &AppWindow) {
-    static SMALL: AtomicU8 = AtomicU8::new(0); // 1: was full screen, 2: was a watch page
     let ps = ui.global::<PlayerState>();
     let small = crate::jvm::in_small_window();
     match (small, SMALL.load(Relaxed)) {
         // (from the bar at the bottom: the picture fills the phone's own small window, and it's back in the bar afterwards)
-        (true, 0) if ps.get_small() => { SMALL.store(3, Relaxed); ps.set_small(false); ps.set_open(true); ps.set_controls(false); layout(ui); }
-        (false, 3) => { SMALL.store(0, Relaxed); ps.set_page(true); make_small(ui); }
-        (true, 0) => { SMALL.store(if ps.get_page() { 2 } else { 1 }, Relaxed); menu::shut(ui); ps.set_controls(false); if ps.get_page() { ps.set_page(false); } layout(ui); }
-        (false, n) if n > 0 => { SMALL.store(0, Relaxed); if n == 2 { ps.set_page(true); } layout(ui); activity(ui); }
+        (true, 0) if ps.get_small() => { SMALL.store(3, Relaxed); ps.set_as_small(false); ps.set_open(true); ps.set_controls(false); layout(ui); }
+        (false, 3) if ps.get_yt() => { SMALL.store(0, Relaxed); ps.set_as_page(true); make_small(ui); }
+        (true, 0) => { SMALL.store(if ps.get_page() { 2 } else { 1 }, Relaxed); menu::shut(ui); ps.set_controls(false); if ps.get_page() { ps.set_as_page(false); } layout(ui); }
+        (false, n) if n > 0 => { SMALL.store(0, Relaxed); if n == 2 { ps.set_as_page(true); } layout(ui); activity(ui); }
         _ => {}
     }
 }
@@ -489,7 +490,8 @@ fn another(ui: &AppWindow) {
 }
 
 /// Opens the player straight away with a message (e.g. while a stream is being picked). Stops what was playing.
-pub fn show_loading(ui: &AppWindow, title: &str, text: &str) -> u64 {
+/// `yt`: for a YouTube video on its page; anything else is a movie, an episode or a file.
+pub fn show_loading(ui: &AppWindow, yt: bool, title: &str, text: &str) -> u64 {
     let turn = next_turn();
     if NOW.lock().is_some() {
         if let Some(m) = mpv() {
@@ -499,6 +501,7 @@ pub fn show_loading(ui: &AppWindow, title: &str, text: &str) -> u64 {
         *NOW.lock() = None;
     }
     let ps = ui.global::<PlayerState>();
+    wall(ui, yt);
     appear(&ps);
     ps.set_loading(true);
     ps.set_loading_text(text.into());
@@ -532,7 +535,52 @@ pub fn show_loading(ui: &AppWindow, title: &str, text: &str) -> u64 {
 /// The next video of a small one starts small too.
 static STAYS: AtomicBool = AtomicBool::new(false);
 pub fn stays_small(on: bool) { STAYS.store(on, Relaxed); }
-fn appear(ps: &PlayerState) { if STAYS.load(Relaxed) { if !ps.get_open() { ps.set_small(true); } } else { ps.set_small(false); ps.set_open(true); } }
+fn appear(ps: &PlayerState) { if STAYS.load(Relaxed) { if !ps.get_open() { ps.set_as_small(true); } } else { ps.set_as_small(false); ps.set_open(true); } }
+
+/// The wall between YouTube and movies, shows and files. Everything that opens a video comes through here first and says which of
+/// the two it is. On the other side nothing is left of what was there: no page, no small video, no comments, nothing that comes
+/// next, and the player itself is back to how it starts (speed, delays, loops, tracks, crop).
+fn wall(ui: &AppWindow, yt: bool) {
+    let ps = ui.global::<PlayerState>();
+    static SIDE: AtomicU8 = AtomicU8::new(2); // 0 film, 1 YouTube
+    let crossed = SIDE.swap(yt as u8, Relaxed) != yt as u8;
+    if !yt {
+        STAYS.store(false, Relaxed);
+        // (in the phone's small window already: it fills the screen when that's over)
+        if SMALL.load(Relaxed) > 1 { SMALL.store(1, Relaxed); }
+        ps.set_as_page(false);
+        ps.set_as_small(false);
+        ps.set_as_can_shrink(false);
+        crate::youtube::gone(ui);
+    }
+    ps.set_yt(yt);
+    if !crossed { return; }
+    eprintln!("player: {} now", if yt { "YouTube" } else { "a movie, show or file" });
+    another(ui);
+    ps.set_title("".into());
+    ps.set_subtitle("".into());
+    *SHOW.lock() = String::new();
+    *CHOSEN.lock() = Chosen::default();
+    PICKED.store(0, Relaxed);
+    ps.set_speed_label("1×".into());
+    menu::other_side(yt);
+    crate::fit::other_side(yt);
+    if let Some(m) = mpv() {
+        let _ = m.command(&["stop"]);
+        for (k, v) in [("speed", "1"), ("sub-delay", "0"), ("audio-delay", "0"), ("loop-file", "no"), ("ab-loop-a", "no"), ("ab-loop-b", "no"), ("start", "none"), ("vid", "auto"), ("aid", "auto"), ("sid", if crate::settings::local()["subs_off"] == true { "no" } else { "auto" })] { let _ = m.set(k, v); }
+        for l in ["audio-files", "sub-files", "http-header-fields"] { let _ = m.command(&["change-list", l, "clr", ""]); }
+    }
+}
+/// What's in the player, for tests/ui/wall.py.
+pub fn state(ui: &AppWindow) -> serde_json::Value {
+    let (ps, yw) = (ui.global::<PlayerState>(), ui.global::<crate::YtWatch>());
+    let on = NOW.lock().as_ref().map(|n| (n.id, n.youtube));
+    serde_json::json!({ "open": ps.get_open(), "yt": ps.get_yt(), "page": ps.get_page(), "small": ps.get_small(), "shrink": ps.get_can_shrink(), "title": ps.get_title().as_str(), "sub": ps.get_subtitle().as_str(),
+        "watch": yw.get_title().as_str(), "comments": yw.get_comments_open(), "active": crate::youtube::active(), "item": on.map(|o| o.0), "youtube": on.map(|o| o.1), "pos": position(), "error": ps.get_error().as_str(),
+        "loading": ps.get_loading(), "speed": mpv().and_then(|m| m.get_f64("speed")), "next": ps.get_next_title().as_str(), "fit": crate::fit::mode() })
+}
+/// The show whose episode played last: what you put right for it stays for its next one.
+static SHOW: Mutex<String> = Mutex::new(String::new());
 
 /// A watch page that plays on in the bar at the bottom, so you can look for the next one meanwhile.
 pub fn make_small(ui: &AppWindow) {
@@ -546,10 +594,10 @@ pub fn make_small(ui: &AppWindow) {
     ps.set_hud("".into());
     if BRIGHTNESS.with(|b| *b.borrow()) >= 0.0 { crate::jvm::set_brightness(-1.0); BRIGHTNESS.with(|b| *b.borrow_mut() = -1.0); }
     STAYS.store(true, Relaxed);
-    ps.set_page(false);
-    ps.set_can_shrink(false);
+    ps.set_as_page(false);
+    ps.set_as_can_shrink(false);
     ps.set_open(false);
-    ps.set_small(true);
+    ps.set_as_small(true);
     ui.invoke_focus_keys();
     layout(ui);
     hide_bars(false);
@@ -560,12 +608,12 @@ pub fn make_big(ui: &AppWindow) {
     let ps = ui.global::<PlayerState>();
     if !ps.get_small() { return; }
     STAYS.store(false, Relaxed);
-    ps.set_small(false);
+    ps.set_as_small(false);
     // (the phone on its side: it fills the screen)
     let size = ui.window().size();
     let wide = size.width > size.height;
-    ps.set_page(!wide);
-    ps.set_can_shrink(wide);
+    ps.set_as_page(!wide);
+    ps.set_as_can_shrink(wide);
     ps.set_open(true);
     ps.set_controls(!ps.get_error().is_empty() || ps.get_paused());
     ui.invoke_focus_keys();
@@ -658,11 +706,11 @@ pub fn remote(ui: &AppWindow, id: i64) {
     POLL.with(|p| *p.borrow_mut() = None);
     LAST.store(id, Relaxed);
     let ps = ui.global::<PlayerState>();
-    if crate::youtube::active() && !crate::youtube::is(id) { crate::youtube::closed(); ps.set_page(false); }
+    wall(ui, crate::youtube::is(id));
     menu::shut(ui);
     menu::forget();
     let same = ps.get_open();
-    ps.set_small(false);
+    ps.set_as_small(false);
     ps.set_open(true);
     ps.set_error("".into());
     ps.set_loading_slow(false);
@@ -703,17 +751,18 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
     let why = if !why.is_empty() { why.to_string() } else if shared { "Looking for people who share this…".into() } else { "Loading…".to_string() };
     let turn = next_turn();
     let draws_before = crate::video::DRAWS.load(Relaxed);
+    let (ready, wait) = tokio::sync::oneshot::channel::<()>();
     {
         let ui2 = ui.clone();
         let _ = slint::invoke_from_event_loop(move || {
+            let _ready = ready; // (dropped at the end: that's the sign)
             if let Some(ui) = ui2.upgrade() {
                 let ps = ui.global::<PlayerState>();
+                wall(&ui, crate::youtube::is(id));
                 if other {
                     another(&ui);
                     if !ps.get_page() && !(ps.get_open() && ps.get_loading()) { ps.set_title(name.into()); ps.set_subtitle("".into()); }
                 }
-                // (a film or a file while a YouTube video plays on small: that one is over)
-                if ps.get_small() && other && !STAYS.load(Relaxed) { crate::youtube::closed(); }
                 appear(&ps);
                 ps.set_loading(true);
                 ps.set_loading_text(why.into());
@@ -735,6 +784,8 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
         });
     }
     crate::rt().spawn(async move {
+        // (first the screen, and the wall: that empties the player, so nothing may be in it yet)
+        let _ = tokio::time::timeout(Duration::from_secs(4), wait).await;
         let src = match engine.call("POST", &format!("/api/items/{id}/source"), Some(match PICKED.load(Relaxed) { 0 => serde_json::json!({ "limit": limit() }), q => serde_json::json!({ "quality": q }) })).await {
             Ok(v) => v,
             Err(_) if !is_turn(turn) => return,
@@ -805,9 +856,8 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
             // What you put right or chose for one show stays for its next episode, not for something else.
             // (`from`: the same video again, in another size: everything stays)
             if from.is_none() {
-                static SHOW: Mutex<String> = Mutex::new(String::new());
                 let show = if now.youtube { String::new() } else { s("show") };
-                if show.is_empty() || std::mem::replace(&mut *SHOW.lock(), show.clone()) != show {
+                if std::mem::replace(&mut *SHOW.lock(), show.clone()) != show || show.is_empty() {
                     for (k, v) in [("sub-delay", "0"), ("audio-delay", "0"), ("speed", "1")] { let _ = m.set(k, v); }
                     *CHOSEN.lock() = Chosen::default();
                     let ui = ui.clone();
@@ -1065,8 +1115,8 @@ fn start_polling(ui: &AppWindow) {
             let landscape = size.width > size.height;
             let last = LAST_SIZE.with(|l| l.replace((size.width, size.height)));
             if last != (size.width, size.height) && !small {
-                if ps.get_page() && landscape { ps.set_page(false); ps.set_can_shrink(true); }
-                else if !ps.get_page() && ps.get_can_shrink() && !landscape && last.0 > last.1 { ps.set_page(true); ps.set_can_shrink(false); }
+                if ps.get_page() && landscape { ps.set_as_page(false); ps.set_as_can_shrink(true); }
+                else if !ps.get_page() && ps.get_can_shrink() && !landscape && last.0 > last.1 { ps.set_as_page(true); ps.set_as_can_shrink(false); }
             }
         }
         layout(&ui); // (its size is only known once it plays)
@@ -1328,8 +1378,8 @@ pub fn back(ui: &AppWindow) {
 /// From full screen back to the watch page (portrait, bars shown).
 fn shrink(ui: &AppWindow) {
     let ps = ui.global::<PlayerState>();
-    ps.set_page(true);
-    ps.set_can_shrink(false);
+    ps.set_as_page(true);
+    ps.set_as_can_shrink(false);
     crate::jvm::orientation("portrait");
     layout(ui);
     // let the phone turn freely again once it's upright
@@ -1356,7 +1406,7 @@ pub fn close(ui: &AppWindow) {
     let ps = ui.global::<PlayerState>();
     if !ps.get_open() && !ps.get_small() { return; }
     STAYS.store(false, Relaxed);
-    ps.set_small(false);
+    ps.set_as_small(false);
     next_turn();
     if let Some(m) = mpv().filter(|_| NOW.lock().is_some()) {
         let (pos, dur) = (m.get_f64("time-pos").unwrap_or(0.0), m.get_f64("duration").unwrap_or(0.0));
@@ -1369,8 +1419,8 @@ pub fn close(ui: &AppWindow) {
     if BRIGHTNESS.with(|b| *b.borrow()) >= 0.0 { crate::jvm::set_brightness(-1.0); BRIGHTNESS.with(|b| *b.borrow_mut() = -1.0); }
     ps.set_open(false);
     ps.set_sheet("".into());
-    ps.set_page(false);
-    ps.set_can_shrink(false);
+    ps.set_as_page(false);
+    ps.set_as_can_shrink(false);
     ps.set_marks(Default::default());
     whole_bar(&ps);
     menu::forget();
@@ -1522,8 +1572,8 @@ fn wire(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return };
         let ps = ui.global::<PlayerState>();
         if ps.get_page() {
-            ps.set_page(false);
-            ps.set_can_shrink(true);
+            ps.set_as_page(false);
+            ps.set_as_can_shrink(true);
             crate::jvm::orientation("landscape");
         } else if ps.get_can_shrink() {
             shrink(&ui);

@@ -50,6 +50,15 @@ thread_local! { static S: RefCell<State> = RefCell::new(State::default()); }
 
 /// Another video: its bars aren't known yet.
 pub fn fresh() { S.with_borrow_mut(|s| { s.bars = (0.0, 0.0); s.votes = Default::default(); s.grew = 0; s.looked = None; s.calm = 0; }); }
+/// "Whole picture", "Fill" or "Stretch" is kept for YouTube and for movies apart.
+pub fn other_side(yt: bool) {
+    thread_local!(static KEPT: std::cell::Cell<[usize; 2]> = const { std::cell::Cell::new([0; 2]) });
+    let mut k = KEPT.get();
+    k[!yt as usize] = mode();
+    KEPT.set(k);
+    set_mode(k[yt as usize]);
+    fresh();
+}
 pub fn mode() -> usize { S.with_borrow(|s| s.mode) }
 pub fn set_mode(n: usize) { S.with_borrow_mut(|s| s.mode = n % LABELS.len()); }
 

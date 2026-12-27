@@ -496,9 +496,9 @@ fn begin(ui: &AppWindow, v: Value, at: Option<f64>) {
     yw.set_loading(true);
     fill(ui, Which::Related, vec![], None, false);
     let ps = ui.global::<PlayerState>();
-    ps.set_page(true);
-    ps.set_can_shrink(false);
-    let turn = crate::player::show_loading(ui, v["title"].as_str().unwrap_or(""), "Loading…");
+    ps.set_as_page(true);
+    ps.set_as_can_shrink(false);
+    let turn = crate::player::show_loading(ui, true, v["title"].as_str().unwrap_or(""), "Loading…");
     crate::player::layout(ui);
     let w = ui.as_weak();
     let scale = ui.window().scale_factor();
@@ -606,7 +606,7 @@ pub fn play_next(ui: &AppWindow, by_user: bool) -> bool {
     let page = ui.global::<PlayerState>().get_page();
     crate::player::stays_small(ui.global::<PlayerState>().get_small());
     begin(ui, v, None);
-    if !page { ui.global::<PlayerState>().set_page(false); crate::player::layout(ui); }
+    if !page { ui.global::<PlayerState>().set_as_page(false); crate::player::layout(ui); }
     true
 }
 
@@ -616,8 +616,8 @@ pub fn page_on_tv(ui: &AppWindow, item: i64) -> bool {
     let v = with(|s| s.current.clone());
     if v["id"].as_str() != Some(ui.global::<YtWatch>().get_id().as_str()) { begin(ui, v, None); return true; } // (another one by now)
     let ps = ui.global::<PlayerState>();
-    ps.set_page(true);
-    ps.set_can_shrink(false);
+    ps.set_as_page(true);
+    ps.set_as_can_shrink(false);
     crate::player::remote(ui, item);
     crate::player::layout(ui);
     update_next(ui);
@@ -646,6 +646,21 @@ pub fn is(item: i64) -> bool {
 /// Is a YouTube video open on a watch page (or full screen from one)?
 pub fn active() -> bool { with(|s| s.current["id"].is_string()) }
 
+/// Something that isn't YouTube's opens: nothing is left of the page (its video, title, comments, what comes next).
+pub fn gone(ui: &AppWindow) {
+    closed();
+    let yw = ui.global::<YtWatch>();
+    if yw.get_id().is_empty() { return; }
+    with(|s| { s.comments.clear(); s.com_next = None; s.com_sort = [None, None]; s.com_gen += 1; s.com_busy = false; });
+    for set in [YtWatch::set_id, YtWatch::set_title, YtWatch::set_meta, YtWatch::set_channel, YtWatch::set_subs, YtWatch::set_likes, YtWatch::set_dislikes, YtWatch::set_original] { set(&yw, "".into()); }
+    yw.set_description(Default::default());
+    yw.set_has_description(false);
+    yw.set_has_avatar(false);
+    yw.set_comments_open(false);
+    yw.set_comments(ModelRc::default());
+    show_queue(ui);
+    fill(ui, Which::Related, vec![], None, false);
+}
 pub fn closed() { with(|s| { s.current = Value::Null; s.queue.clear(); s.rest = None; }); }
 
 // ---------------------------------------------------------------- wiring
@@ -1111,26 +1126,6 @@ fn subscribe(ui: &AppWindow, body: Value) {
             Err(e) => crate::toast(w, format!("{e}")),
         }
     });
-}
-
-/// Sample watch page (desktop preview only, for checking the layout without YouTube).
-pub fn demo_page(ui: &AppWindow) {
-    let yw = ui.global::<YtWatch>();
-    yw.set_title("A sample video title that is long enough to wrap onto a second line".into());
-    yw.set_meta("1.2M views · 3 days ago".into());
-    yw.set_channel("Sample Channel".into());
-    yw.set_subs("4.5M subscribers".into());
-    yw.set_description(said("This is the description.\nIt has a few lines."));
-    yw.set_has_description(true);
-    yw.set_likes("52K".into());
-    yw.set_skipped(1);
-    with(|s| s.current = json!({ "id": "demodemo123", "title": "A sample video title that is long enough to wrap onto a second line", "channel": "Sample Channel", "duration": "40:00", "thumb": std::env::var("LUMEN_DEMO_THUMB").unwrap_or_default() }));
-    let items: Vec<Value> = (0..8).map(|i| json!({ "kind": "video", "id": format!("d{i}"), "title": format!("Related video number {i} with a title"), "channel": "Another channel", "views": "12K views", "published": "1 week ago", "duration": "12:34", "thumb": "" })).collect();
-    fill(ui, Which::Related, items, None, false);
-    let ps = ui.global::<PlayerState>();
-    ps.set_page(true);
-    ps.set_marks(model(vec![0.2f32, 0.3]));
-    crate::player::layout(ui);
 }
 
 /// Back inside YouTube; true if handled.

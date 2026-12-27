@@ -722,3 +722,18 @@ What each round was about, what it changed, and what to know when you touch it a
 - **78 Offline**: `net::off()` in the app, `jobs::NO_NET` in the engine; say it at once, don't wait for a timeout. `tests/ui/offline_new.py`.
 - **79** `crate::model(vec)` makes a list for the screen.
 - **80** Everything once more, and the version.
+
+## 27 Dec: rounds 81 to 86 (version after 113)
+- **The wall** (his report, 27 Dec 20:59: a movie played inside the page of a YouTube video). Cause: a small YouTube video set `STAYS`, and
+  `discover::play_best` → `show_loading` opened the movie small as well; tapping the bar then opened it as a watch page. Now every way to
+  open a video goes through `wall(ui, yt)` in `app/src/player.rs` (`show_loading`, `open_as`, `remote`). In `player.slint` `page`, `small`
+  and `can-shrink` are `out` properties that follow from `yt`: they can't be true for a movie. Crossing the wall empties the other side
+  (`youtube::gone`) and the player (speed, delays, loops, tracks); picture and loudness settings and Fit/Fill/Stretch are kept per side.
+  Checks: `lib.rs` test `a_movie_never_plays_on_youtubes_page`, and `tests/ui/wall.py` (every state × every way to open).
+  `{"to":"state"}` prints what the player thinks.
+- Music without a gap: `music::hand_over` gives mpv the next song 20 s before the end (`Player.ahead`); `load_current` sees `on` and only
+  changes the screen. Equalizer: `Sound.java tones`, `music::colour`, `PRESETS`. Lyrics: component `Lyrics`, `lrc_line`, engine `own_lyrics`,
+  `same_version`.
+- Manga by more groups: `src/versions.rs`, column `items.twin`. Choosing several: `read::choose`, `choose_manga`, `ChosenTop`, `ChosenBar`.
+- Slider: `bar-held`, `of` (see `tests/ui/slider_held.py`); a jump while the size changes: `LATER`, `going_to`.
+

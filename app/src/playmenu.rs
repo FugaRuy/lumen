@@ -101,6 +101,17 @@ static LOUDER: AtomicU8 = AtomicU8::new(0);
 static PICTURE: Mutex<[i32; 3]> = Mutex::new([0; 3]);
 static REPEAT: AtomicBool = AtomicBool::new(false);
 
+/// YouTube on one side, movies and shows on the other: how loud and the picture (brighter, more colour) are kept for each apart.
+pub fn other_side(yt: bool) {
+    static KEPT: Mutex<[(u8, [i32; 3]); 2]> = Mutex::new([(0, [0; 3]); 2]);
+    let mut k = KEPT.lock();
+    k[!yt as usize] = (LOUDER.load(Relaxed), *PICTURE.lock());
+    let (loud, picture) = k[yt as usize];
+    LOUDER.store(loud, Relaxed);
+    *PICTURE.lock() = picture;
+    REPEAT.store(false, Relaxed);
+}
+
 /// What you settled in here, for a player that just started or another video.
 pub fn settle(m: &Mpv) {
     let _ = m.set("sub-color", INKS[look("sub_ink").min(3)].1);

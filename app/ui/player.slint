@@ -572,8 +572,15 @@ component Player inherits Rectangle {
 /// Everything the player shows and every action it reports; Rust sets and handles these.
 export global PlayerState {
     in-out property <bool> open;
+    /// The wall between YouTube and everything else (movies, shows, files). Only `wall` in app/src/player.rs moves it. Without
+    /// `yt` there is no watch page, no small video at the bottom and no way back to them, whatever else is asked for: these
+    /// three can't be set, they follow from it.
+    in-out property <bool> yt;
+    in-out property <bool> as-small;
+    in-out property <bool> as-page;
+    in-out property <bool> as-can-shrink;
     /// A watch page made small: it plays on in the bar at the bottom, over every page.
-    in-out property <bool> small;
+    out property <bool> small: root.yt && root.as-small;
     in-out property <image> small-picture;
     callback make-small();
     callback make-big();
@@ -613,9 +620,9 @@ export global PlayerState {
     in-out property <bool> bar-held;             // a finger is on the slider
     in-out property <float> seek-preview: -1;
     /// A YouTube watch page: small player on top, details and related videos below.
-    in-out property <bool> page;
+    out property <bool> page: root.yt && root.as-page;
     /// The page can come back (the player went full screen from a watch page).
-    in-out property <bool> can-shrink;
+    out property <bool> can-shrink: root.yt && root.as-can-shrink;
     in-out property <[float]> marks;
     /// Where the chapters begin (0..1), the one at this moment, and the button for an intro or ending.
     in-out property <[Piece]> pieces: [{ a: 0, b: 1 }];
