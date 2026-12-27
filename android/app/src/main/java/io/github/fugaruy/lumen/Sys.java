@@ -406,10 +406,13 @@ public final class Sys {
     /** At this hour Lumen goes on with big downloads, also when it's closed (Night.java). */
     public static void wakeAt(Activity a, String hour) { Night.set(a.getApplicationContext(), Integer.parseInt(hour)); }
 
-    /** How big the text on this phone is set (1.0 is normal), and how wide its short side is, in dp: "1.15|384". */
+    /**
+     * How big the text on this phone is set (1.0 is normal), and how wide its short side is, in dp: "1.15|384". And "|still"
+     * when nothing should move: "Remove animations", or the battery saver.
+     */
     public static String textSize(Activity a) {
         android.content.res.Configuration c = a.getResources().getConfiguration();
-        return c.fontScale + "|" + c.smallestScreenWidthDp;
+        return c.fontScale + "|" + c.smallestScreenWidthDp + (android.animation.ValueAnimator.areAnimatorsEnabled() ? "" : "|still");
     }
 
     /** The most pictures a second this screen shows, at the size it's set to. */

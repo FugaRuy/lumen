@@ -522,7 +522,7 @@ component CommentRow inherits Rectangle {
                 width: an.preferred-width + 24px; height: 32px; border-radius: 16px;
                 StateLayer { border-radius: 16px; pressed: ata.pressed; }
                 an := Label { text: root.c.answers; font-size: 13px; font-weight: Type.medium; color: Theme.primary; }
-                ata := TouchArea { clicked => { root.answers(); } }
+                ata := TouchArea { y: -8px; height: parent.height + 16px; clicked => { root.answers(); } }
             }
         }
     }
@@ -642,7 +642,7 @@ export component YtWatchPanel inherits Page {
                         border-radius: 18px;
                         background: Theme.surface-container-highest;
                         StateLayer { border-radius: 18px; pressed: ata.pressed; }
-                        ata := TouchArea { clicked => { if a.key == "listen" { YtWatch.listen(); } else if a.key == "later" { YtWatch.toggle-later(); } else if a.key == "comments" { YtWatch.open-comments(); } else { YtWatch.copy-link(); } } }
+                        ata := TouchArea { y: -5px; height: parent.height + 10px; clicked => { if a.key == "listen" { YtWatch.listen(); } else if a.key == "later" { YtWatch.toggle-later(); } else if a.key == "comments" { YtWatch.open-comments(); } else { YtWatch.copy-link(); } } }
                         ar := HorizontalLayout {
                             x: 14px;
                             spacing: 6px;

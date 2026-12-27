@@ -11,6 +11,10 @@ pub const SIZES: [(&str, &str, f32); 5] = [("", "Like your phone", 0.0), ("small
 /// Narrower than this no page is drawn (in dp): a wider letter wouldn't make it easier to read.
 const NARROWEST: f32 = 300.0;
 
+/// Your phone doesn't want things to move ("Remove animations", or the battery saver). Slint leaves its animations out by
+/// itself then; what Lumen moves (the record, the wave) stands still too.
+pub static STILL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 thread_local! { static NOW: Cell<f32> = const { Cell::new(1.0) }; }
 
 /// The phone's own text size (1.0 is normal) as a size for everything.
@@ -23,6 +27,7 @@ fn wanted(settings: &Value, text: f32, narrow: f32) -> f32 {
 /// The phone's text size, and how wide its short side is (in dp).
 fn phone() -> (f32, f32) {
     let s = crate::jvm::text_size();
+    STILL.store(s.ends_with("|still"), std::sync::atomic::Ordering::Relaxed);
     let mut p = s.split('|').filter_map(|x| x.parse::<f32>().ok());
     (p.next().filter(|t| *t > 0.0).unwrap_or(1.0), p.next().filter(|w| *w > 0.0).unwrap_or(384.0))
 }

@@ -844,7 +844,7 @@ export component Chip inherits Rectangle {
         if root.has-icon: Image { source: root.icon; width: 18px; height: 18px; y: (parent.height - self.height) / 2; colorize: root.selected ? Theme.on-primary : Theme.on-surface-variant; }
         Label { text: root.text; font-size: Type.label-large; font-weight: Type.medium; vertical-alignment: center; color: root.selected ? Theme.on-primary : Theme.on-surface-variant; }
     }
-    ta := TouchArea { clicked => { root.clicked(); } }
+    ta := TouchArea { y: -5px; height: parent.height + 10px; clicked => { root.clicked(); } }
 }
 
 
@@ -860,7 +860,7 @@ export component Choice inherits Rectangle {
     animate background { duration: Theme.short; }
     StateLayer { border-radius: 19px; pressed: ta.pressed; }
     l := Label { text: root.text; font-size: Type.label-large; font-weight: Type.medium; color: root.on ? Theme.on-primary : Theme.on-surface-variant; }
-    ta := TouchArea { clicked => { root.clicked(); } }
+    ta := TouchArea { y: -3px; height: parent.height + 6px; clicked => { root.clicked(); } }
 }
 
 /// Text-only button (Material "text button"): 40 dp tall, primary label.
@@ -875,7 +875,7 @@ export component TextButton inherits Rectangle {
     opacity: enabled ? 1 : 0.38;
     StateLayer { border-radius: 20px; pressed: ta.pressed && root.enabled; hover: ta.has-hover; tint: root.ink; }
     t := Label { text: root.text; font-size: Type.label-large; font-weight: Type.medium; color: root.ink; }
-    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    ta := TouchArea { y: -4px; height: parent.height + 8px; enabled: root.enabled; clicked => { root.clicked(); } }
 }
 
 /// Outlined button.
@@ -896,7 +896,7 @@ export component OutlinedButton inherits Rectangle {
         if root.has-icon: Image { source: root.icon; width: 18px; height: 18px; y: (parent.height - 18px) / 2; colorize: Theme.primary; }
         Label { text: root.text; font-size: Type.label-large; font-weight: Type.medium; color: Theme.primary; vertical-alignment: center; }
     }
-    ta := TouchArea { clicked => { root.clicked(); } }
+    ta := TouchArea { y: -4px; height: parent.height + 8px; clicked => { root.clicked(); } }
 }
 
 /// Material 3 switch (52×32 track, thumb grows when on).

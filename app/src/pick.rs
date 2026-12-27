@@ -72,6 +72,7 @@ fn spin(ui: &AppWindow) {
     if n == 0 { return; }
     with(|s| s.used = true);
     p.set_landed(false);
+    p.set_still(crate::size::STILL.load(std::sync::atomic::Ordering::Relaxed));
     p.set_spinning(true);
     p.set_at(n * (40 / n).max(3) + p.get_pick());
 }

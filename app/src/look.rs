@@ -367,7 +367,7 @@ fn move_with_music(ui: &AppWindow) {
     T.with(|t| t.start(slint::TimerMode::Repeated, RESTING, move || {
         let Some(ui) = w.upgrade() else { return };
         let ns = ui.global::<crate::NowState>();
-        if !ns.get_playing() || ns.get_loading() || !crate::smooth::on_screen() { quiet = 0; return pace(RESTING); }
+        if !ns.get_playing() || ns.get_loading() || !crate::smooth::on_screen() || crate::size::STILL.load(std::sync::atomic::Ordering::Relaxed) { quiet = 0; return pace(RESTING); }
         n = n.wrapping_add(1);
         // Drawn while nothing else moves? When no picture was drawn for a while, nobody is looking.
         let f = FRAMES.load(std::sync::atomic::Ordering::Relaxed);

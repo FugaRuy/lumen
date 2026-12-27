@@ -123,7 +123,7 @@ component Row inherits Rectangle {
             animate border-radius, background { duration: 200ms; easing: ease-out; }
             StateLayer { border-radius: parent.border-radius; pressed: c.pressed; }
             Label { text: o; font-size: 14px; font-weight: Type.medium; color: i == t.chosen ? Theme.on-primary : Theme.on-surface; horizontal-alignment: center; overflow: elide; }
-            c := TouchArea { clicked => { PanelState.choose(root.t, i); } }
+            c := TouchArea { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; clicked => { PanelState.choose(root.t, i); } }
         }
     }
 }

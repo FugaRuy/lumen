@@ -13,6 +13,7 @@ export global PickState {
     in-out property <bool> loading;
     in-out property <string> note;
     in-out property <bool> spinning;
+    in-out property <bool> still;       // your phone doesn't want things to move: no wheel to wait for
     in-out property <bool> landed;
     in-out property <int> pick;              // the card it stops at
     in-out property <int> at: 0;             // how far the strip is, in cards (it goes round several times)
@@ -80,7 +81,7 @@ export component PickScreen inherits Rectangle {
                 }
                 // where it stops
                 if !PickState.landed: Rectangle { y: (strip.height - root.ch) / 2 - 12px; width: 5px; height: root.ch + 24px; border-radius: 2.5px; background: Theme.primary; }
-                Timer { interval: 4650ms; running: PickState.spinning; triggered => { PickState.spinning = false; PickState.landed = true; Touch.felt(); PickState.landed-now(); } }
+                Timer { interval: PickState.still ? 250ms : 4650ms; running: PickState.spinning; triggered => { PickState.spinning = false; PickState.landed = true; Touch.felt(); PickState.landed-now(); } }
             }
         }
 
