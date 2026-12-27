@@ -79,7 +79,7 @@ pub fn open(ui: &AppWindow, source: i64) {
 }
 
 /// What add-ons call this, when everything in it belongs to one movie or show: kind, id, name.
-fn title_of(source: i64) -> Option<(String, String, String)> {
+pub fn title_of(source: i64) -> Option<(String, String, String)> {
     let engine = crate::ENGINE.get()?;
     let src = engine.app.db.source(source)?;
     let all = engine.app.db.titles_in(source);

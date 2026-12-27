@@ -437,13 +437,23 @@ fn open_page(ui: &AppWindow, m: Meta, from: Option<i64>) {
         let meta = engine.call("GET", &format!("/api/discover/meta/{}/{}", enc(&m.typ), enc(&m.id)), None).await;
         let have = engine.call("GET", &format!("/api/discover/have/{}", enc(&m.id)), None).await.unwrap_or(json!({}));
         let following = engine.app.db.follows().iter().any(|f| f.1 == m.id);
+        // (from a notification or a search it can be in your library too)
+        let from = from.or_else(|| {
+            if meta.is_ok() { return None; }
+            let items = have.as_object()?.values().filter_map(|h| h["id"].as_i64()).collect::<Vec<_>>();
+            items.into_iter().find_map(|i| engine.app.db.item(i)?.source_id).filter(|s| crate::detail::title_of(*s).is_some())
+        });
         // No add-on describes it (or it didn't answer): a movie still has its sources, a show what you have of it.
         let meta = if from.is_some() && m.typ == "movie" { Ok(meta.unwrap_or(json!({}))) } else { meta };
         if let (Some(source), true) = (from.filter(|_| m.typ != "movie"), meta.as_ref().map_or(true, |v| v["id"].is_null() && v["name"].is_null())) {
             let _ = w.upgrade_in_event_loop(move |ui| if crate::detail::with_title(|t| t.id == m.id) == Some(true) { crate::detail::open_library(&ui, source); });
             return;
         }
-        let (meta, trouble) = match meta { Ok(v) => (v, None), Err(e) => (json!({}), Some(format!("Couldn't load this title: {e}"))) };
+        let (meta, trouble) = match meta {
+            Ok(v) => (v, None),
+            Err(_) if crate::net::off() => (json!({}), None), // (the page and the bar at the bottom say it)
+            Err(e) => (json!({}), Some(format!("Couldn't load this title: {e}"))),
+        };
         let poster = meta["poster"].as_str().unwrap_or(&m.poster).to_string();
         let background = meta["background"].as_str().unwrap_or("").to_string();
         let meta2 = meta.clone();
@@ -1032,6 +1042,7 @@ fn load_sources(ui: &AppWindow, typ: String, vid: String, name: String, label: S
             let ds = ui.global::<DetailState>();
             if streams.is_empty() {
                 let (state, note) = if no_addon { ("no-addon", String::new()) }
+                    else if crate::net::off() { ("error", "No internet. Sources can be looked up when you're online again.".into()) }
                     else if let Err(e) = &r { ("error", lumen::words::once(&format!("Couldn't look for sources: {e}"))) }
                     else if let Some(e) = errors.first() { ("error", format!("{} didn't answer: {}", e["addon"].as_str().unwrap_or("An add-on"), lumen::probe::plain(e["error"].as_str().unwrap_or("")))) }
                     else { ("empty", match comes(&vid) { Some(when) if !when.is_empty() => format!("No sources yet: this episode comes out {when}."), Some(_) => "No sources yet: this episode isn't out.".into(), None => "No sources found for this yet.".to_string() }) };

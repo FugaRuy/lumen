@@ -98,7 +98,8 @@ pub fn open(ui: &AppWindow, item: i64) {
     crate::rt().spawn(async move {
         // A book or a novel's chapter that isn't on the phone yet: it's saved first, and opens by itself.
         if !saved {
-            if let Err(why) = fetch(&engine, item, gen).await {
+            let got = if crate::net::off() { Err("No internet, and this one isn't on your phone yet".to_string()) } else { fetch(&engine, item, gen).await };
+            if let Err(why) = got {
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = w.upgrade() else { return };
                     if with(|o| o.gen) != gen { return; }

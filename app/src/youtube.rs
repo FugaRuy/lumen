@@ -512,6 +512,7 @@ fn begin(ui: &AppWindow, v: Value, at: Option<f64>) {
         };
         let ((), mut details) = tokio::join!(start, engine.call("GET", &vpath, None));
         // (the video plays on what was loaded; what's under it is asked for again when the connection is better)
+        if details.is_err() && crate::net::off() { let id = id.clone(); let _ = w.upgrade_in_event_loop(move |ui| if with(|s| s.current["id"].as_str() == Some(id.as_str())) { ui.global::<YtWatch>().set_loading(false); }); }
         for wait in [3, 10, 30] {
             if details.is_ok() { break; }
             tokio::time::sleep(Duration::from_secs(wait)).await;
