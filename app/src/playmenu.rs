@@ -243,10 +243,16 @@ fn tracks(m: &Mpv, want: &str) -> Vec<Track> {
         let name = if title.is_empty() { if l.is_empty() { format!("Track {}", t["id"]) } else { l } } else if !l.is_empty() && !title.to_lowercase().contains(&l.to_lowercase()) { format!("{l}, {title}") } else { title.to_string() };
         let mut detail: Vec<String> = Vec::new();
         if let Some(ch) = t["demux-channel-count"].as_i64() { detail.push(match ch { 1 => "mono".into(), 2 => "stereo".into(), 6 => "5.1".into(), 8 => "7.1".into(), n => format!("{n} channels") }); }
-        if let Some(c) = t["codec"].as_str() { detail.push(match c { "subrip" => "text".into(), "ass" => "styled".into(), "hdmv_pgs_subtitle" | "dvd_subtitle" => "pictures".into(), c => c.to_uppercase() }); }
+        if let Some(c) = t["codec"].as_str() { detail.push(match c {
+            "subrip" | "mov_text" | "webvtt" | "text" => "text".into(), "ass" | "ssa" => "styled".into(), "hdmv_pgs_subtitle" | "dvd_subtitle" | "dvb_subtitle" | "xsub" => "pictures".into(),
+            "ac3" => "Dolby Digital".into(), "eac3" => "Dolby Digital Plus".into(), "truehd" => "Dolby TrueHD".into(), "opus" => "Opus".into(), "vorbis" => "Vorbis".into(), c if c.starts_with("pcm") => "PCM".into(),
+            c => c.to_uppercase()
+        }); }
         if t["external"] == true { detail.push(if want != "sub" { "separate file" } else if file.contains("/subs/kept-") { "gotten for this video" } else { "next to the video" }.into()); }
         if t["forced"] == true { detail.push("only foreign lines".into()); }
-        out.push(Track { selected: on, ..row(want, id, &name, &detail.join(" · ")) });
+        let mut detail = detail.join(" · ");
+        if let Some(c) = detail.get(..1) { detail = c.to_uppercase() + &detail[1..]; }
+        out.push(Track { selected: on, ..row(want, id, &name, &detail) });
     }
     if want == "sub" { out.extend(crate::ears::row(&list)); }
     out
