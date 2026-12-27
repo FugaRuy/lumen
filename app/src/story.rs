@@ -23,15 +23,13 @@ pub fn load(ui: &AppWindow, path: String) {
             ui.global::<DetailState>().set_story(ModelRc::from(Rc::new(VecModel::from(c2.iter().map(|c| StoryCard { title: s(c, "title").into(), sub: s(c, "sub").into(), kind: s(c, "kind").into(), image: Default::default(), has_image: false }).collect::<Vec<_>>()))));
             L.with(|l| l.borrow_mut().1 = c2);
         });
-        for (i, c) in cards.iter().enumerate() {
-            let Some(u) = c["cover"].as_str().filter(|u| !u.is_empty()) else { continue };
-            let Some(img) = images::load(&engine, u, px, px, images::Slot::Square).await else { continue };
-            let _ = w2.upgrade_in_event_loop(move |ui| {
-                if L.with(|l| l.borrow().0) != gen { return; }
-                let m = ui.global::<DetailState>().get_story();
-                if let Some(mut c) = m.row_data(i) { c.image = img.to_image(); c.has_image = true; m.set_row_data(i, c); }
-            });
-        }
+        let l = cards.iter().enumerate().map(|(i, c)| (i, c["cover"].as_str().unwrap_or("").to_string(), (px, px), images::Slot::Square)).collect();
+        images::several(&engine, &w2, l, move |ui, i, img| {
+            if L.with(|l| l.borrow().0) != gen { return false; }
+            let m = ui.global::<DetailState>().get_story();
+            if let Some(mut c) = m.row_data(i) { c.image = img; c.has_image = true; m.set_row_data(i, c); }
+            true
+        }).await;
     });
 }
 pub fn open(ui: &AppWindow, i: usize) {

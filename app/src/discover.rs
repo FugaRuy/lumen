@@ -34,6 +34,8 @@ thread_local! {
     static CARDS: RefCell<Vec<Meta>> = const { RefCell::new(Vec::new()) };
     static DEBOUNCE: RefCell<Option<slint::Timer>> = const { RefCell::new(None) };
     static SEARCH_N: RefCell<u64> = const { RefCell::new(0) };
+    /// Which list of episodes the pictures are for.
+    static SEASON_N: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
@@ -188,18 +190,13 @@ pub fn popular(ui: &AppWindow) {
                 ui.set_watch_hero(c);
             });
         }
-        for (si, (_, metas)) in groups.iter().enumerate() {
-            let (pw, ph, slot) = crate::watch::slot_px("poster", scale);
-            for (ci, m) in metas.iter().enumerate().filter(|m| !m.1.poster.is_empty()) {
-                let Some(px) = images::load(&engine, &m.poster, pw, ph, slot).await else { continue };
-                let w = w.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    let Some(ui) = w.upgrade() else { return };
-                    let Some(r) = ui.get_watch_popular().row_data(si) else { return };
-                    if let Some(mut c) = r.cards.row_data(ci) { c.image = px.to_image(); c.has_image = true; r.cards.set_row_data(ci, c); }
-                });
-            }
-        }
+        let (pw, ph, slot) = crate::watch::slot_px("poster", scale);
+        let l = groups.iter().enumerate().flat_map(|(si, (_, metas))| metas.iter().enumerate().map(move |(ci, m)| ((si, ci), m.poster.clone(), (pw, ph), slot))).collect();
+        images::several(&engine, &w, l, |ui, (si, ci), img| {
+            let Some(r) = ui.get_watch_popular().row_data(si) else { return false };
+            if let Some(mut c) = r.cards.row_data(ci) { c.image = img; c.has_image = true; r.cards.set_row_data(ci, c); }
+            true
+        }).await;
     });
 }
 
@@ -238,21 +235,16 @@ fn search(ui: &AppWindow, q: String) {
         if !mine.is_empty() { groups.insert(0, (YOURS.into(), mine)); note.clear(); }
         show_found(&w, n, groups.clone(), note, true);
         // posters
-        for (si, (label, metas)) in groups.iter().enumerate() {
+        let l = groups.iter().enumerate().flat_map(|(si, (label, metas))| {
             let (pw, ph, slot) = crate::watch::slot_px(if label == PODCASTS { "square" } else { "poster" }, scale);
-            for (ci, m) in metas.iter().enumerate() {
-                if m.poster.is_empty() { continue; }
-                let Some(px) = images::load(&engine, &m.poster, pw, ph, slot).await else { continue };
-                let w = w.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    let Some(ui) = w.upgrade() else { return };
-                    if SEARCH_N.with(|s| *s.borrow()) != n { return; }
-                    let rows = ui.global::<SearchState>().get_rows();
-                    let Some(r) = rows.row_data(si) else { return };
-                    if let Some(mut c) = r.cards.row_data(ci) { c.image = px.to_image(); c.has_image = true; r.cards.set_row_data(ci, c); }
-                });
-            }
-        }
+            metas.iter().enumerate().map(move |(ci, m)| ((si, ci), m.poster.clone(), (pw, ph), slot))
+        }).collect();
+        images::several(&engine, &w, l, move |ui, (si, ci), img| {
+            if SEARCH_N.with(|s| *s.borrow()) != n { return false; }
+            let Some(r) = ui.global::<SearchState>().get_rows().row_data(si) else { return false };
+            if let Some(mut c) = r.cards.row_data(ci) { c.image = img; c.has_image = true; r.cards.set_row_data(ci, c); }
+            true
+        }).await;
     });
 }
 
@@ -472,17 +464,16 @@ pub fn show_season(ui: &AppWindow, i: usize) {
     }).collect();
     ui.global::<DetailState>().set_episodes(ModelRc::from(Rc::new(VecModel::from(eps))));
     let w = ui.as_weak();
-    let thumbs: Vec<(usize, String)> = list.iter().enumerate().filter_map(|(row, (_, v, _))| Some((row, v["thumbnail"].as_str()?.to_string()))).collect();
+    let size = ((114.0 * scale) as u32, (64.0 * scale) as u32);
+    let thumbs: Vec<_> = list.iter().enumerate().filter_map(|(row, (_, v, _))| Some((row, v["thumbnail"].as_str()?.to_string(), size, Slot::Shaped))).collect();
+    let (gen, all) = (SEASON_N.with(|s| { s.set(s.get() + 1); s.get() }), list.len());
     crate::rt().spawn(async move {
-        for (row, url) in thumbs {
-            let Some(px) = images::load(&engine, &url, (114.0 * scale) as u32, (64.0 * scale) as u32, Slot::Shaped).await else { continue };
-            let w = w.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                let Some(ui) = w.upgrade() else { return };
-                let eps = ui.global::<DetailState>().get_episodes();
-                if let Some(mut e) = eps.row_data(row) { e.image = px.to_image(); e.has_image = true; eps.set_row_data(row, e); }
-            });
-        }
+        images::several(&engine, &w, thumbs, move |ui, row, img| {
+            let eps = ui.global::<DetailState>().get_episodes();
+            if SEASON_N.with(|s| s.get()) != gen || eps.row_count() != all { return false; } // (another season, or another title)
+            if let Some(mut e) = eps.row_data(row) { e.image = img; e.has_image = true; eps.set_row_data(row, e); }
+            true
+        }).await;
     });
 }
 

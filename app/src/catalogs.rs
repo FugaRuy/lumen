@@ -104,16 +104,13 @@ fn pictures(ui: &AppWindow, first: usize) {
     if want.is_empty() { return; }
     let (w, sc) = (ui.as_weak(), ui.window().scale_factor());
     crate::rt().spawn(async move {
-        for (i, url) in want {
-            let Some(img) = crate::images::load(&engine, &url, (46.0 * sc) as u32, (66.0 * sc) as u32, crate::images::Slot::Shaped).await else { continue };
-            let w = w.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                let Some(ui) = w.upgrade() else { return };
-                if with(|x| x.n) != n { return; }
-                let m = ui.global::<CatalogState>().get_rows();
-                if let Some(mut r) = m.row_data(i) { r.image = img.to_image(); r.has_image = true; m.set_row_data(i, r); }
-            });
-        }
+        let l = want.into_iter().map(|(i, url)| (i, url, ((46.0 * sc) as u32, (66.0 * sc) as u32), crate::images::Slot::Shaped)).collect();
+        crate::images::several(&engine, &w, l, move |ui, i, img| {
+            if with(|x| x.n) != n { return false; }
+            let m = ui.global::<CatalogState>().get_rows();
+            if let Some(mut r) = m.row_data(i) { r.image = img; r.has_image = true; m.set_row_data(i, r); }
+            true
+        }).await;
     });
 }
 

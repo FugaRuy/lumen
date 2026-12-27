@@ -206,16 +206,13 @@ fn load_channels(ui: &AppWindow) {
             ui.global::<YtState>().set_channels(ModelRc::from(Rc::new(VecModel::from(same.iter().map(vid).collect::<Vec<_>>()))));
             with(|s| s.channels = same);
         });
-        for (i, c) in l.iter().enumerate() {
-            let Some(u) = c["thumb"].as_str().filter(|u| !u.is_empty()) else { continue };
-            let Some(p) = crate::images::load(&engine, u, px, px, crate::images::Slot::Square).await else { continue };
-            let id = c["id"].clone();
-            let _ = w.upgrade_in_event_loop(move |ui| {
-                if with(|s| s.channels.get(i).is_none_or(|c| c["id"] != id)) { return; }
-                let m = ui.global::<YtState>().get_channels();
-                if let Some(mut x) = m.row_data(i) { x.image = p.to_image(); x.has_image = true; m.set_row_data(i, x); }
-            });
-        }
+        let l = l.iter().enumerate().map(|(i, c)| ((i, c["id"].clone()), c["thumb"].as_str().unwrap_or("").to_string(), (px, px), crate::images::Slot::Square)).collect();
+        crate::images::several(&engine, &w, l, move |ui, (i, id), img| {
+            if with(|s| s.channels.get(i).is_none_or(|c| c["id"] != id)) { return false; }
+            let m = ui.global::<YtState>().get_channels();
+            if let Some(mut x) = m.row_data(i) { x.image = img; x.has_image = true; m.set_row_data(i, x); }
+            true
+        }).await;
     });
 }
 
@@ -858,17 +855,15 @@ fn put_comments(ui: &AppWindow, at: usize, items: Vec<Value>) {
     let px = (36.0 * ui.window().scale_factor()) as u32;
     let w = ui.as_weak();
     crate::rt().spawn(async move {
-        for c in items {
-            let (Some(url), Some(id)) = (c["photo"].as_str().map(String::from), c["id"].as_str().map(String::from)) else { continue };
-            let Some(img) = crate::images::load(&engine, &url, px, px, crate::images::Slot::Square).await else { continue };
-            let w = w.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                let Some(ui) = w.upgrade() else { return };
-                let Some(i) = with(|s| (s.com_gen == gen).then(|| s.comments.iter().position(|x| x["id"] == id.as_str())).flatten()) else { return };
+        let l = items.iter().filter_map(|c| Some((c["id"].as_str()?.to_string(), c["photo"].as_str()?.to_string(), (px, px), crate::images::Slot::Square))).collect();
+        crate::images::several(&engine, &w, l, move |ui, id, img| {
+            if with(|s| s.com_gen) != gen { return false; }
+            if let Some(i) = with(|s| s.comments.iter().position(|x| x["id"] == id.as_str())) {
                 let m = ui.global::<YtWatch>().get_comments();
-                if let Some(mut r) = m.row_data(i) { r.photo = img.to_image(); r.has_photo = true; m.set_row_data(i, r); }
-            });
-        }
+                if let Some(mut r) = m.row_data(i) { r.photo = img; r.has_photo = true; m.set_row_data(i, r); }
+            }
+            true
+        }).await;
     });
 }
 /// The next page of comments (or the first).

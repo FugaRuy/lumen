@@ -122,6 +122,29 @@ pub async fn load(engine: &lumen::Embedded, path: &str, w: u32, h: u32, slot: Sl
     Some(p)
 }
 
+/// The pictures of a list: six at a time, the first ones first. (One after another, a page with twenty of them took as long as
+/// all twenty together.) `put` shows one, and says no when its page is gone: then the rest isn't fetched.
+pub async fn several<K: Send + 'static>(engine: &std::sync::Arc<lumen::Embedded>, w: &slint::Weak<crate::AppWindow>, list: Vec<(K, String, (u32, u32), Slot)>,
+    put: impl Fn(&crate::AppWindow, K, slint::Image) -> bool + Send + Sync + 'static) {
+    let n = list.len().min(6);
+    let left = std::sync::Arc::new(Mutex::new(std::collections::VecDeque::from(list)));
+    let put = std::sync::Arc::new(put);
+    let tasks: Vec<_> = (0..n).map(|_| {
+        let (engine, w, left, put) = (engine.clone(), w.clone(), left.clone(), put.clone());
+        tokio::spawn(async move {
+            loop {
+                let next = left.lock().pop_front();
+                let Some((k, path, (pw, ph), slot)) = next else { return };
+                if path.is_empty() { continue; }
+                let Some(img) = load(&engine, &path, pw, ph, slot).await else { continue };
+                let (put, left) = (put.clone(), left.clone());
+                let _ = w.upgrade_in_event_loop(move |ui| if !put(&ui, k, img.to_image()) { left.lock().clear(); });
+            }
+        })
+    }).collect();
+    for t in tasks { let _ = t.await; }
+}
+
 /// Decodes a picture. A picture of 24 megapixels takes 100 MB while it's open: big ones go one at a time (keep the second value
 /// until you're done with the first), and what no phone can hold isn't opened.
 pub fn decode(bytes: &[u8]) -> Option<(DynamicImage, Option<parking_lot::MutexGuard<'static, ()>>)> {

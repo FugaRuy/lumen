@@ -466,16 +466,14 @@ fn show_found(w: &slint::Weak<AppWindow>, engine: &std::sync::Arc<lumen::Embedde
         // covers
         let w3 = ui.as_weak();
         crate::rt().spawn(async move {
-            for (k, it) in items.iter().enumerate() {
-                let Some(img) = images::load(&engine2, s(it, "cover"), (40.0 * scale) as u32, (56.0 * scale) as u32, Slot::Shaped).await else { continue };
-                let w = w3.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    let Some(ui) = w.upgrade() else { return };
-                    if GEN.with(|g| *g.borrow()) != gen { return; }
-                    let m = ui.global::<FindState>().get_results();
-                    if let Some(mut r) = m.row_data(start + k) { r.image = img.to_image(); r.has_image = true; m.set_row_data(start + k, r); }
-                });
-            }
+            let size = ((40.0 * scale) as u32, (56.0 * scale) as u32);
+            let l = items.iter().enumerate().map(|(k, it)| (start + k, s(it, "cover").to_string(), size, Slot::Shaped)).collect();
+            images::several(&engine2, &w3, l, move |ui, k, img| {
+                if GEN.with(|g| *g.borrow()) != gen { return false; }
+                let m = ui.global::<FindState>().get_results();
+                if let Some(mut r) = m.row_data(k) { r.image = img; r.has_image = true; m.set_row_data(k, r); }
+                true
+            }).await;
         });
     });
 }

@@ -112,27 +112,22 @@ fn arrange(ui: &AppWindow) {
 }
 
 /// Loads pictures into a card model (posters).
-fn load_cards(ui: &AppWindow, which: &'static str, paths: Vec<String>, gen_check: impl Fn(&AppWindow) -> bool + Send + Clone + 'static) {
+fn load_cards(ui: &AppWindow, which: &'static str, paths: Vec<String>, gen_check: impl Fn(&AppWindow) -> bool + Send + Sync + 'static) {
     let Some(engine) = engine() else { return };
     let w = ui.as_weak();
     let scale = ui.window().scale_factor();
     let (pw, ph) = ((110.0 * scale) as u32, (160.0 * scale) as u32);
     crate::rt().spawn(async move {
-        for (i, p) in paths.into_iter().enumerate() {
-            if p.is_empty() { continue; }
-            let Some(img) = images::load(&engine, &p, pw, ph, Slot::Shaped).await else { continue };
-            let w = w.clone();
-            let check = gen_check.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                let Some(ui) = w.upgrade() else { return };
-                if !check(&ui) { return; }
-                let m = match which {
-                    "continue" => ui.global::<ReadState>().get_continue_items(),
-                    _ => ui.global::<ReadState>().get_recent(),
-                };
-                if let Some(mut c) = m.row_data(i) { c.image = img.to_image(); c.has_image = true; m.set_row_data(i, c); }
-            });
-        }
+        let l = paths.into_iter().enumerate().map(|(i, p)| (i, p, (pw, ph), Slot::Shaped)).collect();
+        images::several(&engine, &w, l, move |ui, i, img| {
+            if !gen_check(ui) { return false; }
+            let m = match which {
+                "continue" => ui.global::<ReadState>().get_continue_items(),
+                _ => ui.global::<ReadState>().get_recent(),
+            };
+            if let Some(mut c) = m.row_data(i) { c.image = img; c.has_image = true; m.set_row_data(i, c); }
+            true
+        }).await;
     });
 }
 
@@ -142,21 +137,17 @@ fn load_rows(ui: &AppWindow, which: &'static str, paths: Vec<String>) {
     let scale = ui.window().scale_factor();
     let (pw, ph) = if which == "sources" { ((46.0 * scale) as u32, (46.0 * scale) as u32) } else { ((40.0 * scale) as u32, (56.0 * scale) as u32) };
     crate::rt().spawn(async move {
-        for (i, p) in paths.into_iter().enumerate() {
-            if p.is_empty() { continue; }
-            let Some(img) = images::load(&engine, &p, pw, ph, Slot::Shaped).await else { continue };
-            let w = w.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                let Some(ui) = w.upgrade() else { return };
-                let m = match which {
-                    "updates" => ui.global::<ReadState>().get_updates(),
-                    "history" => ui.global::<ReadState>().get_history(),
-                    "sources" => ui.global::<ReadState>().get_sources(),
-                    _ => ui.global::<BookSearchState>().get_results(),
-                };
-                if let Some(mut r) = m.row_data(i) { r.image = img.to_image(); r.has_image = true; m.set_row_data(i, r); }
-            });
-        }
+        let l = paths.into_iter().enumerate().map(|(i, p)| (i, p, (pw, ph), Slot::Shaped)).collect();
+        images::several(&engine, &w, l, move |ui, i, img| {
+            let m = match which {
+                "updates" => ui.global::<ReadState>().get_updates(),
+                "history" => ui.global::<ReadState>().get_history(),
+                "sources" => ui.global::<ReadState>().get_sources(),
+                _ => ui.global::<BookSearchState>().get_results(),
+            };
+            if let Some(mut r) = m.row_data(i) { r.image = img; r.has_image = true; m.set_row_data(i, r); }
+            true
+        }).await;
     });
 }
 

@@ -380,7 +380,7 @@ fn add_radio(ui: &AppWindow, video_id: String) {
 }
 
 /// The download button of a song that isn't in the library.
-pub fn remote_state(v: &Value) -> (&'static str, f32) { if v["kind"] == "song" || v["kind"] == "video" { crate::get::of_video(v["id"].as_str().unwrap_or("")) } else { ("remote", 0.0) } }
+pub fn remote_state(v: &Value) -> (&'static str, f32) { if let Some(i) = v["item"].as_i64() { crate::get::of_item(i) } else if v["kind"] == "song" || v["kind"] == "video" { crate::get::of_video(v["id"].as_str().unwrap_or("")) } else { ("remote", 0.0) } }
 
 /// A song from YouTube Music in a list (found, picked for you, on an album): its row, with a number of its own as id.
 pub fn remote_song(i: usize, v: &Value, current: &str) -> Song {
@@ -1162,21 +1162,18 @@ fn search(ui: &AppWindow, q: String, kind: i32, typing: bool) {
                 if let Some(a) = v["artist"].as_str().filter(|a| !a.is_empty()) { sub.push(a.to_string()); }
                 if v["mine"] == true { sub.push("In your library".into()); }
                 else if let Some(a) = v["album"].as_str().filter(|a| !a.is_empty() && kind == 0) { sub.push(a.to_string()); }
-                Song { id: -1 - i as i32, title: v["title"].as_str().unwrap_or("").into(), sub: sub.join(" · ").into(), duration: v["duration"].as_str().map(String::from).unwrap_or_else(|| crate::fmt_duration(v["duration"].as_f64().unwrap_or(0.0))).into(), offline: false, current: false, status: remote_state(v).0.into(), pct: remote_state(v).1, image: Default::default(), has_image: false }
+                let (state, pct) = remote_state(v);
+                Song { id: v["item"].as_i64().map_or(-1 - i as i32, |i| i as i32), title: v["title"].as_str().unwrap_or("").into(), sub: sub.join(" · ").into(), duration: v["duration"].as_str().map(String::from).unwrap_or_else(|| crate::fmt_duration(v["duration"].as_f64().unwrap_or(0.0))).into(), offline: state == "done", current: false, status: state.into(), pct, image: Default::default(), has_image: false }
             }).collect()));
         });
         let px = (48.0 * scale) as u32;
-        for (row, v) in list.iter().enumerate() {
-            let Some(t) = v["thumb"].as_str().filter(|t| !t.is_empty()) else { continue };
-            let Some(img) = images::load(&engine, t, px, px, Slot::Square).await else { continue };
-            let w = w.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                let Some(ui) = w.upgrade() else { return };
-                if SEARCH_N.with(|s| *s.borrow()) != n { return; }
-                let m = ui.global::<MusicSearchState>().get_results();
-                if let Some(mut s) = m.row_data(row) { s.image = img.to_image(); s.has_image = true; m.set_row_data(row, s); }
-            });
-        }
+        let l = list.iter().enumerate().map(|(row, v)| (row, v["thumb"].as_str().unwrap_or("").to_string(), (px, px), Slot::Square)).collect();
+        images::several(&engine, &w, l, move |ui, row, img| {
+            if SEARCH_N.with(|s| *s.borrow()) != n { return false; }
+            let m = ui.global::<MusicSearchState>().get_results();
+            if let Some(mut s) = m.row_data(row) { s.image = img; s.has_image = true; m.set_row_data(row, s); }
+            true
+        }).await;
     });
 }
 
@@ -1250,7 +1247,7 @@ pub fn new_account(ui: &AppWindow) {
 }
 
 /// Downloads a YouTube Music song (yt-dlp runs only now); an album or artist opens instead.
-fn download_yt(ui: &AppWindow, v: Value) { if v["kind"] == "song" { crate::get::video(ui, &v, true); } else { open_yt(ui, v); } }
+fn download_yt(ui: &AppWindow, v: Value) { if let Some(i) = v["item"].as_i64() { crate::get::song(ui, i); } else if v["kind"] == "song" { crate::get::video(ui, &v, true); } else { open_yt(ui, v); } }
 
 /// Loads the pictures of a list's rows, a few at a time.
 pub fn thumbs<T: Clone + 'static>(w: slint::Weak<AppWindow>, engine: Arc<lumen::Embedded>, vals: Vec<Value>, px: u32, get: fn(&AppWindow) -> ModelRc<T>, set: fn(&mut T, images::Pixels)) {

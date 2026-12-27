@@ -63,6 +63,9 @@ pub fn of_video(id: &str) -> (&'static str, f32) {
     ("remote", 0.0)
 }
 
+/// A song of your own in a list of found ones.
+pub fn of_item(item: i64) -> (&'static str, f32) { engine().map_or(("remote", 0.0), |e| state(&e, item, &e.app.jobs.snapshot(), &mut None)) }
+
 /// Keeps an item's button up to date from now on.
 pub fn watch(item: i64, video: Option<String>, source: Option<String>) { WATCH.with(|w| { w.borrow_mut().insert(item, Shown { video, source }); }); }
 
