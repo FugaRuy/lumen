@@ -1,7 +1,7 @@
 // Search & Discover: a Material search bar; popular catalogs while empty, results as you type.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Net, Card, Shelf, ShelfRow, IconButton, Label, EmptyState, Page, Past, PastChips, SearchBar, Elsewhere } from "components.slint";
+import { Net, Card, Shelf, ShelfRow, IconButton, Label, EmptyState, Page, Past, PastChips, SearchBar, Elsewhere, ListHeader, Chip } from "components.slint";
 
 export global SearchState {
     in-out property <bool> open;
@@ -10,6 +10,9 @@ export global SearchState {
     in-out property <string> note;       // "No results", errors
     in-out property <bool> none;         // no add-on at all, so nothing to show before you search
     in-out property <[Shelf]> rows;
+    in-out property <[string]> genres;   // to look by, while nothing is typed
+    callback genre(string);
+    callback look-around(string);
     callback add-source();
     callback search(string);
     callback edited(string);
@@ -62,9 +65,19 @@ export component SearchScreen inherits Page {
                 spacing: 8px;
                 // Nothing typed yet: what you searched for before, one tap away.
                 if SearchState.query == "" && Past.watch.length > 0: PastChips { of: "watch"; list: Past.watch; width: root.width; picked(q) => { SearchState.query = q; SearchState.search(q); } }
+                if SearchState.query == "" && SearchState.genres.length > 0: Rectangle {
+                    height: 96px;
+                    ListHeader { y: 0; width: parent.width; text: "By genre"; }
+                    Flickable {
+                        y: 48px; height: 44px;
+                        content-width: gl.preferred-width;
+                        gl := HorizontalLayout { padding-left: 16px; padding-right: 16px; spacing: 8px; alignment: start; for g in SearchState.genres: Chip { y: 2px; text: g; clicked => { SearchState.genre(g); } } }
+                    }
+                }
                 for s in SearchState.rows: ShelfRow {
                     shelf: s;
-                    more: false;
+                    more: s.key != "" && s.key != "yours";
+                    see-all(k) => { SearchState.look-around(k); }
                     open(c) => { SearchState.open-card(c); }
                     held(c, k) => { SearchState.hold-card(c); }
                 }

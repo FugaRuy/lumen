@@ -30,6 +30,7 @@ pub mod translate;
 pub mod space;
 pub mod export;
 pub mod get;
+pub mod explore;
 pub mod keep;
 pub mod smooth;
 mod settings;
@@ -247,6 +248,7 @@ fn wire(ui: &AppWindow) {
     });
     let weak = ui.as_weak();
     ui.on_see_all(move |k| { if let Some(ui) = weak.upgrade() { watch::see_all(&ui, k.to_string()); } });
+    explore::wire(ui);
     let gs = ui.global::<GridState>();
     let weak = ui.as_weak();
     ui.on_held_card(move |c, k| { if let Some(ui) = weak.upgrade() { watch::held(&ui, c, k == "continue"); } });
@@ -464,7 +466,7 @@ pub fn fmt_duration(secs: f64) -> String {
 /// What Android's Back closes, the page on top first: the order in which app.slint draws them, turned around (a test checks
 /// that). Each says whether there was something to close. In another order Back closes a page you can't see.
 #[allow(clippy::type_complexity)]
-const BACK: [(&str, fn(&AppWindow) -> bool); 35] = [
+const BACK: [(&str, fn(&AppWindow) -> bool); 36] = [
     ("MenuSheet", |ui| ui.global::<MenuState>().get_open() && { menu::close(ui); true }),
     ("PlayPanel", |ui| !ui.global::<PlayerState>().get_open() && player::menu::back(ui)), // (which TV, for a song)
     ("ReportScreen", |ui| ui.global::<ReportState>().get_open() && { ui.global::<ReportState>().invoke_close(); true }),
@@ -510,6 +512,7 @@ const BACK: [(&str, fn(&AppWindow) -> bool); 35] = [
         true
     }),
     ("DownloadsScreen", |ui| ui.global::<DownloadsState>().get_open_page() && { ui.global::<DownloadsState>().set_open_page(false); true }),
+    ("ExploreScreen", explore::back),
     ("GridScreen", |ui| ui.global::<GridState>().get_open() && { ui.global::<GridState>().set_open(false); true }),
     ("SearchScreen", |ui| ui.global::<SearchState>().get_open() && { discover::close(ui); true }),
 ];

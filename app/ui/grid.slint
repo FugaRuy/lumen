@@ -1,7 +1,7 @@
 // "See all": one shelf as a full-screen grid (2 columns for posters on a phone, more on wider screens).
-import { Theme } from "theme.slint";
+import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, MediaCard, TopBar, EmptyState, Page } from "components.slint";
+import { Card, MediaCard, TopBar, EmptyState, Page, Word, WordTabs, Label, StateLayer, LinearProgress, Net } from "components.slint";
 
 export global GridState {
     in-out property <bool> open;
@@ -14,56 +14,134 @@ export global GridState {
     callback near(int);       // the first card on the screen
 }
 
+/// Cards in as many columns as fit. Only the rows on the screen exist.
+export component CardGrid inherits Rectangle {
+    in property <[Card]> cards;
+    in property <string> kind: "poster";
+    in property <length> foot;
+    in-out property <length> at;        // how far down
+    callback open-card(Card);
+    callback held(Card);
+    callback near(int);
+    // Column count from the width: posters ≥ 104 dp wide, video cards ≥ 160 dp.
+    property <length> min-w: root.kind == "video" ? 160px : 104px;
+    property <int> cols: max(2, floor((self.width - 2 * Theme.margin + 12px) / (root.min-w + 12px)));
+    property <length> cell-w: (self.width - 2 * Theme.margin - (root.cols - 1) * 12px) / root.cols;
+    property <float> ratio: root.kind == "video" ? 9 / 16 : 1.5;
+    // picture + title (+ two lines for video titles) + subtitle + gap
+    property <length> cell-h: root.cell-w * root.ratio + (root.kind == "video" ? 40px : 20px) + 6px + 22px + 16px;
+    fl := Flickable {
+        width: 100%; height: 100%;
+        content-width: self.width; content-height: ceil(root.cards.length / root.cols) * root.cell-h + root.foot + 8px;
+        content-y <=> root.at;
+        // (only the rows on the screen exist)
+        property <int> slots: ceil(max(1px, self.height) / root.cell-h) + 2;
+        property <int> passed: max(0, floor((-self.content-y - 8px) / root.cell-h));
+        property <int> first;     // (kept apart: see PosterGrid in read.slint)
+        init => { self.first = self.passed; }
+        changed passed => { self.first = self.passed; }
+        changed first => { root.near(self.first * root.cols); }
+        for k in fl.slots: Rectangle {
+            property <int> at: fl.first + mod(k + fl.slots - mod(fl.first, fl.slots), fl.slots);
+            x: 0; y: 8px + self.at * root.cell-h;
+            width: root.width; height: root.cell-h;
+            for c in root.cols: Rectangle {
+                property <int> n: parent.at * root.cols + c;
+                x: Theme.margin + c * (root.cell-w + 12px); y: 0;
+                width: root.cell-w; height: root.cell-h;
+                if self.n < root.cards.length: MediaCard {
+                    y: 0;
+                    width: parent.width;
+                    card: root.cards[parent.n];
+                    kind: root.kind;
+                    placeholder: root.kind == "video" ? Icons.smart-display : Icons.movie;
+                    clicked(c) => { root.open-card(c); }
+                    held(c) => { root.held(c); }
+                }
+            }
+        }
+    }
+}
+
 export component GridScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
-    // Column count from the width: posters ≥ 104 dp wide, video cards ≥ 160 dp.
-    property <length> min-w: GridState.kind == "video" ? 160px : 104px;
-    property <int> cols: max(2, floor((self.width - 2 * Theme.margin + 12px) / (root.min-w + 12px)));
-    property <length> cell-w: (self.width - 2 * Theme.margin - (root.cols - 1) * 12px) / root.cols;
-    property <float> ratio: GridState.kind == "video" ? 9 / 16 : 1.5;
-    // picture + title (+ two lines for video titles) + subtitle + gap
-    property <length> cell-h: root.cell-w * root.ratio + (GridState.kind == "video" ? 40px : 20px) + 6px + 22px + 16px;
-
     TouchArea { }
-
     VerticalLayout {
         TopBar { title: GridState.title; top-inset: root.top-inset; back: true; back-clicked => { GridState.back(); } }
-        if GridState.cards.length == 0: EmptyState {
+        if GridState.cards.length == 0: EmptyState { vertical-stretch: 1; icon: Icons.smart-display; title: "Nothing here"; body: ""; }
+        if GridState.cards.length > 0: CardGrid {
             vertical-stretch: 1;
-            icon: Icons.smart-display;
-            title: "Nothing here";
-            body: "";
+            cards: GridState.cards; kind: GridState.kind; foot: root.bottom-inset;
+            open-card(c) => { GridState.open-card(c); }
+            held(c) => { GridState.held(c); }
+            near(n) => { GridState.near(n); }
         }
-        if GridState.cards.length > 0: fl := Flickable {
+    }
+}
+
+/// Looking through the lists of your add-ons: movies or series, which list, which genre (app/src/explore.rs).
+export global ExploreState {
+    in-out property <bool> open;
+    in-out property <[Word]> types;
+    in-out property <int> type;
+    in-out property <string> list;       // "Popular"
+    in-out property <bool> several;      // there are others
+    in-out property <string> genre;      // "All genres"
+    in-out property <bool> genres;       // it has them
+    in-out property <[Card]> cards;
+    in-out property <bool> busy;
+    in-out property <string> note;
+    in-out property <length> at;
+    callback back();
+    callback pick-type(int);
+    callback choose-list();
+    callback choose-genre();
+    callback open-card(Card);
+    callback held(Card);
+    callback near(int);
+    callback again();
+}
+/// What's chosen now; a tap shows the others.
+component Drop inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    horizontal-stretch: 1; min-width: 0px; preferred-width: 0px;
+    height: 44px; border-radius: 22px;
+    background: root.on ? Theme.primary-container : Theme.on-surface.with-alpha(0.09);
+    StateLayer { border-radius: 22px; pressed: ta.pressed; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 18px; padding-right: 10px; spacing: 4px;
+        Label { horizontal-stretch: 1; text: root.text; font-size: Type.label-large; font-weight: Type.medium; vertical-alignment: center; overflow: elide; color: root.on ? Theme.on-primary-container : Theme.on-surface; }
+        Image { source: Icons.keyboard-arrow-down; width: 24px; height: 24px; y: 10px; colorize: root.on ? Theme.on-primary-container : Theme.on-surface-variant; }
+    }
+}
+export component ExploreScreen inherits Page {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    TouchArea { }
+    VerticalLayout {
+        TopBar { title: "Look around"; top-inset: root.top-inset; back: true; back-clicked => { ExploreState.back(); } }
+        if ExploreState.types.length > 1: WordTabs { words: ExploreState.types; current: ExploreState.type; picked(n) => { ExploreState.pick-type(n); } }
+        if ExploreState.several || ExploreState.genres: HorizontalLayout {
+            vertical-stretch: 0;
+            padding-left: 16px; padding-right: 16px; padding-bottom: 8px; spacing: 8px;
+            if ExploreState.several: Drop { text: ExploreState.list; clicked => { ExploreState.choose-list(); } }
+            if ExploreState.genres: Drop { text: ExploreState.genre; on: ExploreState.genre != "All genres"; clicked => { ExploreState.choose-genre(); } }
+        }
+        Rectangle { vertical-stretch: 0; height: 4px; if ExploreState.busy: LinearProgress { track: transparent; } }
+        if ExploreState.cards.length == 0: EmptyState {
+            vertical-stretch: 1; visible: !ExploreState.busy; icon: Icons.movie; title: ExploreState.note; body: "";
+            action: Net.failed(ExploreState.note) ? "Try again" : ""; clicked => { ExploreState.again(); }
+        }
+        if ExploreState.cards.length > 0: CardGrid {
             vertical-stretch: 1;
-            content-width: self.width; content-height: ceil(GridState.cards.length / root.cols) * root.cell-h + root.bottom-inset + 8px;
-            // (only the rows on the screen exist)
-            property <int> slots: ceil(max(1px, self.height) / root.cell-h) + 2;
-            property <int> passed: max(0, floor((-self.content-y - 8px) / root.cell-h));
-            property <int> first;     // (kept apart: see PosterGrid in read.slint)
-            init => { self.first = self.passed; }
-            changed passed => { self.first = self.passed; }
-            changed first => { GridState.near(self.first * root.cols); }
-            for k in fl.slots: Rectangle {
-                property <int> at: fl.first + mod(k + fl.slots - mod(fl.first, fl.slots), fl.slots);
-                x: 0; y: 8px + self.at * root.cell-h;
-                width: root.width; height: root.cell-h;
-                for c in root.cols: Rectangle {
-                    property <int> n: parent.at * root.cols + c;
-                    x: Theme.margin + c * (root.cell-w + 12px); y: 0;
-                    width: root.cell-w; height: root.cell-h;
-                    if self.n < GridState.cards.length: MediaCard {
-                        y: 0;
-                        width: parent.width;
-                        card: GridState.cards[parent.n];
-                        kind: GridState.kind;
-                        placeholder: GridState.kind == "video" ? Icons.smart-display : Icons.movie;
-                        clicked(c) => { GridState.open-card(c); }
-                        held(c) => { GridState.held(c); }
-                    }
-                }
-            }
+            cards: ExploreState.cards; foot: root.bottom-inset; at <=> ExploreState.at;
+            open-card(c) => { ExploreState.open-card(c); }
+            held(c) => { ExploreState.held(c); }
+            near(n) => { ExploreState.near(n); }
         }
     }
 }

@@ -16,7 +16,7 @@ import { SmallVideo, PlayerScreen, PlayerState, Piece } from "player.slint";
 import { PanelState, Track } from "playpanel.slint";
 import { DetailScreen, DetailState, Episode, SrcItem, StoryCard } from "detail.slint";
 import { SearchScreen, SearchState } from "search.slint";
-import { GridScreen, GridState } from "grid.slint";
+import { GridScreen, GridState, ExploreScreen, ExploreState } from "grid.slint";
 import { DownloadsScreen, DownloadsButton, DownloadsState, Job } from "downloads.slint";
 import { StorageScreen, StorageState, StoreRow } from "storage.slint";
 import { ExportSheet, ExportState, ExportKind } from "export.slint";
@@ -33,7 +33,7 @@ import { MusicTab, MusicState, MusicPage, MusicPageScreen, Tile, MShelf, ListSta
 
 import { CastState, CastBar } from "cast.slint";
 import { PlayPanel } from "playpanel.slint";
-export { AlsoIn, TrackState, TrackSvc, TrackHit, Boxes, CastState, SpaceState, ClipState, StoryCard, PickState, PickCard, SongEdit, ReportState, WelcomeState, BackRow, MenuState, MenuRow, Touch, TestState, TestRow, TestStep, Tops, Places, Past, Net, ConnectState, StoreState, StoreItem, FilterState, FilterRow, CatalogState, CatRow, Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, PanelState, Piece, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block, Spot, TocRow, HitRow, Meaning, YtState, YtPage, YtWatch, Vid, Comment, AppKeys, Icons }
+export { ExploreState, AlsoIn, TrackState, TrackSvc, TrackHit, Boxes, CastState, SpaceState, ClipState, StoryCard, PickState, PickCard, SongEdit, ReportState, WelcomeState, BackRow, MenuState, MenuRow, Touch, TestState, TestRow, TestStep, Tops, Places, Past, Net, ConnectState, StoreState, StoreItem, FilterState, FilterRow, CatalogState, CatRow, Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, PanelState, Piece, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block, Spot, TocRow, HitRow, Meaning, YtState, YtPage, YtWatch, Vid, Comment, AppKeys, Icons }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;
@@ -41,6 +41,7 @@ component WatchTab inherits Rectangle {
     in property <HeroCard> hero;
     in property <bool> has-hero;
     in property <bool> loading;
+    callback look-around(string);        // a list of an add-on
     in property <length> top-inset;
     callback open(Card);
     callback open-popular(Card);
@@ -97,7 +98,8 @@ component WatchTab inherits Rectangle {
                 }
                 for s in root.popular: ShelfRow {
                     shelf: s;
-                    more: false;
+                    more: s.key != "";
+                    see-all(k) => { root.look-around(k); }
                     open(c) => { root.open-popular(c); }
                     held(c, k) => { root.held-popular(c); }
                 }
@@ -148,6 +150,7 @@ export component AppWindow inherits Window {
     callback held-card(Card, string);
     callback held-hero();
     callback see-all(string);
+    callback look-around(string);
     callback search();
     /// What's new and not seen yet (the dot on the bell).
     in-out property <int> news;
@@ -224,7 +227,7 @@ export component AppWindow inherits Window {
     // A page over the tabs covers all of it: the tab underneath stays as it is, but isn't drawn. (It was, for every picture
     // while you scrolled the page: twice the work for the phone.)
     property <bool> over: NowState.full || ReaderState.open || SongEdit.open;
-    property <bool> covered: root.over || SearchState.open || GridState.open || DownloadsState.open-page || StorageState.open || PickState.open || AddState.open || StoreState.open
+    property <bool> covered: root.over || SearchState.open || GridState.open || ExploreState.open || DownloadsState.open-page || StorageState.open || PickState.open || AddState.open || StoreState.open
         || SettingsState.open || TestState.open || YtPage.open || CatalogState.open || BrowseState.open || BookSearchState.open || PageState.open || FindState.open || MusicSearchState.open
         || MusicPage.open || ListState.open || DetailState.open || ConnectState.open;
     // While the player is open nothing else is drawn: the video is underneath it.
@@ -251,6 +254,7 @@ export component AppWindow inherits Window {
                 hero: root.watch-hero;
                 has-hero: root.has-watch-hero;
                 open-popular(c) => { root.open-popular(c); }
+                look-around(k) => { root.look-around(k); }
                 held-popular(c) => { root.held-popular(c); }
                 open-hero => { root.open-hero(); }
                 held-hero => { root.held-hero(); }
@@ -302,6 +306,15 @@ export component AppWindow inherits Window {
 
         // "See all" for one shelf.
         if GridState.open: GridScreen {
+            width: parent.width;
+            height: parent.height - pages.foot; y: 0;
+            top-inset: root.top;
+            bottom-inset: pages.under;
+            visible: !PlayerState.open && !DetailState.open && !root.over;
+        }
+
+        // The lists of your add-ons, by genre.
+        if ExploreState.open: ExploreScreen {
             width: parent.width;
             height: parent.height - pages.foot; y: 0;
             top-inset: root.top;

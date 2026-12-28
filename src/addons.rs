@@ -210,6 +210,39 @@ fn compact_meta(m: &Value) -> Value {
     })
 }
 
+/// The lists of your add-ons that can be looked through, and the genres each can be narrowed down to (for some, like "new", those
+/// are years). `needs`: it wants one. No addresses: those can have a key of yours in them.
+pub fn lists(app: &App) -> Vec<Value> {
+    let mut out = vec![];
+    for a in app.db.addons() {
+        for c in a.manifest["catalogs"].as_array().into_iter().flatten() {
+            let extra: Vec<&Value> = c["extra"].as_array().into_iter().flatten().collect();
+            let old = |k: &str, n: &str| c[k].as_array().into_iter().flatten().any(|x| x.as_str() == Some(n));
+            let wants = |n: &str| extra.iter().any(|e| s(e, "name") == n && e["isRequired"] == true) || old("extraRequired", n);
+            if extra.iter().any(|e| e["isRequired"] == true && s(e, "name") != "genre") || c["extraRequired"].as_array().into_iter().flatten().any(|x| x.as_str() != Some("genre")) { continue; }
+            let genres: Vec<&str> = extra.iter().find(|e| s(e, "name") == "genre").and_then(|e| e["options"].as_array()).or(c["genres"].as_array()).into_iter().flatten().filter_map(Value::as_str).filter(|g| !g.trim().is_empty()).take(200).collect();
+            if wants("genre") && genres.is_empty() || s(c, "id").is_empty() { continue; }
+            out.push(json!({ "key": format!("{}|{}|{}", a.id, s(c, "type"), s(c, "id")), "type": s(c, "type"), "name": s(c, "name"), "addon": s(&a.manifest, "name"),
+                "genres": genres, "needs": wants("genre"), "skip": extra.iter().any(|e| s(e, "name") == "skip") || old("extraSupported", "skip") }));
+        }
+    }
+    out
+}
+/// A page of one of them. `next`: from where it goes on, if it does.
+pub async fn list_page(app: &App, key: &str, genre: &str, from: usize) -> Result<Value> {
+    let l = lists(app).into_iter().find(|l| l["key"] == key).ok_or_else(|| anyhow!("That list isn't there any more"))?;
+    let mut p = key.splitn(3, '|');
+    let (id, typ, cat) = (p.next().and_then(|i| i.parse::<i64>().ok()), p.next().unwrap_or(""), p.next().unwrap_or(""));
+    let a = app.db.addons().into_iter().find(|a| Some(a.id) == id).ok_or_else(|| anyhow!("That add-on isn't there any more"))?;
+    let mut x = vec![];
+    if !genre.is_empty() { x.push(format!("genre={}", crate::words::enc(genre))); }
+    if from > 0 { x.push(format!("skip={from}")); }
+    let path = format!("catalog/{}/{}", crate::words::enc(typ), crate::words::enc(cat));
+    let v = get_json(app, &at(&a.base, &if x.is_empty() { format!("{path}.json") } else { format!("{path}/{}.json", x.join("&")) }), Duration::from_secs(1800)).await?;
+    let metas: Vec<Value> = v["metas"].as_array().into_iter().flatten().filter(|m| m["id"].is_string()).map(compact_meta).collect();
+    Ok(json!({ "next": (l["skip"] == true && metas.len() >= 10).then_some(from + metas.len()), "metas": metas }))
+}
+
 /// All browsable catalogs (those that don't require extra input), with their first page.
 /// The lists of every add-on. `quick`: see `all_of`; the second value says whether there's more to come.
 pub async fn discover(app: &App, quick: bool) -> (Value, bool) {
@@ -230,10 +263,11 @@ pub async fn discover(app: &App, quick: bool) -> (Value, bool) {
             let url = at(&a.base, &format!("catalog/{}/{}{more}.json", crate::words::enc(&s(&c, "type")), crate::words::enc(&s(&c, "id"))));
             let (app, name, addon) = (app.clone(), s(&c, "name"), s(&a.manifest, "name"));
             let typ = s(&c, "type");
+            let key = format!("{}|{typ}|{}", a.id, s(&c, "id"));
             tasks.push(Box::pin(async move {
                 let v = get_json(&app, &url, Duration::from_secs(1800)).await.ok()?;
                 let metas: Vec<Value> = v["metas"].as_array()?.iter().take(40).map(compact_meta).collect();
-                (!metas.is_empty()).then(|| json!({ "addon": addon, "name": name, "type": typ, "metas": metas }))
+                (!metas.is_empty()).then(|| json!({ "addon": addon, "name": name, "type": typ, "key": key, "metas": metas }))
             }));
         }
     }
@@ -774,6 +808,23 @@ pub async fn check_follows(app: &App, hours: i64, how: crate::news::How) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lists_to_look_through() {
+        let app = crate::test_app();
+        let m = json!({ "id": "x", "name": "Films", "catalogs": [
+            { "type": "movie", "id": "top", "name": "Popular", "extra": [{ "name": "genre", "options": ["Action", "Drama"] }, { "name": "skip" }] },
+            { "type": "movie", "id": "year", "extra": [{ "name": "genre", "isRequired": true, "options": ["2026", "2025"] }] },
+            { "type": "movie", "id": "find", "extra": [{ "name": "search", "isRequired": true }] },
+            { "type": "series", "id": "old", "name": "Old way", "genres": ["War"], "extraSupported": ["genre", "skip"], "extraRequired": [] },
+            { "type": "series", "id": "odd", "extra": [{ "name": "genre", "isRequired": true }] },
+            { "type": "series", "id": "a|b", "name": "Bars" }] });
+        app.db.addon_add("https://a.example/secret-key/manifest.json", "https://a.example/secret-key", &m).unwrap();
+        let l = lists(&app);
+        let ids: Vec<String> = l.iter().map(|x| x["key"].as_str().unwrap().split_once('|').unwrap().1.to_string()).collect();
+        assert_eq!(ids, ["movie|top", "movie|year", "series|old", "series|a|b"]);
+        assert_eq!((l[0]["skip"].clone(), l[1]["skip"].clone(), l[2]["skip"].clone(), l[1]["needs"].clone(), l[2]["genres"][0].clone()), (json!(true), json!(false), json!(true), json!(true), json!("War")));
+        assert!(!serde_json::to_string(&l).unwrap().contains("secret-key"), "an add-on's address can have a key in it");
+    }
     /// The list came only when the slowest add-on had answered (25 s, with one that hung).
     #[tokio::test]
     async fn slow_ones_dont_hold_up_the_quick() {

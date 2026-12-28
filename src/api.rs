@@ -185,6 +185,7 @@ pub fn router(app: App) -> Router {
         .route("/api/addons", get(addons_list).post(addons_add))
         .route("/api/addons/{id}", axum::routing::delete(addons_remove))
         .route("/api/discover", get(discover))
+        .route("/api/discover/list", get(discover_list))
         .route("/api/pick", get(crate::pick::get))
         .route("/api/story/{typ}/{id}", get(crate::story::get))
         .route("/api/story-of/{id}", get(crate::story::of_source))
@@ -1180,6 +1181,9 @@ async fn discover(State(app): State<App>, q: Q) -> R {
     Ok(Json(if quick { json!({ "rows": rows, "late": late }) } else { rows }))
 }
 
+async fn discover_list(State(app): State<App>, q: Q) -> R {
+    Ok(Json(addons::list_page(&app, qs(&q, "key").unwrap_or(""), qs(&q, "genre").unwrap_or(""), qs(&q, "from").and_then(|f| f.parse().ok()).unwrap_or(0)).await?))
+}
 async fn discover_search(State(app): State<App>, q: Q) -> R {
     let quick = qs(&q, "quick").is_some();
     let (rows, late) = addons::search(&app, qs(&q, "q").unwrap_or("").trim(), quick).await;

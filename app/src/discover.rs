@@ -96,6 +96,20 @@ pub fn close(ui: &AppWindow) {
     ui.invoke_focus_keys();
 }
 
+/// Which list of an add-on a row comes from ("Popular movies"), for the arrow next to its name.
+static KEYS: parking_lot::Mutex<std::collections::BTreeMap<String, String>> = parking_lot::const_mutex(std::collections::BTreeMap::new());
+/// A title out of a list, as `open_saved` and `held_title` take it.
+pub fn meta_of(m: &Value, typ: &str) -> Option<Meta> {
+    let year = m["year"].as_str().map(String::from).or_else(|| m["year"].as_i64().map(|y| y.to_string())).unwrap_or_default();
+    let stars = m["rating"].as_str().map(String::from).or_else(|| m["rating"].as_f64().map(|r| r.to_string())).filter(|r| !r.is_empty() && r != "0").map(|r| format!("★ {r}")).unwrap_or_default();
+    Some(Meta {
+        typ: m["type"].as_str().filter(|t| !t.is_empty()).unwrap_or(typ).to_string(), id: m["id"].as_str()?.to_string(),
+        name: m["name"].as_str().unwrap_or("").to_string(), poster: m["poster"].as_str().unwrap_or("").to_string(),
+        sub: [year, stars].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · "),
+    })
+}
+pub fn poster_of(m: &Meta) -> &str { &m.poster }
+
 /// Rows of titles by catalog (the popular ones), or by kind (found by a search).
 fn group(v: &Value, popular: bool) -> Vec<(String, Vec<Meta>)> {
     let mut groups: Vec<(String, Vec<Meta>)> = Vec::new();
@@ -116,6 +130,7 @@ fn group(v: &Value, popular: bool) -> Vec<(String, Vec<Meta>)> {
             sub: String::new(),
         })).collect();
         if metas.is_empty() { continue; }
+        if let Some(k) = row["key"].as_str() { KEYS.lock().entry(label.clone()).or_insert_with(|| k.to_string()); }
         match groups.iter_mut().find(|g| g.0 == label) {
             Some(g) => { for m in metas { if !g.1.iter().any(|x| x.id == m.id) { g.1.push(m); } } }
             None => groups.push((label, metas)),
@@ -221,7 +236,7 @@ fn put_rows(rows: &ModelRc<Shelf>, all: &mut Vec<Meta>, groups: &[(String, Vec<M
     for (label, metas) in groups {
         let square = label == PODCASTS;
         let row = rows.iter().find(|r| r.title == label.as_str()).unwrap_or_else(|| {
-            let r = Shelf { title: label.as_str().into(), kind: if square { "square" } else { "poster" }.into(), key: if label == YOURS { "yours" } else { "" }.into(), cards: ModelRc::from(Rc::new(VecModel::<Card>::default())) };
+            let r = Shelf { title: label.as_str().into(), kind: if square { "square" } else { "poster" }.into(), key: if label == YOURS { "yours".into() } else { KEYS.lock().get(label).map(|k| k.as_str().into()).unwrap_or_default() }, cards: ModelRc::from(Rc::new(VecModel::<Card>::default())) };
             rows.push(r.clone());
             r
         });
@@ -275,6 +290,7 @@ fn search(ui: &AppWindow, q: String) {
     ss.set_busy(true);
     ss.set_note("".into());
     ss.set_none(false);
+    if q.trim().is_empty() { ss.set_genres(model(crate::explore::genres(&engine).into_iter().map(SharedString::from).collect())); }
     let n = SEARCH_N.with(|s| { let mut s = s.borrow_mut(); *s += 1; *s });
     let w = ui.as_weak();
     let scale = ui.window().scale_factor();

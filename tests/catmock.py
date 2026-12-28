@@ -5,6 +5,7 @@ try: import covers
 except ImportError: # (no Pillow on this machine: titles without pictures)
     class covers: SONGS=[f"Chapter {i}" for i in range(20)]; poster=staticmethod(lambda *a: b"")
 from urllib.parse import unquote
+HIC={}
 LIVE="/tmp/cat-live"  # a number in it: only links with that number still work
 FILE=os.environ.get("CAT_FILE")  # a video for the titles with a 9 at the end of their number
 B=os.environ.get("CAT_AT","http://127.0.0.1:9974")
@@ -17,7 +18,15 @@ class H(http.server.BaseHTTPRequestHandler):
         p=unquote(s.path); t='application/json'
         only=p.startswith('/only/'); p=p[5:] if only else p  # (/only/manifest.json: knows the films, not where to play them from)
         if p=='/manifest.json': b=json.dumps({**MAN,'id':'t.only','name':'Only titles','resources':['catalog','meta']} if only else MAN).encode()
-        elif p.startswith('/catalog/'): k=p.split('/')[2]; b=json.dumps({"metas":[m(k,i) for i in range(10)]}).encode()
+        elif p.startswith('/catalog/'):
+            k=p.split('/')[2]; ex=dict(x.split('=',1) for x in p[:-5].split('/')[4].split('&')) if p.count('/')==4 else {}
+            if not ex: b=json.dumps({"metas":[m(k,i) for i in range(10)]}).encode()
+            else: # by genre, 40 at a time, 200 in all; the page from 120 fails the first time
+                f=int(ex.get('skip',0)); g=ex.get('genre',''); open('/tmp/cat-lists','a').write(p+'\n')
+                if f>=120 and not HIC.get(p): HIC[p]=1; s.send_response(503); s.end_headers(); return
+                L=[]
+                for i in range(f,min(f+40,200)): x=m(k,i%10); L.append({**x,'id':f"zz{k[0]}{i}",'name':f"{x['name']} {i}"+(f" ({g})" if g else ''),'poster':f"{B}/poster/{x['name']} {g} {i}",'releaseInfo':str(1990+i%36),'imdbRating':f'{5+i%5}.{i%10}'})
+                b=json.dumps({"metas":L}).encode()
         elif p.startswith('/meta/'):
             k,i=p.split('/')[2],int(p.split('/')[3].split('.')[0][3:]); i==77 and __import__('time').sleep(6); x=m(k,i%10); x['id']=f'zz{k[0]}{i}'; x.update({"background":f"{B}/back/{x['name']}","description":"A lighthouse keeper finds a radio that only plays tomorrow's news, and has one night to decide who should hear it.","releaseInfo":"2025","genres":["Drama","Mystery"],"imdbRating":"7.8","runtime":"112 min"})
             if k=='series': x["videos"]=[{"id":f"{x['id']}:{a}:{e}","season":a,"episode":e,"title":f"{covers.SONGS[(a*7+e)%20]}","released":"2025-02-0%dT00:00:00.000Z"%e,"thumbnail":f"{B}/back/{x['name']}{a}{e}"} for a in (1,2) for e in range(1,8)]
@@ -34,4 +43,8 @@ class H(http.server.BaseHTTPRequestHandler):
         else: s.send_response(404); s.end_headers(); return
         s.send_response(200); s.send_header('content-type',t); s.send_header('content-length',str(len(b))); s.end_headers(); s.wfile.write(b)
 MAN={"id":"t.cat","name":"Streams","version":"1.0.0","description":"","resources":["catalog","meta","stream"],"types":["movie","series"],"idPrefixes":["zz"],"catalogs":[{"type":"movie","id":"top","name":"Popular"},{"type":"series","id":"top","name":"Popular"},{"type":"movie","id":"new","name":"New"}]}
+# with ways to look around in them (tests/ui/look_around.py puts this one in the library)
+GEN=["Action","Adventure","Animation","Biography","Comedy","Crime","Documentary","Drama","Family","Fantasy","History","Horror","Mystery","Romance","Sci-Fi","Sport","Thriller","War","Western"]
+X=[{"name":"genre","options":GEN},{"name":"skip"}]
+FULL={**MAN,"catalogs":[{"type":"movie","id":"top","name":"Popular","extra":X},{"type":"series","id":"top","name":"Popular","extra":X},{"type":"movie","id":"new","name":"New","extra":[{"name":"skip"}]},{"type":"movie","id":"year","name":"By year","extra":[{"name":"genre","isRequired":True,"options":[str(y) for y in range(2026,1960,-1)]},{"name":"skip"}]},{"type":"series","id":"rated","name":"Best rated","extra":X},{"type":"movie","id":"find","name":"Find","extra":[{"name":"search","isRequired":True}]}]}
 if __name__=='__main__': http.server.ThreadingHTTPServer(('127.0.0.1',9974),H).serve_forever()
