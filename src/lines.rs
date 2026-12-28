@@ -57,7 +57,12 @@ impl Grow {
             }
             _ if self.now >= self.max || speed <= 0.0 => self.go(self.now, At::Resting(30)),
             _ if speed >= enough => self.go(self.now, At::Measuring),
-            _ => { let from = self.now; self.go((from * 2).min(self.max), At::Trying { from, speed }); }
+            _ => {
+                let from = self.now;
+                // (when it's known how much is needed: right away as many as that takes, not step by step while the film stops)
+                let step = if enough < 1e12 { ((enough / (speed / from as f64)).ceil() as usize).clamp(from + 1, MOST) } else { from * 2 };
+                self.go(step.min(self.max), At::Trying { from, speed });
+            }
         }
         self.now
     }
@@ -376,6 +381,7 @@ mod tests {
         assert_eq!(play(Grow::new(4, 2), 1e6, 1e9, big, 60), (2, 2));
         assert_eq!(play(Grow::new(1, 8).hurry(), 1e6, 1e9, 1.5e6, 60), (2, 2));     // a film: until it's enough
         assert_eq!(play(Grow::new(1, 8).hurry(), 3e6, 1e9, 1.5e6, 60), (1, 1));
+        assert_eq!(play(Grow::new(1, 8).hurry(), 7e5, 1e9, 2.9e6, 4), (5, 5));      // five at once, after two seconds
         assert_eq!(play(Grow::new(4, 16), 0.0, 0.0, big, 60), (4, 4));              // nothing comes in at all: not more of that
     }
     #[test]
