@@ -378,7 +378,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
                 let mut l = vec![crate::outside::OWN.to_string()]; l.extend(apps.into_iter().map(|a| a.1));
                 let now = out.unwrap_or(crate::outside::OWN.into());
                 if !l.contains(&now) { l.push(now.clone()); }
-                v.push(choice_row("music_app", "The Music button opens", "Another music app on your phone, if you like that one more. Lumen's own music stays: hold the button for it.", &now, &l));
+                v.push(choice_row("music_app", "The Music button opens", "Limusic is in Lumen, with its own settings and its own sign-in. Lumen's own music stays: hold the button for it. Other music apps on your phone can be chosen too.", &now, &l));
             }
             let opts = labels(MUSIC);
             v.push(choice("music_format", "Song format", "For downloaded songs", label(MUSIC, &st("music_format")), &opts.iter().map(String::as_str).collect::<Vec<_>>()));

@@ -2,7 +2,7 @@
 # Limusic in Lumen, on a test phone: does it start, is it on its own, does a song play?
 PKG=io.github.fugaruy.lumenapp ; BAD=0
 ok() { echo "PASS: $*" ; } ; warn() { echo "##[warning]$*" ; } ; fail() { echo "FAIL: $*" ; BAD=1 ; }
-shot() { timeout 30 adb exec-out screencap -p > /tmp/$1.png 2>/dev/null ; convert /tmp/$1.png -resize 540x -quality 70 /tmp/$1.jpg 2>/dev/null || python3 -c "print()" ; echo "SHOT-BEGIN $1" ; base64 -w0 /tmp/$1.jpg 2>/dev/null ; echo ; echo "SHOT-END $1" ; }
+shot() { timeout 30 adb exec-out screencap -p > /tmp/$1.png 2>/dev/null ; convert /tmp/$1.png -resize 540x -quality 70 /tmp/$1.jpg 2>/dev/null ; echo "SHOT-BEGIN $1 $(base64 -w0 /tmp/$1.jpg 2>/dev/null) SHOT-END" ; }
 words() { timeout 40 adb exec-out uiautomator dump /dev/tty 2>/dev/null | grep -oE '(text|content-desc)="[^"]+"' | sed 's/^[a-z-]*="//; s/"$//' | sort -u | head -60 | tr '\n' '|' ; echo ; }
 tapon() { local at ; timeout 40 adb exec-out uiautomator dump /dev/tty 2>/dev/null > /tmp/ui.xml
   at=$(python3 -I - "$1" <<'EOF'

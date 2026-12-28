@@ -1,5 +1,5 @@
-//! The Music button can open another music app on the phone (Settings, Music). That app stays what it is: nothing of it is in
-//! Lumen, and Lumen's own music stays too. Holding the button goes there.
+//! The Music button opens Limusic, which is in Lumen as a program of its own (android/music), or another music app on the phone
+//! (Settings, Music). Lumen's own music stays: holding the button goes there.
 use crate::{AppWindow, MusicOut};
 use serde_json::json;
 use slint::ComponentHandle;
@@ -9,20 +9,32 @@ pub fn apps() -> Vec<(String, String)> {
     let mut l: Vec<(String, String)> = crate::jvm::music_apps().lines().filter_map(|l| l.split_once('\t')).map(|(p, n)| (p.trim().to_string(), n.trim().to_string())).filter(|a| !a.0.is_empty() && !a.1.is_empty()).collect();
     l.sort_by_key(|a| a.1.to_lowercase());
     l.dedup_by(|a, b| a.0 == b.0);
+    l.retain(|a| a.0 != BUILT_IN.0);
     // (two with the same name: with what tells them apart)
     let names: Vec<String> = l.iter().map(|a| a.1.clone()).collect();
     for a in &mut l { if a.1 == OWN || names.iter().filter(|n| **n == a.1).count() > 1 { a.1 = format!("{} ({})", a.1, a.0); } }
+    if built_in() { l.insert(0, (BUILT_IN.0.into(), BUILT_IN.1.into())); }
     l
 }
+const BUILT_IN: (&str, &str) = ("limusic", "Limusic");
+/// Is it in this Lumen? (Preview: when the file LUMEN_APPS says so.)
+fn built_in() -> bool { cfg!(target_os = "android") || crate::jvm::music_apps().lines().any(|l| l.split('\t').next() == Some(BUILT_IN.0)) }
 pub const OWN: &str = "Lumen";
 /// The app that was chosen: (what Android calls it, its name).
-pub fn chosen() -> Option<(String, String)> { let v = &crate::settings::local()["music_app"]; Some((v["id"].as_str().filter(|s| !s.is_empty())?.to_string(), v["name"].as_str().unwrap_or("That app").to_string())) }
+pub fn chosen() -> Option<(String, String)> {
+    let v = &crate::settings::local()["music_app"];
+    match v["id"].as_str() {
+        None | Some("") => built_in().then(|| (BUILT_IN.0.to_string(), BUILT_IN.1.to_string())),
+        Some("own") => None,
+        Some(id) => Some((id.to_string(), v["name"].as_str().unwrap_or("That app").to_string())),
+    }
+}
 /// The tab Lumen opens with, and where Back ends: not Music when that's somewhere else.
 pub fn home() -> i32 { if chosen().is_some() { crate::TAB_YOUTUBE } else { crate::TAB_MUSIC } }
 /// From Settings, by its name.
 pub fn choose(ui: &AppWindow, name: &str) {
     let app = apps().into_iter().find(|a| a.1 == name).filter(|_| name != OWN);
-    crate::settings::keep("music_app", app.as_ref().map(|a| json!({ "id": a.0, "name": a.1 })).unwrap_or(json!(null)));
+    crate::settings::keep("music_app", app.as_ref().map(|a| json!({ "id": a.0, "name": a.1 })).unwrap_or(json!({ "id": "own" })));
     apply(ui);
     crate::toast(ui.as_weak(), match app { Some(a) => format!("Music opens {}. Hold the button for Lumen's own music", a.1), None => "Music is Lumen's own again".into() });
 }
@@ -39,7 +51,7 @@ pub fn wire(ui: &AppWindow) {
         // It was removed from the phone.
         crate::settings::keep("music_app", json!(null));
         apply(&ui);
-        crate::go(&ui, crate::TAB_MUSIC);
-        crate::toast(ui.as_weak(), format!("{name} isn't on your phone any more, so Music is Lumen's own again"));
+        crate::toast(ui.as_weak(), format!("{name} isn't on your phone any more. Music opens {} again", chosen().map(|a| a.1).unwrap_or("Lumen's own music".into())));
+        if chosen().is_none() { crate::go(&ui, crate::TAB_MUSIC); }
     });
 }

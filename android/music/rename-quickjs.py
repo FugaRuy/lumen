@@ -7,7 +7,7 @@ VERSION, OUT = sys.argv[1], sys.argv[2]
 NAME = "quickjs-kt-android"; BASE = f"https://repo1.maven.org/maven2/io/github/dokar3/{NAME}/{VERSION}/{NAME}-{VERSION}"
 def get(u): return urllib.request.urlopen(u, timeout=60).read()
 aar = get(BASE + ".aar")
-if hashlib.sha256(aar).hexdigest() != get(BASE + ".aar.sha256").decode().split()[0]: raise SystemExit("quickjs-kt: the checksum isn't right")
+if hashlib.sha1(aar).hexdigest() != get(BASE + ".aar.sha1").decode().split()[0]: raise SystemExit("quickjs-kt: the checksum isn't right")
 OLD, NEW = b"\x01\x00\x07quickjs", b"\x01\x00\x07quickjx"   # (a word in a class file: what it is, how long, the letters)
 def words(jar):
     out, n = io.BytesIO(), 0
