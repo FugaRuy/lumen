@@ -62,7 +62,7 @@ component What inherits Rectangle {
             alignment: center;
             horizontal-stretch: 1;
             spacing: 2px;
-            Label { text: root.title; font-size: Type.body-large; font-weight: Type.medium; }
+            Label { text: root.title; font-size: Type.body-large; font-weight: Type.medium; wrap: word-wrap; }
             Label { text: root.body; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; }
         }
     }
@@ -94,7 +94,7 @@ export component ConnectScreen inherits Page {
         Rectangle { vertical-stretch: 0; height: 14px; }
         fl := Flickable {
             vertical-stretch: 1;
-            content-height: col.preferred-height;
+            content-width: self.width; content-height: col.preferred-height;
             col := VerticalLayout {
                 padding-left: 16px;
                 padding-right: 16px;
@@ -362,7 +362,7 @@ export component FilterSheet inherits Rectangle {
             }
             Flickable {
                 vertical-stretch: 1;
-                content-height: rowsl.preferred-height;
+                content-width: self.width; content-height: rowsl.preferred-height;
                 rowsl := VerticalLayout {
                     padding-bottom: 8px;
                     if FilterState.busy: VerticalLayout { padding: 24px; LinearProgress { } }

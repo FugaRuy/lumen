@@ -155,7 +155,7 @@ export component TesterScreen inherits Page {
         TopBar { title: "My sources"; top-inset: root.top-inset; back: true; back-clicked => { TestState.back(); } IconButton { icon: Icons.add; ink: Theme.on-surface; clicked => { TestState.add(); } } }
         fl := Flickable {
             vertical-stretch: 1;
-            content-height: list.preferred-height;
+            content-width: self.width; content-height: list.preferred-height;
             list := VerticalLayout {
                 padding-bottom: root.bottom-inset + 28px;
                 // The board: one light for each source, in the same order as below.

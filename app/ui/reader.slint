@@ -178,7 +178,7 @@ component Tool inherits Rectangle {
     border-radius: 20px;
     StateLayer { border-radius: 20px; pressed: ta.pressed; }
     Image { y: 9px; source: root.icon; width: 24px; height: 24px; colorize: root.on ? Theme.primary : Theme.on-surface; }
-    Label { y: 36px; height: 16px; text: root.name; font-size: 11.5px; font-weight: Type.medium; color: root.on ? Theme.primary : Theme.on-surface-variant; }
+    Label { y: 36px; height: 16px; width: parent.width - 4px; horizontal-alignment: center; overflow: elide; text: root.name; font-size: root.width < 66px ? 10px : 11.5px; font-weight: Type.medium; color: root.on ? Theme.primary : Theme.on-surface-variant; }
     ta := TouchArea { clicked => { root.clicked(); } }
 }
 component Stepper inherits Rectangle {
@@ -390,7 +390,7 @@ export component ReaderScreen inherits Rectangle {
     if ReaderState.kind == "text": tf := Flickable {
         property <length> y-asked: ReaderState.text-y;
         property <length> side: max(24px, (root.width - 680px) / 2);
-        content-height: tcol.preferred-height;
+        content-width: self.width; content-height: tcol.preferred-height;
         changed y-asked => { self.content-y = clamp(-self.y-asked, min(0px, self.height - self.content-height), 0px); }
         changed content-y => { ReaderState.scrolled(self.content-y, self.content-height); }
         // The text gets its real height a moment after a chapter is put in: go to the asked place again then,
@@ -589,7 +589,7 @@ export component ReaderScreen inherits Rectangle {
                     if ReaderState.w-none != "": Label { x: 0; width: parent.width; text: ReaderState.w-none; color: Theme.on-surface-variant; wrap: word-wrap; }
                     Flickable {
                         width: parent.width; height: parent.height;
-                        content-height: mc.preferred-height;
+                        content-width: self.width; content-height: mc.preferred-height;
                         mc := VerticalLayout {
                             width: parent.width; spacing: 12px;
                             for m in ReaderState.w-means: VerticalLayout {
@@ -640,7 +640,7 @@ export component ReaderScreen inherits Rectangle {
                 Rectangle { height: 10px; Rectangle { width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant.with-alpha(0.4); } }
                 Flickable {
                     height: min(root.height * 0.45, ft.preferred-height);
-                    content-height: ft.preferred-height;
+                    content-width: self.width; content-height: ft.preferred-height;
                     ft := Text { width: parent.width; text: ReaderState.foot; wrap: word-wrap; color: Theme.on-surface; font-family: ReaderState.serif ? "Literata" : Theme.font; font-size: ReaderState.font-size * 0.92 * 1px; line-height-factor: 1.35; }
                 }
                 HorizontalLayout { alignment: end; TextButton { text: "Go to it"; clicked => { ReaderState.go-foot(); } } }

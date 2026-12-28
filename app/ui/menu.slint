@@ -38,7 +38,7 @@ export component MenuSheet inherits Rectangle {
         clip: true;
         TouchArea { }
         Flickable {
-            content-height: col.preferred-height + root.bottom-inset;
+            content-width: self.width; content-height: col.preferred-height + root.bottom-inset;
             col := VerticalLayout {
                 y: 0;
                 height: self.preferred-height;

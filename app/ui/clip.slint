@@ -98,7 +98,7 @@ export component ClipPanel inherits Rectangle {
     clip: true;
     TouchArea { }
     Flickable {
-        content-height: cp.preferred-height;
+        content-width: self.width; content-height: cp.preferred-height;
         interactive: cp.preferred-height > root.height;
         cp := VerticalLayout {
             y: 0;

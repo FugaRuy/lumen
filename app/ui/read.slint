@@ -282,7 +282,7 @@ export component PosterGrid inherits Flickable {
     init => { root.first = root.passed; }
     changed passed => { root.first = root.passed; }
     changed first => { root.near(root.first * root.cols); }
-    content-height: ceil(root.cards.length / root.cols) * root.row-h + root.pad-bottom;
+    content-width: self.width; content-height: ceil(root.cards.length / root.cols) * root.row-h + root.pad-bottom;
     // (a row that goes off at the top comes back at the bottom with the next posters)
     for k in root.slots: Rectangle {
         property <int> at: root.first + mod(k + root.slots - mod(root.first, root.slots), root.slots);
@@ -670,7 +670,7 @@ export component ReadPageScreen inherits Page {
     light: 1.1;
     TouchArea { }
     pfl := Flickable {
-        content-height: col.preferred-height;
+        content-width: self.width; content-height: col.preferred-height;
         col := VerticalLayout {
             padding-top: root.top-inset + 60px;
             padding-bottom: root.bottom-inset + (PageState.selecting ? 104px : 24px);
@@ -779,7 +779,7 @@ export component ReadPageScreen inherits Page {
         dismissed => { PageState.picking-cats = false; }
         Flickable {
             height: min(root.height * 0.4, list.preferred-height);
-            content-height: list.preferred-height;
+            content-width: self.width; content-height: list.preferred-height;
             list := VerticalLayout {
                 for c[i] in PageState.cats: Rectangle {
                     height: 48px;
@@ -898,7 +898,7 @@ export component BookSearchScreen inherits Page {
         }
         if BookSearchState.results.length > 0: Flickable {
             vertical-stretch: 1;
-            content-height: rl.preferred-height;
+            content-width: self.width; content-height: rl.preferred-height;
             rl := VerticalLayout {
                 padding-bottom: root.bottom-inset + 64px;
                 for r[i] in BookSearchState.results: Rectangle {
@@ -983,7 +983,7 @@ export component FindScreen inherits Page {
         }
         if FindState.results.length > 0: Flickable {
             vertical-stretch: 1;
-            content-height: fl.preferred-height;
+            content-width: self.width; content-height: fl.preferred-height;
             fl := VerticalLayout {
                 padding-bottom: root.bottom-inset + (FindState.moving ? 24px : 64px);
                 for r[i] in FindState.results: ThumbRow { r: r; clicked => { FindState.pick(i); } }

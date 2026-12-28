@@ -204,7 +204,7 @@ export component DownloadsScreen inherits Page {
         }
         fl := Flickable {
             vertical-stretch: 1;
-            content-height: col.preferred-height;
+            content-width: self.width; content-height: col.preferred-height;
             col := VerticalLayout {
                 padding-bottom: root.bottom-inset + 24px;
                 // Storage card

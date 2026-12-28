@@ -88,7 +88,7 @@ component Row inherits Rectangle {
     tail := Label { visible: false; text: r.kind == "action" ? r.action : r.value; font-size: Type.label-large; }
     m1 := Label { visible: false; width: root.text-width; text: r.title; font-size: r.kind == "note" ? Type.body-medium : Type.body-large; wrap: word-wrap; }
     m2 := Label { visible: false; width: root.text-width; text: r.sub; font-size: Type.body-medium; wrap: word-wrap; }
-    min-height: r.kind == "logo" ? 176px : r.kind == "empty" ? 300px : r.kind == "big" ? 88px : r.kind == "tiles" ? (r.title == "" ? 134px : 168px) : r.kind == "foot" ? 64px : r.kind == "note" ? m1.preferred-height + 14px : r.kind == "header" ? (r.title == "" ? 16px : 48px) : r.sub == "" ? max(56px, m1.preferred-height + 24px) : max(72px, m1.preferred-height + m2.preferred-height + 24px);
+    min-height: r.kind == "logo" ? 176px : r.kind == "empty" ? 300px : r.kind == "big" ? (root.width < 330px ? 100px : 88px) : r.kind == "tiles" ? (r.title == "" ? 134px : 168px) : r.kind == "foot" ? 64px : r.kind == "note" ? m1.preferred-height + 14px : r.kind == "header" ? (r.title == "" ? 16px : 48px) : r.sub == "" ? max(56px, m1.preferred-height + 24px) : max(72px, m1.preferred-height + m2.preferred-height + 24px);
     if root.r.kind == "tiles": VerticalLayout {
         padding-left: 16px;
         padding-right: 16px;
@@ -102,7 +102,7 @@ component Row inherits Rectangle {
     }
     if root.r.kind == "big": Rectangle {
         x: 16px; y: 8px;
-        width: parent.width - 32px; height: 72px;
+        width: parent.width - 32px; height: parent.height - 16px;
         border-radius: 24px;
         background: @linear-gradient(110deg, Theme.vivid 0%, Theme.vivid2 100%);
         StateLayer { border-radius: 24px; pressed: bta.pressed; tint: Theme.on-vivid; }
@@ -111,12 +111,12 @@ component Row inherits Rectangle {
             padding-left: 16px;
             padding-right: 16px;
             spacing: 14px;
-            Rectangle { width: 42px; height: 42px; y: 15px; border-radius: 21px; background: Theme.on-vivid.with-alpha(0.18); Image { source: root.r.icon; width: 26px; height: 26px; colorize: Theme.on-vivid; } }
+            Rectangle { width: 42px; height: 42px; y: (parent.height - self.height) / 2; border-radius: 21px; background: Theme.on-vivid.with-alpha(0.18); Image { source: root.r.icon; width: 26px; height: 26px; colorize: Theme.on-vivid; } }
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
                 Label { text: root.r.title; font-family: Theme.display; font-weight: Type.bold; font-size: 19px; color: Theme.on-vivid; }
-                Label { text: root.r.sub; font-size: 12.5px; color: Theme.on-vivid.with-alpha(0.88); wrap: word-wrap; max-height: 32px; overflow: elide; }
+                Label { text: root.r.sub; font-size: 12.5px; color: Theme.on-vivid.with-alpha(0.88); wrap: word-wrap; max-height: 46px; overflow: elide; }
             }
         }
     }
@@ -243,7 +243,7 @@ export component SettingsScreen inherits Page {
             init => { self.content-y = Places.at("set:" + SettingsState.page); }
             changed content-y => { Places.keep("set:" + SettingsState.page, self.content-y); }
             vertical-stretch: 1;
-            content-height: col.preferred-height;
+            content-width: self.width; content-height: col.preferred-height;
             col := VerticalLayout {
                 padding-bottom: root.bottom-inset + 24px;
                 for x in SettingsState.rows: Row {

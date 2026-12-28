@@ -22,7 +22,7 @@ export component ReportScreen inherits Page {
         TopBar { title: "Something wrong?"; top-inset: root.top-inset; back: true; back-clicked => { ReportState.close(); } }
         Flickable {
             vertical-stretch: 1;
-            content-height: c.preferred-height;
+            content-width: self.width; content-height: c.preferred-height;
             c := VerticalLayout {
                 padding: 20px; padding-top: 4px; padding-bottom: root.bottom-inset + 24px;
                 spacing: 16px;

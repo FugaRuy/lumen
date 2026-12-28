@@ -225,7 +225,7 @@ export component AddScreen inherits Page {
             }
             if AddState.picks.length > 1: Flickable {
                 vertical-stretch: 1;
-                content-height: list.preferred-height;
+                content-width: self.width; content-height: list.preferred-height;
                 list := VerticalLayout {
                     for p[i] in AddState.picks: PickRow { pick: p; toggle => { AddState.toggle(i); } }
                 }

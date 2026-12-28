@@ -729,7 +729,7 @@ component AskPart inherits Rectangle {
     Flickable {
         y: 0;
         height: parent.height - 76px;
-        content-height: ask.preferred-height;
+        content-width: self.width; content-height: ask.preferred-height;
         ask := VerticalLayout {
             width: root.width;
             padding-left: 16px;
@@ -973,7 +973,7 @@ export component MusicPageScreen inherits Page {
         if MusicPage.shelves.length == 0: EmptyState { vertical-stretch: 1; visible: !MusicPage.loading; icon: Icons.music-note; title: MusicPage.note; body: ""; }
         if MusicPage.shelves.length > 0: pg := Flickable {
             vertical-stretch: 1;
-            content-height: col.preferred-height;
+            content-width: self.width; content-height: col.preferred-height;
             col := VerticalLayout {
                 width: root.width;
                 padding-bottom: root.bottom-inset + 28px;
@@ -1004,7 +1004,7 @@ export component ListScreen inherits Page {
     changed sorting => { if root.sorting { fl.content-y = max(min(fl.content-y, root.top-inset + 64px - rows.y), min(0px, fl.height - fl.content-height)); } }
     fl := Flickable {
         interactive: sorter.from < 0;
-        content-height: col.preferred-height;
+        content-width: self.width; content-height: col.preferred-height;
         col := VerticalLayout {
             width: root.width;
             padding-top: root.top-inset + 60px;
@@ -1165,7 +1165,7 @@ export component MusicSearchScreen inherits Page {
             // The last few searches, then the moods.
             property <length> top: Past.music.length > 0 ? 48px + min(5, Past.music.length) * 48px + 8px : 0px;
             vertical-stretch: 1;
-            content-height: self.top + 56px + ceil(MusicSearchState.browse.length / 2) * 76px + root.bottom-inset + 24px;
+            content-width: self.width; content-height: self.top + 56px + ceil(MusicSearchState.browse.length / 2) * 76px + root.bottom-inset + 24px;
             if Past.music.length > 0: Head { y: 0; text: "Searched before"; TextButton { text: "Clear"; clicked => { Past.clear("music"); } } }
             for q[i] in Past.music: Rectangle {
                 visible: i < 5;
@@ -1192,7 +1192,7 @@ export component MusicSearchScreen inherits Page {
         }
         if MusicSearchState.results.length > 0: Flickable {
             vertical-stretch: 1;
-            content-height: rl.preferred-height;
+            content-width: self.width; content-height: rl.preferred-height;
             rl := VerticalLayout {
                 width: root.width;
                 padding-bottom: root.bottom-inset + 64px;
@@ -1234,8 +1234,8 @@ export component MusicSearchScreen inherits Page {
 /// The small player above the bottom bar, in the colours of the cover. Swipe it sideways for the next or previous song.
 export component MiniPlayer inherits Rectangle {
     height: Room.mini;
-    property <length> h: Room.low ? 48px : 60px;
-    property <length> art: Room.low ? 34px : 44px;
+    property <length> h: Room.short ? 48px : 60px;
+    property <length> art: Room.short ? 34px : 44px;
     property <length> pushed: ta.pressed && abs(ta.mouse-x - ta.pressed-x) > 12px ? ta.mouse-x - ta.pressed-x : 0px;
     card := Rectangle {
         x: 8px + root.pushed * 0.5;
@@ -1295,7 +1295,7 @@ export component MiniPlayer inherits Rectangle {
 export component QueueList inherits Rectangle {
     clip: true;
     ql := Flickable {
-        content-height: NowState.queue.length * 66px + (NowState.can-go-on ? 84px : 8px);
+        content-width: self.width; content-height: NowState.queue.length * 66px + (NowState.can-go-on ? 84px : 8px);
         content-y: -max(0, NowState.index - 1) * 66px;
         interactive: sorter.from < 0;
         for block in ceil(NowState.queue.length / 12): Rectangle {
@@ -1609,7 +1609,9 @@ export component FullPlayer inherits Rectangle {
     }
     TouchArea { }
     // On its side: the cover (or the queue, or the lyrics) left, the buttons right.
-    property <bool> wide: root.width > root.height;
+    property <bool> wide: root.width > root.height && root.width >= 560px;
+    property <bool> strip: !root.wide && root.height < 340px;     // a third of the screen: only what you need most
+    property <length> dot: root.strip ? 60px : 84px;
     property <length> half: root.wide ? root.width * 0.44 : root.width;
 
     // The cover fills the room: blurred, and darker towards the buttons.
@@ -1659,7 +1661,9 @@ export component FullPlayer inherits Rectangle {
                     property <length> most: min(parent.width - 48px, parent.height - 24px);
                     property <float> near: NowState.playing ? 1 : 0.88;
                     animate near { duration: 450ms; easing: cubic-bezier(0.2, 0, 0, 1); }
-                    width: self.most * self.near;
+                    // (hardly any room, as in the small pop-up window: nothing rather than a dot)
+                    visible: self.most > 60px;
+                    width: max(0px, self.most * self.near);
                     height: self.width;
                     border-radius: 24px;
                     background: Theme.surface;
@@ -1683,18 +1687,18 @@ export component FullPlayer inherits Rectangle {
         x: root.wide ? root.half : 0;
         width: root.width - self.x;
         height: self.preferred-height;
-        y: root.wide ? max(mid.y, (root.height - self.height) / 2 + 12px) : root.height - self.height - root.bottom-inset - 16px;
+        y: root.wide ? max(mid.y, (root.height - self.height) / 2 + 12px) : root.height - self.height - root.bottom-inset - (root.strip ? 6px : 16px);
         // Title / artist
         HorizontalLayout {
             vertical-stretch: 0;
             padding-left: 24px;
             padding-right: 12px;
-            padding-top: 16px;
+            padding-top: root.strip ? 0px : 16px;
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
                 spacing: 2px;
-                Display { text: NowState.title; font-size: 25px; overflow: elide; }
+                Display { text: NowState.title; font-size: root.strip ? 20px : 25px; overflow: elide; }
                 Label {
                     text: NowState.artist; font-size: 17px; color: Theme.primary; overflow: elide;
                     if !NowState.talk: TouchArea { clicked => { NowState.open-artist(); } }
@@ -1722,13 +1726,13 @@ export component FullPlayer inherits Rectangle {
             padding-right: 12px;
             padding-top: 4px;
             alignment: space-between;
-            if NowState.talk: IconButton { icon: Icons.replay-10; icon-size: 28px; ink: Theme.on-surface; y: 18px; clicked => { NowState.skip(-10); } }
-            if !NowState.talk: IconButton { icon: Icons.shuffle; icon-size: 26px; ink: NowState.shuffle ? Theme.primary : Theme.on-surface-variant; y: 18px; clicked => { NowState.toggle-shuffle(); } }
-            IconButton { icon: Icons.skip-previous-fill; ink: Theme.on-surface; size: root.width < 340px ? 52px : 64px; icon-size: root.width < 340px ? 38px : 42px; y: (84px - self.height) / 2; clicked => { NowState.previous(); } }
+            if NowState.talk: IconButton { icon: Icons.replay-10; icon-size: 28px; ink: Theme.on-surface; y: (root.dot - 48px) / 2; clicked => { NowState.skip(-10); } }
+            if !NowState.talk: IconButton { icon: Icons.shuffle; icon-size: 26px; ink: NowState.shuffle ? Theme.primary : Theme.on-surface-variant; y: (root.dot - 48px) / 2; clicked => { NowState.toggle-shuffle(); } }
+            IconButton { icon: Icons.skip-previous-fill; ink: Theme.on-surface; size: root.width < 340px || root.strip ? 52px : 64px; icon-size: root.width < 340px ? 38px : 42px; y: (root.dot - self.height) / 2; clicked => { NowState.previous(); } }
             // Round while it's paused, square with soft corners while it plays.
             Rectangle {
-                width: 84px; height: 84px;
-                border-radius: NowState.playing ? 28px : 42px;
+                width: root.dot; height: root.dot;
+                border-radius: root.dot / (NowState.playing ? 3 : 2);
                 animate border-radius { duration: Theme.medium; easing: cubic-bezier(0.2, 0, 0, 1); }
                 background: Theme.primary;
                 StateLayer { border-radius: parent.border-radius; pressed: pta.pressed; tint: Theme.on-primary; }
@@ -1736,12 +1740,12 @@ export component FullPlayer inherits Rectangle {
                 if !NowState.loading: Image { source: NowState.playing ? Icons.pause-fill : Icons.play-arrow-fill; width: 46px; height: 46px; colorize: Theme.on-primary; }
                 if NowState.loading: Rectangle { width: 40px; height: 4px; LinearProgress { width: parent.width; track: Theme.on-primary.with-alpha(0.25); ink: Theme.on-primary; } }
             }
-            IconButton { icon: Icons.skip-next-fill; ink: Theme.on-surface; size: root.width < 340px ? 52px : 64px; icon-size: root.width < 340px ? 38px : 42px; y: (84px - self.height) / 2; clicked => { NowState.next(); } }
-            if NowState.talk: IconButton { icon: Icons.forward-30; icon-size: 28px; ink: Theme.on-surface; y: 18px; clicked => { NowState.skip(30); } }
-            if !NowState.talk: IconButton { icon: NowState.repeat == 2 ? Icons.repeat-one : Icons.repeat; icon-size: 26px; ink: NowState.repeat > 0 ? Theme.primary : Theme.on-surface-variant; y: 18px; clicked => { NowState.cycle-repeat(); } }
+            IconButton { icon: Icons.skip-next-fill; ink: Theme.on-surface; size: root.width < 340px || root.strip ? 52px : 64px; icon-size: root.width < 340px ? 38px : 42px; y: (root.dot - self.height) / 2; clicked => { NowState.next(); } }
+            if NowState.talk: IconButton { icon: Icons.forward-30; icon-size: 28px; ink: Theme.on-surface; y: (root.dot - 48px) / 2; clicked => { NowState.skip(30); } }
+            if !NowState.talk: IconButton { icon: NowState.repeat == 2 ? Icons.repeat-one : Icons.repeat; icon-size: 26px; ink: NowState.repeat > 0 ? Theme.primary : Theme.on-surface-variant; y: (root.dot - 48px) / 2; clicked => { NowState.cycle-repeat(); } }
         }
         // Bottom row: queue · lyrics (or speed) · sleep timer
-        HorizontalLayout {
+        if !root.strip: HorizontalLayout {
             vertical-stretch: 0;
             padding-top: 18px;
             padding-left: 20px;
@@ -1886,7 +1890,7 @@ export component SongSheet inherits Rectangle {
         }
         Flickable {
             y: top.preferred-height; width: 100%; height: parent.height - self.y;
-            content-height: list.preferred-height + 8px + root.bottom-inset;
+            content-width: self.width; content-height: list.preferred-height + 8px + root.bottom-inset;
             list := VerticalLayout {
                 y: 0; height: self.preferred-height;
                 if !SongMenu.picking: VerticalLayout {

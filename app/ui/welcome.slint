@@ -52,7 +52,7 @@ export component WelcomeScreen inherits Page {
     if WelcomeState.back: VerticalLayout {
         Flickable {
             vertical-stretch: 1;
-            content-height: l.preferred-height;
+            content-width: self.width; content-height: l.preferred-height;
             l := VerticalLayout {
                 padding: 24px; padding-top: root.top-inset + 32px; padding-bottom: 16px;
                 spacing: 10px;

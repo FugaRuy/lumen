@@ -395,7 +395,7 @@ export component YtPageScreen inherits Page {
         // suggestions while typing
         if YtPage.typing && YtPage.suggestions.length > 0: Flickable {
             vertical-stretch: 1;
-            content-height: sl.preferred-height;
+            content-width: self.width; content-height: sl.preferred-height;
             sl := VerticalLayout {
                 for s in YtPage.suggestions: Rectangle {
                     height: 52px;
@@ -552,7 +552,7 @@ component Comments inherits Page {
         if YtWatch.comments.length == 0 && !YtWatch.comments-busy: EmptyState { vertical-stretch: 1; icon: Icons.comment; title: YtWatch.comments-note != "" ? YtWatch.comments-note : "No comments"; }
         cf := Flickable {
             vertical-stretch: YtWatch.comments.length > 0 ? 1 : 0;
-            content-height: cc.preferred-height;
+            content-width: self.width; content-height: cc.preferred-height;
             changed content-y => { if -self.content-y + self.height > self.content-height - 900px { YtWatch.more-comments(); } }
             cc := VerticalLayout {
                 x: 0; y: 0; height: self.preferred-height;
@@ -570,7 +570,7 @@ export component YtWatchPanel inherits Page {
     TouchArea { }
     property <image> no-icon;
     wf := Flickable {
-        content-height: wcol.preferred-height;
+        content-width: self.width; content-height: wcol.preferred-height;
         changed content-y => { YtWatch.scrolled(Math.floor(max(0, -self.content-y - 300px) / 106px)); }
         wcol := VerticalLayout {
         width: wf.width;

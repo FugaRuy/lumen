@@ -70,7 +70,7 @@ export component ListenScreen inherits Rectangle {
     property <bool> book: NowState.kind == "book";
     property <bool> several: NowState.queue.length > 1 || NowState.chapters > 1;
     // On its side: what it is on the left, the buttons on the right.
-    property <bool> wide: root.width > root.height;
+    property <bool> wide: root.width > root.height && root.width >= 560px;
     property <length> half: root.wide ? root.width * 0.46 : root.width;
     property <length> head: root.wide ? max(8px, root.top-inset / 2) : root.top-inset;
     background: Theme.surface;

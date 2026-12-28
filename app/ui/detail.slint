@@ -1,7 +1,7 @@
 // A show, movie, channel or podcast: cover, Play/Continue, Download all, follow, seasons, episodes.
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Places, TextField, HoldArea, IconButton, GetButton, Lines, Label, StateLayer, FilledButton, Chip, OutlinedButton, LinearProgress, Dialog, Page, SpaceState } from "components.slint";
+import { Room, Places, TextField, HoldArea, IconButton, GetButton, Lines, Label, StateLayer, FilledButton, Chip, OutlinedButton, LinearProgress, Dialog, Page, SpaceState } from "components.slint";
 
 /// Something else with the same story.
 export struct StoryCard { title: string, sub: string, kind: string, image: image, has-image: bool }
@@ -257,7 +257,10 @@ export component DetailScreen inherits Page {
     in property <length> top-inset;
     in property <length> bottom-inset;
     light: 0;   // the title's own picture is at the top
-    property <length> header: 220px + root.top-inset;
+    // (in split screen and on its side: smaller, so that Play is there without scrolling)
+    property <length> header: (Room.short ? 128px : 220px) + root.top-inset;
+    property <length> cover-h: Room.short ? 120px : DetailState.square ? 132px : 180px;
+    property <length> over: Room.short ? 72px : DetailState.square ? 80px : 120px;     // how much of it lies over the picture
     TouchArea { } // nothing under this page reacts
     property <int> opened: DetailState.opened;
     changed opened => { fl.content-y = 0; }
@@ -273,7 +276,7 @@ export component DetailScreen inherits Page {
             padding-bottom: root.bottom-inset + 16px;
             // Header: backdrop (the cover, darkened) with the poster and title over it.
             Rectangle {
-                height: root.header + 72px;
+                height: root.header + (Room.short ? 56px : 72px);
                 Rectangle {
                     height: root.header;
                     y: 0;
@@ -283,13 +286,13 @@ export component DetailScreen inherits Page {
                     Rectangle { background: @linear-gradient(180deg, #00000066 0%, #00000000 40%, Theme.surface 100%); }
                 }
                 HorizontalLayout {
-                    y: root.header - (DetailState.square ? 80px : 120px);
-                    height: DetailState.square ? 132px : 180px;
+                    y: root.header - root.over;
+                    height: root.cover-h;
                     padding-left: Theme.margin;
                     padding-right: Theme.margin;
                     spacing: 16px;
                     Rectangle {
-                        width: DetailState.square ? 132px : 120px;
+                        width: DetailState.square ? root.cover-h : root.cover-h * 2 / 3;
                         height: parent.height;
                         border-radius: 18px;
                         clip: true;
@@ -303,7 +306,7 @@ export component DetailScreen inherits Page {
                         alignment: end;
                         padding-bottom: 8px;
                         spacing: 4px;
-                        Lines { text: DetailState.title; font-family: Theme.display; font-weight: Type.bold; font-size: 26px; most: 96px; }
+                        Lines { text: DetailState.title; font-family: Theme.display; font-weight: Type.bold; font-size: 26px; most: Room.short ? 64px : 96px; }
                         Label { text: DetailState.sub; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; }
                     }
                 }
@@ -314,7 +317,7 @@ export component DetailScreen inherits Page {
                 padding-right: Theme.margin;
                 padding-top: 12px;
                 spacing: 8px;
-                FilledButton { big: true; text: DetailState.resume-label; icon: Icons.play-arrow-fill; horizontal-stretch: 1; min-width: root.width < 350px ? 0px : 100px; clicked => { DetailState.play-resume(); } }
+                FilledButton { big: true; text: DetailState.resume-label; icon: Icons.play-arrow-fill; snug: root.width < 350px; horizontal-stretch: 1; min-width: root.width < 350px ? 0px : 100px; clicked => { DetailState.play-resume(); } }
                 FilledButton {
                     big: true;
                     min-width: root.width < 350px ? 64px : 120px;    // (the room is for the words of the one before it)
@@ -449,7 +452,7 @@ export component DetailScreen inherits Page {
 
     // Scrolled past the picture: a bar with the name, so nothing runs under the buttons.
     // (first the bar, before the big name goes under it; its own name once the big one is gone: never two on top of each other)
-    property <float> past: clamp((-fl.content-y - (root.header - root.top-inset - 128px)) / 34px, 0, 1);
+    property <float> past: clamp((-fl.content-y - max(8px, root.header - root.top-inset - 128px)) / 34px, 0, 1);
     property <float> named: clamp((-fl.content-y - (root.header - root.top-inset - 44px)) / 24px, 0, 1);
     if root.past > 0: Rectangle {
         y: 0; height: root.top-inset + 56px;
@@ -540,7 +543,7 @@ export component DetailScreen inherits Page {
                 }
                 Flickable {
                     vertical-stretch: 1;
-                    content-height: slist.preferred-height;
+                    content-width: self.width; content-height: slist.preferred-height;
                     slist := VerticalLayout {
                         padding-bottom: root.bottom-inset + 16px;
                         SourceList { }

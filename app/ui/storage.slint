@@ -85,7 +85,7 @@ export component StorageScreen inherits Page {
         if StorageState.loading: LinearProgress { }
         Flickable {
             vertical-stretch: 1;
-            content-height: col.preferred-height;
+            content-width: self.width; content-height: col.preferred-height;
             col := VerticalLayout {
                 padding-bottom: root.bottom-inset + 16px;
                 // Disk bar: Lumen's share in primary, the rest of the used space dimmer.
@@ -174,7 +174,7 @@ export component StorageScreen inherits Page {
             }
             hf := Flickable {
                 vertical-stretch: 1;
-                content-height: hc.preferred-height;
+                content-width: self.width; content-height: hc.preferred-height;
                 hc := VerticalLayout {
                     padding-bottom: root.bottom-inset + 24px;
                     HorizontalLayout { padding-left: 16px; Label { text: StorageState.kind-line; height: 36px; font-size: Type.body-medium; color: Theme.on-surface-variant; vertical-alignment: center; } }

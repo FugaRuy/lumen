@@ -146,7 +146,7 @@ export component PlayPanel inherits Rectangle {
 
     card := Rectangle {
         width: root.card-w;
-        height: root.beside ? root.height - 16px : min(root.height * 0.74, root.wants);
+        height: root.beside ? root.height - 16px : min(root.height < 480px ? root.height - 40px : root.height * 0.74, root.wants);
         x: root.beside ? root.width - (self.width + 8px + root.side-inset) * root.there : (root.width - self.width) / 2;
         y: root.beside ? 8px : root.height - self.height * root.there;
         animate height { duration: 200ms; easing: ease-out; }
@@ -190,7 +190,7 @@ export component PlayPanel inherits Rectangle {
             changed height => { self.place(); }
             flicked => { self.moved = true; }
             y: 64px; height: parent.height - 64px;
-            content-height: (root.tiles ? ceil(PanelState.rows.length / 3) * root.tile-h : list.preferred-height) + root.bottom-inset + 12px;
+            content-width: self.width; content-height: (root.tiles ? ceil(PanelState.rows.length / 3) * root.tile-h : list.preferred-height) + root.bottom-inset + 12px;
             if root.tiles: Rectangle {
                 x: 10px; y: 0; width: root.card-w - 20px;
                 for t[i] in PanelState.rows: Tile {

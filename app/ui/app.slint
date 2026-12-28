@@ -202,7 +202,12 @@ export component AppWindow inherits Window {
     // The phone on its side: the tabs are at the left then.
     property <bool> sideways: root.width > root.height && root.height < 520px;
     changed sideways => { Room.low = root.sideways; }
-    init => { Room.low = root.sideways; }
+    // Split screen, or the small pop-up window: everything that repeats is lower, so there's room for what you came for.
+    property <bool> short: root.sideways || root.height < 480px;
+    changed short => { Room.short = root.short; }
+    property <bool> squat: root.sideways && root.width < 560px;
+    changed squat => { Room.squat = root.squat; }
+    init => { Room.low = root.sideways; Room.short = root.short; Room.squat = root.squat; }
     property <length> mini: root.tv-bar ? 68px : Room.mini;
     // (the order Ruy asked for; app/src/lib.rs has the numbers)
     property <[NavDest]> tabs: [
@@ -214,7 +219,7 @@ export component AppWindow inherits Window {
     ];
 
     // (behind the bottom bar: see there)
-    Warm { x: 0; y: root.height - root.bottom - 64px; width: 100%; height: 64px; soft: Art.glow; solid: Art.solid; ready: !PlayerState.open && !WelcomeState.open; }
+    Warm { x: 0; y: root.height - root.bottom - (root.short ? 46px : 64px); width: 100%; height: root.short ? 46px : 64px; soft: Art.glow; solid: Art.solid; ready: !PlayerState.open && !WelcomeState.open; }
 
     // A page over the tabs covers all of it: the tab underneath stays as it is, but isn't drawn. (It was, for every picture
     // while you scrolled the page: twice the work for the phone.)
@@ -471,7 +476,7 @@ export component AppWindow inherits Window {
         x: 16px;
         width: parent.width - 32px;
         // (in the music player it stands above the title: the buttons stay free)
-        y: NowState.full && !PlayerState.open && NowState.kind == "" && NowState.low-top > 0px && !SongMenu.open ? NowState.low-top + 8px - self.height : parent.height - root.bottom - 64px - 8px - self.height;
+        y: NowState.full && !PlayerState.open && NowState.kind == "" && NowState.low-top > 0px && !SongMenu.open ? NowState.low-top + 8px - self.height : parent.height - root.bottom - (root.short ? 46px : 64px) - 8px - self.height;
         height: max(48px, tl.preferred-height + 28px);
         border-radius: Theme.corner-l;
         background: Theme.inverse-surface;

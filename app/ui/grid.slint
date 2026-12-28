@@ -37,7 +37,7 @@ export component GridScreen inherits Page {
         }
         if GridState.cards.length > 0: fl := Flickable {
             vertical-stretch: 1;
-            content-height: ceil(GridState.cards.length / root.cols) * root.cell-h + root.bottom-inset + 8px;
+            content-width: self.width; content-height: ceil(GridState.cards.length / root.cols) * root.cell-h + root.bottom-inset + 8px;
             // (only the rows on the screen exist)
             property <int> slots: ceil(max(1px, self.height) / root.cell-h) + 2;
             property <int> passed: max(0, floor((-self.content-y - 8px) / root.cell-h));

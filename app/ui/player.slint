@@ -25,8 +25,9 @@ component PillButton inherits Rectangle {
     in property <image> icon;
     in property <string> text;
     in property <bool> on;
+    in property <length> wide: 46px;
     callback clicked;
-    width: root.text != "" ? max(46px, word.preferred-width + 24px) : 46px;
+    width: root.text != "" ? max(root.wide, word.preferred-width + (root.wide < 46px ? 14px : 24px)) : root.wide;
     Rectangle { width: parent.width - 4px; height: 40px; border-radius: 20px; background: root.on ? Theme.primary : transparent; StateLayer { border-radius: 20px; pressed: a.pressed; tint: #ffffff; } }
     if root.text == "": Image { source: root.icon; width: 23px; height: 23px; colorize: root.on ? Theme.on-primary : #ffffff; }
     word := Text { visible: root.text != ""; text: root.text; font-family: Theme.font; font-size: 14px; font-weight: Type.medium; color: root.on ? Theme.on-primary : #ffffff; }
@@ -221,9 +222,11 @@ component Player inherits Rectangle {
     callback open-elsewhere();
 
     property <bool> wide: root.width > root.height && !root.compact;
+    property <bool> strip: root.wide && root.width < 560px;     // a third of the screen: no room for the time, or two groups next to each other
     /// The small window over other apps: only the picture.
     property <bool> tiny: !root.compact && (root.height < 230px || root.width < 230px);
     property <length> edge: (root.compact ? 12px : root.wide ? 28px : 18px) + root.side-inset;
+    property <length> knob: root.width < 330px ? 41px : 46px;     // (the two groups at the bottom, in a very narrow window)
     property <bool> sliding: root.seek-preview >= 0;
     property <bool> show: root.controls && PlayerState.sheet == "" && !PlayerState.sync && !root.locked && root.error == "" && !root.tiny;
     // (they come and go softly)
@@ -327,7 +330,7 @@ component Player inherits Rectangle {
                 Label { text: root.title; color: #ffffff; font-family: Theme.display; font-weight: Type.bold; font-size: root.wide ? 20px : 18px; overflow: elide; }
                 if root.subtitle != "": Label { text: root.subtitle; color: #ffffffb8; font-size: 13px; overflow: elide; }
             }
-            if root.wide: VerticalLayout {
+            if root.wide && !root.strip: VerticalLayout {
                 alignment: center; padding-right: 14px; padding-left: 12px;
                 Label { text: PlayerState.clock + "   " + PlayerState.battery; color: #ffffffd0; font-size: 13px; font-weight: Type.medium; }
             }
@@ -342,14 +345,14 @@ component Player inherits Rectangle {
         // ---- the middle ----
         if !root.sliding: HorizontalLayout {
             // (sideways a little higher: two lines of subtitles fit between these and the bar)
-            y: (parent.height - self.height) / 2 - (root.wide ? 26px : root.compact ? 4px : 0px);
+            y: root.strip ? (root.top-inset + 56px + parent.height - root.foot - self.height) / 2 : (parent.height - self.height) / 2 - (root.compact ? 4px : root.wide || root.height < 480px ? 26px : 0px);
             height: 84px;
             alignment: center;
-            spacing: root.wide ? 34px : root.compact ? 24px : max(0px, min(10px, (root.width - 306px) / 4));
+            spacing: root.strip ? max(0px, min(20px, (root.width - 320px) / 4)) : root.wide ? 34px : root.compact ? 24px : max(0px, min(10px, (root.width - 306px) / 4));
             if !root.compact && (root.has-prev || root.has-next): VerticalLayout { alignment: center; Sign { opacity: root.has-prev ? 1 : 0.3; size: 34px; icon: Icons.skip-previous-fill; clicked => { if root.has-prev { root.prev(); } } } }
             VerticalLayout { alignment: center; Sign { size: root.compact ? 32px : 38px; icon: Icons.replay-10; clicked => { root.skip(-10); } } }
             VerticalLayout { alignment: center; Rectangle {
-                width: root.compact ? 60px : 78px; height: self.width;
+                width: root.compact || root.strip ? 60px : 78px; height: self.width;
                 if !root.loading: PlayButton { size: parent.width; paused: root.paused; again: PlayerState.ended; clicked => { root.toggle-play(); } }
             } }
             VerticalLayout { alignment: center; Sign { size: root.compact ? 32px : 38px; icon: Icons.forward-10; clicked => { root.skip(10); } } }
@@ -358,7 +361,7 @@ component Player inherits Rectangle {
 
         // ---- the bottom ----
         // The chapter you're in, and when it's over.
-        if !root.compact && !root.sliding && (root.wide || !(root.show-next-card && root.has-next)): HorizontalLayout {   // (upright, "Up next" lies there)
+        if !root.compact && !root.sliding && !root.strip && (root.wide || !(root.show-next-card && root.has-next)): HorizontalLayout {   // (upright, "Up next" lies there)
             y: parent.height - root.foot - 26px; height: 34px;
             padding-left: root.edge - 2px; padding-right: root.edge;
             spacing: 12px;
@@ -405,18 +408,19 @@ component Player inherits Rectangle {
         if !root.compact: HorizontalLayout {
             y: parent.height - root.bottom-inset - (root.wide ? 14px : 18px) - 46px;
             height: 46px;
+            spacing: 4px;
             padding-left: root.edge - 6px; padding-right: root.edge - 6px;
             Pill {
-                PillButton { icon: Icons.lock-open; clicked => { root.toggle-lock(); } }
-                if PlayerState.cast-name == "": PillButton { icon: Icons.fit-screen; clicked => { root.cycle-aspect(); } }
-                if PlayerState.cast-name == "": PillButton { text: root.speed-label; clicked => { root.open("speed"); } }
+                PillButton { wide: root.knob; icon: Icons.lock-open; clicked => { root.toggle-lock(); } }
+                if PlayerState.cast-name == "": PillButton { wide: root.knob; icon: Icons.fit-screen; clicked => { root.cycle-aspect(); } }
+                if PlayerState.cast-name == "": PillButton { wide: root.knob; text: root.speed-label; clicked => { root.open("speed"); } }
             }
             Rectangle { horizontal-stretch: 1; }
             Pill {
-                if PlayerState.has-episodes: PillButton { icon: Icons.video-library; clicked => { root.open("episodes"); } }
-                if PlayerState.cast-name == "": PillButton { icon: Icons.pip; clicked => { root.pip(); } }
-                if !PlayerState.can-shrink: PillButton { icon: Icons.screen-rotation; clicked => { root.rotate(); } }
-                if PlayerState.can-shrink: PillButton { icon: Icons.fullscreen-exit; clicked => { root.fullscreen(); } }
+                if PlayerState.has-episodes: PillButton { wide: root.knob; icon: Icons.video-library; clicked => { root.open("episodes"); } }
+                if PlayerState.cast-name == "": PillButton { wide: root.knob; icon: Icons.pip; clicked => { root.pip(); } }
+                if !PlayerState.can-shrink: PillButton { wide: root.knob; icon: Icons.screen-rotation; clicked => { root.rotate(); } }
+                if PlayerState.can-shrink: PillButton { wide: root.knob; icon: Icons.fullscreen-exit; clicked => { root.fullscreen(); } }
             }
         }
     }
@@ -797,7 +801,7 @@ export component PlayerScreen inherits Rectangle {
     if PlayerState.page: Rectangle { y: 0; height: root.top-inset; background: #000000; }
     @children
     if PlayerState.sync: SyncPanel {
-        beside: root.width > root.height;
+        beside: root.width > root.height && root.width >= 560px;
         width: self.beside ? min(392px, root.width * 0.52) : min(root.width, 560px);
         height: self.beside ? root.height - 16px : self.wants;
         x: self.beside ? root.width - self.width - 8px - root.side-inset : (root.width - self.width) / 2;
@@ -806,7 +810,7 @@ export component PlayerScreen inherits Rectangle {
     }
     // "Make a clip": under the picture, or beside it when the phone is sideways
     if ClipState.open: ClipPanel {
-        beside: root.width > root.height;
+        beside: root.width > root.height && root.width >= 560px;
         width: self.beside ? min(400px, root.width * 0.48) + root.side-inset : min(root.width, 560px);
         height: self.beside ? root.height : min(self.wants, root.height - root.top-inset);
         x: self.beside ? root.width - self.width : (root.width - self.width) / 2;
@@ -817,13 +821,13 @@ export component PlayerScreen inherits Rectangle {
         changed width => { ClipState.wide = self.width; }
         init => { ClipState.high = self.height; ClipState.wide = self.width; }
     }
-    if PlayerState.sheet != "": PlayPanel { width: 100%; height: 100%; clear: !PlayerState.page && (PlayerState.sheet == "sub" || PlayerState.sheet == "audio" || PlayerState.sheet == "look" || PlayerState.sheet == "picture"); beside: root.width > root.height; bottom-inset: root.bottom-inset; side-inset: root.side-inset; }
+    if PlayerState.sheet != "": PlayPanel { width: 100%; height: 100%; clear: !PlayerState.page && (PlayerState.sheet == "sub" || PlayerState.sheet == "audio" || PlayerState.sheet == "look" || PlayerState.sheet == "picture"); beside: root.width > root.height && root.width >= 560px; bottom-inset: root.bottom-inset; side-inset: root.side-inset; }
 }
 
 /// The video that plays on while you look around: tap or push it up for the whole page, push it down to stop it.
 export component SmallVideo inherits Rectangle {
     height: Room.mini;
-    property <length> h: Room.low ? 48px : 60px;
+    property <length> h: Room.short ? 48px : 60px;
     property <length> pushed: ta.pressed ? ta.mouse-y - ta.pressed-y : 0px;
     card := Rectangle {
         x: 8px;

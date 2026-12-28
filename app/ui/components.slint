@@ -279,6 +279,7 @@ export component Scroller inherits Flickable {
     changed place => { self.content-y = Places.at(root.place); }
     changed content-y => { Tops.at = self.content-y > -4px; Places.keep(root.place, self.content-y); }
     changed up => { self.content-y = 0; }
+    content-width: self.width;     // (a part that needs more width pushed the whole page to the side, in a narrow window)
 }
 
 /// Pull down at the top of a page and it loads again: a circle comes along with your finger.
@@ -323,7 +324,9 @@ export struct Word { n: int, text: string }
 /// The phone on its side: there's 384 dp from top to bottom, so everything that repeats is lower then.
 export global Room {
     in-out property <bool> low;
-    out property <length> mini: root.low ? 54px : 68px;     // the small player
+    in-out property <bool> squat;     // a strip: wider than it's high, but not wide (a third of the screen in split screen)
+    in-out property <bool> short;     // little height: on its side, or in split screen and the small pop-up window
+    out property <length> mini: root.short ? 54px : 68px;     // the small player
 }
 export component WordTabs inherits Rectangle {
     in property <[Word]> words;
@@ -333,19 +336,19 @@ export component WordTabs inherits Rectangle {
     in property <bool> wave;
     in property <length> wave-x;
     callback picked(int);
-    height: 52px;
+    height: Room.short && !Room.low ? 46px : 52px;
     HorizontalLayout {
         x: 0; width: parent.width;    // (the letters go by the width, so the width can't go by the letters)
         padding-left: 8px;
         padding-right: 8px;
-        spacing: root.words.length < 4 || Room.low ? 12px : 0px;
+        spacing: Room.squat ? 2px : root.words.length < 4 || Room.low ? 12px : 0px;
         alignment: root.words.length < 4 || Room.low ? start : space-between;
         for p in root.words: Rectangle {
             property <bool> on: root.current == p.n;
             width: w.preferred-width + 16px;
-            w := Label { y: 6px; text: p.text; font-family: Theme.display; font-weight: Type.bold; font-size: root.fit; color: parent.on ? Theme.on-surface : Theme.on-surface-variant.with-alpha(pta.pressed ? 1 : 0.85); }
+            w := Label { y: Room.short && !Room.low ? 1px : 6px; text: p.text; font-family: Theme.display; font-weight: Type.bold; font-size: root.fit; color: parent.on ? Theme.on-surface : Theme.on-surface-variant.with-alpha(pta.pressed ? 1 : 0.85); }
             Rectangle {
-                y: 34px;
+                y: Room.short && !Room.low ? 29px : 34px;
                 height: 12px;
                 width: parent.on ? w.preferred-width : 0px;
                 clip: true;
@@ -372,7 +375,7 @@ export component Hero inherits Rectangle {
     in property <image> placeholder: Icons.movie;
     callback clicked;
     callback held;
-    height: Room.low ? 186px : min(self.width * 0.64, 460px);
+    height: Room.low ? 186px : min(self.width * 0.64, Room.short ? 170px : 460px);
     border-radius: 28px;
     clip: true;
     background: @linear-gradient(130deg, Theme.vivid 0%, Theme.vivid2 100%);
@@ -425,11 +428,11 @@ export component TopBar inherits Rectangle {
     in property <length> wave-x;
     callback picked(int);
     property <bool> tabs: Room.low && root.words.length > 0;
-    height: (Room.low ? 52px : 64px) + top-inset;
+    height: (Room.short ? 52px : 64px) + top-inset;
     background: bar-color;
     HorizontalLayout {
-        padding-top: root.top-inset + (Room.low ? 2px : 8px);
-        padding-bottom: Room.low ? 2px : 8px;
+        padding-top: root.top-inset + (Room.short ? 2px : 8px);
+        padding-bottom: Room.short ? 2px : 8px;
         padding-left: root.back ? 4px : root.tabs ? 8px : Theme.margin;
         padding-right: 4px;
         spacing: 0px;
@@ -455,7 +458,12 @@ export component TopBar inherits Rectangle {
             Rectangle { width: 36px; height: 36px; border-radius: 18px; background: Theme.primary-container; StateLayer { border-radius: 18px; pressed: lta.pressed; } Image { source: Icons.lock-fill; width: 20px; height: 20px; colorize: Theme.on-primary-container; } }
             lta := TouchArea { clicked => { SpaceState.enter(); } }
         }
-        @children
+        // (in a strip there's room for the page's parts or for the buttons, not for both)
+        Rectangle {
+            horizontal-stretch: 0;
+            width: Room.squat && root.tabs ? 0px : kids.preferred-width; clip: true;
+            kids := HorizontalLayout { x: 0; width: self.preferred-width; @children }
+        }
     }
 }
 
@@ -497,7 +505,8 @@ component NavItem inherits Rectangle {
                 colorize: root.active ? root.ink.ink : root.ink.bright.with-alpha(0.8);
             }
         }
-        Label {
+        // (in split screen only the pictures: there's little height)
+        if !Room.squat && (!Room.short || Room.low): Label {
             text: root.item.label;
             font-size: Type.label-medium;
             font-weight: root.active ? 700 : Type.medium;
@@ -521,7 +530,7 @@ export component NavBar inherits Rectangle {
     in-out property <int> current;
     in property <length> bottom-inset;
     callback reselected(int);
-    height: 64px + bottom-inset;
+    height: (Room.short ? 46px : 64px) + bottom-inset;
     background: Theme.surface-container;
     HorizontalLayout {
         padding-bottom: root.bottom-inset;
@@ -541,7 +550,7 @@ export component NavRail inherits Rectangle {
     in property <length> top-inset;
     in property <length> bottom-inset;
     callback reselected(int);
-    width: 80px + left-inset;
+    width: (Room.squat ? 60px : 80px) + left-inset;
     background: Theme.surface-container;
     VerticalLayout {
         padding-left: root.left-inset;
@@ -768,6 +777,7 @@ export component FilledButton inherits Rectangle {
     in property <image> icon;
     in property <bool> tonal: false;
     in property <bool> big: false;      // the main thing on a page: easy to hit with a thumb
+    in property <bool> snug: false;     // little width: the words matter more than the picture and the edges
     callback clicked;
     height: root.big ? 56px : 40px;
     // (a big one may be narrower than its words: a long name of a chapter pushed what's next to it off the screen)
@@ -779,7 +789,7 @@ export component FilledButton inherits Rectangle {
         padding-left: 12px; padding-right: 12px;
         alignment: center;
         spacing: 8px;
-        if root.icon.width > 0: Image { source: root.icon; width: root.big ? 24px : 18px; height: self.width; y: (parent.height - self.height) / 2; colorize: root.tonal ? Theme.on-secondary-container : Theme.on-primary; }
+        if root.icon.width > 0 && !root.snug: Image { source: root.icon; width: root.big ? 24px : 18px; height: self.width; y: (parent.height - self.height) / 2; colorize: root.tonal ? Theme.on-secondary-container : Theme.on-primary; }
         Label {
             text: root.text;
             font-size: Type.label-large;
@@ -1087,7 +1097,7 @@ export component Dialog inherits Rectangle {
             // (longer than the screen: it scrolls, and the buttons stay in sight)
             fl := Flickable {
                 height: min(all.preferred-height, root.height - 220px);
-                content-height: all.preferred-height;
+                content-width: self.width; content-height: all.preferred-height;
                 interactive: all.preferred-height > self.height;
                 property <bool> placed;
                 changed content-height => {
@@ -1145,7 +1155,7 @@ export component PastList inherits Flickable {
     in property <[string]> list;
     in property <length> bottom;
     callback picked(string);
-    content-height: l.preferred-height;
+    content-width: self.width; content-height: l.preferred-height;
     l := VerticalLayout {
         width: root.width;
         padding-bottom: root.bottom + 24px;
