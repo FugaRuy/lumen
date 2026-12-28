@@ -716,6 +716,23 @@ EOF
 )
   [ -n "$at" ] && timeout 30 adb shell input tap $at
 }
+unfold() { # a notification that's shown small: its buttons are only there when it's unfolded
+  local at ; timeout 40 adb exec-out uiautomator dump /dev/tty 2>/dev/null > /tmp/shade.xml
+  at=$(python3 -I - "$1" <<'EOF'
+import re, sys
+l = []
+for n in re.findall(r"<node [^>]*>", open("/tmp/shade.xml", errors="replace").read()):
+    b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n)
+    if b: x, y, z, w = map(int, b.groups()); l.append((" ".join(re.findall(r'(?:text|content-desc)="([^"]*)"', n)).strip(), (x + z) // 2, (y + w) // 2))
+row = next((r for r in l if sys.argv[1] in r[0]), None)
+if row:
+    near = sorted((abs(r[2] - row[2]), r) for r in l if r[0].lower() == "expand")
+    print("tap", *near[0][1][1:]) if near and near[0][0] < 160 else print("swipe", row[1], row[2], row[1], row[2] + 500, 400)
+EOF
+)
+  echo "unfold: $at"
+  [ -n "$at" ] && timeout 30 adb shell input $at ; sleep 2
+}
 timeout 30 adb logcat -d -s Lumen:* | grep -iE "as a job|KeepAlive|without a screen" | tail -5
 if timeout 30 adb shell dumpsys activity services $PKG | grep -q "KeepAlive"; then warn "the old way (6 hours a day) is still used"; else ok "downloads go on as a transfer you started"; fi
 if python3 /tmp/slow.py wait 200; then ok "a download finished while another app was open"; else warn "a download in the background didn't finish"; fi
@@ -726,13 +743,14 @@ timeout 60 adb shell am start -n $MAIN >/dev/null ; sleep 4
 python3 /tmp/slow.py add 3 9964 ; timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 6
 timeout 30 adb shell cmd statusbar expand-notifications ; sleep 2 ; shot 43b-downloading ; notes
 notes | grep -q "title=.*Downloading " && ok "the notification says what is downloading" || warn "the notification doesn't say what is downloading"
+unfold "Downloading " ; shot 43b1-unfolded
 if press Pause ; then
   sleep 5 ; shot 43b2-paused ; notes | grep "title=" ; python3 - <<'EOF'
 import json, urllib.request
 i = int(open("/tmp/slow-id").read()); print("PAUSED" if any(x.get("item_id") == i and x["status"] == "paused" for x in json.loads(urllib.request.urlopen("http://127.0.0.1:8686/api/jobs", timeout=30).read())) else "not paused")
 EOF
   notes | grep -q "title=.*Downloads are paused" && ok "Pause in the notification" || warn "Pause in the notification didn't work"
-  press "Go on" || warn "there is no Go on in the notification" ; sleep 6 ; notes | grep "title="
+  press "Go on" || { unfold "Downloads are paused" ; press "Go on" ; } || warn "there is no Go on in the notification" ; sleep 6 ; notes | grep "title="
   notes | grep -q "title=.*Downloading " && ok "and Go on" || warn "Go on in the notification didn't work"
 else warn "there is no Pause in the notification"; fi
 timeout 30 adb shell cmd statusbar collapse
