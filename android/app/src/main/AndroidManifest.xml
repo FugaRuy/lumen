@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -35,6 +35,7 @@
     <!-- (android:name: only does something in the process ":music", android/music) -->
     <application
         android:name="com.simohypers.limusic.LimusicApplication"
+        tools:replace="android:name,android:allowBackup"
         android:label="Lumen"
         android:icon="@mipmap/ic_lumen"
         android:roundIcon="@mipmap/ic_lumen"
