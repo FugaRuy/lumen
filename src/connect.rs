@@ -152,6 +152,9 @@ async fn feed(app: &App, link: &str, g: &Got) -> Result<Value> {
         return Ok(v);
     }
     if x.contains("<rss") || x.contains("<channel") {
+        if let Some((h, l)) = crate::news::rss(&x).filter(|f| f.1.iter().any(|e| e.url.starts_with(crate::news::TORRENT))) {
+            return Ok(found("link", 2, if h.title.is_empty() { &host } else { &h.title }, format!("A feed with {}. Opens in Add a link, where you can follow it", crate::words::some(l.len(), "torrent", "torrents")), link));
+        }
         if x.contains("<enclosure") { 
             let name = crate::re!(r"(?s)<title>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</title>").captures(&x).map(|c| c[1].trim().replace("&amp;", "&").replace("&#39;", "'")).filter(|t| !t.is_empty()).unwrap_or("A podcast".into());
             return Ok(found("link", 2, &name, "A podcast. Opens in Add a link, where you can follow it and pick episodes".into(), link)); }

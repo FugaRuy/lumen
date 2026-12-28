@@ -311,10 +311,11 @@ fn show_media(a: &AddState, v: Value, settings: &Value) {
     }
     let kind = v["kind"].as_str().unwrap_or("single");
     let all_audio = entries.iter().all(|e| e["audio"] == true);
+    let torrents = entries.iter().any(|e| e["url"].as_str().is_some_and(|u| u.starts_with(lumen::news::TORRENT)));
     a.set_title(v["title"].as_str().unwrap_or("").into());
     let mut sub = vec![];
     if let Some(u) = v["uploader"].as_str().filter(|u| !u.is_empty()) { sub.push(u.to_string()); }
-    sub.push(match kind { "feed" => format!("Podcast · {} episodes", entries.len()), "playlist" if entries.len() > 1 => format!("{} videos", entries.len()), _ => if all_audio { "Audio".into() } else { "Video".into() } });
+    sub.push(match kind { "feed" if torrents => format!("Feed · {}", lumen::words::some(entries.len(), "torrent", "torrents")), "feed" => format!("Podcast · {} episodes", entries.len()), "playlist" if entries.len() > 1 => format!("{} videos", entries.len()), _ => if all_audio { "Audio".into() } else { "Video".into() } });
     a.set_sub(sub.join(" · ").into());
     let picks: Vec<Pick> = entries.iter().map(|e| {
         let mut s = vec![];
@@ -336,8 +337,8 @@ fn show_media(a: &AddState, v: Value, settings: &Value) {
     a.set_qualities(model(names));
     a.set_can_follow(kind != "single" || entries.len() > 1);
     a.set_follow(kind == "feed");
-    a.set_sound(all_audio); // (a size of picture says nothing about a podcast)
-    let what = if kind == "feed" && all_audio { "episodes" } else { "videos" };
+    a.set_sound(all_audio || torrents); // (a size of picture says nothing about a podcast)
+    let what = if torrents { "ones" } else if kind == "feed" && all_audio { "episodes" } else { "videos" };
     a.set_follow_note(if crate::settings::engine_flag("follow_download") { format!("New {what} download by themselves") } else { format!("You're told about new {what}") }.into());
     a.set_mode("media".into());
     FOUND.with(|f| *f.borrow_mut() = Found::Media(v));

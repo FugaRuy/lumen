@@ -357,6 +357,18 @@ fn enqueue(app: &App, item_id: i64, preset: &str) -> Option<u64> {
         return None;
     }
     let it = app.db.item(item_id)?;
+    if it.url.starts_with(crate::news::TORRENT) {
+        // (first it has to be found out what's in it)
+        app.db.set_status(item_id, "downloading", Some("torrent"), "");
+        let (app, preset) = (app.clone(), preset.to_string());
+        tokio::spawn(async move {
+            match crate::lists::real(&app, it).await {
+                Ok(i) => { if i.id != item_id { app.db.set_status(item_id, "remote", None, ""); } app.db.set_status(i.id, "remote", None, ""); let own = is_by_itself(&app, item_id); if own { by_itself(&app, i.id); } enqueue(&app, i.id, &preset); }
+                Err(e) => app.db.set_status(item_id, "error", None, &crate::words::once(&e.to_string())),
+            }
+        });
+        return Some(0);
+    }
     if it.url.starts_with("torrent:") {
         // The torrent engine does it itself.
         return crate::torrent::fetch(app, &it).then_some(0);
@@ -396,6 +408,8 @@ pub fn resume(app: &App) {
     let mut l = vec![];
     let there: std::collections::HashSet<i64> = app.jobs.snapshot().iter().filter(|j| j.finished == 0).filter_map(|j| j.item_id).collect();
     for it in app.db.pending().into_iter().filter(|i| !i.url.starts_with("torrent:") && !there.contains(&i.id)) {
+        // (something from a feed with torrents, that was still being looked up)
+        if it.url.starts_with(crate::news::TORRENT) { app.db.set_status(it.id, "remote", None, ""); enqueue(app, it.id, ""); continue; }
         // (as they were in the list: nothing to look up or to write for each of a thousand chapters)
         if it.status == "downloading" { app.db.set_status(it.id, "queued", None, ""); }
         let preset = if it.preset.is_empty() { app.settings().default_preset } else { it.preset.clone() };

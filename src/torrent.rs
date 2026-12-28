@@ -278,6 +278,19 @@ fn joined(mut l: Vec<(f64, f64)>) -> Vec<(f32, f32)> {
     }
 }
 
+/// Something from a feed with torrents that you want now: looks inside, and it becomes the video in it (the biggest one).
+pub async fn from_feed(app: &App, it: &crate::db::Item, link: &str) -> Result<crate::db::Item> {
+    // (right after Lumen started, the engine needs a moment)
+    for _ in 0..60 { if current(app).is_some() || kill_switch_blocks(app).is_some() || app.torrents.start_error.lock().is_some() { break; } tokio::time::sleep(Duration::from_millis(500)).await; }
+    let info = inspect(app, Some(link.to_string()), None).await?;
+    let hash = info["hash"].as_str().unwrap_or("").to_string();
+    let best = |kind: &str| info["files"].as_array().into_iter().flatten().filter(|f| f["kind"] == kind && f["locked"] != true).max_by_key(|f| f["len"].as_u64().unwrap_or(0)).and_then(|f| f["idx"].as_u64());
+    let idx = best("video").or_else(|| best("audio")).ok_or_else(|| anyhow!("There's no video in this torrent"))?;
+    app.db.set_kv(&format!("magnet:{hash}"), link);
+    let url = format!("torrent:{hash}/{idx}");
+    match app.db.item_id_by_url(&url) { Some(i) if i != it.id => app.db.item(i), _ => { app.db.set_url(it.id, &url); app.db.item(it.id) } }.ok_or_else(|| anyhow!("Not found"))
+}
+
 /// Watch one file of a torrent that was just looked up, without downloading it: with the subtitles that belong to it.
 pub async fn watch_now(app: &App, hash: &str, idx: usize) -> Result<i64> {
     let turn = turn(hash);
@@ -806,18 +819,25 @@ fn loose(app: &App, rows: &[crate::db::TorrentRow]) -> Vec<Value> {
         if !bad && rows.iter().any(|t| t.hash == hash) { continue; }
         match out.iter_mut().find(|o| o.0 == hash && o.1 == bad) { Some(o) => o.2.push(it), None => out.push((hash, bad, vec![it])) }
     }
-    out.into_iter().map(|(hash, bad, l)| {
+    let feed: Vec<Value> = app.db.items_with_url_prefix(crate::news::TORRENT).into_iter().filter(|i| matches!(i.status.as_str(), "downloading" | "error")).map(|i| {
+        json!({ "hash": format!("feed-{}", i.id), "name": i.title, "loose": true, "source_id": i.source_id, "state": if i.status == "error" { "error" } else { "looking" }, "error": if i.status == "error" { json!(i.error) } else { Value::Null } })
+    }).collect();
+    feed.into_iter().chain(out.into_iter().map(|(hash, bad, l)| {
         let (a, n) = (&l[0], l.len());
         let of = if a.source_title.is_empty() || a.title.contains(&a.source_title) || a.source_title == "Singles" { String::new() } else { a.source_title.clone() };
         let name = match (of.is_empty(), n) { (true, 1) => a.title.clone(), (true, _) => format!("{} and {} more", a.title, n - 1), (_, 1) => format!("{of} · {}", a.title), _ => format!("{of} · {n} videos") };
         json!({ "hash": hash, "name": name, "loose": true, "source_id": a.source_id, "state": if bad { "error" } else { "looking" }, "error": if bad { json!(a.error) } else { Value::Null } })
-    }).collect()
+    })).collect()
 }
+/// "feed-12": something from a feed that isn't a torrent yet.
+fn feed_item(app: &App, hash: &str) -> Option<crate::db::Item> { app.db.item(hash.strip_prefix("feed-")?.parse().ok()?) }
 /// Those that didn't work: once more, or never mind.
 pub fn once_more(app: &App, hash: &str) -> usize {
+    if let Some(i) = feed_item(app, hash) { return crate::jobs::enqueue_download(app, i.id, "").is_some() as usize; }
     app.db.torrent_items(&["error"]).into_iter().filter(|i| i.url.starts_with(&format!("torrent:{hash}/"))).filter(|i| fetch(app, i)).count()
 }
 pub fn never_mind(app: &App, hash: &str) {
+    if let Some(i) = feed_item(app, hash) { return app.db.set_status(i.id, "remote", None, ""); }
     let here: Vec<i64> = app.db.torrents().into_iter().find(|t| t.hash == hash).map(|t| t.files).unwrap_or_default();
     for i in app.db.torrent_items(&["error", "downloading"]) {
         if !i.url.starts_with(&format!("torrent:{hash}/")) || i.status == "downloading" && i.url.rsplit('/').next().and_then(|f| f.parse::<i64>().ok()).is_some_and(|f| here.contains(&f)) { continue; }

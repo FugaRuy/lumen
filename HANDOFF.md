@@ -789,3 +789,17 @@ What to keep to from now on:
 - **Everything Ruy ever reported** in one check: `his_reports.py`. Add what he reports next.
 - A bad connection: `bash slow.sh on 300 800 3`, then `slow_net.py` and `slow_tap.py`; `bash slow.sh off`.
 
+## 28 Dec: what came from Flud and webtor.app (version after 118)
+He asked to compare Lumen with both. Flud's code isn't public (features only); webtor.app is `karmugilen/torrent-player` (MIT, Rust engine of its own). Nothing was copied,
+only ideas:
+- **Watch now** for a magnet or a .torrent: `torrent::watch_now`, button in `addlink.slint`. **Feeds with torrents** (RSS): `news::torrent_of`, addresses `tor:<link>`
+  (`news::TORRENT`) until `lists::real` → `torrent::from_feed` gives them their real one; the link stays in `magnet:<hash>` (that's how the feed knows it again).
+- **What was only watched goes by itself** (`streamed_days`, 3 days; sooner below 2 GB free): `torrent::tidy_streamed`, `goes_at`. The item stays, `again` looks it up.
+- **Parts that are here** on the bar: `parts_here` in the patched librqbit → `torrent::parts` → `PlayerState.parts`.
+- **The next episode** is got ready 4 minutes before the end (`playmenu::prepare_next`, `torrent::prime`); not on mobile data.
+- **Sharing** never over mobile data; **"Not when the battery is low"** (`jobs::LOW_BATTERY`, `tired`); **hold and slide** for the speed (`held_speed`); hold a torrent in
+  Downloads for how it is and its link (`torrent::about`, `link`).
+- Left out, and why: 24 public trackers for every torrent (tells them your address), WebRTC (the same), a map of countries (8 MB for a picture), encryption (a VPN does it),
+  opening in another player (then other apps could read what Lumen plays), moving files.
+- Checks: `watch_link.py`, `next_ready.py`, `torrent_feed.py` (with `python3 tests/torrents_mock.py /tmp/tor 6970 700`).
+

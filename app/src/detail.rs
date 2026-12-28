@@ -168,7 +168,8 @@ fn show_library(ui: &AppWindow, src: lumen::db::Source, inside: Inside) {
     let (ds, source) = (ui.global::<DetailState>(), src.id);
     let Inside { items, dates, talk, seasons, groups } = inside;
     let offline = items.iter().filter(|i| i.status == "done").count();
-    let kind = match src.kind.as_str() { "show" | "series" => "Show", "movie" => "Movie", "feed" if !talk => "Channel", "podcast" | "feed" => "Podcast", "playlist" => "Playlist", "channel" => "Channel", _ => "" };
+    let torrents = src.kind == "feed" && items.iter().any(|i| i.url.starts_with("tor"));
+    let kind = match src.kind.as_str() { "feed" if torrents => "Feed with torrents", "show" | "series" => "Show", "movie" => "Movie", "feed" if !talk => "Channel", "podcast" | "feed" => "Podcast", "playlist" => "Playlist", "channel" => "Channel", _ => "" };
     let mut sub = vec![kind.to_string()];
     if let n @ 2.. = seasons.iter().filter(|s| s.is_some_and(|n| n > 0)).count() { sub.push(format!("{n} seasons")); }
     if src.kind != "movie" {

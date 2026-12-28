@@ -204,6 +204,19 @@ pub fn from_source(app: &App, src: &crate::db::Source, item: i64, e: &crate::db:
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct Head { pub title: String, pub author: String, pub image: String }
 
+/// The torrent something in a feed is about: a magnet, or where its .torrent file is.
+fn torrent_of(it: roxmltree::Node) -> Option<String> {
+    let l: Vec<(&str, String)> = it.children().filter(|c| c.is_element()).filter_map(|c| {
+        let name = c.tag_name().name();
+        let v = if name == "enclosure" { c.attribute("url") } else { c.text() }?.trim().to_string();
+        Some((if name == "enclosure" && c.attribute("type").is_some_and(|t| t.contains("bittorrent")) { "torrent" } else { name }, v))
+    }).collect();
+    let file = |u: &str| u.starts_with("http") && u.split(['?', '#']).next().unwrap_or("").to_lowercase().ends_with(".torrent");
+    l.iter().find(|x| x.1.starts_with("magnet:?")).or_else(|| l.iter().find(|x| x.0 == "torrent" && x.1.starts_with("http"))).or_else(|| l.iter().find(|x| matches!(x.0, "enclosure" | "link") && file(&x.1))).map(|x| x.1.clone())
+}
+/// An address of something in such a feed, before it's looked up: "tor:" and the link.
+pub const TORRENT: &str = "tor:";
+
 /// Reads a podcast feed (RSS): the newest episodes with the time they came out. The addresses are written the way
 /// yt-dlp writes them, because that's how the feed was added.
 pub fn rss(xml: &str) -> Option<(Head, Vec<crate::db::Entry>)> {
@@ -221,6 +234,12 @@ pub fn rss(xml: &str) -> Option<(Head, Vec<crate::db::Entry>)> {
     for it in channel.children().filter(|n| n.tag_name().name() == "item") {
         let plain = |name: &str| it.children().find(|c| c.tag_name().name() == name && c.tag_name().namespace().is_none()).and_then(|c| c.text()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
         let itunes = |name: &str| it.children().find(|c| c.tag_name().name() == name && c.tag_name().namespace().is_some_and(|n| n.contains("itunes"))).and_then(|c| c.text()).map(|t| t.trim().to_string());
+        if let Some(link) = torrent_of(it) {
+            let size = it.children().find(|c| c.tag_name().name() == "size").and_then(|c| c.text()).map(|t| t.trim().to_string()).filter(|t| t.len() < 20 && t.contains('B')).unwrap_or_default();
+            let ts = plain("pubDate").and_then(|d| chrono::DateTime::parse_from_rfc2822(&d).ok()).map(|d| d.timestamp()).unwrap_or(0);
+            out.push(crate::db::Entry { url: format!("{TORRENT}{link}"), title: plain("title").unwrap_or_else(|| "Torrent".into()), uploader: size, date: ts, ..Default::default() });
+            continue;
+        }
         let enc = it.children().find(|c| c.tag_name().name() == "enclosure");
         let Some(mut url) = enc.and_then(|e| e.attribute("url")).map(String::from).or_else(|| plain("link")).filter(|u| u.starts_with("http")) else { continue };
         let ext = url.split(['?', '#']).next().unwrap_or("").rsplit('.').next().unwrap_or("").to_lowercase();
@@ -326,7 +345,9 @@ pub fn only_new(app: &App, source: i64, old: &[crate::db::Item], feed: &mut Vec<
     }
     let dates = app.db.dates(source);
     let name = |t: &str| crate::words::bare(&crate::links::one_line(t));
-    let by_url: HashMap<&str, i64> = old.iter().map(|i| (bare(&i.url), i.id)).collect();
+    // (something from a feed with torrents that was looked up has another address now: its link is kept with the torrent)
+    let links: Vec<(String, i64)> = old.iter().filter_map(|i| { let h = i.url.strip_prefix("torrent:")?.split('/').next()?; Some((format!("{TORRENT}{}", app.db.kv(&format!("magnet:{h}"))?), i.id)) }).collect();
+    let by_url: HashMap<&str, i64> = old.iter().map(|i| (bare(&i.url), i.id)).chain(links.iter().map(|l| (l.0.as_str(), l.1))).collect();
     let by_number = once(old.iter().map(|i| (number_of(&i.url), i.id)));
     let by_time = once(old.iter().map(|i| (dates.get(&i.id).map(|d| (name(&i.title), *d)), i.id)));
     let numbers = once(feed.iter().enumerate().map(|(n, e)| (number_of(&e.url), n as i64)));
@@ -339,7 +360,8 @@ pub fn only_new(app: &App, source: i64, old: &[crate::db::Item], feed: &mut Vec<
                 .filter(|id| taken.insert(*id))
         });
         let Some(id) = id else { return true };
-        if known.is_none() { app.db.moved_to(id, &e.url); }
+        // (something from a feed with torrents got its real address when it was looked up: that stays)
+        if known.is_none() && !old.iter().any(|i| i.id == id && i.url.starts_with("torrent:")) { app.db.moved_to(id, &e.url); }
         // (episodes from before Lumen kept dates and notes get them now)
         if !dates.contains_key(&id) { app.db.set_about(id, e.date, &e.about); }
         false
@@ -365,6 +387,18 @@ pub async fn check_closed(data: PathBuf) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// A feed with torrents: a magnet or a .torrent file, however it's written. Pages and pictures aren't torrents.
+    #[test]
+    fn a_feed_with_torrents() {
+        let x = r#"<rss version="2.0" xmlns:n="https://x/n" xmlns:torrent="http://xmlns.ezrss.it/0.1/"><channel><title>Things</title>
+            <item><title>One - 01 (1080p)</title><link>https://x.example/download/1.torrent</link><guid isPermaLink="true">https://x.example/view/1</guid><pubDate>Mon, 21 Dec 2026 10:00:00 -0000</pubDate><n:size>1.4 GiB</n:size></item>
+            <item><title>Two</title><link>https://x.example/view/2</link><enclosure url="https://x.example/get?id=2" type="application/x-bittorrent" length="5"/></item>
+            <item><title>Three</title><link>https://x.example/view/3</link><torrent:magnetURI><![CDATA[magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=x]]></torrent:magnetURI></item>
+            <item><title>Four</title><link>https://x.example/a page</link></item></channel></rss>"#;
+        let l = rss(x).unwrap().1;
+        assert_eq!(l.iter().take(3).map(|e| e.url.as_str()).collect::<Vec<_>>(), ["tor:https://x.example/download/1.torrent", "tor:https://x.example/get?id=2", "tor:magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=x"]);
+        assert_eq!((l[0].uploader.as_str(), l[0].date > 0, l[3].url.starts_with("tor:")), ("1.4 GiB", true, false));
+    }
     #[test]
     fn an_episode_that_moved_is_the_same_one() {
         let app = crate::test_app();

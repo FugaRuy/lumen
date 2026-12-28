@@ -303,6 +303,7 @@ async fn find(app: &App, want: &Line) -> Result<Value> {
 
 /// A song from another list, as the one on YouTube Music. Others are left as they are.
 pub async fn real(app: &App, it: Item) -> Result<Item> {
+    if let Some(link) = it.url.strip_prefix(crate::news::TORRENT) { return crate::torrent::from_feed(app, &it, link).await; }
     if let Some(rest) = it.url.strip_prefix("spotify:") {
         let said = rest.split_once('|').map(|x| two(x.1)).unwrap_or_default();
         let want = Line { title: if it.title.is_empty() { said.1 } else { it.title.clone() }, artist: if it.artist.is_empty() { said.0 } else { it.artist.clone() }, album: it.album.clone(), seconds: it.duration, ..Default::default() };
