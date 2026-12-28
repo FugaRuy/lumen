@@ -42,10 +42,24 @@ fn changed(ui: &AppWindow) {
     // (not back to the start of the settings while you're on one of its pages)
     if ui.get_tab() == crate::TAB_SETTINGS { crate::settings::reload(ui.as_weak()); } else { crate::show_tab(ui, ui.get_tab()); }
 }
+/// A movie you started yourself is coming in over mobile data: says so, once for each, with a way to keep it for later.
+pub fn mobile() {
+    let (Some(e), Some(w)) = (crate::engine(), WINDOW.get()) else { return };
+    if !crate::smooth::on_screen() { return; }
+    let (l, size) = lumen::jobs::over_mobile(&e.app);
+    if l.is_empty() { return; }
+    crate::toast_with(w.clone(), format!("{} over your mobile data", if l.len() == 1 { format!("Getting {}", lumen::measure::size(size)) } else { format!("Getting {} downloads, {},", l.len(), lumen::measure::size(size)) }), "Wait for Wi-Fi", move |ui| {
+        for i in l { lumen::jobs::by_itself(&e.app, i); }
+        crate::toast(ui.as_weak(), "It waits for Wi-Fi. In Downloads you can still start it".into());
+    });
+}
+static WINDOW: std::sync::OnceLock<slint::Weak<AppWindow>> = std::sync::OnceLock::new();
+
 /// Do these words say that something didn't work, rather than that there's nothing?
 fn failed(note: &str) -> bool { ["Couldn't", "No internet", "No answer", "Nothing found. No answer"].iter().any(|w| note.starts_with(w)) || note.contains("Couldn't reach") }
 
 pub fn wire(ui: &AppWindow) {
+    let _ = WINDOW.set(ui.as_weak());
     let n = ui.global::<Net>();
     n.on_failed(|t| failed(&t));
     let w = ui.as_weak();

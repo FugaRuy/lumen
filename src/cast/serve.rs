@@ -120,7 +120,7 @@ async fn give(app: &App, what: &What, head: bool, h: &HeaderMap) -> Result<Respo
         }
         What::Web { url, headers, mime } => {
             // (asked for as a part always, so the answer says how big it is and that jumping works)
-            let mut q = app.http.get(url).header(header::RANGE, h.get(header::RANGE).cloned().unwrap_or(HeaderValue::from_static("bytes=0-")));
+            let mut q = crate::again::AsItIs::as_it_is(app.http.get(url)).header(header::RANGE, h.get(header::RANGE).cloned().unwrap_or(HeaderValue::from_static("bytes=0-")));
             for (k, v) in headers { q = q.header(k.as_str(), v.as_str()); }
             let a = q.send().await?;
             let whole = !h.contains_key(header::RANGE) && a.status() == StatusCode::PARTIAL_CONTENT;

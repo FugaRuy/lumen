@@ -87,7 +87,7 @@ pub(crate) async fn fetch(app: &App, dir: &Path, files: &[(&str, String, u64, &s
             if size > 0 && have > size { let _ = std::fs::remove_file(&part); continue; }
             if size == 0 || have < size {
                 let r = async {
-                    let mut q = app.http.get(url).timeout(Duration::from_secs(3600));
+                    let mut q = crate::again::AsItIs::as_it_is(app.http.get(url).timeout(Duration::from_secs(3600)));
                     if have > 0 && size > 0 { q = q.header("Range", format!("bytes={have}-")); }
                     let mut r = q.send().await?.error_for_status()?;
                     let on = have > 0 && size > 0 && r.status().as_u16() == 206;

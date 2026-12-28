@@ -58,6 +58,11 @@ fn said(r: &reqwest::Result<Response>) {
     let h = |n: &str| r.headers().get(n).and_then(|v| v.to_str().ok()).unwrap_or("");
     crate::clock::told(h("date"), h("age"));
 }
+/// Pages and lists come packed (a page of YouTube is then a sixth of the size). A file comes as it is, or how much of it there
+/// is can't be told.
+pub trait AsItIs { fn as_it_is(self) -> Self; }
+impl AsItIs for RequestBuilder { fn as_it_is(self) -> Self { self.header("Accept-Encoding", "identity") } }
+
 pub trait Again { fn again(self) -> impl std::future::Future<Output = reqwest::Result<Response>> + Send; }
 impl Again for RequestBuilder {
     async fn again(self) -> reqwest::Result<Response> {

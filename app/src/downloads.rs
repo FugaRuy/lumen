@@ -86,12 +86,13 @@ fn said(e: &str) -> String {
 fn job_row(j: &lumen::jobs::Job, engine: &lumen::Embedded, of: &Of) -> Job {
     let pct = j.progress / 100.0;
     let wait = if j.status == "queued" { lumen::jobs::waits_for(&engine.app, j) } else { String::new() };
+    let far = format!("{:.0}%{}", j.progress, if j.size > 0 { format!(" of {}", size(j.size)) } else { String::new() });
     let line = match j.status.as_str() {
         "queued" if lumen::jobs::must_wait(&wait) => wait.clone(),
         "queued" => if wait.is_empty() { if j.stage.starts_with("The connection") { j.stage.clone() } else { "Waiting".to_string() } } else { format!("{wait}. Tap the arrow to start now") },
-        "paused" => format!("Paused · {:.0}%", j.progress),
+        "paused" => format!("Paused · {}", far),
         "running" => {
-            let mut p = vec![format!("{:.0}%", j.progress)];
+            let mut p = vec![far];
             if !j.stage.is_empty() && j.stage != "download" && j.stage != "downloading" { p.push(j.stage.clone()); }
             if !j.speed.is_empty() { p.push(j.speed.clone()); }
             if !j.eta.is_empty() { p.push(lumen::measure::left(&j.eta)); }
@@ -102,6 +103,7 @@ fn job_row(j: &lumen::jobs::Job, engine: &lumen::Embedded, of: &Of) -> Job {
         _ if j.preset.starts_with(lumen::ears::TAG) => format!("Finished · {}. In the player's subtitles", j.stage),
         _ if j.kind == "bulk" => j.stage.clone(),
         _ if j.kind == "export" => format!("Saved in {}", folder_of(&j.out).replace('/', " → ")),
+        _ if j.size > 0 => format!("Finished · {}", size(j.size)),
         _ => "Finished".into(),
     };
     let can_open = j.status == "done" && j.item_id.is_some();
@@ -308,7 +310,7 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                 "error" => failed.push((r, o)),
                 "cancelled" => {}
                 // (finding the sources worked: the episodes themselves are here)
-                "done" if j.kind == "bulk" && j.stage.ends_with(" 0 without a matching stream") => {}
+                "done" if j.kind == "bulk" && !j.stage.contains("not found in the quality") => {}
                 s => { if s == "done" && j.created >= since - 5 && !o.group.is_empty() { *done.entry(o.group.clone()).or_default() += 1; } finished.push((r, o)); }
             }
         }
@@ -324,10 +326,10 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
         let active = grouped("active", active, &done, &mut groups);
         let failed = grouped("failed", failed, &done, &mut groups);
         let finished = grouped("finished", finished, &done, &mut groups);
-        let held = lumen::jobs::held(&engine.app);
         let night = lumen::jobs::night_wait(&engine.app).map(|h| lumen::jobs::night_words(&engine.app, h));
         let no_vpn = engine.app.torrents.blocked.load(std::sync::atomic::Ordering::Relaxed);
         let torrents = engine.call("GET", "/api/torrents", None).await.unwrap_or(Value::Null);
+        let held: std::collections::HashSet<String> = torrents.as_array().into_iter().flatten().filter_map(|t| t["hash"].as_str()).filter(|h| lumen::jobs::torrent_waits_wifi(&engine.app, h)).map(String::from).collect();
         let storage = if with_storage { engine.call("GET", "/api/storage", None).await.ok() } else { None };
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = w.upgrade() else { return };
@@ -361,7 +363,7 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                     "paused" if no_vpn => if total > 0 { format!("Waiting for your VPN · {} of {}", size(done), size(total)) } else { "Waiting for your VPN".to_string() },
                     "paused" if t["full"] == true && t["auto_paused"] == true => format!("{} · {} of {}", lumen::jobs::PHONE_FULL, size(done), size(total)),
                     "paused" if waits => format!("{} · {} of {}. Tap the arrow to start now", night.as_deref().unwrap_or(""), size(done), size(total)),
-                    "paused" if held && t["auto_paused"] == true => format!("Waiting for Wi-Fi · {} of {}", size(done), size(total)),
+                    "paused" if held.contains(t["hash"].as_str().unwrap_or("")) && t["auto_paused"] == true => format!("Waiting for Wi-Fi · {} of {}", size(done), size(total)),
                     "paused" => format!("Paused · {} of {}", size(done), size(total)),
                     "done" if paused => format!("Finished · {}", size(total)),
                     "done" => format!("{} · sharing back {}", size(total), speed(&t["up_mbps"])),

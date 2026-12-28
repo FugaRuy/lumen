@@ -551,7 +551,7 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
 /// These links often work for a few hours only. An older one is asked first, so you hear what's wrong instead of "couldn't be opened".
 async fn still_there(app: &App, url: &str, d: &Value) -> anyhow::Result<()> {
     if crate::db::now() - d["at"].as_i64().unwrap_or(0) < 1800 { return Ok(()); }
-    let mut r = app.http.get(url).header(header::RANGE, "bytes=0-1").timeout(Duration::from_secs(8));
+    let mut r = crate::again::AsItIs::as_it_is(app.http.get(url)).header(header::RANGE, "bytes=0-1").timeout(Duration::from_secs(8));
     for (k, v) in d["headers"].as_object().into_iter().flatten() { if let Some(v) = v.as_str() { r = r.header(k.as_str(), v); } }
     match r.send().await {
         Ok(a) if matches!(a.status().as_u16(), 401 | 403 | 404 | 410) => Err(anyhow::anyhow!("this link has run out. Open the movie or show again and pick a source")),
@@ -579,9 +579,8 @@ fn kept_while_playing(app: &App, it: &crate::db::Item) -> bool {
     let s = app.settings();
     if !s.cache_on_play || watched_only(it) { return false; }
     let preset = if !it.preset.is_empty() { it.preset.clone() } else if it.section == "music" { crate::music::preset_for(&s.music_format) } else if it.is_audio { "audio".into() } else { s.default_preset.clone() };
-    let new = jobs::enqueue_download(app, it.id, &preset).is_some();
-    if new { crate::card::quiet(it.id); }
-    new
+    // (on mobile data it isn't fetched twice: it's saved once there's Wi-Fi)
+    jobs::enqueue_by_itself(app, it.id, &preset).is_some() && !jobs::METERED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Movies and shows: "Keep what you stream" doesn't fetch the whole film next to the one that's playing; that would take
@@ -919,6 +918,7 @@ async fn torrent_pause(State(app): State<App>, Path(hash): Path<String>) -> R {
 
 async fn torrent_resume(State(app): State<App>, Path(hash): Path<String>) -> R {
     if jobs::night_wait(&app).is_some() { torrent::wanted_now(&hash); }
+    for i in app.db.items_with_url_prefix(&format!("torrent:{hash}/")) { jobs::asked_for(&app, i.id); }
     torrent::set_paused(&app, &hash, false).await?;
     Ok(Json(json!({ "ok": true })))
 }

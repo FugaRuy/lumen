@@ -689,6 +689,13 @@ pub async fn grab(app: &App, typ: &str, vid: &str, title: &str, f: &Filters) -> 
     take(app, &best, title, true, Some((typ, vid))).await
 }
 
+/// The same, but nobody asked for it: it waits for Wi-Fi.
+async fn grab_by_itself(app: &App, typ: &str, vid: &str, title: &str) -> Result<()> {
+    let v = grab(app, typ, vid, title, &Filters::default()).await?;
+    if let Some(i) = v["item"].as_i64() { jobs::by_itself(app, i); crate::card::quiet(i); }
+    Ok(())
+}
+
 fn ep_title(name: &str, v: &Value) -> String {
     let (se, ep) = (v["season"].as_i64().unwrap_or(0), v["episode"].as_i64().unwrap_or(0));
     let t = v["title"].as_str().or(v["name"].as_str()).unwrap_or("");
@@ -729,15 +736,17 @@ pub fn bulk(app: &App, typ: String, id: String, season: Option<i64>, episodes: V
             targets.retain(|(vid, _)| !vid.is_empty());
             let total = targets.len();
             let (mut ok, mut skipped, mut failed) = (0, 0, 0);
+            let mut why = String::new();
             for (n, (vid, title)) in targets.iter().enumerate() {
                 if app.jobs.get(job).is_some_and(|j| j.status == "cancelled") { break; }
-                app.jobs.update(job, |j| { j.stage = format!("{}/{} · {}", n + 1, total, title); j.progress = n as f32 / total.max(1) as f32 * 100.0; });
+                app.jobs.update(job, |j| { j.stage = if total == 1 { "Looking for the best source".into() } else { format!("{} of {total} · {title}", n + 1) }; j.progress = n as f32 / total.max(1) as f32 * 100.0; });
                 if app.db.saved_meta(vid) { skipped += 1; continue; }
                 match grab(&app, &typ, vid, title, &f).await {
                     Ok(_) => ok += 1,
-                    Err(e) => { failed += 1; protect::log(&app, "info", &format!("{title}: {e}")); }
+                    Err(e) => { failed += 1; if total == 1 { why = e.to_string(); } protect::log(&app, "info", &format!("{title}: {e}")); }
                 }
             }
+            if !why.is_empty() { bail!("{why}"); }
             Ok((ok, skipped, failed))
         }.await;
         app.jobs.update(job, |j| {
@@ -746,7 +755,8 @@ pub fn bulk(app: &App, typ: String, id: String, season: Option<i64>, episodes: V
             match res {
                 Ok((ok, skipped, failed)) => {
                     j.status = if ok == 0 && failed > 0 { "error".into() } else { "done".into() };
-                    j.stage = format!("{ok} started · {skipped} already had · {failed} without a matching stream");
+                    let l: Vec<String> = [(ok, "started"), (skipped, "you already have"), (failed, "not found in the quality or size you want")].into_iter().filter(|x| x.0 > 0).map(|(n, w)| format!("{n} {w}")).collect();
+                    j.stage = if l.is_empty() { "Nothing to download".into() } else { l.join(" · ") };
                     if ok == 0 && failed > 0 { j.error = j.stage.clone(); }
                 }
                 Err(e) => { j.status = "error".into(); j.error = e.to_string(); }
@@ -767,7 +777,7 @@ pub async fn get_next_ahead(app: &App, typ: &str, vid: &str) -> Result<Option<St
     let nid = s(next, "id");
     if app.db.saved_meta(&nid) { return Ok(None); }
     let title = ep_title(&s(&m, "name"), next);
-    grab(app, typ, &nid, &title, &Filters::default()).await?;
+    grab_by_itself(app, typ, &nid, &title).await?;
     Ok(Some(title))
 }
 
@@ -798,7 +808,7 @@ pub async fn check_follows(app: &App, hours: i64, how: crate::news::How) {
             }
             // (not again and again what you removed a month ago)
             if how.light || !download || !aired(&v, Some(now() - 21 * 86_400)) { continue; }
-            match grab(app, &typ, &vid, &title, &Filters::default()).await {
+            match grab_by_itself(app, &typ, &vid, &title).await {
                 Ok(_) => protect::log(app, "info", &format!("New episode downloading: {title}")),
                 Err(e) => protect::log(app, "info", &format!("{title}: {e}")),
             }

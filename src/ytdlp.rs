@@ -182,7 +182,7 @@ pub async fn probe(app: &App, url: &str, limit: Option<u32>) -> Result<Probe> {
 
 /// Does this address give sound or picture straight away, and not a page?
 pub(crate) async fn is_media(app: &App, url: &str) -> bool {
-    let r = app.http.get(url).header("Range", "bytes=0-1").timeout(Duration::from_secs(6)).send().await;
+    let r = crate::again::AsItIs::as_it_is(app.http.get(url)).header("Range", "bytes=0-1").timeout(Duration::from_secs(6)).send().await;
     r.is_ok_and(|r| r.status().is_success() && r.headers().get("content-type").and_then(|t| t.to_str().ok()).is_some_and(|t| { let t = t.to_lowercase(); t.starts_with("video/") || t.starts_with("audio/") || t.contains("mpegurl") || t.contains("dash+xml") }))
 }
 

@@ -554,7 +554,8 @@ pub async fn check_follows(app: &App, hours: i64, how: crate::news::How) {
         for (cu, ct) in chs.iter().filter(|c| !app.db.has_url(&c.0)) {
             let e = Entry { url: cu.clone(), title: ct.clone(), idx: base + n, ..Default::default() };
             if let Ok((id, true)) = app.db.insert_reading(src.id, &section, &e, preset) {
-                if download && jobs::enqueue_download(app, id, preset).is_some() { crate::card::quiet(id); }
+                // (a chapter of a novel is a few KB of words: that can always come in)
+                if download { if section == "novel" { if jobs::enqueue_download(app, id, preset).is_some() { crate::card::quiet(id); } } else { jobs::enqueue_by_itself(app, id, preset); } }
                 if base > 0 {
                     let open = json!({ "to": "page", "id": src.id });
                     crate::news::add(app, crate::news::News { kind: "chapters", key: &format!("item:{id}"), title: &src.title, text: ct, open }, how);
@@ -736,7 +737,7 @@ fn numbered(it: &crate::db::Item, width: usize) -> String {
 async fn direct_file(app: &App, job: &Job, it: &crate::db::Item, dir: &Path, mut cancel: oneshot::Receiver<()>) -> Result<PathBuf> {
     use tokio::io::AsyncWriteExt;
     let ask = |from: u64| crate::signin::get(app, &it.url, move |r| {
-        let r = r.header("User-Agent", UA).timeout(Duration::from_secs(3600));
+        let r = crate::again::AsItIs::as_it_is(r.header("User-Agent", UA).timeout(Duration::from_secs(3600)));
         if from > 0 { r.header("Range", format!("bytes={from}-")) } else { r }
     });
     // Name: "Author - Title.ext" for books, "01 Chapter.mp3" for audiobook chapters.

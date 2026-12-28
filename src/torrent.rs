@@ -258,6 +258,10 @@ pub fn unfinished(app: &App) -> bool {
 static NOW: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 pub fn wanted_now(hash: &str) { NOW.lock().insert(hash.to_string()); }
 
+/// How big what you chose from it is.
+pub fn size(app: &App, hash: &str) -> u64 {
+    app.db.torrents().iter().find(|t| t.hash == hash).and_then(|t| { let h = handle(app, hash).ok()?; let st = h.stats(); Some(far(t, &h, &st).total) }).unwrap_or(0)
+}
 /// The ones `downloading` is about.
 pub fn downloading_now(app: &App) -> Vec<String> {
     app.db.torrents().iter().filter(|t| handle(app, &t.hash).is_ok_and(|h| { let st = h.stats(); !st.finished && !far(t, &h, &st).got_all() && matches!(st.state, TorrentStatsState::Live | TorrentStatsState::Initializing { paused: false }) })).map(|t| t.hash.clone()).collect()
@@ -920,12 +924,12 @@ pub async fn sync_loop(app: App) {
             last_blocked = Some(blocked);
         }
         // ...and downloads that wait for Wi-Fi (unless you're watching that one).
-        let no_wifi = crate::jobs::held(&app);
         let night = crate::jobs::night_wait(&app).is_some();
         if !rows.is_empty() { look_for_room(&app); }
         let full = NO_ROOM.load(Ordering::Relaxed);
         for t in &rows {
             let Ok(h) = handle(&app, &t.hash) else { continue };
+            let no_wifi = crate::jobs::torrent_waits_wifi(&app, &t.hash);
             // Only watched, and nobody's watching now: nothing to do until the player comes back.
             // It stopped with an error (the phone was full, a card that was taken out): again when there's room, else after a while.
             if matches!(h.stats().state, TorrentStatsState::Error) {

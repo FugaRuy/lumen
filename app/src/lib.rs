@@ -347,6 +347,7 @@ fn wire(ui: &AppWindow) {
         net::look();
         night::plan();
         keep::tick();
+        net::mobile();
         std::thread::sleep(std::time::Duration::from_secs(2));
     } }); });
 }

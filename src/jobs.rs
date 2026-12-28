@@ -26,14 +26,59 @@ pub struct Job {
     pub finished: i64,
     /// The file an export made.
     pub out: String,
+    /// How big it is altogether (0 = not known).
+    pub size: u64,
 }
 
 /// Set by the phone app: the network in use is mobile data (or another connection that counts data).
 pub static METERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Are downloads waiting for Wi-Fi right now?
 pub fn held(app: &App) -> bool { METERED.load(Ordering::Relaxed) && app.settings.read().wifi_only }
+
+// ---- What Lumen starts by itself (a new episode of a show you follow, the next one, new chapters) never comes in over mobile
+// data, whatever that setting says: a film of 2 GB that nobody tapped on can cost real money. "Start now" still can.
+static BY_ITSELF: Mutex<Option<std::collections::HashSet<i64>>> = Mutex::new(None);
+fn own<R>(app: &App, f: impl FnOnce(&mut std::collections::HashSet<i64>) -> R) -> R {
+    let mut l = BY_ITSELF.lock();
+    f(l.get_or_insert_with(|| app.db.kv("by_itself").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()))
+}
+fn keep_own(app: &App) { let v = own(app, |l| { l.retain(|i| app.db.item(*i).is_some_and(|i| i.status != "done")); serde_json::to_string(l).unwrap_or_default() }); app.db.set_kv("by_itself", &v); }
+pub fn by_itself(app: &App, item: i64) { if own(app, |l| l.insert(item)) { keep_own(app); } }
+/// You asked for it yourself after all.
+pub fn asked_for(app: &App, item: i64) { if own(app, |l| l.remove(&item)) { keep_own(app); } }
+pub fn is_by_itself(app: &App, item: i64) -> bool { own(app, |l| l.contains(&item)) }
+/// Waits this one for Wi-Fi now?
+pub fn waits_wifi(app: &App, j: &Job) -> bool { METERED.load(Ordering::Relaxed) && uses_data(j) && (app.settings.read().wifi_only || j.item_id.is_some_and(|i| is_by_itself(app, i))) }
+/// The same for a torrent: when all that's still coming in started by itself.
+pub fn torrent_waits_wifi(app: &App, hash: &str) -> bool {
+    if !METERED.load(Ordering::Relaxed) { return false; }
+    if app.settings.read().wifi_only { return true; }
+    if own(app, |l| l.is_empty()) { return false; }
+    let l: Vec<i64> = app.db.items_with_url_prefix(&format!("torrent:{hash}/")).iter().filter(|i| i.status == "downloading").map(|i| i.id).collect();
+    !l.is_empty() && l.iter().all(|i| is_by_itself(app, *i))
+}
+/// Movies, episodes and torrents you started yourself on mobile data, that you weren't asked about yet, and how big they are
+/// together: 2 GB is quickly gone. (A moment after the start: then the size is known.)
+pub fn over_mobile(app: &App) -> (Vec<i64>, u64) {
+    static TOLD: std::sync::LazyLock<Mutex<std::collections::HashSet<i64>>> = std::sync::LazyLock::new(Default::default);
+    if !METERED.load(Ordering::Relaxed) || app.settings.read().wifi_only { return Default::default(); }
+    let mut l: Vec<(i64, u64)> = app.jobs.snapshot().iter().filter(|j| j.status == "running" && j.kind == "download" && j.size > 0).filter_map(|j| j.item_id.map(|i| (i, j.size))).filter(|i| app.db.is_title(i.0)).collect();
+    for (h, size) in crate::torrent::downloading_now(app).into_iter().map(|h| { let n = crate::torrent::size(app, &h); (h, n) }).filter(|x| x.1 > 1) {
+        l.extend(app.db.items_with_url_prefix(&format!("torrent:{h}/")).iter().filter(|i| i.status == "downloading").enumerate().map(|(n, i)| (i.id, if n == 0 { size } else { 0 })));
+    }
+    l.retain(|i| !is_by_itself(app, i.0) && !NOW.lock().contains(&i.0) && TOLD.lock().insert(i.0));
+    (l.iter().map(|i| i.0).collect(), l.iter().map(|i| i.1).sum())
+}
 /// Would what's downloading stop without Wi-Fi? (Not when you said "now" to something on mobile data.)
-pub fn wants_wifi(app: &App) -> bool { app.settings.read().wifi_only && !(METERED.load(Ordering::Relaxed) && app.jobs.snapshot().iter().any(|j| j.status == "running" && uses_data(j) || is_now(j) && j.status == "queued")) }
+pub fn wants_wifi(app: &App) -> bool {
+    let jobs = app.jobs.snapshot();
+    if app.settings.read().wifi_only {
+        return !(METERED.load(Ordering::Relaxed) && jobs.iter().any(|j| j.status == "running" && uses_data(j) || is_now(j) && j.status == "queued"));
+    }
+    // (or when nobody asked for any of it)
+    let mut l = jobs.iter().filter(|j| matches!(j.status.as_str(), "running" | "queued") && (j.kind == "download" || j.kind == "gallery")).peekable();
+    l.peek().is_some() && l.all(|j| uses_data(j) && j.item_id.is_some_and(|i| is_by_itself(app, i))) && !crate::torrent::unfinished(app)
+}
 /// Set by the phone app: there's no internet at all. Downloads wait for it (forty chapters failed one after another).
 pub static NO_NET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const NET: &str = "waiting for the internet";
@@ -87,7 +132,7 @@ pub fn must_wait(words: &str) -> bool { matches!(words, NO_NET_YET | PHONE_FULL)
 pub fn waits_for(app: &App, j: &Job) -> String {
     if NO_NET.load(Ordering::Relaxed) && (j.kind == "download" || j.kind == "gallery") { return NO_NET_YET.into(); }
     if NO_ROOM.load(Ordering::Relaxed) && (j.kind == "download" || j.kind == "gallery") { return PHONE_FULL.into(); }
-    if held(app) && uses_data(j) { return "Waiting for Wi-Fi".into(); }
+    if waits_wifi(app, j) { return "Waiting for Wi-Fi".into(); }
     match night_wait(app) { Some(h) if !is_now(j) && j.item_id.is_some_and(|i| app.db.is_title(i)) => night_words(app, h), _ => String::new() }
 }
 pub fn night_words(app: &App, from: u32) -> String {
@@ -286,7 +331,16 @@ pub async fn save_loop(app: App) {
     }
 }
 
-pub fn enqueue_download(app: &App, item_id: i64, preset: &str) -> Option<u64> {
+pub fn enqueue_download(app: &App, item_id: i64, preset: &str) -> Option<u64> { asked_for(app, item_id); enqueue(app, item_id, preset) }
+/// Not asked for by anybody: a new episode, a new chapter. (Waits for Wi-Fi; no message when it's ready.)
+pub fn enqueue_by_itself(app: &App, item_id: i64, preset: &str) -> Option<u64> {
+    if app.jobs.active_for(item_id) { return None; }
+    by_itself(app, item_id);
+    let r = enqueue(app, item_id, preset);
+    if r.is_some() { crate::card::quiet(item_id); }
+    r
+}
+fn enqueue(app: &App, item_id: i64, preset: &str) -> Option<u64> {
     if let Some(p) = app.jobs.paused_for(item_id) {
         app.jobs.resume(p);
         app.db.set_status(item_id, "queued", None, "");
@@ -364,7 +418,6 @@ pub async fn dispatcher(app: App) {
     loop {
         let _ = tokio::time::timeout(Duration::from_millis(600), app.jobs.wake.notified()).await;
         let limit = app.settings().concurrency.clamp(1, 8) as usize;
-        let held = held(&app);
         let none = NO_NET.load(Ordering::Relaxed);
         if none { app.jobs.hold_running(|j| j.kind == "download" || j.kind == "gallery", NET); }
         look_for_room(&app, false);
@@ -372,7 +425,7 @@ pub async fn dispatcher(app: App) {
         for j in app.jobs.snapshot().iter().filter(|j| j.status == "running" && j.kind == "download") { if j.item_id.is_some_and(|i| !app.db.has_item(i)) { app.jobs.cancel(j.id); } }
         let full = NO_ROOM.load(Ordering::Relaxed);
         let not_yet = |j: &Job| (none || full) && (j.kind == "download" || j.kind == "gallery") || too_soon(j.id);
-        if held { app.jobs.hold_running(uses_data, WIFI); }
+        if METERED.load(Ordering::Relaxed) { app.jobs.hold_running(|j| waits_wifi(&app, j), WIFI); }
         let night: std::collections::HashSet<i64> = if night_wait(&app).is_some() { app.db.titles_going() } else { Default::default() };
         let big = |j: &Job| j.item_id.is_some_and(|i| night.contains(&i)) && !is_now(j);
         if !night.is_empty() { app.jobs.hold_running(big, NIGHT); }
@@ -386,7 +439,7 @@ pub async fn dispatcher(app: App) {
             for j in l.iter_mut().filter(|j| j.status == "queued" && is_now(j) && !not_yet(j)) { if !free(&at, j) { continue; } at.extend(j.item_id); j.status = "running".into(); ids.push(j.id); }
             let mut lanes = Lanes { limit, ..Default::default() };
             for j in l.iter().filter(|j| j.status == "running" && !is_now(j)) { lanes.count(j); }
-            for j in l.iter_mut().filter(|j| j.status == "queued" && !(held && uses_data(j)) && !big(j) && !not_yet(j)) {
+            for j in l.iter_mut().filter(|j| j.status == "queued" && !waits_wifi(&app, j) && !big(j) && !not_yet(j)) {
                 if lanes.full() { break; }
                 if lanes.room(j) && free(&at, j) {
                     at.extend(j.item_id);
@@ -842,22 +895,29 @@ pub async fn check_source(app: &App, source_id: i64, how: crate::news::How) -> R
     // YouTube channels and playlists: their public feed (one small request, no yt-dlp).
     // yt-dlp only starts if something new is to be downloaded.
     // Podcast feeds are read here too. Only other sites need yt-dlp, and those wait until Lumen is open.
+    let mark = format!("feed:{source_id}");
+    let mut seen = None;
     let entries: Vec<(crate::db::Entry, i64)> = if src.url.contains("youtube.com/") || src.url.contains("youtu.be/") {
         let r = youtube_entries(app, source_id, &src.url).await;
         app.db.touch_source(source_id);
         r?.into_iter().map(|e| { let ts = e.idx; (e, ts) }).collect()
-    } else if let Some((_, mut feed)) = { app.db.touch_source(source_id); podcast(app, &src.url).await? } {
-        // The newest goes before the ones that are already there (a feed's first episode is number 1).
-        let old = app.db.items(&crate::db::ItemQuery { source: Some(source_id), section: Some("*".into()), limit: Some(100_000), ..Default::default() }).unwrap_or_default();
-        crate::news::only_new(app, source_id, &old, &mut feed);
-        let first = old.iter().map(|i| i.idx).min().unwrap_or(1);
-        let n = feed.len() as i64;
-        for (i, e) in feed.iter_mut().enumerate() { e.idx = first - n + i as i64; }
-        feed.into_iter().map(|e| { let ts = e.date; (e, ts) }).collect()
-    } else if how.light {
-        return Ok(0);
     } else {
-        crate::links::probe(app, &src.url, Some(30)).await?.entries.into_iter().map(|e| (e, 0)).collect()
+        app.db.touch_source(source_id);
+        match feed(app, &src.url, &app.db.kv(&mark).unwrap_or_default()).await? {
+            Feed::Same => return Ok(0),
+            Feed::Is(_, mut feed, now) => {
+                seen = Some(now);
+                // The newest goes before the ones that are already there (a feed's first episode is number 1).
+                let old = app.db.items(&crate::db::ItemQuery { source: Some(source_id), section: Some("*".into()), limit: Some(100_000), ..Default::default() }).unwrap_or_default();
+                crate::news::only_new(app, source_id, &old, &mut feed);
+                let first = old.iter().map(|i| i.idx).min().unwrap_or(1);
+                let n = feed.len() as i64;
+                for (i, e) in feed.iter_mut().enumerate() { e.idx = first - n + i as i64; }
+                feed.into_iter().map(|e| { let ts = e.date; (e, ts) }).collect()
+            }
+            Feed::Not if how.light => return Ok(0),
+            Feed::Not => crate::links::probe(app, &src.url, Some(30)).await?.entries.into_iter().map(|e| (e, 0)).collect(),
+        }
     };
     let mut new_ids = vec![];
     let mut news = vec![];
@@ -873,23 +933,40 @@ pub async fn check_source(app: &App, source_id: i64, how: crate::news::How) -> R
     let most = if app.settings().follow_download { src.auto_max.max(0) as usize } else { 0 };
     for (id, audio) in new_ids.into_iter().take(most) {
         let preset = if !src.preset.is_empty() { src.preset.clone() } else if audio { "audio".into() } else { String::new() };
-        if enqueue_download(app, id, &preset).is_some() { crate::card::quiet(id); } // (you're told about the new episode)
+        enqueue_by_itself(app, id, &preset); // (you're told about the new episode)
     }
+    if let Some(m) = seen { app.db.set_kv(&mark, &m); }
     Ok(n)
 }
 
 /// The episodes of a podcast feed, newest first. None = the address isn't a feed.
 pub async fn podcast(app: &App, url: &str) -> Result<Option<(crate::news::Head, Vec<crate::db::Entry>)>> {
-    let r = app.http.get(url).header("accept", "application/rss+xml, application/xml, text/xml, */*;q=0.5").timeout(Duration::from_secs(60)).send().await?;
-    if !r.status().is_success() { return Ok(None); }
-    if r.content_length().is_some_and(|n| n > 40 << 20) { return Ok(None); }
-    let kind = r.headers().get("content-type").and_then(|t| t.to_str().ok()).unwrap_or("").to_lowercase();
-    if kind.contains("html") || ["audio", "video", "image", "application/octet", "application/zip", "application/pdf"].iter().any(|k| kind.starts_with(k)) { return Ok(None); }
+    Ok(match feed(app, url, "").await? { Feed::Is(head, v, _) => Some((head, v)), _ => None })
+}
+enum Feed { Same, Not, Is(crate::news::Head, Vec<crate::db::Entry>, String) }
+/// `had`: how the server marked what Lumen saw last time. When nothing changed since, it only says so: a feed can be 5 MB, and
+/// is looked at four times a day.
+async fn feed(app: &App, url: &str, had: &str) -> Result<Feed> {
+    let mut q = app.http.get(url).header("accept", "application/rss+xml, application/xml, text/xml, */*;q=0.5").timeout(Duration::from_secs(60));
+    if let Some((tag, date)) = had.split_once('\n') {
+        if !tag.is_empty() { q = q.header("If-None-Match", tag); }
+        if !date.is_empty() { q = q.header("If-Modified-Since", date); }
+    }
+    let r = q.send().await?;
+    let code = r.status().as_u16();
+    if code == 304 { return Ok(Feed::Same); }
+    // (it has a bad moment: that says nothing about what it is)
+    if code == 429 || code >= 500 { bail!("{} has a problem right now (error {code})", r.url().host_str().unwrap_or("The site")); }
+    if !r.status().is_success() { return Ok(Feed::Not); }
+    if r.content_length().is_some_and(|n| n > 40 << 20) { return Ok(Feed::Not); }
+    let h = |k: &str| r.headers().get(k).and_then(|t| t.to_str().ok()).unwrap_or("").to_string();
+    let (kind, mark) = (h("content-type").to_lowercase(), format!("{}\n{}", h("etag"), h("last-modified")));
+    if kind.contains("html") || ["audio", "video", "image", "application/octet", "application/zip", "application/pdf"].iter().any(|k| kind.starts_with(k)) { return Ok(Feed::Not); }
     let text = crate::again::UpTo::text_up_to(r, 40 << 20).await?;
-    let Some((head, mut v)) = crate::news::rss(&text).filter(|v| !v.1.is_empty()) else { return Ok(None) };
+    let Some((head, mut v)) = crate::news::rss(&text).filter(|v| !v.1.is_empty()) else { return Ok(Feed::Not) };
     // Some feeds list the oldest first.
     if v.first().map(|x| x.date).unwrap_or(0) < v.last().map(|x| x.date).unwrap_or(0) { v.reverse(); }
-    Ok(Some((head, v)))
+    Ok(Feed::Is(head, v, mark))
 }
 
 /// New uploads of a followed YouTube channel or playlist, from its feed.
@@ -977,6 +1054,53 @@ mod wifi_tests {
         METERED.store(false, Ordering::Relaxed);
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_ne!(app.jobs.get(id).unwrap().status, "queued", "it should start on Wi-Fi");
+
+        // Without that setting: what you tap on comes in over mobile data, what Lumen started by itself doesn't.
+        app.settings.write().wifi_only = false;
+        METERED.store(true, Ordering::Relaxed);
+        let src = app.db.upsert_source("http://127.0.0.1:1/feed", "P", "podcast", "").unwrap();
+        let ep = |n: &str| app.db.insert_item(src, &crate::db::Entry { url: format!("http://127.0.0.1:1/{n}.mp3"), title: n.into(), ..Default::default() }).unwrap().0;
+        let (new, mine) = (ep("new"), ep("mine"));
+        let (a, b) = (enqueue_by_itself(&app, new, "audio").unwrap(), enqueue_download(&app, mine, "audio").unwrap());
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let (ja, jb) = (app.jobs.get(a).unwrap(), app.jobs.get(b).unwrap());
+        assert_eq!((ja.status.as_str(), waits_for(&app, &ja).as_str()), ("queued", "Waiting for Wi-Fi"));
+        assert_eq!(waits_for(&app, &jb), "");
+        // (you want that one after all)
+        asked_for(&app, new);
+        assert_eq!(waits_for(&app, &ja), "");
+        METERED.store(false, Ordering::Relaxed);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A feed that didn't change isn't sent again, one that's packed is unpacked, and a file comes as it is.
+    #[tokio::test]
+    async fn a_feed_comes_only_when_it_changed() {
+        use axum::{http::{HeaderMap, StatusCode}, response::IntoResponse, routing::get};
+        static SAID: Mutex<Vec<String>> = Mutex::new(vec![]);
+        const XML: &str = r#"<?xml version="1.0"?><rss version="2.0"><channel><title>T</title><item><title>One</title><guid>1</guid><pubDate>Mon, 21 Dec 2026 10:00:00 GMT</pubDate><enclosure url="http://127.0.0.1:1/1.mp3" type="audio/mpeg"/></item></channel></rss>"#;
+        let r = axum::Router::new().route("/feed", get(|h: HeaderMap| async move {
+            let v = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+            SAID.lock().push(format!("{} {}", v("accept-encoding"), v("if-none-match")));
+            if SAID.lock().len() == 3 { return StatusCode::SERVICE_UNAVAILABLE.into_response(); }
+            if v("if-none-match") == "\"a\"" { return StatusCode::NOT_MODIFIED.into_response(); }
+            use std::io::Write;
+            let mut z = flate2::write::GzEncoder::new(vec![], Default::default());
+            z.write_all(XML.as_bytes()).unwrap();
+            ([("content-encoding", "gzip"), ("content-type", "application/rss+xml"), ("etag", "\"a\"")], z.finish().unwrap()).into_response()
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}/feed", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
+        let dir = std::env::temp_dir().join(format!("lumen-feed-{}", std::process::id()));
+        let app = crate::boot(dir.clone(), 0).await.unwrap().0;
+        app.settings.write().follow_download = false;
+        let src = app.db.upsert_source(&at, "P", "podcast", "").unwrap();
+        assert_eq!(check_source(&app, src, Default::default()).await.unwrap(), 1);
+        assert_eq!(check_source(&app, src, Default::default()).await.unwrap(), 0);
+        // (a server with a bad moment is no other kind of site, which would be looked up in another way)
+        assert!(check_source(&app, src, Default::default()).await.unwrap_err().to_string().contains("503"));
+        assert_eq!(*SAID.lock(), ["gzip ", "gzip \"a\"", "gzip \"a\""]);
         let _ = std::fs::remove_dir_all(dir);
     }
 

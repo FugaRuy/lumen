@@ -45,7 +45,7 @@ impl Src {
         Arc::new(Src { app: app.clone(), link: Mutex::new((url.into(), ua.into())), of, headers, gate: Default::default(), renewed: AtomicU8::new(0) })
     }
     fn ask(&self, url: &str, ua: &str) -> reqwest::RequestBuilder {
-        let mut r = self.app.http.get(url).timeout(Duration::from_secs(6 * 3600));
+        let mut r = crate::again::AsItIs::as_it_is(self.app.http.get(url).timeout(Duration::from_secs(6 * 3600)));
         if !ua.is_empty() { r = r.header("User-Agent", ua); }
         for (k, v) in &self.headers { r = r.header(k, v); }
         r
@@ -194,6 +194,7 @@ async fn get_all(app: &App, jid: u64, parts: &[Part]) -> Result<()> {
             let per = (g - seen[0].1) as f64 / seen[0].0.elapsed().as_secs_f64().max(0.2);
             app.jobs.update(jid, |j| if j.status == "running" {
                 j.stage = "downloading".into();
+                j.size = total;
                 j.progress = (g as f64 * 100.0 / total.max(1) as f64) as f32;
                 (j.speed, j.eta) = if per < 1.0 { Default::default() } else {
                     (crate::measure::speed(per), crate::measure::time(total.saturating_sub(g) as f64 / per))

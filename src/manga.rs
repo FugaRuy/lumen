@@ -684,11 +684,12 @@ pub fn after_read(app: &App, id: i64) {
     if bm == Some(0) { delete_download(app, id); }
 }
 
-fn queue(app: &App, ids: &[i64]) -> usize {
+fn queue(app: &App, ids: &[i64]) -> usize { queue_as(app, ids, false) }
+fn queue_as(app: &App, ids: &[i64], by_itself: bool) -> usize {
     ids.iter().filter(|id| {
         let preset = app.db.item(**id).map(|i| i.preset).unwrap_or_default();
         let p = if preset.is_empty() { "msrc".to_string() } else { preset };
-        jobs::enqueue_download(app, **id, &p).is_some()
+        if by_itself { jobs::enqueue_by_itself(app, **id, &p).is_some() } else { jobs::enqueue_download(app, **id, &p).is_some() }
     }).count()
 }
 
@@ -777,7 +778,7 @@ async fn run_update(app: &App, ids: Vec<i64>, how: crate::news::How) {
             Ok(Ok(res)) => {
                 u.found.fetch_add(res.new.len(), Ordering::SeqCst);
                 let follow = manga(app, id).is_some_and(|m| m.follow);
-                if (auto || follow) && !res.new.is_empty() { queue(app, &res.new); }
+                if (auto || follow) && !res.new.is_empty() { queue_as(app, &res.new, true); }
                 // (a chapter list comes newest first)
                 for i in res.new.iter().rev() {
                     let Some(it) = app.db.item(*i) else { continue };

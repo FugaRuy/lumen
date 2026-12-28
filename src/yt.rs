@@ -709,7 +709,7 @@ enum Answer { Works(Value), Later(Instant, Value) }
 async fn opens(app: &App, v: &Value, ua: &str) -> std::result::Result<(), String> {
     let live = v["live"] == true;
     let Some(u) = (if live { v["video"].as_str() } else { v["audio"].as_str() }) else { return Err("no link".into()) };
-    let get = |from: u64, to: u64| app.http.get(u).header("User-Agent", ua).header("Range", format!("bytes={from}-{to}")).timeout(Duration::from_secs(6)).again();
+    let get = |from: u64, to: u64| crate::again::AsItIs::as_it_is(app.http.get(u)).header("User-Agent", ua).header("Range", format!("bytes={from}-{to}")).timeout(Duration::from_secs(6)).again();
     let start = async {
         let mut r = get(0, 16383).await.map_err(|_| "no answer".to_string())?;
         if !r.status().is_success() { return Err(r.status().as_u16().to_string()); }
@@ -1789,7 +1789,7 @@ impl Link {
         let mut tries = 0;
         loop {
             let w = device::Asking::start();
-            let ask = self.app.http.get(&self.url).header("User-Agent", &self.ua).header("Range", format!("bytes={from}-{to}")).timeout(Duration::from_secs(6 * 3600)).send();
+            let ask = crate::again::AsItIs::as_it_is(self.app.http.get(&self.url)).header("User-Agent", &self.ua).header("Range", format!("bytes={from}-{to}")).timeout(Duration::from_secs(6 * 3600)).send();
             let resp = tokio::time::timeout(Duration::from_secs(20), ask).await;
             drop(w);
             let why = match resp {
@@ -1824,7 +1824,7 @@ pub async fn proxy_serve(app: &App, token: &str, range: Option<&str>) -> axum::r
     // total size: from the link (clen) or by asking for one byte
     let mut total: Option<u64> = param(&url, "clen").and_then(|c| c.parse().ok());
     if total.is_none() {
-        if let Ok(r) = app.http.get(&url).header("User-Agent", &ua).header("Range", "bytes=0-0").timeout(Duration::from_secs(15)).send().await {
+        if let Ok(r) = crate::again::AsItIs::as_it_is(app.http.get(&url)).header("User-Agent", &ua).header("Range", "bytes=0-0").timeout(Duration::from_secs(15)).send().await {
             total = r.headers().get("content-range").and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit('/').next()).and_then(|t| t.parse().ok());
         }
     }

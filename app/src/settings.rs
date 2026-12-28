@@ -336,7 +336,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             let names: Vec<String> = presets.iter().map(|p| p["name"].as_str().unwrap_or("").to_string()).collect();
             let cur = presets.iter().find(|p| p["id"].as_str() == Some(&st("default_preset"))).and_then(|p| p["name"].as_str()).unwrap_or("");
             v.push(choice("default_preset", "Video quality", "For YouTube and other sites", cur, &names.iter().map(String::as_str).collect::<Vec<_>>()));
-            v.push(switch("wifi_only", "Only on Wi-Fi", "Downloads wait while you're on mobile data. Watching and listening still work.", b("wifi_only")));
+            v.push(switch("wifi_only", "Only on Wi-Fi", "Downloads wait while you're on mobile data. Watching and listening still work. New episodes and chapters that Lumen gets by itself always wait for Wi-Fi.", b("wifi_only")));
             v.push(amount("concurrency", "Downloads at once", "One song or chapter may go next to them", n("concurrency")));
             v.push(header("Movies and shows"));
             v.push(switch("night_only", "Only at night", &if b("night_only") { format!("From {} until {}, on Wi-Fi, also when Lumen is closed. Leave the phone on its charger. Songs, books and chapters don't wait.", hour(n("night_from")), hour(n("night_to"))) } else { "Big downloads wait for the night and for Wi-Fi".to_string() }, b("night_only")));
