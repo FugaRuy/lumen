@@ -14,6 +14,7 @@ pub mod desktop;
 pub mod db;
 pub mod export;
 pub mod fetch;
+pub mod card;
 pub mod jobs;
 pub mod kindle;
 pub mod links;

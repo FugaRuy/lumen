@@ -20,24 +20,22 @@ import android.os.IBinder;
  */
 public class KeepAlive extends Service {
     private static final String CHANNEL = "lumen";
-    private static final String QUIT = "io.github.fugaruy.lumen.QUIT";
     private static final int ID = 1;
     private static volatile boolean running;
     /** Asked for, and not stopped since. Android closes an app whose service is stopped before it could show itself. */
     private static volatile boolean wanted;
-    private static volatile String text = "";
+    private static volatile String title = "", text = "", can = "";
     private static volatile int percent = -1;
 
-    /** What the notification says, here and in Loading. */
-    static void says(String what, int pct) { text = what; percent = pct; }
+    /** What the notification says, here and in Loading (src/card.rs): {"far": 42, "title": …, "text": …, "can": its button}. */
+    static void says(org.json.JSONObject o) { title = o.optString("title"); text = o.optString("text"); can = o.optString("can"); percent = o.optInt("far", -1); }
 
     /** Starts it, or changes what it says. False: Android doesn't allow it now. */
-    static boolean show(Context c, String what, int pct) {
-        says(what, pct);
+    static boolean show(Context c) {
         wanted = true;
         try {
             KeepAlive k = it;
-            if (running && k != null) k.stayAwake(pct != -2);
+            if (running && k != null) k.stayAwake(percent != -2);
             if (running) c.getSystemService(NotificationManager.class).notify(ID, note(c));
             else c.startForegroundService(new Intent(c, KeepAlive.class));
             return true;
@@ -46,7 +44,7 @@ public class KeepAlive extends Service {
 
     /** Night.java: big downloads go on without a screen. */
     static void night(Context c) {
-        text = "Looking at tonight's downloads";
+        title = "Looking at your downloads"; text = ""; can = "";
         percent = -1;
         wanted = true;
         try { c.startForegroundService(new Intent(c, KeepAlive.class).setAction(Night.GO)); } catch (Exception e) { android.util.Log.w("Lumen", "night: " + e); }
@@ -59,19 +57,42 @@ public class KeepAlive extends Service {
     }
 
     static Notification note(Context c) {
-        Intent open = c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());
-        PendingIntent pi = PendingIntent.getActivity(c, 0, open, PendingIntent.FLAG_IMMUTABLE);
-        PendingIntent qi = PendingIntent.getService(c, 1, new Intent(c, KeepAlive.class).setAction(QUIT), PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b = new Notification.Builder(c, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notif)
-                .setContentTitle(text.isEmpty() ? "Lumen" : text)
-                .setContentIntent(pi)
+                .setContentTitle(title.isEmpty() ? "Lumen" : title)
+                .setContentIntent(list(c))
                 .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .addAction(new Notification.Action.Builder(null, "Quit", qi).build());
+                .setShowWhen(false)
+                .setOnlyAlertOnce(true);
+        if (!text.isEmpty()) b.setContentText(text);
         if (percent >= 0) b.setProgress(100, percent, false);
+        if ("pause".equals(can)) b.addAction(button(c, "Pause", "pause"));
+        if ("stop".equals(can)) b.addAction(button(c, "Stop sharing", "stop"));
         return b.build();
     }
+    /** A tap: the list of downloads. */
+    private static PendingIntent list(Context c) { return Sys.to(c, 11, "{\"to\":\"downloads\"}"); }
+    private static Notification.Action button(Context c, String label, String what) {
+        PendingIntent p = PendingIntent.getBroadcast(c, 20 + what.length(), new Intent(c, Night.class).setAction(Night.CARD + what), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        return new Notification.Action.Builder(null, label, p).build();
+    }
+
+    /** Paused with the button: nothing goes on, so this one can be swiped away. Its button starts them again. */
+    static void paused(Context c, org.json.JSONObject o) {
+        channel(c);
+        Notification.Builder b = new Notification.Builder(c, CHANNEL)
+                .setSmallIcon(R.drawable.ic_notif)
+                .setContentTitle(o.optString("title"))
+                .setContentText(o.optString("text"))
+                .setContentIntent(list(c))
+                .setShowWhen(false)
+                .setAutoCancel(true)
+                .addAction(button(c, "Go on", "resume"));
+        c.getSystemService(NotificationManager.class).notify(REST, b.build());
+    }
+    /** They go on, or there are none left. */
+    static void notPaused(Context c, boolean yes) { if (yes) c.getSystemService(NotificationManager.class).cancel(REST); }
+    private static final int REST = 101;
 
     static void channel(Context c) {
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW);
@@ -131,19 +152,14 @@ public class KeepAlive extends Service {
                 .setSmallIcon(R.drawable.ic_notif)
                 .setContentTitle("Downloads are waiting")
                 .setContentText("Android allows 6 hours a day in the background. Open Lumen to go on.")
-                .setContentIntent(PendingIntent.getActivity(this, 0, getPackageManager().getLaunchIntentForPackage(getPackageName()), PendingIntent.FLAG_IMMUTABLE))
+                .setStyle(new Notification.BigTextStyle().bigText("Android allows 6 hours a day in the background. Open Lumen to go on."))
+                .setContentIntent(list(this))
                 .setAutoCancel(true)
                 .build();
-        getSystemService(NotificationManager.class).notify(ID + 100, n);
+        getSystemService(NotificationManager.class).notify(REST, n);
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && QUIT.equals(intent.getAction())) {
-            stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf();
-            Loading.stop(this);
-            android.os.Process.killProcess(android.os.Process.myPid()); // quits Lumen completely
-        }
         if (intent != null && Night.GO.equals(intent.getAction())) new Thread(() -> Night.work(this), "lumen-night").start();
         return START_NOT_STICKY;
     }

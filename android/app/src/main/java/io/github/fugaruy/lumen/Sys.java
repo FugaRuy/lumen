@@ -593,19 +593,36 @@ public final class Sys {
         a.runOnUiThread(() -> a.getWindow().getDecorView().performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS));
     }
 
-    /** Downloads going on: shows them as a notification, which also keeps them going in the background. "" = nothing
-     *  to do any more. "42|wifi|Downloading 3 files": the percentage (-1 = no progress bar, -2 = it only waits), and whether
-     *  it needs Wi-Fi ("wifi" or "any"). 0 when Android doesn't allow it now. */
+    /** Downloads going on: shows them as a notification, which also keeps them going in the background (src/card.rs, as JSON).
+     *  "" = nothing to do any more. 0 when Android doesn't allow it now. */
     public static float working(Activity a, String what) {
         Context c = a.getApplicationContext();
-        String[] p = what.split("\\|", 3);
-        if (p.length < 3) { Loading.stop(c); KeepAlive.stop(c); return 1f; }
-        return moving(c, p[2], Integer.parseInt(p[0]), "wifi".equals(p[1])) ? 1f : 0f;
+        try {
+            JSONObject o = what.isEmpty() ? new JSONObject() : new JSONObject(what);
+            boolean paused = o.optBoolean("paused");
+            KeepAlive.notPaused(c, !paused);
+            if (paused || !o.has("title")) { Loading.stop(c); KeepAlive.stop(c); if (paused) KeepAlive.paused(c, o); return 1f; }
+            return moving(c, o) ? 1f : 0f;
+        } catch (org.json.JSONException e) { return 0f; }
     }
-    static boolean moving(Context c, String what, int pct, boolean wifi) {
-        KeepAlive.says(what, pct);
-        if (Loading.show(c, pct != -2, wifi)) { KeepAlive.stop(c); return true; }
-        return KeepAlive.show(c, what, pct);
+    static boolean moving(Context c, JSONObject o) {
+        KeepAlive.says(o);
+        if (Loading.show(c, o.optInt("far", -1) != -2, o.optBoolean("wifi"))) { KeepAlive.stop(c); return true; }
+        return KeepAlive.show(c);
+    }
+    /** Downloads that are ready while you're somewhere else. */
+    public static void downloaded(Activity a, String what) {
+        try { downloaded(a.getApplicationContext(), new JSONObject(what)); } catch (org.json.JSONException e) { android.util.Log.w("Lumen", "ready: " + e); }
+    }
+    static void downloaded(Context c, JSONObject o) throws org.json.JSONException {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel("ready", "Finished downloads", NotificationManager.IMPORTANCE_DEFAULT));
+        nm.notify(102, one(c, "ready", "ready", o.put("id", 102), Notification.GROUP_ALERT_ALL).build());
+    }
+    /** A tap on one of Lumen's own notifications: goes there. */
+    static PendingIntent to(Context c, int code, String where) {
+        Intent open = new Intent(c, LumenActivity.class).setAction("news").putExtra("news", where).putExtra("key", key(c)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return PendingIntent.getActivity(c, code, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
     /** Notifications need to be allowed on Android 13 and later. */
@@ -730,7 +747,6 @@ public final class Sys {
     }
 
     private static Notification.Builder one(Context c, String channel, String group, JSONObject o, int alert) throws org.json.JSONException {
-        Intent tap = new Intent(c, LumenActivity.class).setAction("news").putExtra("news", o.getString("open")).putExtra("key", key(c)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         int id = o.getInt("id");
         String title = o.getString("title");
         JSONArray lines = o.getJSONArray("lines");
@@ -741,7 +757,7 @@ public final class Sys {
                 .setSmallIcon(R.drawable.ic_notif)
                 .setContentTitle(title)
                 .setContentText(o.optString("text", lines.length() > 0 ? lines.getString(0) : ""))
-                .setContentIntent(PendingIntent.getActivity(c, id, tap, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                .setContentIntent(to(c, id, o.getString("open")))
                 .setAutoCancel(true)
                 .setGroup(group)
                 .setGroupAlertBehavior(alert);

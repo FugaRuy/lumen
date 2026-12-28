@@ -465,6 +465,11 @@ pub fn show_news(news: &str) {
     }
     sys_text("news", news);
 }
+/// Downloads that are ready while you're somewhere else (card::ready). Desktop preview: the file LUMEN_READY.
+pub fn downloaded(what: &str) {
+    if !cfg!(target_os = "android") { if let Ok(p) = std::env::var("LUMEN_READY") { let _ = std::fs::write(p, what); } return; }
+    sys_text("downloaded", what);
+}
 /// Where the tapped notification goes (read once). Desktop preview: the text in the file LUMEN_TAP.
 pub fn news_tap() -> Option<String> {
     if !cfg!(target_os = "android") { let p = std::env::var("LUMEN_TAP").ok()?; let s = std::fs::read_to_string(&p).ok()?; let _ = std::fs::remove_file(p); return Some(s); }

@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
 import java.util.Calendar;
+import org.json.JSONObject;
 
 /**
  * "Movies and shows only at night": Android wakes Lumen up at the hour you chose when something big waits for it. Then
@@ -18,8 +19,22 @@ public class Night extends BroadcastReceiver {
 
     /** Starts the engine when it isn't running yet. */
     static native void begin(String files, String libs, String media);
-    /** How it's going: "42|Downloading 3 files", "" = nothing to do, "~" = Lumen is open and looks after it itself. */
+    /** How it's going (src/card.rs, as JSON), "" = nothing to do, "~" = Lumen is open and looks after it itself. */
     static native String tick(boolean metered, String vpn);
+    /** The button of the notification. 0 = the engine isn't running, 1 = Lumen is open, 2 = the engine runs without a screen. */
+    static native int press(String what);
+
+    /** The buttons of the notification about downloads: this, and "pause", "resume" or "stop". */
+    static final String CARD = "io.github.fugaruy.lumen.CARD.";
+    /** Pressed while Lumen was closed: as soon as the engine runs. */
+    private static volatile String first;
+    private static void pressed(Context c, String what) {
+        int there = 0;
+        try { System.loadLibrary("lumen_app"); there = press(what); } catch (Throwable e) { android.util.Log.w("Lumen", "the button of the downloads: " + e); }
+        android.util.Log.i("Lumen", "downloads: " + what + " with the button" + (there > 0 ? "" : ", while Lumen was closed"));
+        KeepAlive.notPaused(c, "resume".equals(what));
+        if (there != 1 && "resume".equals(what)) { if (there == 0) first = what; KeepAlive.night(c); } // (somebody has to look after them)
+    }
 
     private static SharedPreferences kept(Context c) { return c.getSharedPreferences("night", Context.MODE_PRIVATE); }
 
@@ -40,6 +55,12 @@ public class Night extends BroadcastReceiver {
     }
 
     @Override public void onReceive(Context c, Intent i) {
+        String what = i.getAction();
+        if (what != null && what.startsWith(CARD)) {
+            PendingResult r = goAsync();
+            new Thread(() -> { try { pressed(c.getApplicationContext(), what.substring(CARD.length())); } finally { r.finish(); } }, "lumen-button").start();
+            return;
+        }
         int hour = kept(c).getInt("hour", -1);
         if (hour < 0) return;
         set(c, hour);   // (the next night, and after the phone started again)
@@ -55,13 +76,17 @@ public class Night extends BroadcastReceiver {
             System.loadLibrary("lumen_app");
             java.io.File[] m = k.getExternalMediaDirs();
             begin(k.getFilesDir().getAbsolutePath(), k.getApplicationInfo().nativeLibraryDir, m.length > 0 && m[0] != null ? new java.io.File(m[0], "Lumen").getAbsolutePath() : "");
+            if (first != null) { String f = first; first = null; press(f); }
             int quiet = 0;
             while (quiet < 40) {    // two minutes with nothing to do: done
                 if (!on.getAsBoolean()) return false;
                 String t = tick(Sys.isMetered(k), Sys.vpnOf(k));
                 if ("~".equals(t)) return false;
-                if (t.isEmpty()) quiet++;
-                else { quiet = 0; int b = t.indexOf('|'); Sys.moving(k, t.substring(b + 1), Integer.parseInt(t.substring(0, b)), Loading.wifi(k)); }
+                JSONObject o = t.isEmpty() ? new JSONObject() : new JSONObject(t);
+                if (o.has("ready")) Sys.downloaded(k, o.getJSONObject("ready"));
+                if (o.optBoolean("paused")) { KeepAlive.paused(k, o); return true; }
+                if (o.has("title")) { quiet = 0; Sys.moving(k, o.put("wifi", Loading.wifi(k))); }
+                else quiet++;
                 Thread.sleep(3000);
             }
             return true;

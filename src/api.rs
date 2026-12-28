@@ -249,7 +249,7 @@ async fn save_settings(State(app): State<App>, Extension(Local(local)): Extensio
             default_preset: s.default_preset, subtitles: s.subtitles, sub_langs: s.sub_langs,
             sponsorblock: s.sponsorblock, calm_titles: s.calm_titles, show_dislikes: s.show_dislikes, sb_categories: s.sb_categories, embed_meta: s.embed_meta,
             concurrency: s.concurrency, cache_on_play: s.cache_on_play, wifi_only: s.wifi_only, check_hours: s.check_hours, follow_download: s.follow_download,
-            notify_shows: s.notify_shows, notify_podcasts: s.notify_podcasts, notify_videos: s.notify_videos, notify_chapters: s.notify_chapters, notify_closed: s.notify_closed,
+            notify_shows: s.notify_shows, notify_podcasts: s.notify_podcasts, notify_videos: s.notify_videos, notify_chapters: s.notify_chapters, notify_closed: s.notify_closed, notify_done: s.notify_done,
             autoplay_next: s.autoplay_next, seed_mode: s.seed_mode, seed_ratio: s.seed_ratio,
             prefer_dub: s.prefer_dub, auto_subs: s.auto_subs, stream_profile: s.stream_profile, pref_quality: s.pref_quality, mobile_quality: s.mobile_quality, prefer_dual: s.prefer_dual, max_size_gb: s.max_size_gb,
             music_format: s.music_format,
@@ -578,7 +578,9 @@ fn kept_while_playing(app: &App, it: &crate::db::Item) -> bool {
     let s = app.settings();
     if !s.cache_on_play || watched_only(it) { return false; }
     let preset = if !it.preset.is_empty() { it.preset.clone() } else if it.section == "music" { crate::music::preset_for(&s.music_format) } else if it.is_audio { "audio".into() } else { s.default_preset.clone() };
-    jobs::enqueue_download(app, it.id, &preset).is_some()
+    let new = jobs::enqueue_download(app, it.id, &preset).is_some();
+    if new { crate::card::quiet(it.id); }
+    new
 }
 
 /// Movies and shows: "Keep what you stream" doesn't fetch the whole film next to the one that's playing; that would take
@@ -1491,14 +1493,14 @@ async fn playlist_del(State(app): State<App>, Path(id): Path<i64>) -> R {
     Ok(Json(json!({ "ok": true })))
 }
 
-fn pause_one(app: &App, id: u64) {
+pub fn pause_one(app: &App, id: u64) {
     if app.jobs.pause(id) {
         if let Some(item) = app.jobs.get(id).and_then(|j| j.item_id) {
             if app.db.item(item).is_some_and(|i| i.status != "done") { app.db.set_status(item, "paused", None, ""); }
         }
     }
 }
-fn resume_one(app: &App, id: u64) {
+pub fn resume_one(app: &App, id: u64) {
     if app.jobs.resume(id) {
         if let Some(item) = app.jobs.get(id).and_then(|j| j.item_id) { app.db.set_status(item, "queued", None, ""); }
     }

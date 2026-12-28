@@ -156,7 +156,7 @@ fn blank(app: &App, dir: &Path, along: bool) -> Result<()> {
     let mut s = app.settings();
     s.media_dir = dir.join("media").to_string_lossy().into();
     (s.torrent_dir, s.export_dir, s.manga_local_dir, s.yt_cookies, s.yt_cookies_file) = Default::default();
-    (s.notify_shows, s.notify_podcasts, s.notify_videos, s.notify_chapters, s.notify_closed) = (false, false, false, false, false);
+    (s.notify_shows, s.notify_podcasts, s.notify_videos, s.notify_chapters, s.notify_closed, s.notify_done) = (false, false, false, false, false, false);
     d.save_settings(&s)?;
     std::fs::create_dir_all(dir.join("media"))?;
     let _ = std::fs::write(dir.join("media").join(".nomedia"), "");

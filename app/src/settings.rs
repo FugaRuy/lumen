@@ -184,7 +184,7 @@ const ALSO: &[(&str, &str)] = &[
     ("watched_at", "seen finished"), ("concurrency", "parallel simultaneous"), ("night_only", "schedule time charger"), ("delete_watched_days", "clean storage space free"), ("delete_read_days", "clean storage space free manga"),
     ("killswitch", "kill switch ip address hide"), ("seed_mode", "seed seeding upload ratio"), ("ul_limit_kb", "seed upload"), ("music_format", "mp3 flac opus audio quality"), ("music_goes_on", "autoplay radio similar"),
     ("yt_autoplay", "next video"), ("calm_titles", "clickbait thumbnails"), ("remember_searches", "history"), ("backup-now", "export save"), ("backup-restore", "import"), ("manga-mihon", "tachiyomi import"), ("podcasts-out", "export"),
-    ("notify_closed", "background"), ("page:track-trakt", "scrobble history"), ("page:track-anilist", "scrobble anime list"), ("page:track-mal", "scrobble anime list"),
+    ("notify_closed", "background"), ("notify_done", "ready complete message background"), ("page:track-trakt", "scrobble history"), ("page:track-anilist", "scrobble anime list"), ("page:track-mal", "scrobble anime list"),
     ("connect", "repository extension store link url manga site feed rss"), ("space-open", "hidden secret code lock vault"), ("addons", "stremio torrentio plugins extensions"), ("reading", "books mihon extensions"), ("own", "folder import local usb"), ("storage", "space memory free clear cache"), ("tools", "update downloader"), ("backup", "export import"), ("about", "version number licence"), ("tester", "test broken doesn't work"),
 ];
 /// What fits the words you typed, each under the name of its page. They work right there.

@@ -175,10 +175,7 @@ public class Playback extends Service {
     }
 
     /** A tap on the card: what plays, big. */
-    private static PendingIntent toPlayer(Context c) {
-        Intent open = new Intent(c, LumenActivity.class).setAction("news").putExtra("news", "{\"to\":\"now\"}").putExtra("key", Sys.key(c)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        return PendingIntent.getActivity(c, 10, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-    }
+    private static PendingIntent toPlayer(Context c) { return Sys.to(c, 10, "{\"to\":\"now\"}"); }
 
     private static void takeFocus(Context app) { if (audio != null && focus != null) audio.requestAudioFocus(focus); }
 

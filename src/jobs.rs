@@ -64,8 +64,8 @@ pub fn passing(e: &str) -> bool {
 /// Wi-Fi, like a video you start.
 static NOW: std::sync::LazyLock<Mutex<std::collections::HashSet<i64>>> = std::sync::LazyLock::new(Default::default);
 pub fn wanted_now(item: i64) { NOW.lock().insert(item); }
-fn is_now(j: &Job) -> bool { j.item_id.is_some_and(|i| NOW.lock().contains(&i)) }
-fn uses_data(j: &Job) -> bool { (j.kind == "download" || j.kind == "gallery") && !is_now(j) }
+pub fn is_now(j: &Job) -> bool { j.item_id.is_some_and(|i| NOW.lock().contains(&i)) }
+pub fn uses_data(j: &Job) -> bool { (j.kind == "download" || j.kind == "gallery") && !is_now(j) }
 
 // ---- "Movies and shows only at night" (Settings → Downloads): movies, episodes and torrents wait for the hours you
 // chose, and then for Wi-Fi. Songs, books and chapters never wait for the night.
@@ -448,13 +448,16 @@ async fn run(app: App, id: u64) {
     }
     let cancelled = app.jobs.get(id).is_some_and(|j| j.status == "cancelled");
     match res {
-        Ok(()) if !cancelled => app.jobs.update(id, |j| {
+        Ok(()) if !cancelled => {
+            app.jobs.update(id, |j| {
             j.status = "done".into();
             j.progress = 100.0;
             j.finished = now();
             j.speed.clear();
             j.eta.clear();
-        }),
+        });
+            crate::card::ended(&job.title, job.item_id, job.kind == "export", None);
+        }
         // Stopped just when it was ready: you didn't want it, so it goes. (Unless you asked for it again meanwhile.)
         Ok(()) => if let Some(it) = job.item_id.filter(|i| job.kind == "download" && !app.jobs.active_for(*i) && app.jobs.paused_for(*i).is_none()).and_then(|i| app.db.item(i)).filter(|i| i.status == "done") {
             if !it.url.starts_with("file:") {
@@ -493,6 +496,7 @@ async fn run(app: App, id: u64) {
                 }
             }
             if !cancelled {
+                crate::card::ended(&job.title, job.item_id, job.kind == "export", Some(&msg));
                 app.jobs.update(id, |j| {
                     j.status = "error".into();
                     j.error = msg;
@@ -779,28 +783,6 @@ async fn run_gallery(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Res
 /// In the place of a percentage: nothing is moving, so the phone can sleep.
 pub const WAITS: i32 = -2;
 
-/// What's going on that should continue while other apps are used: how far (0..100, -1 = can't say) and in words.
-/// None = nothing.
-pub fn working(app: &App) -> Option<(i32, String)> {
-    // (What waits for the night doesn't count: until then there's nothing to stay awake for. Night.java wakes Lumen up.)
-    let night: std::collections::HashSet<i64> = if night_wait(app).is_some() { app.db.titles_going() } else { Default::default() };
-    let (jobs, waiting): (Vec<Job>, Vec<Job>) = app.jobs.snapshot().into_iter().filter(|j| matches!(j.status.as_str(), "running" | "queued"))
-        .filter(|j| j.status == "running" || is_now(j) || !j.item_id.is_some_and(|i| night.contains(&i))).partition(|j| j.status == "running" || !(held(app) && uses_data(j)));
-    let torrents = crate::torrent::downloading(app);
-    let mut parts: Vec<f32> = jobs.iter().map(|j| if j.status == "running" { j.progress.clamp(0.0, 100.0) } else { 0.0 }).collect();
-    parts.extend(torrents.iter().map(|t| t.1));
-    if parts.is_empty() {
-        if crate::manga::updating() { return Some((-1, "Looking for new chapters".into())); }
-        // Stopped by themselves: they must be able to go on by themselves too, also in the background.
-        if !waiting.is_empty() || held(app) && crate::torrent::waiting(app) { return Some((WAITS, "Downloads wait for Wi-Fi".into())); }
-        if night_wait(app).is_none() && crate::torrent::waiting(app) { return Some((WAITS, "Torrents wait for the VPN".into())); }
-        return crate::torrent::seeding(app).then(|| (-1, "Sharing torrents".into()));
-    }
-    let one = if parts.len() > 1 { None } else { torrents.first().map(|t| t.0.clone()).or_else(|| jobs.first().map(|j| j.title.clone())) };
-    let text = match one.filter(|t| !t.is_empty()) { Some(t) => format!("Downloading {t}"), None => format!("Downloading {} files", parts.len()) };
-    Some(((parts.iter().sum::<f32>() / parts.len() as f32) as i32, text))
-}
-
 /// Does something big wait for the night? Then the phone wakes Lumen up at that hour.
 pub fn night_plans(app: &App) -> Option<u32> {
     let s = app.settings.read().clone();
@@ -893,7 +875,7 @@ pub async fn check_source(app: &App, source_id: i64, how: crate::news::How) -> R
     let most = if app.settings().follow_download { src.auto_max.max(0) as usize } else { 0 };
     for (id, audio) in new_ids.into_iter().take(most) {
         let preset = if !src.preset.is_empty() { src.preset.clone() } else if audio { "audio".into() } else { String::new() };
-        enqueue_download(app, id, &preset);
+        if enqueue_download(app, id, &preset).is_some() { crate::card::quiet(id); } // (you're told about the new episode)
     }
     Ok(n)
 }

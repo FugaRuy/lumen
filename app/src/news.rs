@@ -44,6 +44,7 @@ pub fn rows(s: &Value, hours: SetRow, ic: &crate::Icons, v: &mut Vec<SetRow>) {
     v.push(switch("notify_podcasts", "Podcasts", "New episodes of podcasts you follow", b("notify_podcasts")));
     v.push(switch("notify_videos", "Videos", "Of YouTube channels you subscribed to or follow", b("notify_videos")));
     v.push(switch("notify_chapters", "Chapters", "Of manga in your library and novels you follow", b("notify_chapters")));
+    v.push(switch("notify_done", "Finished downloads", "When you're not looking at Lumen", b("notify_done")));
     v.push(header("When something is new"));
     v.push(switch("follow_download", "Download it", "Shows, podcasts, channels and novels you follow. Off: you're only told.", b("follow_download")));
     v.push(header("Looking for new things"));
@@ -128,6 +129,8 @@ fn go(ui: &AppWindow, o: &Value, tapped: bool) {
     // It may have been removed since.
     if matches!(to, "source" | "manga" | "page") && e.app.db.source(id).is_none() { crate::toast(ui.as_weak(), "That isn't in your library any more".into()); return; }
     match to {
+        "downloads" => ui.global::<crate::DownloadsState>().set_open_page(true),
+        "press" if !cfg!(target_os = "android") => { let w = o["what"].as_str().unwrap_or("").to_string(); std::thread::spawn(move || println!("pressed: {}", crate::keep::press(&w))); } // (the button of the notification)
         "source" => { tab(crate::TAB_WATCH); crate::detail::open(ui, id) }
         "manga" | "page" => { tab(crate::TAB_READ); crate::read::open_page(ui, to == "manga", id) }
         "show" => { tab(crate::TAB_WATCH); let s = |k: &str| o[k].as_str().unwrap_or("").to_string(); crate::discover::open_show(ui, s("type"), s("id"), s("name"), s("poster")) }

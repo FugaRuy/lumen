@@ -31,6 +31,13 @@ mod java {
         match crate::rt().block_on(crate::start_engine(files.join("lumen"))) { Ok(_) => crate::android::log("night: going on with downloads"), Err(e) => crate::android::log(&format!("night: {e:#}")) }
     }
 
+    /// The button of the notification.
+    #[no_mangle]
+    pub extern "system" fn Java_io_github_fugaruy_lumen_Night_press<'a>(mut env: JNIEnv<'a>, _c: JClass<'a>, what: JString<'a>) -> jni::sys::jint {
+        let what: String = env.get_string(&what).map(|x| x.into()).unwrap_or_default();
+        crate::keep::press(&what)
+    }
+
     #[no_mangle]
     pub extern "system" fn Java_io_github_fugaruy_lumen_Night_tick<'a>(mut env: JNIEnv<'a>, _c: JClass<'a>, metered: jni::sys::jboolean, vpn: JString<'a>) -> jni::sys::jstring {
         let vpn: String = env.get_string(&vpn).map(|x| x.into()).unwrap_or_default();
@@ -46,6 +53,15 @@ fn tick(metered: bool, vpn: &str) -> String {
     lumen::jobs::METERED.store(metered, Relaxed);
     let mut p = vpn.split_whitespace();
     lumen::protect::set_phone_vpn(p.next().map(|n| (n.to_string(), p.next().and_then(|h| h.parse().ok()).unwrap_or(0))));
+    // What's ready goes along: {"ready": …}
+    let with = |say: String| match lumen::card::ready(&e.app) {
+        Some(r) => { let mut v: serde_json::Value = serde_json::from_str(&say).unwrap_or_else(|_| serde_json::json!({})); v["ready"] = r; v.to_string() }
+        None => say,
+    };
     // Only what's really going counts here: sharing a torrent or waiting isn't a reason to stay awake all night.
-    lumen::jobs::working(&e.app).filter(|w| w.0 >= 0).map(|(pct, text)| format!("{pct}|{text}")).unwrap_or_default()
+    match lumen::card::going(&e.app) {
+        Some(g) if g.far >= 0 => lumen::card::now(&e.app, false), // (at the end, all at once)
+        Some(_) => with(String::new()),
+        None => with(lumen::card::now(&e.app, false)), // (paused with its button, or nothing)
+    }
 }

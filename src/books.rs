@@ -535,7 +535,7 @@ pub async fn check_follows(app: &App, hours: i64, how: crate::news::How) {
         for (cu, ct) in chs.iter().filter(|c| !app.db.has_url(&c.0)) {
             let e = Entry { url: cu.clone(), title: ct.clone(), idx: base + n, ..Default::default() };
             if let Ok((id, true)) = app.db.insert_reading(src.id, &section, &e, preset) {
-                if download { jobs::enqueue_download(app, id, preset); }
+                if download && jobs::enqueue_download(app, id, preset).is_some() { crate::card::quiet(id); }
                 if base > 0 {
                     let open = json!({ "to": "page", "id": src.id });
                     crate::news::add(app, crate::news::News { kind: "chapters", key: &format!("item:{id}"), title: &src.title, text: ct, open }, how);
@@ -838,7 +838,7 @@ async fn novel_chapter(app: &App, job: &Job, it: &crate::db::Item, dir: &Path, m
             if let Ok((nid, true)) = app.db.insert_reading(it.source_id.unwrap_or(0), "novel", &e, "webnovel") {
                 if job.preset == "webnovel-chain" || it.source_id.and_then(|x| app.db.source(x)).is_some_and(|s| s.follow) {
                     tokio::time::sleep(Duration::from_millis(800)).await; // be gentle with the site
-                    jobs::enqueue_download(app, nid, "webnovel-chain");
+                    if jobs::enqueue_download(app, nid, "webnovel-chain").is_some() { crate::card::quiet(nid); }
                 }
             }
         }
@@ -854,7 +854,7 @@ pub fn read_ahead(app: &App, item: i64) {
     let Ok(l) = app.db.items(&crate::db::ItemQuery { source: it.source_id, limit: Some(100_000), ..Default::default() }) else { return };
     let mut l: Vec<_> = l.into_iter().filter(|i| (i.idx, i.id) > (it.idx, it.id)).collect();
     l.sort_by_key(|i| (i.idx, i.id));
-    for i in l.iter().take(n).filter(|i| i.status == "remote") { jobs::enqueue_download(app, i.id, "webnovel"); }
+    for i in l.iter().take(n).filter(|i| i.status == "remote") { if jobs::enqueue_download(app, i.id, "webnovel").is_some() { crate::card::quiet(i.id); } }
 }
 
 // ======================= your own files =======================

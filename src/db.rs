@@ -78,6 +78,8 @@ pub struct Settings {
     pub notify_chapters: bool,
     /// The phone also looks while Lumen is closed.
     pub notify_closed: bool,
+    /// Downloads that are ready while you're not looking at Lumen.
+    pub notify_done: bool,
     /// New episodes and uploads of what you follow download by themselves (otherwise you're only told).
     pub follow_download: bool,
     pub autoplay_next: bool,
@@ -208,6 +210,7 @@ impl Default for Settings {
             notify_videos: true,
             notify_chapters: true,
             notify_closed: true,
+            notify_done: true,
             follow_download: true,
             autoplay_next: true,
             watched_at: 80,

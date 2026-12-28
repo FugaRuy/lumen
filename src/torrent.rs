@@ -258,9 +258,16 @@ pub fn unfinished(app: &App) -> bool {
 static NOW: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 pub fn wanted_now(hash: &str) { NOW.lock().insert(hash.to_string()); }
 
-pub fn seeding(app: &App) -> bool {
-    app.db.torrents().iter().any(|t| handle(app, &t.hash).is_ok_and(|h| { let st = h.stats(); st.finished && matches!(st.state, TorrentStatsState::Live) }))
+/// The ones `downloading` is about.
+pub fn downloading_now(app: &App) -> Vec<String> {
+    app.db.torrents().iter().filter(|t| handle(app, &t.hash).is_ok_and(|h| { let st = h.stats(); !st.finished && !far(t, &h, &st).got_all() && matches!(st.state, TorrentStatsState::Live | TorrentStatsState::Initializing { paused: false }) })).map(|t| t.hash.clone()).collect()
 }
+pub fn is_paused(app: &App, hash: &str) -> bool { handle(app, hash).is_ok_and(|h| { let st = h.stats(); !st.finished && matches!(st.state, TorrentStatsState::Paused | TorrentStatsState::Initializing { paused: true }) }) }
+/// Finished ones that others can get from you.
+pub fn sharing(app: &App) -> Vec<String> {
+    app.db.torrents().iter().filter(|t| handle(app, &t.hash).is_ok_and(|h| { let st = h.stats(); st.finished && matches!(st.state, TorrentStatsState::Live) })).map(|t| t.hash.clone()).collect()
+}
+pub fn seeding(app: &App) -> bool { !sharing(app).is_empty() }
 
 fn parse_hash(h: &str) -> Result<Id20> {
     Id20::from_str(h).map_err(|_| anyhow!("bad torrent hash"))
@@ -962,7 +969,7 @@ pub async fn sync_loop(app: App) {
                 if !path.exists() { if item.status == "downloading" { file_gone(&app, &crate::db::Item { id: 0, ..item }); } continue; }
                 scanning.insert(item.id);
                 match protect::check_file(&app, &path, true).await {
-                    Ok(()) => { app.db.set_done(item.id, &path.to_string_lossy(), &json!([]), false); crate::subs::after_download(&app, item.id); }
+                    Ok(()) => { app.db.set_done(item.id, &path.to_string_lossy(), &json!([]), false); crate::subs::after_download(&app, item.id); if t.watch_only.is_empty() { crate::card::ended(&item.title, Some(item.id), false, None); } }
                     Err(msg) => app.db.set_status(item.id, "error", None, &msg),
                 }
                 scanning.remove(&item.id);
