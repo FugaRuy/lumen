@@ -132,6 +132,10 @@ export global ListState {
     in-out property <bool> remote;
     in-out property <bool> sorting;      // the rows have handles: another order for your playlist
     callback move(int, int);             // from which row to which
+    in-out property <bool> finding;      // looking for a song in it
+    in-out property <string> find-text;
+    callback find(bool);                 // start, or stop
+    callback sift();                     // other words
     in-out property <bool> can-keep;      // someone else's playlist: it can become one of yours
     callback options();                  // the three dots at the top: rename, order, export, delete
     callback export();
@@ -1006,7 +1010,8 @@ export component ListScreen inherits Page {
             padding-top: root.top-inset + 60px;
             padding-bottom: root.bottom-inset + 28px;
             Rectangle {
-                height: root.art;
+                height: ListState.finding ? 0px : root.art;
+                visible: !ListState.finding;
                 if root.album: Disc {
                     width: root.art * 0.94;
                     // Half out when it's open, a bit further while it plays.
@@ -1032,13 +1037,17 @@ export component ListScreen inherits Page {
                     placeholder: ListState.kind == "liked" ? Icons.favorite-fill : ListState.kind == "phone" ? Icons.download-done : ListState.kind == "lately" ? Icons.history : root.artist ? Icons.person : root.album ? Icons.album : Icons.queue-music;
                 }
             }
-            VerticalLayout {
+            if ListState.finding: HorizontalLayout {
+                padding-left: 16px; padding-right: 16px;
+                TextField { clears: true; placeholder: "Title, artist or album"; text <=> ListState.find-text; init => { fl.content-y = 0; self.focus-input(); } edited(t) => { ListState.sift(); } }
+            }
+            if !ListState.finding: VerticalLayout {
                 padding-left: 24px; padding-right: 24px; padding-top: 22px; padding-bottom: 16px;
                 spacing: 6px;
                 Display { text: ListState.title; font-size: Type.headline; horizontal-alignment: center; wrap: word-wrap; }
                 Label { text: ListState.sub; color: Theme.on-surface-variant; horizontal-alignment: center; wrap: word-wrap; }
             }
-            if ListState.songs.length > 0: HorizontalLayout {
+            if ListState.songs.length > 0 && !ListState.finding: HorizontalLayout {
                 padding-left: 16px;
                 padding-right: 12px;
                 spacing: 10px;
@@ -1077,7 +1086,7 @@ export component ListScreen inherits Page {
                 }
             }
             if ListState.loading: VerticalLayout { padding: 24px; LinearProgress { track: transparent; } }
-            if ListState.songs.length == 0 && !ListState.loading: Label { height: 80px; text: ListState.kind == "playlist" ? "Hold a song and choose “Add to playlist” to put it here." : ListState.kind == "liked" ? "Tap the heart on a song and it's kept here." : ListState.kind == "phone" ? "Tap the arrow next to a song to download it." : ListState.is-playlist ? "Tap the three dots next to a song, then “Add to playlist”." : "No songs found"; wrap: word-wrap; color: Theme.on-surface-variant; horizontal-alignment: center; vertical-alignment: center; }
+            if ListState.songs.length == 0 && !ListState.loading: Label { height: 80px; text: ListState.finding ? "None of these songs." : ListState.kind == "playlist" ? "Hold a song and choose “Add to playlist” to put it here." : ListState.kind == "liked" ? "Tap the heart on a song and it's kept here." : ListState.kind == "phone" ? "Tap the arrow next to a song to download it." : ListState.is-playlist ? "Tap the three dots next to a song, then “Add to playlist”." : "No songs found"; wrap: word-wrap; color: Theme.on-surface-variant; horizontal-alignment: center; vertical-alignment: center; }
             for sh[si] in ListState.shelves: Row { title: sh.title; tiles: sh.items; place: "list" + si; scroll: fl.content-y; view: root.height; }
         }
     }
@@ -1101,7 +1110,8 @@ export component ListScreen inherits Page {
         height: root.top-inset + 56px;
         background: Theme.surface-container.with-alpha(self.over * 0.97);
         IconButton { x: 4px; y: root.top-inset + 4px; icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { ListState.back(); } }
-        Display { x: 56px; y: root.top-inset; height: 56px; width: parent.width - 116px; text: ListState.title; font-size: 19px; overflow: elide; vertical-alignment: center; opacity: clamp((-fl.content-y - root.art - 20px) / 60px, 0, 1); }
+        Display { x: 56px; y: root.top-inset; height: 56px; width: parent.width - 116px - (finder.visible ? 48px : 0px); text: ListState.title; font-size: 19px; overflow: elide; vertical-alignment: center; opacity: ListState.finding ? 1 : clamp((-fl.content-y - root.art - 20px) / 60px, 0, 1); }
+        finder := IconButton { visible: ListState.is-playlist && !ListState.sorting && (ListState.finding || ListState.songs.length > 8); x: parent.width - 100px; y: root.top-inset + 4px; icon: ListState.finding ? Icons.close : Icons.search; ink: Theme.on-surface; clicked => { ListState.find(!ListState.finding); } }
         if ListState.sorting: TextButton { x: parent.width - self.width - 8px; y: root.top-inset + 8px; width: self.preferred-width; text: "Done"; clicked => { ListState.sorting = false; } }
         if (ListState.is-playlist || (ListState.remote && ListState.can-keep && ListState.songs.length > 0)) && !ListState.sorting: IconButton { x: parent.width - 52px; y: root.top-inset + 4px; icon: Icons.more-vert; ink: Theme.on-surface; clicked => { ListState.options(); } }
         if !ListState.is-playlist && !ListState.remote && ListState.songs.length > 0: IconButton { x: parent.width - 52px; y: root.top-inset + 4px; icon: Icons.folder-open; ink: Theme.on-surface; clicked => { ListState.export(); } }

@@ -154,6 +154,8 @@ thread_local! {
     static SEARCH_N: RefCell<u64> = const { RefCell::new(0) };
     static TIMER: RefCell<Option<slint::Timer>> = const { RefCell::new(None) };
     static LIST_IDS: RefCell<Vec<i64>> = const { RefCell::new(Vec::new()) };
+    /// All the songs of the open page. (LIST_IDS: those on the screen, which are fewer while you're looking for one.)
+    static LIST_ALL: RefCell<Vec<Q>> = const { RefCell::new(Vec::new()) };
 }
 
 fn with<R>(f: impl FnOnce(&mut Player) -> R) -> R { let mut g = P.lock(); f(g.get_or_insert_with(Player::default)) }
@@ -556,6 +558,7 @@ pub fn open_list(ui: &AppWindow, playlist: bool, id: i64) {
     ls.set_id(id as i32);
     if !again {
         tunes::show_shelves(ui, "list", vec![]);
+        ls.set_finding(false); ls.set_find_text("".into());
         ls.set_title("".into());
         ls.set_sub("".into());
         ls.set_songs(ModelRc::default());
@@ -597,9 +600,8 @@ pub fn open_list(ui: &AppWindow, playlist: bool, id: i64) {
             ls.set_title(title.as_str().into());
             ls.set_sub(sub.join(" · ").into());
             ls.set_all_offline(all_offline);
-            LIST_IDS.with(|l| *l.borrow_mut() = q2.iter().map(|q| q.id).collect());
-            // (an album's songs have numbers instead of pictures)
-            crate::rows::set(&ui, "list", q2.iter().map(|q| song_of(q, current)).collect(), if playlist { q2.iter().map(crate::rows::Art::of).collect() } else { vec![] });
+            LIST_ALL.with(|l| *l.borrow_mut() = q2);
+            sift(&ui, current);
         });
         // the big cover: of the first song that has one
         let px = ((250.0 * scale) as u32).min(960);
@@ -615,6 +617,36 @@ pub fn open_list(ui: &AppWindow, playlist: bool, id: i64) {
         }
     });
 }
+
+/// Another order for a playlist, for good. (With Undo: the order you made yourself can be worth a lot.)
+fn sort_list(ui: &AppWindow) {
+    let (i, ls) = (ui.global::<crate::Icons>(), ui.global::<ListState>());
+    let id = ls.get_id();
+    let rows = vec![crate::menu::row("title", i.get_sort_by_alpha(), "By title"), crate::menu::row("artist", i.get_person(), "By artist"), crate::menu::row("album", i.get_album(), "By album"), crate::menu::row("turn", i.get_swap_horiz(), "Turn it round")];
+    crate::menu::open(ui, "Sort them", &ls.get_title(), rows, move |ui, k| {
+        let (w, by) = (ui.as_weak(), k.to_string());
+        let said = match k { "title" => "Sorted by title", "artist" => "Sorted by artist", "album" => "Sorted by album", _ => "Turned round" };
+        crate::rt().spawn(async move { crate::undo::call(w, "POST", &format!("/api/playlists/{id}"), Some(json!({ "order": by })), move |_| said.into(), move |ui| { if ui.global::<ListState>().get_open() && ui.global::<ListState>().get_id() == id { open_list(ui, true, id as i64); } }).await; });
+    });
+}
+/// The songs on the page: all of them, or those with the words you're looking for.
+fn sift(ui: &AppWindow, current: Option<i64>) {
+    let ls = ui.global::<ListState>();
+    let look = lumen::words::Look::new(if ls.get_finding() { ls.get_find_text() } else { Default::default() }.as_str());
+    let l: Vec<Q> = LIST_ALL.with(|l| l.borrow().iter().filter(|q| look.none() || look.fits(&format!("{} {} {}", q.title, q.artist, q.album))).cloned().collect());
+    LIST_IDS.with(|x| *x.borrow_mut() = l.iter().map(|q| q.id).collect());
+    // (an album's songs have numbers instead of pictures)
+    crate::rows::set(ui, "list", l.iter().map(|q| song_of(q, current)).collect(), if ls.get_is_playlist() { l.iter().map(crate::rows::Art::of).collect() } else { vec![] });
+}
+fn find_in_list(ui: &AppWindow, on: bool) {
+    let ls = ui.global::<ListState>();
+    if ls.get_finding() == on { return; }
+    ls.set_find_text("".into());
+    ls.set_finding(on);
+    sift(ui, now_loaded());
+    if !on { ui.invoke_focus_keys(); }
+}
+fn all_ids() -> Vec<i64> { LIST_ALL.with(|l| l.borrow().iter().map(|q| q.id).collect()) }
 
 fn no_cover(ui: &AppWindow) { ui.global::<ListState>().set_has_cover(false); crate::look::page(ui, "list", None); }
 /// The page's cover: big, as the record's label, and as the colours of the page.
@@ -641,6 +673,8 @@ pub fn open_songs(ui: &AppWindow, kind: &str, title: &str, qs: Vec<Q>) {
     let total: f64 = qs.iter().map(|q| q.duration).sum();
     ls.set_sub(if qs.is_empty() { "".into() } else { format!("{} · {}", songs_n(qs.len() as i64), tunes::long(total)) }.into());
     ls.set_all_offline(!qs.is_empty() && qs.iter().all(|q| q.offline));
+    ls.set_finding(false);
+    LIST_ALL.with(|l| *l.borrow_mut() = qs.clone());
     LIST_IDS.with(|l| *l.borrow_mut() = qs.iter().map(|q| q.id).collect());
     let cur = now_loaded();
     crate::rows::set(ui, "list", qs.iter().map(|q| song_of(q, cur)).collect(), qs.iter().map(crate::rows::Art::of).collect());
@@ -1517,6 +1551,7 @@ fn arrive(ui: &AppWindow, s: Spot) {
 pub fn leave(ui: &AppWindow) {
     let ls = ui.global::<ListState>();
     if ls.get_sorting() { return ls.set_sorting(false); }
+    if ls.get_finding() { return find_in_list(ui, false); }
     let to = CAME_BY.with(|c| c.borrow_mut().pop());
     HERE.with(|h| h.replace(None));
     match to {
@@ -1692,8 +1727,11 @@ pub fn wire(ui: &AppWindow) {
     ls.on_play(move |i| {
         let Some(ui) = w.upgrade() else { return };
         if ui.global::<ListState>().get_remote() { let songs = REMOTE.with(|r| r.borrow().clone()); play_yt(&ui, songs, i as usize, 0.0, false); from_list(&ui); return; }
-        let ids = LIST_IDS.with(|l| l.borrow().clone());
-        play_ids(&ui, ids, i as usize, false);
+        // (found with a word: the rest of the list still follows)
+        let Some(id) = LIST_IDS.with(|l| l.borrow().get(i as usize).copied()) else { return };
+        let ids = all_ids();
+        let at = if ids.get(i as usize) == Some(&id) { i as usize } else { ids.iter().position(|x| *x == id).unwrap_or(0) };
+        play_ids(&ui, ids, at, false);
         from_list(&ui);
     });
     let w = ui.as_weak();
@@ -1712,13 +1750,17 @@ pub fn wire(ui: &AppWindow) {
         }
         let (i, n, own) = (ui.global::<crate::Icons>(), ls.get_songs().row_count(), ls.get_kind() == "playlist");
         let mut rows = vec![];
+        if n > 1 { rows.push(crate::menu::row("find", i.get_search(), "Find a song")); }
         if n > 1 { rows.push(crate::menu::row2("order", i.get_drag_handle(), "Change the order", "Pull the songs up or down")); }
+        if n > 2 { rows.push(crate::menu::row2("sort", i.get_sort_by_alpha(), "Sort them", "By title, artist or album, or turn it round")); }
         if own { rows.push(crate::menu::row("rename", i.get_edit(), "Rename")); }
         if n > 0 { rows.push(crate::menu::row2("export", i.get_folder_open(), "Export the songs", "As files on your phone")); }
         if n > 0 { rows.push(crate::menu::row2("file", i.get_format_list_bulleted(), "Save the list as a file", "For another app or music service")); }
         if own { rows.push(crate::menu::danger("delete", i.get_delete(), "Delete playlist", "The songs stay in your library")); }
         crate::menu::open(&ui, &ls.get_title(), &ls.get_sub(), rows, |ui, k| match k {
-            "order" => ui.global::<ListState>().set_sorting(true),
+            "order" => { find_in_list(ui, false); ui.global::<ListState>().set_sorting(true) }
+            "find" => find_in_list(ui, true),
+            "sort" => sort_list(ui),
             "export" => ui.global::<ListState>().invoke_export(),
             "file" => { let ls = ui.global::<ListState>(); crate::lists::save(ui, ls.get_id() as i64, &ls.get_title()); }
             k => ui.global::<crate::Boxes>().set_open(if k == "rename" { "rename-list" } else { "delete-list" }.into()),
@@ -1730,12 +1772,17 @@ pub fn wire(ui: &AppWindow) {
         let (a, b, list) = (a as usize, b as usize, ui.global::<ListState>().get_id());
         let Some(item) = LIST_IDS.with(|l| { let mut l = l.borrow_mut(); if a >= l.len() || b >= l.len() { return None; } let x = l.remove(a); l.insert(b, x); Some(x) }) else { return };
         crate::rows::moved(&ui, "list", a, b);
+        LIST_ALL.with(|l| { let mut l = l.borrow_mut(); if a < l.len() && b < l.len() { let q = l.remove(a); l.insert(b, q); } });
         crate::rt().spawn(async move { let _ = engine.call("POST", &format!("/api/playlists/{list}"), Some(json!({ "move": item, "to": b }))).await; });
     });
     let w = ui.as_weak();
+    ls.on_find(move |on| { if let Some(ui) = w.upgrade() { find_in_list(&ui, on); } });
+    let w = ui.as_weak();
+    ls.on_sift(move || { if let Some(ui) = w.upgrade() { sift(&ui, now_loaded()); } });
+    let w = ui.as_weak();
     ls.on_export(move || {
         let Some(ui) = w.upgrade() else { return };
-        let ids = LIST_IDS.with(|l| l.borrow().clone());
+        let ids = all_ids();
         let name = ui.global::<ListState>().get_title();
         crate::export::open_ids(&ui, &ids, &format!("Export “{name}”"));
     });
@@ -1752,7 +1799,7 @@ pub fn wire(ui: &AppWindow) {
             show_queue(&ui);
             return;
         }
-        let ids = LIST_IDS.with(|l| l.borrow().clone());
+        let ids = all_ids();
         if ids.is_empty() { return; }
         let start = random(ids.len());
         play_ids(&ui, ids, start, true);

@@ -1468,6 +1468,7 @@ async fn playlist_edit(State(app): State<App>, Path(id): Path<i64>, Json(b): Jso
     let added = app.db.playlist_add(id, &add);
     if let Some(r) = b["remove"].as_i64() { app.db.playlist_remove(id, r); }
     if let (Some(item), Some(to)) = (b["move"].as_i64(), b["to"].as_u64()) { app.db.playlist_move(id, item, to as usize)?; }
+    if let Some(by) = b["order"].as_str() { app.db.playlist_order(id, by)?; }
     app.db.playlist_used(id);
     Ok(Json(json!({ "ok": true, "added": added })))
 }

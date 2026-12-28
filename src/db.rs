@@ -1145,6 +1145,25 @@ impl Db {
         tx.commit()?;
         Ok(())
     }
+    /// Another order for good: by "title", "artist" or "album", or the other way round ("turn").
+    pub fn playlist_order(&self, id: i64, by: &str) -> Result<()> {
+        let mut l = self.playlist_items(id);
+        // ("The Low Tide" is under L, and what has no artist goes last)
+        let key = |s: &str| { let b = crate::words::bare(s); b.strip_prefix("the ").map(String::from).unwrap_or(b) };
+        let of = |i: &Item| { let a = key(if i.artist.is_empty() { &i.uploader } else { &i.artist }); (a.is_empty(), a, i.album.is_empty(), key(&i.album), i.track.unwrap_or(i64::MAX), key(&i.title)) };
+        match by {
+            "title" => l.sort_by_cached_key(|i| key(&i.title)),
+            "artist" => l.sort_by_cached_key(of),
+            "album" => l.sort_by_cached_key(|i| { let o = of(i); (o.2, o.3, o.4, o.5) }),
+            "turn" => l.reverse(),
+            _ => anyhow::bail!("Unknown order"),
+        }
+        let mut c = self.c();
+        let tx = c.transaction()?;
+        for (n, i) in l.iter().enumerate() { tx.execute("UPDATE playlist_items SET pos=?3 WHERE playlist_id=?1 AND item_id=?2", params![id, i.id, n as i64 + 1])?; }
+        tx.commit()?;
+        Ok(())
+    }
     pub fn playlist_remove(&self, id: i64, item: i64) {
         let _ = self.c().execute("DELETE FROM playlist_items WHERE playlist_id=?1 AND item_id=?2", params![id, item]);
     }
