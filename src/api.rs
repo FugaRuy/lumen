@@ -1922,6 +1922,7 @@ pub async fn catalog_save(app: &App, url: &str, title: &str, user: &str, pass: &
     let had = app.db.catalogs().into_iter().find(|c| c.url == url);
     // Save first (so the login is used), then check it opens.
     let id = app.db.catalog_add(url, title, user, pass, false)?;
+    crate::signin::forget();
     match crate::books::opds_open(app, url).await {
         Ok(feed) => {
             let title = Some(title).filter(|t| !t.is_empty()).map(String::from).or(feed["title"].as_str().filter(|t| !t.is_empty()).map(String::from)).unwrap_or_else(|| crate::books::host_of(url));

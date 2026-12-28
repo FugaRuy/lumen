@@ -7,11 +7,11 @@ use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 
-/// One page on the way in: its address, name, what's on it, and where it goes on.
+/// One page on the way in: its name, what's on it, where it goes on, how far down you were, and its address (with words searched for).
 #[derive(Clone, Default)]
-struct Level { title: String, entries: Vec<Value>, next: Option<String> }
+struct Level { title: String, entries: Vec<Value>, next: Option<String>, y: f32, from: (String, Option<String>) }
 #[derive(Default)]
-struct St { levels: Vec<Level>, root: String, n: u64, asked: std::collections::HashSet<usize>, more: bool, states: std::collections::HashMap<String, (&'static str, i64)> }
+struct St { levels: Vec<Level>, root: String, n: u64, asked: std::collections::HashSet<usize>, more: bool, missed: u32, states: std::collections::HashMap<String, (&'static str, i64)> }
 thread_local! { static S: RefCell<St> = RefCell::default(); }
 fn with<R>(f: impl FnOnce(&mut St) -> R) -> R { S.with(|s| f(&mut s.borrow_mut())) }
 fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
@@ -29,12 +29,15 @@ pub fn open(ui: &AppWindow, url: &str, title: &str) {
 fn go(ui: &AppWindow, url: &str, title: &str, words: Option<String>) {
     let Some(engine) = engine() else { return };
     let c = ui.global::<CatalogState>();
-    let n = with(|x| { x.n += 1; x.n });
+    let y = c.get_y();
+    let n = with(|x| { x.n += 1; x.more = false; x.missed = 0; if let Some(l) = x.levels.last_mut() { l.y = y; } x.n });
     c.set_title(title.into());
     c.set_rows(ModelRc::default());
+    c.set_y(0.0);
     c.set_note("".into());
+    c.set_action("".into());
     c.set_busy(true);
-    let (w, url, title) = (ui.as_weak(), url.to_string(), title.to_string());
+    let (w, url, title, from) = (ui.as_weak(), url.to_string(), title.to_string(), (url.to_string(), words.clone()));
     crate::rt().spawn(async move {
         let q = words.map(|q| format!("&q={}", enc(&q))).unwrap_or_default();
         let r = engine.call("GET", &format!("/api/catalogs/open?url={}{q}", enc(&url)), None).await;
@@ -45,11 +48,16 @@ fn go(ui: &AppWindow, url: &str, title: &str, words: Option<String>) {
             c.set_busy(false);
             match r {
                 Ok(v) => {
-                    let first = with(|x| { x.levels.push(Level { title, entries: v["entries"].as_array().cloned().unwrap_or_default(), next: v["next"].as_str().map(String::from) }); x.levels.len() == 1 });
+                    let first = with(|x| { x.levels.push(Level { title, entries: v["entries"].as_array().cloned().unwrap_or_default(), next: v["next"].as_str().map(String::from), y: 0.0, from }); x.levels.len() == 1 });
                     if first || !c.get_can_search() { c.set_can_search(v["search"].is_string()); }
                     show(&ui);
                 }
-                Err(e) => { with(|x| x.levels.push(Level { title, ..Default::default() })); c.set_note(crate::manga::plain(&e.to_string()).into()); }
+                Err(e) => {
+                    let why = crate::manga::plain(&e.to_string());
+                    c.set_action(if why.contains("password") { "Sign in again" } else { "Try again" }.into());
+                    with(|x| x.levels.push(Level { title, from, ..Default::default() }));
+                    c.set_note(why.into());
+                }
             }
         });
     });
@@ -60,16 +68,19 @@ fn row(e: &Value) -> CatRow {
     let mut sub = vec![];
     if !s(e, "author").is_empty() { sub.push(s(e, "author").to_string()); } else if !s(e, "summary").is_empty() { sub.push(s(e, "summary").chars().take(90).collect()); }
     if !folder && !s(e, "format").is_empty() { sub.push(s(e, "format").to_uppercase()); }
-    let state = with(|x| x.states.get(s(e, "url")).map(|s| s.0)).unwrap_or("get");
+    if e["shut"] == true { sub.push("only to buy or borrow".into()); }
+    let state = if e["shut"] == true { "shut" } else { with(|x| x.states.get(s(e, "url")).map(|s| s.0)).unwrap_or("get") };
     CatRow { title: s(e, "title").into(), sub: sub.join(" · ").into(), folder, state: state.into(), ..Default::default() }
 }
 fn show(ui: &AppWindow) {
     let c = ui.global::<CatalogState>();
     let Some(l) = with(|x| { x.asked.clear(); x.levels.last().cloned() }) else { return };
     c.set_title(l.title.as_str().into());
-    if l.entries.is_empty() { c.set_note("Nothing here".into()); }
+    c.set_note(if l.entries.is_empty() { "Nothing here" } else { "" }.into());
+    c.set_action("".into());
     c.set_rows(model(l.entries.iter().map(row).collect::<Vec<_>>()));
-    pictures(ui, 0);
+    c.set_y(l.y);
+    pictures(ui, (-l.y / 84.0) as usize);
 }
 
 fn more(ui: &AppWindow) {
@@ -85,7 +96,14 @@ fn more(ui: &AppWindow) {
             if with(|x| x.n) != n { return; }
             let c = ui.global::<CatalogState>();
             c.set_busy(false);
-            let Ok(v) = r else { with(|x| if let Some(l) = x.levels.last_mut() { l.next = None; }); return };
+            // (in a tunnel: the list would just stop there)
+            let Ok(v) = r else {
+                let k = with(|x| { x.missed += 1; x.missed });
+                if k == 1 { crate::toast(ui.as_weak(), "The next part didn't come in. Lumen tries again".into()); }
+                if k < 8 { slint::Timer::single_shot(std::time::Duration::from_secs(3 * k as u64), move || { if let Some(ui) = w.upgrade() { if with(|x| x.n) == n { more(&ui); } } }); }
+                return;
+            };
+            with(|x| x.missed = 0);
             let new = v["entries"].as_array().cloned().unwrap_or_default();
             let m = c.get_rows();
             if let Some(m) = m.as_any().downcast_ref::<VecModel<CatRow>>() { for e in &new { m.push(row(e)); } }
@@ -117,12 +135,13 @@ fn pictures(ui: &AppWindow, first: usize) {
 /// A folder opens; a book is saved on the phone and opens in the reader once it's there.
 fn open_row(ui: &AppWindow, i: usize) {
     let Some(e) = with(|x| x.levels.last().and_then(|l| l.entries.get(i).cloned())) else { return };
+    if e["shut"] == true { crate::toast(ui.as_weak(), "This one is only to buy or borrow, on the page of the server itself".into()); return; }
     if s(&e, "url").is_empty() { if !s(&e, "nav").is_empty() { let (u, t) = (s(&e, "nav").to_string(), s(&e, "title").to_string()); go(ui, &u, &t, None); } return; }
     let url = s(&e, "url").to_string();
     let Some(engine) = engine() else { return };
     match with(|x| x.states.get(&url).copied()) { Some(("done", id)) => { crate::open_item(ui, id); return; } Some(("busy", _)) => return, _ => {} }
     // The best place for it: comics with the manga, sound with the audiobooks, the rest with the books.
-    let section = match s(&e, "format") { "cbz" => "manga", "audio" => "audiobook", _ => "book" };
+    let section = if s(&e, "kind") == "comic" { "manga" } else if s(&e, "format") == "audio" { "audiobook" } else { "book" };
     set(ui, i, &url, "busy", 0);
     let w = ui.as_weak();
     crate::rt().spawn(async move {
@@ -162,8 +181,23 @@ fn back(ui: &AppWindow) {
     if deeper { c.set_query("".into()); show(ui); } else { c.set_open(false); ui.invoke_focus_keys(); if ui.get_tab() == crate::TAB_READ { crate::read::refresh(ui); } }
 }
 
+/// The page that didn't open, once more. (Or: the name and password, once more.)
+pub fn again(ui: &AppWindow) {
+    let c = ui.global::<CatalogState>();
+    if c.get_note().contains("password") {
+        let root = with(|x| x.root.clone());
+        c.set_open(false);
+        crate::addlink::open(ui, "book", root);
+        return;
+    }
+    let Some(l) = with(|x| x.levels.pop()) else { return };
+    go(ui, &l.from.0, &l.title, l.from.1);
+}
+
 pub fn wire(ui: &AppWindow) {
     let c = ui.global::<CatalogState>();
+    let w = ui.as_weak();
+    c.on_act(move || { if let Some(ui) = w.upgrade() { again(&ui); } });
     let w = ui.as_weak();
     c.on_back(move || { if let Some(ui) = w.upgrade() { back(&ui); } });
     let w = ui.as_weak();

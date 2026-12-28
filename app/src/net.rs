@@ -60,6 +60,7 @@ fn again(ui: &AppWindow) {
     let (b, f, r) = (ui.global::<crate::BookSearchState>(), ui.global::<crate::FindState>(), ui.global::<crate::BrowseState>());
     if b.get_open() && failed(&b.get_note()) { b.invoke_search(b.get_query()); }
     if f.get_open() && !f.get_moving() && failed(&f.get_note()) { f.invoke_search(); }
+    if ui.global::<crate::CatalogState>().get_open() && failed(&ui.global::<crate::CatalogState>().get_note()) { crate::catalogs::again(ui); }
     if r.get_open() && r.get_check().is_empty() && failed(&r.get_note()) { r.invoke_set_mode(r.get_mode()); }
     if ui.get_tab() == crate::TAB_YOUTUBE && failed(&ui.global::<crate::YtState>().get_note()) { crate::youtube::reselect(ui); }
 }

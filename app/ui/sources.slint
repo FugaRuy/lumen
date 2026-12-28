@@ -3,7 +3,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Art, IconButton, Label, TopBar, FilledButton, OutlinedButton, TextButton, Chip, Switch, TextField, StateLayer, LinearProgress, EmptyState, Page } from "components.slint";
+import { Lines, Art, IconButton, Label, TopBar, FilledButton, OutlinedButton, TextButton, Chip, Switch, TextField, StateLayer, LinearProgress, EmptyState, Page } from "components.slint";
 
 component Big inherits Label { font-family: Theme.display; font-weight: Type.bold; }
 
@@ -440,7 +440,7 @@ export struct CatRow {
     folder: bool,
     image: image,
     has-image: bool,
-    state: string,       // a book: get | busy | done
+    state: string,       // a book: get | busy | done | shut (only to buy or borrow on the site itself)
 }
 
 export global CatalogState {
@@ -450,8 +450,11 @@ export global CatalogState {
     in-out property <bool> can-search;
     in-out property <bool> busy;
     in-out property <string> note;
+    in-out property <string> action;     // a button for it: "Try again" | "Sign in again"
     in-out property <[CatRow]> rows;
+    in-out property <length> y;          // how far down
     callback back();
+    callback act();
     callback search(string);
     callback open-row(int);
     callback more();
@@ -472,10 +475,11 @@ export component CatalogScreen inherits Page {
             TextField { clears: true; placeholder: "Search this catalog"; text <=> CatalogState.query; accepted(t) => { CatalogState.search(t); } }
         }
         Rectangle { vertical-stretch: 0; height: 4px; if CatalogState.busy: LinearProgress { track: transparent; } }
-        if CatalogState.rows.length == 0 && !CatalogState.busy: EmptyState { vertical-stretch: 1; icon: Icons.menu-book; title: CatalogState.note != "" ? CatalogState.note : "Nothing here"; body: ""; }
+        if CatalogState.rows.length == 0 && !CatalogState.busy: EmptyState { vertical-stretch: 1; icon: Icons.menu-book; title: CatalogState.note != "" ? CatalogState.note : "Nothing here"; body: ""; action: CatalogState.action; clicked => { CatalogState.act(); } }
         if CatalogState.rows.length > 0: ListView {
         mouse-drag-pan-enabled: true;
             vertical-stretch: 1;
+            content-y <=> CatalogState.y;
             changed content-y => { CatalogState.scrolled(floor(-self.content-y / 84px)); if -self.content-y + self.visible-height > CatalogState.rows.length * 84px - 500px { CatalogState.more(); } }
             for r[i] in CatalogState.rows: Rectangle {
                 height: 84px;
@@ -495,11 +499,11 @@ export component CatalogScreen inherits Page {
                         alignment: center;
                         horizontal-stretch: 1;
                         spacing: 2px;
-                        Label { text: r.title; font-size: Type.body-large; wrap: word-wrap; max-height: 42px; overflow: elide; }
+                        Lines { text: r.title; font-size: Type.body-large; most: 42px; }
                         if r.sub != "": Label { text: r.sub; font-size: Type.body-small; color: Theme.on-surface-variant; overflow: elide; }
                     }
                     if r.folder: Image { source: Icons.chevron-right; width: 24px; height: 24px; y: 30px; colorize: Theme.on-surface-variant; }
-                    if !r.folder: Rectangle {
+                    if !r.folder && r.state != "shut": Rectangle {
                         y: 22px; height: 40px; width: r.state == "get" ? 72px : 48px; border-radius: 20px;
                         background: r.state == "get" ? Theme.primary : transparent;
                         if r.state == "get": Label { text: "Read"; font-weight: Type.medium; font-size: 15px; color: Theme.on-primary; }

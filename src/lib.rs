@@ -50,6 +50,7 @@ pub mod protect;
 pub mod clock;
 pub mod measure;
 pub mod safe;
+pub mod signin;
 pub mod skip;
 pub mod songs;
 pub mod story;

@@ -30,17 +30,23 @@ pub fn section_ok(s: &str) -> Result<&str> {
     SECTIONS.iter().find(|x| **x == s).copied().ok_or_else(|| anyhow!("Unknown section"))
 }
 
-async fn get_text(app: &App, url: &str, auth: Option<(&str, &str)>) -> Result<String> {
-    let mut r = app.http.get(url).header("User-Agent", UA).timeout(Duration::from_secs(30));
-    if let Some((u, p)) = auth { r = r.basic_auth(u, Some(p)); }
-    let res = r.again().await.map_err(|e| anyhow!("{}", crate::words::clear(&format!("Couldn't reach {}: {e}", host_of(url)))))?;
-    if res.status() == reqwest::StatusCode::UNAUTHORIZED { bail!("{} wants your name and password. Remove it in Read → Books → Browse and add it again with them", host_of(url)); }
+/// What to say when a server doesn't let you in.
+fn not_let_in(app: &App, url: &str) -> anyhow::Error {
+    match login(app, url).1 {
+        Some((_, p)) if p.is_empty() => anyhow!("{} wants your password again. Passwords aren't in a backup", host_of(url)),
+        Some(_) => anyhow!("{} doesn't accept your name and password", host_of(url)),
+        None => anyhow!("{} wants your name and password", host_of(url)),
+    }
+}
+async fn get_text(app: &App, url: &str) -> Result<String> {
+    let res = crate::signin::get(app, url, |r| r.header("User-Agent", UA).timeout(Duration::from_secs(30))).await.map_err(|e| anyhow!("{}", crate::words::clear(&format!("Couldn't reach {}: {e}", host_of(url)))))?;
+    if res.status() == reqwest::StatusCode::UNAUTHORIZED { return Err(not_let_in(app, url)); }
     let res = res.error_for_status().map_err(|e| anyhow!("{}", crate::words::clear(&format!("{}: {e}", host_of(url)))))?;
     crate::again::UpTo::text_up_to(res, 40 << 20).await
 }
 
 async fn get_json(app: &App, url: &str) -> Result<Value> {
-    serde_json::from_str(&get_text(app, url, None).await?).context("Unexpected answer")
+    serde_json::from_str(&get_text(app, url).await?).context("Unexpected answer")
 }
 
 pub fn host_of(url: &str) -> String {
@@ -85,7 +91,7 @@ pub async fn search(app: &App, section: &str, q: &str) -> Result<Value> {
 /// Free books by a word.
 pub async fn gutenberg(app: &App, q: &str) -> Result<Vec<Value>> { gutenberg_search(app, q).await }
 async fn gutenberg_search(app: &App, q: &str) -> Result<Vec<Value>> {
-    let xml = get_text(app, &format!("https://www.gutenberg.org/ebooks/search.opds/?query={}", enc(q)), None).await?;
+    let xml = get_text(app, &format!("https://www.gutenberg.org/ebooks/search.opds/?query={}", enc(q))).await?;
     Ok(parse_gutenberg(&xml))
 }
 
@@ -199,19 +205,30 @@ pub fn ensure_catalogs(app: &App) {
     }
 }
 
-fn catalog_for(app: &App, url: &str) -> Option<crate::db::Catalog> {
-    let h = host_of(url);
-    app.db.catalogs().into_iter().find(|c| host_of(&c.url) == h && !c.username.is_empty())
+/// The name and password you gave for a book server, for an address on that very server: not for another one, not for something
+/// else on the same machine (another port), and never over a line everybody can read when the server itself has a safe one. (Some
+/// servers write "http://" in their own links: those are made safe first. The address to use comes along.)
+pub fn login(app: &App, url: &str) -> (String, Option<(String, String)>) {
+    let none = (url.to_string(), None);
+    let Ok(asked) = reqwest::Url::parse(url) else { return none };
+    for c in app.db.catalogs().into_iter().filter(|c| !c.username.is_empty()) {
+        let Ok(k) = reqwest::Url::parse(&c.url) else { continue };
+        let mut u = asked.clone();
+        if u.host_str() != k.host_str() { continue; }
+        if k.scheme() == "https" && u.scheme() == "http" && u.port().is_none() { let _ = u.set_scheme("https"); let _ = u.set_port(k.port()); }
+        if (u.scheme(), u.port_or_known_default()) == (k.scheme(), k.port_or_known_default()) { return (u.to_string(), Some((c.username, c.password))); }
+    }
+    none
 }
 
 pub async fn opds_open(app: &App, url: &str) -> Result<Value> {
-    let cat = catalog_for(app, url);
-    let auth = cat.as_ref().map(|c| (c.username.as_str(), c.password.as_str()));
-    let xml = get_text(app, url, auth).await?;
+    let url = login(app, url).0;
+    let url = url.as_str();
+    let xml = get_text(app, url).await?;
     let mut feed = parse_opds(&xml, url)?;
     // OpenSearch description → a ready-to-fill template
     if let Some(osd) = feed["search_osd"].as_str().map(String::from) {
-        if let Ok(t) = get_text(app, &osd, auth).await {
+        if let Ok(t) = get_text(app, &osd).await {
             if let Ok(d) = reader::parse_xml(&t) {
                 let tpl = d.descendants().filter(|n| n.tag_name().name() == "Url").filter_map(|n| n.attribute("template"))
                     .find(|t| t.contains("{searchTerms}"));
@@ -240,9 +257,9 @@ pub fn fill(tpl: &str, q: &str) -> String {
 
 /// An OPDS 1.x (Atom) feed: navigation links, books with their download links, next page, search.
 pub fn parse_opds(xml: &str, base: &str) -> Result<Value> {
-    let doc = reader::parse_xml(xml).context("That address isn't an OPDS catalog")?;
+    let doc = reader::parse_xml(xml).map_err(|_| anyhow!("{} sent a list of books that's cut off or damaged", host_of(base)))?;
     let root = doc.root_element();
-    if root.tag_name().name() != "feed" { bail!("That address isn't an OPDS catalog (no Atom feed)"); }
+    if root.tag_name().name() != "feed" { bail!("{} didn't send a list of books. Look for its link with \"opds\" in it", host_of(base)); }
     let text = |n: roxmltree::Node, tag: &str| n.children().find(|c| c.tag_name().name() == tag)
         .map(|c| c.descendants().filter(|d| d.is_text()).map(|d| d.text().unwrap_or("")).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
     let mut next = None;
@@ -276,13 +293,15 @@ pub fn parse_opds(xml: &str, base: &str) -> Result<Value> {
             } else if (ty.contains("opds-catalog") || ty.contains("atom+xml") || rel == "subsection" || rel.contains("collection"))
                 && nav.is_none() { nav = Some(abs); }
         }
+        // (a book you can only buy or borrow, on the site itself)
+        let shut = acq.is_empty() && nav.is_none();
         // best format first
         let rank = |f: &str| ["epub", "cbz", "cbr", "cb7", "mobi", "pdf", "txt", "html"].iter().position(|x| *x == f).unwrap_or(9);
         acq.sort_by_key(|a| rank(a["format"].as_str().unwrap_or("")));
         let kind = if acq.is_empty() { "folder" } else if ["cbz", "cbr", "cb7"].iter().any(|f| acq[0]["format"] == *f) { "comic" } else { "book" };
         entries.push(json!({
             "title": title, "author": author, "summary": summary.chars().take(500).collect::<String>(), "thumb": thumb,
-            "nav": nav, "files": acq, "kind": kind,
+            "nav": nav, "files": acq, "kind": kind, "shut": shut,
             "url": acq.first().map(|a| a["url"].clone()).unwrap_or(Value::Null), "format": acq.first().map(|a| a["format"].clone()).unwrap_or(Value::Null),
         }));
     }
@@ -394,7 +413,7 @@ pub async fn add(app: &App, section: &str, url: &str, hint: Option<&Value>, down
     let gutenberg;
     let url = match gutenberg_number(url).filter(|_| h.title.is_empty()) {
         Some(n) => {
-            let page = get_text(app, &format!("https://www.gutenberg.org/ebooks/{n}"), None).await?;
+            let page = get_text(app, &format!("https://www.gutenberg.org/ebooks/{n}")).await?;
             let (t, a) = gutenberg_title(&page).unwrap_or((format!("Project Gutenberg book {n}"), String::new()));
             h = Hint { title: t, author: a, thumb: format!("https://www.gutenberg.org/cache/epub/{n}/pg{n}.cover.medium.jpg"), format: "epub".into() };
             gutenberg = format!("https://www.gutenberg.org/ebooks/{n}.epub3.images");
@@ -716,9 +735,10 @@ fn numbered(it: &crate::db::Item, width: usize) -> String {
 
 async fn direct_file(app: &App, job: &Job, it: &crate::db::Item, dir: &Path, mut cancel: oneshot::Receiver<()>) -> Result<PathBuf> {
     use tokio::io::AsyncWriteExt;
-    let auth = catalog_for(app, &it.url);
-    let mut req = app.http.get(&it.url).header("User-Agent", UA).timeout(Duration::from_secs(3600));
-    if let Some(c) = &auth { req = req.basic_auth(&c.username, Some(&c.password)); }
+    let ask = |from: u64| crate::signin::get(app, &it.url, move |r| {
+        let r = r.header("User-Agent", UA).timeout(Duration::from_secs(3600));
+        if from > 0 { r.header("Range", format!("bytes={from}-")) } else { r }
+    });
     // Name: "Author - Title.ext" for books, "01 Chapter.mp3" for audiobook chapters.
     let guess_ext = |ct: &str| -> String {
         let f = format_of(ct, &it.url);
@@ -732,12 +752,10 @@ async fn direct_file(app: &App, job: &Job, it: &crate::db::Item, dir: &Path, mut
     // (by its number: the EPUB and the PDF of one book have the same name, and came in the same file)
     let part = crate::fetch::beside(app, it.id, dir, "part")?;
     let have = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-    let whole = req.try_clone();
-    if have > 0 { req = req.header("Range", format!("bytes={have}-")); }
-    let mut res = req.again().await.map_err(|e| anyhow!("Couldn't reach {}: {e}", host_of(&it.url)))?;
+    let mut res = ask(have).await.map_err(|e| anyhow!("Couldn't reach {}: {e}", host_of(&it.url)))?;
     // Nothing after what's here already: that part isn't of this file, or it was complete. From the start, then.
-    if let (416, Some(r)) = (res.status().as_u16(), whole) { res = r.again().await?; }
-    if res.status() == reqwest::StatusCode::UNAUTHORIZED { bail!("{} wants your name and password. Remove it in Read → Books → Browse and add it again with them", host_of(&it.url)); }
+    if res.status().as_u16() == 416 { res = ask(0).await?; }
+    if res.status() == reqwest::StatusCode::UNAUTHORIZED { return Err(not_let_in(app, &it.url)); }
     let res = res.error_for_status()?;
     let ct = res.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     if ct.contains("text/html") && !it.url.contains(".htm") { bail!("That link opens a web page, not a file. It may need a login or the book isn't free"); }
@@ -1038,6 +1056,21 @@ async fn to_jpeg(app: &App, data: &[u8]) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_password_stays_with_its_server() {
+        let app = crate::test_app();
+        app.db.catalog_add("https://books.example/opds", "Mine", "me", "secret", false).unwrap();
+        app.db.catalog_add("http://192.168.1.5:8080/opds", "At home", "you", "word", false).unwrap();
+        let l = |u: &str| { let (u, w) = login(&app, u); (u, w.map(|w| w.0).unwrap_or_default()) };
+        let s = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(l("https://books.example/cover/1"), s("https://books.example/cover/1", "me"));
+        assert_eq!(l("http://books.example/cover/1"), s("https://books.example/cover/1", "me"), "over the safe line");
+        assert_eq!(l("http://books.example:81/x"), s("http://books.example:81/x", ""));
+        assert_eq!(l("https://books.example.evil.test/x"), s("https://books.example.evil.test/x", ""));
+        assert_eq!(l("http://192.168.1.5:8080/x"), s("http://192.168.1.5:8080/x", "you"));
+        assert_eq!(l("http://192.168.1.5:9000/x"), s("http://192.168.1.5:9000/x", ""), "something else on that machine");
+        assert_eq!(l("not an address"), s("not an address", ""));
+    }
     #[test]
     fn names_of_files() {
         assert_eq!(nice_name("0012 Chapter 12_ The Storm"), "Chapter 12: The Storm");

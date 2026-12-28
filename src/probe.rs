@@ -252,9 +252,7 @@ async fn catalog(app: &App, id: i64, log: &mut Log) -> Out {
     }
     let Some(b) = feed["entries"].as_array().into_iter().flatten().find(|x| x["url"].is_string()).cloned() else { return Ok(Some(("empty", "It opens, but there are no books in its first sections".into()))) };
     log.step("Fetching a book", async {
-        let mut r = app.http.get(b["url"].as_str().unwrap_or("")).header("Range", "bytes=0-2047").header("User-Agent", "Mozilla/5.0 (Linux; Android 14) Lumen").timeout(Duration::from_secs(20));
-        if !c.username.is_empty() { r = r.basic_auth(&c.username, Some(&c.password)); }
-        let r = r.send().await?;
+        let r = crate::signin::get(app, b["url"].as_str().unwrap_or(""), |r| r.header("Range", "bytes=0-2047").header("User-Agent", "Mozilla/5.0 (Linux; Android 14) Lumen").timeout(Duration::from_secs(20))).await?;
         if !r.status().is_success() { bail!("error {}", r.status().as_u16()) }
         let html = r.headers().get("content-type").and_then(|t| t.to_str().ok()).is_some_and(|t| t.contains("html"));
         if html { bail!("“{}” gives a web page instead of a book", b["title"].as_str().unwrap_or("")) }
