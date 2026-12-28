@@ -281,8 +281,30 @@ pub async fn open_light(data: PathBuf) -> Option<App> {
     Some(app)
 }
 
+/// Writes a file whole or not at all: next to it first, then in its place. (A phone can close Lumen halfway, and half a cover or
+/// half the subtitles would be there for ever.)
+pub fn write_whole(file: &std::path::Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut name = file.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.half", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let half = file.with_file_name(name);
+    let r = std::fs::write(&half, bytes).and_then(|_| std::fs::rename(&half, file));
+    if r.is_err() { let _ = std::fs::remove_file(&half); }
+    r
+}
+
 /// Opens the library, starts every background task (downloads, torrents, updates, tracking) and
 /// returns the engine plus its API. Used by the desktop server and, in-process, by the Android app.
+/// What was being written when Lumen was closed.
+fn sweep_halves(dir: &std::path::Path, deep: u32) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let (p, Ok(k)) = (e.path(), e.file_type()) else { continue };
+        if k.is_dir() { if deep > 0 { sweep_halves(&p, deep - 1); } }
+        // (older than a minute: another part of Lumen may be writing right now)
+        else if p.extension().is_some_and(|x| x == "half") && e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() > 60) { let _ = std::fs::remove_file(&p); }
+    }
+}
+
 pub async fn boot(data: PathBuf, port: u16) -> anyhow::Result<(App, axum::Router)> { boot_at(data, port, String::new()).await }
 async fn boot_at(data: PathBuf, port: u16, key: String) -> anyhow::Result<(App, axum::Router)> {
     std::fs::create_dir_all(&data)?;
@@ -307,7 +329,7 @@ async fn boot_at(data: PathBuf, port: u16, key: String) -> anyhow::Result<(App, 
         let app = app.clone();
         tokio::spawn(async move {
             let a = app.clone();
-            let _ = tokio::task::spawn_blocking(move || a.tools.unpack()).await;
+            let _ = tokio::task::spawn_blocking(move || { a.tools.unpack(); sweep_halves(&a.data, 3); }).await;
             api::refresh_versions(app).await;
         });
     }

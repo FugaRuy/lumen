@@ -469,7 +469,7 @@ async fn img_handler(State(app): State<App>, Path(key): Path<String>) -> Respons
         Ok((b, mime)) => {
             if src != LOCAL {
                 let _ = std::fs::create_dir_all(cache_dir(&app));
-                let _ = std::fs::write(&file, &b);
+                let _ = crate::write_whole(&file, &b);
                 prune_cache(&app);
             }
             bytes(&mime, b, 86_400 * 7)
@@ -509,7 +509,7 @@ async fn cover_handler(State(app): State<App>, Path(id): Path<i64>) -> Response 
     match got {
         Some((b, mime)) => {
             let _ = std::fs::create_dir_all(cache.parent().unwrap());
-            let _ = std::fs::write(&cache, &b);
+            let _ = crate::write_whole(&cache, &b);
             bytes(&mime, b, 3600)
         }
         None => StatusCode::NOT_FOUND.into_response(),

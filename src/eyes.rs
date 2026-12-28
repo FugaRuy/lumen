@@ -401,7 +401,7 @@ pub async fn page(app: &App, page: Vec<u8>) -> Result<Option<Vec<u8>>> {
         })());
     })?;
     let r = rx.await.map_err(|_| anyhow!("Translating stopped unexpectedly"))??;
-    match &r { Some(b) => std::fs::write(&file, b)?, None => std::fs::write(&none, b"")? }
+    match &r { Some(b) => crate::write_whole(&file, b)?, None => std::fs::write(&none, b"")? }
     tokio::spawn(async {
         tokio::time::sleep(Duration::from_secs(185)).await;
         if USED.lock().is_some_and(|t| t.elapsed() > Duration::from_secs(180)) { if let Some(mut e) = EYES.try_lock() { *e = None; } }

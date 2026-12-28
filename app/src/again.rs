@@ -40,7 +40,7 @@ pub fn note(ui: &AppWindow) {
     let Some(f) = file() else { return };
     let b = v.to_string();
     LAST.with(|l| *l.borrow_mut() = v);
-    crate::rt().spawn_blocking(move || { let _ = std::fs::write(f, b); });
+    crate::rt().spawn_blocking(move || { let _ = lumen::write_whole(&f, b); });
 }
 /// Once the engine is there.
 pub fn start(ui: &AppWindow) {

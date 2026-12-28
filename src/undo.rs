@@ -116,7 +116,7 @@ fn forget(app: &App, id: u64) {
 /// The bin's contents are written down, so nothing stays behind when the app closes in between.
 fn write_journal(app: &App) {
     let l: Vec<Value> = STEPS.lock().iter().flat_map(|s| s.files.iter().map(|f| json!(f.0.to_string_lossy()))).collect();
-    if l.is_empty() { let _ = std::fs::remove_file(journal(app)); } else { let _ = std::fs::write(journal(app), json!(l).to_string()); }
+    if l.is_empty() { let _ = std::fs::remove_file(journal(app)); } else { let _ = crate::write_whole(&journal(app), json!(l).to_string()); }
 }
 
 /// At the start: empties what was left in the bin.

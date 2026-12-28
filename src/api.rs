@@ -1587,7 +1587,7 @@ async fn cookies_set(State(app): State<App>, Extension(Local(local)): Extension<
         (text.to_string(), n)
     };
     let dest = app.data.join("yt-cookies.txt");
-    std::fs::write(&dest, txt)?;
+    crate::write_whole(&dest, txt)?;
     let mut s = app.settings();
     s.yt_cookies = "file".into();
     s.yt_cookies_file = dest.to_string_lossy().to_string();
@@ -1934,7 +1934,7 @@ async fn read_cover(State(app): State<App>, Path(id): Path<i64>) -> Response {
     match got {
         Some(b) => {
             let _ = std::fs::create_dir_all(cache.parent().unwrap());
-            let _ = std::fs::write(&cache, &b);
+            let _ = crate::write_whole(&cache, &b);
             let mime = if b.starts_with(&[0x89, b'P']) { "image/png" } else if b.starts_with(b"RIFF") { "image/webp" } else { "image/jpeg" };
             bytes_response(mime, b, false)
         }

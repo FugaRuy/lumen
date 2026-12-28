@@ -24,7 +24,7 @@ const OLD_OWN: &str = "before-restore-files";
 fn own_files(base: &Path) -> Vec<(String, PathBuf)> {
     OWN.iter().flat_map(|(d, start)| std::fs::read_dir(base.join(d)).into_iter().flatten().flatten().filter_map(move |e| {
         let n = e.file_name().to_string_lossy().to_string();
-        (e.path().is_file() && n.starts_with(start) && !n.ends_with(".new")).then(|| (format!("{d}/{n}"), e.path()))
+        (e.path().is_file() && n.starts_with(start) && !n.ends_with(".new") && !n.ends_with(".half")).then(|| (format!("{d}/{n}"), e.path()))
     })).collect()
 }
 /// Is this one of those, by its name? (A backup can come from anywhere: nothing else is ever written.)

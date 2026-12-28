@@ -121,7 +121,7 @@ fn one_file(zip: &Path, name: &str, to: &Path) -> anyhow::Result<()> {
     let mut z = zip::ZipArchive::new(std::fs::File::open(zip)?)?;
     let mut b = Vec::new();
     z.by_name(name)?.read_to_end(&mut b)?;
-    Ok(std::fs::write(to, b)?)
+    Ok(lumen::write_whole(&to, b)?)
 }
 
 /// Where the tools are, for the engine. Also without a screen (night.rs): they were unpacked when Lumen was last open.

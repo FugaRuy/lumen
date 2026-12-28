@@ -179,7 +179,7 @@ pub fn site_passed(url: &str, cookies: Vec<(String, String)>, ua: &str) {
     {
         let mut p = passed().lock();
         p.insert(host.clone(), (cookies, ua.to_string()));
-        if let Some(f) = PASSED_FILE.get() { let _ = std::fs::write(f, serde_json::to_string(&*p).unwrap_or_default()); }
+        if let Some(f) = PASSED_FILE.get() { let _ = crate::write_whole(f, serde_json::to_string(&*p).unwrap_or_default()); }
     }
     forget_host(&host);
 }

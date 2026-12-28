@@ -824,7 +824,7 @@ async fn novel_chapter(app: &App, job: &Job, it: &crate::db::Item, dir: &Path, m
         let Ok((b, mime)) = got else { continue }; // (a missing drawing doesn't cost you the chapter)
         std::fs::create_dir_all(&folder)?;
         let name = format!("{}.{}", n + 1, crate::msrc::ext_for(&mime));
-        std::fs::write(folder.join(&name), b)?;
+        crate::write_whole(&folder.join(&name), b)?;
         body = body.replacen(&format!("<img src=\"{u}\""), &format!("<img src=\"pictures/{name}\""), 1);
     }
     let half = crate::fetch::beside(app, it.id, dir, "text")?;

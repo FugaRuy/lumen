@@ -58,7 +58,7 @@ async fn run(app: &App, input: &Value) -> Result<Value> {
     let dir = app.data.join("tmp");
     std::fs::create_dir_all(&dir)?;
     let file = dir.join(format!("solve-{:x}.js", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
-    std::fs::write(&file, program)?;
+    crate::write_whole(&file, program)?;
     let mut c = crate::tools::cmd(&prog);
     match kind {
         // (older QuickJS versions don't know "--script")

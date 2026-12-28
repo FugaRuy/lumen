@@ -94,7 +94,7 @@ impl Part {
         h
     }
     fn write_note(&self, have: &[u64]) {
-        let _ = std::fs::write(&self.note, json!({ "key": self.key, "len": self.len, "file": self.path, "have": have }).to_string());
+        let _ = crate::write_whole(&self.note, json!({ "key": self.key, "len": self.len, "file": self.path, "have": have }).to_string());
     }
 }
 /// Paused or cancelled in the middle of a piece: what came in of it counts too.
@@ -244,7 +244,7 @@ pub fn beside(app: &App, item: i64, dir: &Path, what: &str) -> Result<PathBuf> {
     let t = dir.join(format!(".lumen-{item}.{what}"));
     std::fs::create_dir_all(dir)?;
     std::fs::create_dir_all(desk(app, item))?;
-    std::fs::write(desk(app, item).join(format!("{what}.json")), json!({ "file": t }).to_string())?;
+    crate::write_whole(&desk(app, item).join(format!("{what}.json")), json!({ "file": t }).to_string())?;
     Ok(t)
 }
 

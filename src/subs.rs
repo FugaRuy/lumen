@@ -128,7 +128,7 @@ fn readable(app: &App, p: &Path, lang: &str) -> PathBuf {
     let Ok(b) = std::fs::read(p) else { return p.into() };
     if std::str::from_utf8(&b).is_ok_and(|t| !t.contains('\0')) || b.starts_with(&[0, 0, 1, 0xba]) { return p.into(); }
     let to = folder(app).join(format!("letters-{}.{}", mark(&p.to_string_lossy()), ext(&p.to_string_lossy())));
-    match std::fs::write(&to, letters(&b, lang)) { Ok(()) => to, Err(_) => p.into() }
+    match crate::write_whole(&to, letters(&b, lang)) { Ok(()) => to, Err(_) => p.into() }
 }
 fn folder(app: &App) -> PathBuf { let d = app.data.join("subs"); let _ = std::fs::create_dir_all(&d); d }
 fn mark(s: &str) -> String { use sha2::Digest; crate::auth::hex(&sha2::Sha256::digest(s.as_bytes()))[..12].to_string() }
@@ -245,7 +245,7 @@ fn store(app: &App, id: i64, from: &str, b: &[u8], lang: &str, title: &str, on: 
     let e = shape(&text).ok_or_else(|| anyhow!("There are no subtitles in it"))?;
     let lang = if lang.is_empty() { code(&stem(&name)) } else { lang };
     let file = format!("kept-{id}-{}.{e}", mark(from));
-    std::fs::write(folder(app).join(&file), &text)?;
+    crate::write_whole(&folder(app).join(&file), &text)?;
     let mut k = kept(app, id);
     let title = crate::links::one_line(title);
     let mut l = k["list"].as_array().cloned().unwrap_or_default();

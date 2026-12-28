@@ -530,7 +530,7 @@ async fn install(app: &App, e: &Value, s: &Store) -> Result<Value> {
     let r = place(app, &f, Some(&s.key), Some(&t("pkg")), &s.url).await;
     let _ = std::fs::remove_file(&f);
     let r = r?;
-    if let Ok(b) = bytes(&t("icon"), 4 << 20).await { if crate::msrc::sniff_mime(&b).is_some() { let _ = std::fs::write(dir(app).join(format!("{}.icon", t("pkg"))), &b); } }
+    if let Ok(b) = bytes(&t("icon"), 4 << 20).await { if crate::msrc::sniff_mime(&b).is_some() { let _ = crate::write_whole(&dir(app).join(format!("{}.icon", t("pkg"))), &b); } }
     Ok(r)
 }
 

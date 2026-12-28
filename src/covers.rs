@@ -51,8 +51,8 @@ async fn remembered(app: &App, key: &str, compute: impl std::future::Future<Outp
     let got = compute.await;
     let _ = std::fs::create_dir_all(&dir);
     match &got {
-        Some(Cover::Bytes(b)) => { let _ = std::fs::write(&img, b); }
-        Some(Cover::Url(u)) => { let _ = std::fs::write(&url, u); }
+        Some(Cover::Bytes(b)) => { let _ = crate::write_whole(&img, b); }
+        Some(Cover::Url(u)) => { let _ = crate::write_whole(&url, u); }
         None => { let _ = std::fs::write(&none, b""); }
     }
     got

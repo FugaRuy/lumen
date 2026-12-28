@@ -45,7 +45,7 @@ pub async fn set(State(app): State<App>, Path(id): Path<i64>, Json(b): Json<Valu
         app.db.rename_item(id, &s("title")); app.db.set_item_meta(id, &s("artist"), &s("album"));
         if let Some(d) = picture {
             std::fs::create_dir_all(&mine)?;
-            std::fs::write(mine.join(format!("{id}.img")), d)?;
+            crate::write_whole(&mine.join(format!("{id}.img")), d)?;
             // (a new address each time, so no old picture is shown)
             app.db.set_thumb(id, &format!("/api/own-cover/{id}/{}", now()));
         }

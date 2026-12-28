@@ -442,7 +442,7 @@ pub async fn cover_of(app: &App, id: i64, file: &str) -> Option<Vec<u8>> {
     let got = extract_cover(app, file).await;
     let _ = std::fs::create_dir_all(cache.parent().unwrap());
     match &got {
-        Some(b) => { let _ = std::fs::write(&cache, b); }
+        Some(b) => { let _ = crate::write_whole(&cache, b); }
         None => { let _ = std::fs::write(&miss, b""); }
     }
     got
@@ -491,7 +491,7 @@ pub async fn lyrics(app: &App, id: i64) -> Result<Value> {
     };
     if v["found"].as_bool() == Some(true) {
         let _ = std::fs::create_dir_all(cache.parent().unwrap());
-        let _ = std::fs::write(&cache, v.to_string());
+        let _ = crate::write_whole(&cache, v.to_string());
     }
     Ok(v)
 }

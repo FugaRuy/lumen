@@ -870,7 +870,7 @@ pub async fn caption(app: &App, id: &str, key: &str) -> Result<std::path::PathBu
         if code == 200 && body.contains("-->") {
             let text = if c["auto"] == true { crate::media::clean_youtube_vtt(&body) } else { body };
             std::fs::create_dir_all(&dir)?;
-            std::fs::write(&file, text)?;
+            crate::write_whole(&file, text)?;
             return Ok(file);
         }
         said = if code == 429 { "YouTube wants a pause. Try again in a few minutes".into() } else if code == 200 { "YouTube sent an empty subtitle".into() } else { format!("YouTube answered {code}") };

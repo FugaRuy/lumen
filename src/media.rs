@@ -485,7 +485,7 @@ pub async fn subtitle_vtt(app: &App, it: &Item, key: &str) -> Result<String> {
             let t = app.http.get(&url).timeout(Duration::from_secs(30)).again().await?.error_for_status()?.text().await?;
             let t = clean_youtube_vtt(&t);
             if !t.starts_with("WEBVTT") { bail!("YouTube sent no subtitles"); }
-            let _ = std::fs::write(&cached, &t);
+            let _ = crate::write_whole(&cached, &t);
             return Ok(t);
         }
         _ => bail!("bad subtitle key"),
@@ -496,7 +496,7 @@ pub async fn subtitle_vtt(app: &App, it: &Item, key: &str) -> Result<String> {
     if source.to_lowercase().ends_with(".vtt") {
         let t = std::fs::read_to_string(&source)?;
         let t = if t.contains("<c>") || t.contains("<c.") { clean_youtube_vtt(&t) } else { t };
-        let _ = std::fs::write(&cached, &t);
+        let _ = crate::write_whole(&cached, &t);
         return Ok(t);
     }
     let mut c = cmd(&tool(app, "ffmpeg"));
