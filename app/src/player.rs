@@ -55,6 +55,8 @@ struct Now {
     size: u64,
     /// A movie that's coming in while you watch: its torrent.
     torrent: Option<String>,
+    /// "hash/file" of that.
+    part: String,
 }
 /// The size picked in the player, for this and the next videos (0 = by itself).
 static PICKED: AtomicU64 = AtomicU64::new(0);
@@ -97,6 +99,18 @@ thread_local! {
 const SPEEDS: [f64; 8] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
 
 pub fn mpv() -> Option<Arc<Mpv>> { MPV.get().cloned() }
+/// A film from a torrent: which stretches of it are here (you can jump there without waiting). Looked at while the bar shows.
+fn parts_here(ps: &PlayerState) {
+    static AT: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+    let part = NOW.lock().as_ref().map(|n| n.part.clone()).unwrap_or_default();
+    let mut at = AT.lock();
+    let same = at.as_ref().is_some_and(|a| a.1 == part);
+    if same && (part.is_empty() || !ps.get_controls() || at.as_ref().is_some_and(|a| a.0.elapsed() < Duration::from_secs(2))) { return; }
+    *at = Some((Instant::now(), part.clone()));
+    let l: Vec<crate::Piece> = if part.is_empty() { vec![] } else { crate::ENGINE.get().map(|e| lumen::torrent::parts(&e.app, &part)).unwrap_or_default().into_iter().map(|(a, b)| crate::Piece { a, b }).collect() };
+    let old = ps.get_parts();
+    if old.row_count() != l.len() || old.iter().zip(&l).any(|(a, b)| a != *b) { ps.set_parts(slint::ModelRc::new(slint::VecModel::from(l))); }
+}
 /// Something is about to play, and its first picture isn't there yet.
 pub fn blank() -> bool { NOW.lock().as_ref().is_none_or(|n| !n.loaded) }
 pub fn playing_id() -> Option<i64> { NOW.lock().as_ref().map(|n| n.id) }
@@ -832,6 +846,7 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
             video: src["youtube"].as_str().map(String::from),
             sizes: src["sizes"].as_array().into_iter().flatten().map(|s| { let n = |k: &str| s[k].as_u64().unwrap_or(0); (n("h"), n("fps"), n("rate")) }).collect(),
             size: src["height"].as_u64().unwrap_or(0),
+            part: s("url").split_once("/torrent/").map(|x| x.1.split('?').next().unwrap_or("").to_string()).unwrap_or_default(),
             torrent: s("url").split_once("/torrent/").and_then(|(_, r)| r.split('/').next()).map(String::from),
         };
         // Only the small file (360p) could be had: said once, so you know why it isn't sharp.
@@ -1091,6 +1106,8 @@ fn start_polling(ui: &AppWindow) {
         ps.set_buffered(m.get_f64("demuxer-cache-duration").unwrap_or(0.0) as f32);
         ps.set_loading(!loaded || caching);
         if ps.get_loading() { say_progress(&ps); }
+        parts_here(&ps);
+        if loaded && dur > 300.0 && dur - pos < 240.0 && menu::card() { menu::prepare_next(); }
         ps.set_show_next_card(dur > 60.0 && dur - pos < 30.0 && menu::card());
         ps.set_next_in((dur - pos).max(0.0).ceil() as i32);
         menu::nap(&ui, &m);
@@ -1739,6 +1756,16 @@ pub fn keep_shot(ui: slint::Weak<AppWindow>, mut px: Vec<u8>, w: u32, h: u32, up
     });
 }
 
+/// Holding the picture plays at double speed; sliding while you hold takes another one, a step for every 36 dp.
+fn held_speed(normal: f64, dx: f32) -> f64 {
+    const STEPS: [f64; 9] = [0.25, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0];
+    let from = normal * 2.0;
+    let n = if dx.abs() < 18.0 { 0 } else { ((dx.abs() - 18.0) / 36.0) as i32 + 1 };
+    if n == 0 { return from; }
+    let mut l: Vec<f64> = STEPS.iter().copied().filter(|s| if dx > 0.0 { *s > from + 0.01 } else { *s < from - 0.01 }).collect();
+    if dx < 0.0 { l.reverse(); }
+    l.get(n as usize - 1).or(l.last()).copied().unwrap_or(from)
+}
 /// The gesture recogniser. x, y in logical pixels within the player.
 fn touch(ui: &AppWindow, kind: &str, x: f32, y: f32) {
     let ps = ui.global::<PlayerState>();
@@ -1805,6 +1832,15 @@ fn touch(ui: &AppWindow, kind: &str, x: f32, y: f32) {
                     }
                 }
                 match t.mode {
+                    // Still holding: sideways chooses the speed.
+                    Mode::Fast => {
+                        let v = held_speed(t.start_value, dx);
+                        if m.get_f64("speed").is_none_or(|s| (s - v).abs() > 0.01) {
+                            let _ = m.set("speed", &v.to_string());
+                            crate::jvm::felt();
+                            ps.set_hud(format!("{v}× speed").into());
+                        }
+                    }
                     Mode::Seek => {
                         let dur = if crate::cast::video_on() { ps.get_duration() as f64 } else { m.get_f64("duration").unwrap_or(0.0) };
                         let span = dur.clamp(60.0, 180.0); // a full-width swipe moves up to 3 minutes
@@ -1913,6 +1949,12 @@ fn touch(ui: &AppWindow, kind: &str, x: f32, y: f32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hold_and_slide() {
+        assert_eq!([0.0, 10.0, 20.0, 60.0, 95.0, 900.0].map(|d| super::held_speed(1.0, d)), [2.0, 2.0, 2.5, 3.0, 3.5, 4.0]);
+        assert_eq!([-20.0, -60.0, -900.0].map(|d| super::held_speed(1.0, d)), [1.5, 1.0, 0.25]);
+        assert_eq!((super::held_speed(1.5, 0.0), super::held_speed(1.5, 20.0), super::held_speed(3.0, 50.0)), (3.0, 3.5, 6.0));
+    }
     #[test]
     fn chapter_names() {
         assert_eq!(super::chapter_name("00:00:00.000", 0), "Chapter 1");

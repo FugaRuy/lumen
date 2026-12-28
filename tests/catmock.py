@@ -8,6 +8,7 @@ from urllib.parse import unquote
 HIC={}
 LIVE="/tmp/cat-live"  # a number in it: only links with that number still work
 FILE=os.environ.get("CAT_FILE")  # a video for the titles with a 9 at the end of their number
+TOR=os.environ.get("CAT_TOR")  # the pretend torrents (magnets.json): show 8 comes from their season
 B=os.environ.get("CAT_AT","http://127.0.0.1:9974")
 M=["The Lantern Keeper","Salt & Static","Harbor of Glass","Nine Quiet Miles","Paper Kingdom","Winter Signal","The Last Orchard","Copper Moon","Small Gods of June","Driftwood"]
 S=["Northern Line","Tide Tables","The Understudies","Hollow Creek","Night Bakery","Signal Lost","Marrow Street","Low Orbit","The Cartographer","Kind Regards"]
@@ -31,6 +32,7 @@ class H(http.server.BaseHTTPRequestHandler):
             k,i=p.split('/')[2],int(p.split('/')[3].split('.')[0][3:]); i==77 and __import__('time').sleep(6); x=m(k,i%10); x['id']=f'zz{k[0]}{i}'; x.update({"background":f"{B}/back/{x['name']}","description":"A lighthouse keeper finds a radio that only plays tomorrow's news, and has one night to decide who should hear it.","releaseInfo":"2025","genres":["Drama","Mystery"],"imdbRating":"7.8","runtime":"112 min"})
             if k=='series': x["videos"]=[{"id":f"{x['id']}:{a}:{e}","season":a,"episode":e,"title":f"{covers.SONGS[(a*7+e)%20]}","released":"2025-02-0%dT00:00:00.000Z"%e,"thumbnail":f"{B}/back/{x['name']}{a}{e}"} for a in (1,2) for e in range(1,8)]
             b=json.dumps({"meta":x}).encode()
+        elif p.startswith('/stream/series/') and TOR and p.split('/')[3].startswith('zzs8:1:'): e=int(p[:-5].split(':')[2]); b=json.dumps({"streams":[{"name":"Season\n1080p","title":f"Harbour.Nights.S01E{e:02d}.1080p.WEB.x264.mp4\n👤 12 💾 0.1 GB ⚙️ Site","infoHash":json.load(open(TOR))["season"]["hash"],"fileIdx":2+e,"sources":["tracker:http://127.0.0.1:6970/announce"]}] if e<4 else []}).encode()
         elif p.startswith('/stream/') and FILE and p.split('/')[3].split(':')[0].split('.')[0].endswith('9'): b=json.dumps({"streams":[{"name":"Direct\n1080p","title":"Made.Up.Title.1080p.mkv","url":f"{B}/file/{p.split('/')[3][:-5]}-{open(LIVE).read().strip() if os.path.exists(LIVE) else 1}.mkv"}]}).encode()
         elif p.startswith('/file/') and os.path.exists(LIVE) and not p.endswith(f"-{open(LIVE).read().strip()}.mkv"): s.send_response(410); s.send_header('content-length','0'); s.end_headers(); return
         elif p.startswith('/file/'):

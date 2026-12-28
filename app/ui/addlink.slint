@@ -41,6 +41,8 @@ export global AddState {
     callback toggle(int);
     callback select-all(bool);
     callback download();
+    callback watch();               // play it now, without downloading
+    in-out property <bool> can-watch;
     callback add-only();
     callback gallery();
     callback own-files();
@@ -243,6 +245,7 @@ export component AddScreen inherits Page {
                     clicked => { AddState.add-only(); }
                 }
                 if AddState.mode == "media" && AddState.picked > 0: TextButton { text: AddState.follow ? "Only follow" : "Just add to library"; y: 16px + (40px - self.height) / 2; clicked => { AddState.add-only(); } }
+                if AddState.mode == "torrent" && AddState.can-watch: FilledButton { tonal: true; text: "Watch now"; icon: Icons.play-arrow-fill; clicked => { AddState.watch(); } }
                 if AddState.mode != "media" || AddState.picked > 0: FilledButton {
                     text: AddState.picks.length <= 1 || AddState.picked == 0 ? "Download" : "Download " + AddState.picked;
                     icon: Icons.download;

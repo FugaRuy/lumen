@@ -344,6 +344,8 @@ fn wire(ui: &AppWindow) {
         if last.as_ref() != Some(&(metered, vpn.clone())) { player::new_network(); last = Some((metered, vpn.clone())); }
         lumen::jobs::METERED.store(metered, std::sync::atomic::Ordering::Relaxed);
         lumen::protect::set_phone_vpn(vpn);
+        // (every 20 seconds is enough for a battery)
+        { static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0); if N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 10 == 0 { lumen::jobs::LOW_BATTERY.store(jvm::battery().is_some_and(|b| b < 15) && !jvm::charging(), std::sync::atomic::Ordering::Relaxed); } }
         net::look();
         night::plan();
         keep::tick();

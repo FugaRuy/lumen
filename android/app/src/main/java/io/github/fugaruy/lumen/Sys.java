@@ -139,6 +139,12 @@ public final class Sys {
         return n < 0 || n > 100 ? -1f : n / 100f;
     }
 
+    /** 1 while the phone is being charged. */
+    public static float charging(Activity a) {
+        android.os.BatteryManager b = (android.os.BatteryManager) a.getSystemService(Context.BATTERY_SERVICE);
+        return b != null && b.isCharging() ? 1f : 0f;
+    }
+
     /** Media volume, 0..1. */
     public static float volume(Activity a) {
         AudioManager am = (AudioManager) a.getSystemService(Context.AUDIO_SERVICE);

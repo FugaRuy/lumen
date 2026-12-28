@@ -3,7 +3,7 @@
 import { Boxes } from "components.slint";
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, Label, TopBar, EmptyState, StateLayer, ListHeader, TextButton, LinearProgress, FilledButton, OutlinedButton, Dialog, Page, Lines } from "components.slint";
+import { HoldArea, IconButton, Label, TopBar, EmptyState, StateLayer, ListHeader, TextButton, LinearProgress, FilledButton, OutlinedButton, Dialog, Page, Lines } from "components.slint";
 
 export struct Job {
     id: int,
@@ -50,6 +50,7 @@ export global DownloadsState {
     callback retry-all();
     callback clear-finished();
     callback torrent-toggle(int);
+    callback torrent-details(int);        // held: how it is with this one
     callback torrent-forget(int);         // one that didn't work, or is still being looked up
     callback torrent-rest(int);           // download the rest of something that was only watched
     callback torrent-about(int);            // the one the question is about
@@ -91,10 +92,11 @@ component JobRow inherits Rectangle {
     callback open();
     callback rest();
     callback share();
+    callback held();
     height: 84px;
     if root.job.inside: Rectangle { x: 35px; width: 2px; background: Theme.outline-variant; }
-    StateLayer { pressed: ta.pressed && root.job.can-open; }
-    ta := TouchArea { enabled: root.job.can-open; clicked => { root.open(); } }
+    StateLayer { pressed: ta.pressed && (root.job.can-open || root.torrent); }
+    ta := HoldArea { enabled: root.job.can-open || root.torrent; can-hold: root.torrent; tapped => { if root.job.can-open { root.open(); } else { root.held(); } } held => { root.held(); } }
     HorizontalLayout {
         padding-left: root.job.inside ? 56px : 16px;
         padding-right: 4px;
@@ -169,6 +171,7 @@ export component JobList inherits Rectangle {
             open => { root.open(parent.at, self.job); }
             rest => { root.rest(parent.at, self.job); }
             share => { root.share(parent.at, self.job); }
+            held => { if root.torrent { DownloadsState.torrent-details(parent.at); } }
         }
     }
 }

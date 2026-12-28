@@ -9,6 +9,7 @@ use librqbit::{
 };
 use serde_json::{json, Value};
 use parking_lot::Mutex;
+use crate::jobs::METERED;
 use std::{
     collections::HashMap,
     net::SocketAddr,
@@ -257,6 +258,104 @@ pub fn unfinished(app: &App) -> bool {
 /// Torrents you started yourself although they'd have to wait for the night.
 static NOW: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 pub fn wanted_now(hash: &str) { NOW.lock().insert(hash.to_string()); }
+
+/// Which stretches of a movie that comes from a torrent are here already (parts of its length), at most 40: there you can jump
+/// without waiting.
+pub fn parts(app: &App, rest: &str) -> Vec<(f32, f32)> {
+    let Some((hash, idx)) = rest.split_once('/').and_then(|(h, i)| Some((h, i.parse::<usize>().ok()?))) else { return vec![] };
+    let Ok(h) = handle(app, hash) else { return vec![] };
+    joined(h.parts_here(idx))
+}
+/// Neighbours that are nearly next to each other become one, until there are few enough to draw.
+fn joined(mut l: Vec<(f64, f64)>) -> Vec<(f32, f32)> {
+    let mut gap = 0.002;
+    loop {
+        let mut out: Vec<(f64, f64)> = vec![];
+        for p in l { match out.last_mut() { Some(o) if p.0 - o.1 < gap => o.1 = p.1, _ => out.push(p) } }
+        if out.len() <= 40 { return out.into_iter().filter(|p| p.1 - p.0 > 0.001).map(|p| (p.0 as f32, p.1 as f32)).collect(); }
+        l = out;
+        gap *= 1.6;
+    }
+}
+
+/// Watch one file of a torrent that was just looked up, without downloading it: with the subtitles that belong to it.
+pub async fn watch_now(app: &App, hash: &str, idx: usize) -> Result<i64> {
+    let turn = turn(hash);
+    let _one = turn.lock().await;
+    let names: Vec<(usize, String)> = app.torrents.pending.lock().get(hash).map(|l| l.files.iter().map(|f| (f.0, f.1.replace('\\', "/"))).collect()).unwrap_or_default();
+    let paths: Vec<String> = names.iter().map(|f| f.1.clone()).collect();
+    let mut pick = vec![idx];
+    if let Some(at) = names.iter().position(|f| f.0 == idx) { pick.extend(crate::subs::belongs(&paths[at], &paths).into_iter().filter_map(|x| names.get(x.0).map(|f| f.0))); }
+    if !names.is_empty() { let r = add(app, hash, pick, true).await?; if let Some(w) = r["paused_by_killswitch"].as_str() { bail!("{w}"); } }
+    app.db.item_id_by_url(&format!("torrent:{hash}/{idx}")).ok_or_else(|| anyhow!("That can't be played. Take another file from the list"))
+}
+
+/// The start of a file, and its end (where many keep their table of contents): the next episode then starts at once.
+pub async fn prime(app: &App, rest: &str) -> Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let (hash, idx) = rest.split_once('/').and_then(|(h, i)| Some((h, i.parse::<usize>().ok()?))).ok_or_else(|| anyhow!("no file"))?;
+    let _here = watch(app, hash).await;
+    let h = handle(app, hash)?;
+    let mut st = h.stream(idx).await?;
+    let len = st.len();
+    let mut b = vec![0u8; 1 << 16];
+    for (from, many) in [(0, 6u64 << 20), (len.saturating_sub(1 << 20), 1 << 20)] {
+        st.seek(std::io::SeekFrom::Start(from)).await?;
+        let mut left = many.min(len - from);
+        while left > 0 { let n = st.read(&mut b[..(left as usize).min(1 << 16)]).await?; if n == 0 { break; } left -= n as u64; }
+    }
+    Ok(())
+}
+
+/// How it is with one torrent, for the page about it.
+pub fn about(app: &App, hash: &str) -> Option<Value> {
+    let v = list(app).as_array()?.iter().find(|t| t["hash"] == hash)?.clone();
+    let st = handle(app, hash).ok().map(|h| h.stats());
+    let peers = st.as_ref().and_then(|s| s.live.as_ref()).map(|l| (l.snapshot.peer_stats.live, l.snapshot.peer_stats.seen)).unwrap_or_default();
+    let (up, total) = st.as_ref().map(|s| (s.uploaded_bytes, s.total_bytes)).unwrap_or_default();
+    Some(json!({ "name": v["name"], "state": v["state"], "total": v["total"], "done": v["done"], "kept": v["kept"], "kept_of": v["kept_of"], "files": v["files"],
+        "connected": peers.0, "found": peers.1, "uploaded": up, "ratio": if total > 0 { up as f64 / total as f64 } else { 0.0 }, "added_at": v["added_at"], "goes": goes_at(app, hash), "link": link(app, hash) }))
+}
+/// The link to it, to give to somebody else.
+pub fn link(app: &App, hash: &str) -> String {
+    let own = app.db.kv(&format!("magnet:{hash}")).filter(|m| m.starts_with("magnet:"));
+    own.unwrap_or_else(|| format!("magnet:?xt=urn:btih:{hash}{}", app.db.torrents().iter().find(|t| t.hash == hash).map(|t| format!("&dn={}", crate::words::enc(&t.name))).unwrap_or_default()))
+}
+
+// ---- What you only watched (you never asked to keep it) goes by itself, a few days after you last watched it, or sooner when
+// the phone gets full. It stays in your list with where you were; when you go on, it's looked up again.
+/// Free space Lumen wants to leave: below it, what was only watched goes first.
+const TIGHT: u64 = 2 << 30;
+/// When it goes by itself (0 = it stays).
+pub fn goes_at(app: &App, hash: &str) -> i64 {
+    let days = app.settings().streamed_days as i64;
+    if days == 0 { return 0; }
+    app.db.torrents().iter().find(|t| t.hash == hash).filter(|t| only_watched(app, t)).map_or(0, |t| last_watched(app, t) + days * 86_400)
+}
+fn last_watched(app: &App, t: &crate::db::TorrentRow) -> i64 {
+    app.db.items_with_url_prefix(&format!("torrent:{}/", t.hash)).iter().map(|i| i.last_played).max().unwrap_or(0).max(t.added_at)
+}
+fn only_watched(app: &App, t: &crate::db::TorrentRow) -> bool {
+    !t.watch_only.is_empty() && app.db.items_with_url_prefix(&format!("torrent:{}/", t.hash)).iter().all(|i| {
+        let f = i.url.rsplit('/').next().and_then(|x| x.parse::<i64>().ok()).unwrap_or(-1);
+        !t.files.contains(&f) || t.watch_only.contains(&f)
+    })
+}
+pub async fn tidy_streamed(app: &App) -> usize {
+    let days = app.settings().streamed_days as i64;
+    if days == 0 { return 0; }
+    let free = || torrent_dir(app).ancestors().find(|p| p.exists()).and_then(|p| fs4::available_space(p).ok()).unwrap_or(u64::MAX);
+    let mut l: Vec<(i64, String)> = app.db.torrents().iter().filter(|t| only_watched(app, t) && !is_watched(app, &t.hash)).map(|t| (last_watched(app, t), t.hash.clone())).collect();
+    l.sort();
+    let mut n = 0;
+    for (at, hash) in l {
+        let old = crate::db::now() - at;
+        if old < days * 86_400 && (free() > TIGHT || old < 3600) { continue; }
+        if let Err(e) = take_away(app, &hash, true, false).await { eprintln!("torrent: couldn't be tidied: {e}"); } else { n += 1; }
+    }
+    if n > 0 { println!("  {n} torrents that were only watched are gone"); }
+    n
+}
 
 /// How big what you chose from it is.
 pub fn size(app: &App, hash: &str) -> u64 {
@@ -792,6 +891,7 @@ pub fn list(app: &App) -> Value {
                 v["watched_files"] = json!(t.watch_only);
                 v["kept"] = json!(far.kept);
                 v["kept_of"] = json!(far.watched);
+                v["goes"] = json!(if far.total == 0 && far.watched > 0 { goes_at(app, &t.hash) } else { 0 });
                 v["uploaded"] = st["uploaded_bytes"].clone();
                 v["down_mbps"] = st.pointer("/live/download_speed/mbps").cloned().unwrap_or(json!(0));
                 v["up_mbps"] = st.pointer("/live/upload_speed/mbps").cloned().unwrap_or(json!(0));
@@ -818,7 +918,9 @@ pub async fn set_paused(app: &App, hash: &str, pause: bool) -> Result<()> {
     Ok(())
 }
 
-pub async fn remove(app: &App, hash: &str, delete_files: bool) -> Result<()> {
+pub async fn remove(app: &App, hash: &str, delete_files: bool) -> Result<()> { take_away(app, hash, delete_files, true).await }
+/// `whole`: out of your library too (when it has a place of its own there).
+async fn take_away(app: &App, hash: &str, delete_files: bool, whole: bool) -> Result<()> {
     let (paths, row) = (names(app, hash), app.db.torrents().into_iter().find(|t| t.hash == hash));
     // (what was put here by something else, in the same folder, stays: older versions could put two torrents of one name together)
     let folder = row.as_ref().map(|t| PathBuf::from(&t.folder)).filter(|f| delete_files && !f.as_os_str().is_empty());
@@ -828,7 +930,7 @@ pub async fn remove(app: &App, hash: &str, delete_files: bool) -> Result<()> {
             let _ = sess.delete(TorrentIdOrHash::Hash(id), alone).await;
         }
     }
-    if let Some(src) = row.as_ref().and_then(|t| t.source_id) { let _ = app.db.delete_source(src); }
+    if let Some(src) = row.as_ref().and_then(|t| t.source_id).filter(|_| whole) { let _ = app.db.delete_source(src); }
     if let Some(f) = folder {
         if alone { let _ = std::fs::remove_dir_all(&f); } else {
             let kept = app.db.files_in(&format!("{}/", f.to_string_lossy().to_lowercase()));
@@ -942,7 +1044,10 @@ pub async fn sync_loop(app: App) {
             }
             let idle = !t.watch_only.is_empty() && !is_watched(&app, &t.hash) && !matches!(h.stats().state, TorrentStatsState::Initializing { .. }) && far(t, &h, &h.stats()).got_all();
             let no_place = full && { let st = h.stats(); !st.finished && !far(t, &h, &st).got_all() };
-            let blocked = blocked || idle || ((no_wifi || no_place || night && !NOW.lock().contains(&t.hash)) && !is_watched(&app, &t.hash));
+            // (giving to others what you have costs mobile data too)
+            let gives = METERED.load(Ordering::Relaxed) && h.stats().finished && s.seed_mode != "stop";
+            let tired = crate::jobs::tired(&app) && !is_watched(&app, &t.hash) && !h.stats().finished;
+            let blocked = blocked || idle || gives || tired || ((no_wifi || no_place || night && !NOW.lock().contains(&t.hash)) && !is_watched(&app, &t.hash));
             if blocked && !h.is_paused() {
                 let _ = sess.pause(&h).await;
                 app.db.set_auto_paused(&t.hash, true);
@@ -1056,5 +1161,45 @@ mod tests {
         assert_eq!(clean_name("Vol. 2 of 3"), "Vol 2 of 3");
         assert_eq!(season_in("Season 2"), Some(2));
         assert_eq!(season_in("Parts1234"), None);
+    }
+    #[test]
+    fn parts_to_draw() {
+        assert_eq!(joined(vec![(0.0, 0.1), (0.1005, 0.2), (0.5, 0.6), (0.7, 0.7005)]), [(0.0, 0.2), (0.5, 0.6)]);
+        // (every other piece of 2000: a handful of stretches, not a thousand)
+        let many: Vec<(f64, f64)> = (0..1000).map(|n| (n as f64 / 1000.0, n as f64 / 1000.0 + 0.0005)).collect();
+        assert!(joined(many).len() <= 40);
+    }
+    /// What was only watched goes after a few days, and stays in the library; what was downloaded, or watched yesterday, stays.
+    #[tokio::test]
+    async fn only_watched_goes_by_itself() {
+        let app = crate::test_app();
+        let mut set = app.settings(); set.media_dir = app.data.join("m").to_string_lossy().into(); *app.settings.write() = set;
+        let day = 86_400;
+        let add = |h: char, days_ago: i64, only: bool| {
+            let hash: String = std::iter::repeat_n(h, 40).collect();
+            let dir = torrent_dir(&app).join(format!("film {h}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("a.mkv"), "x").unwrap();
+            let src = app.db.upsert_source(&format!("torrent:{hash}"), &format!("Film {h}"), "torrent", "").unwrap();
+            let (id, _) = app.db.insert_item(src, &Entry { url: format!("torrent:{hash}/0"), title: format!("Film {h}"), ..Default::default() }).unwrap();
+            app.db.add_torrent(&hash, &format!("Film {h}"), src, &dir.to_string_lossy(), &[0], if only { &[0] } else { &[] }).unwrap();
+            let c = app.db.conn();
+            c.execute("UPDATE items SET last_played=?2, position=300 WHERE id=?1", rusqlite::params![id, crate::db::now() - days_ago * day]).unwrap();
+            c.execute("UPDATE torrents SET added_at=?2 WHERE hash=?1", rusqlite::params![hash, crate::db::now() - 30 * day]).unwrap();
+            (hash, id, dir)
+        };
+        let (old, new, kept) = (add('a', 4, true), add('b', 1, true), add('c', 9, false));
+        app.settings.write().streamed_days = 0;
+        assert_eq!(tidy_streamed(&app).await, 0);
+        app.settings.write().streamed_days = 3;
+        let at = goes_at(&app, &new.0) - crate::db::now();
+        assert!((at - 2 * day).abs() < 60 && goes_at(&app, &kept.0) == 0, "{at}");
+        assert_eq!(tidy_streamed(&app).await, 1);
+        let left: Vec<String> = app.db.torrents().into_iter().map(|t| t.hash).collect();
+        assert!(!left.contains(&old.0) && left.contains(&new.0) && left.contains(&kept.0));
+        assert!(!old.2.exists() && new.2.exists() && kept.2.exists());
+        let it = app.db.item(old.1).expect("it's still in your list");
+        assert_eq!((it.status.as_str(), it.position), ("remote", 300.0));
+        assert!(link(&app, &kept.0).starts_with(&format!("magnet:?xt=urn:btih:{}&dn=Film", kept.0)));
     }
 }

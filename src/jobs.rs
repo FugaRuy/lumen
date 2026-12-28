@@ -79,6 +79,10 @@ pub fn wants_wifi(app: &App) -> bool {
     let mut l = jobs.iter().filter(|j| matches!(j.status.as_str(), "running" | "queued") && (j.kind == "download" || j.kind == "gallery")).peekable();
     l.peek().is_some() && l.all(|j| uses_data(j) && j.item_id.is_some_and(|i| is_by_itself(app, i))) && !crate::torrent::unfinished(app)
 }
+/// Set by the phone app: the battery is nearly empty, and the phone isn't charging.
+pub static LOW_BATTERY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn tired(app: &App) -> bool { LOW_BATTERY.load(Ordering::Relaxed) && app.settings.read().spare_battery }
+const TIRED: &str = "waiting for the charger";
 /// Set by the phone app: there's no internet at all. Downloads wait for it (forty chapters failed one after another).
 pub static NO_NET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const NET: &str = "waiting for the internet";
@@ -132,6 +136,7 @@ pub fn must_wait(words: &str) -> bool { matches!(words, NO_NET_YET | PHONE_FULL)
 pub fn waits_for(app: &App, j: &Job) -> String {
     if NO_NET.load(Ordering::Relaxed) && (j.kind == "download" || j.kind == "gallery") { return NO_NET_YET.into(); }
     if NO_ROOM.load(Ordering::Relaxed) && (j.kind == "download" || j.kind == "gallery") { return PHONE_FULL.into(); }
+    if tired(app) && uses_data(j) { return "Battery is low. Waiting for the charger".into(); }
     if waits_wifi(app, j) { return "Waiting for Wi-Fi".into(); }
     match night_wait(app) { Some(h) if !is_now(j) && j.item_id.is_some_and(|i| app.db.is_title(i)) => night_words(app, h), _ => String::new() }
 }
@@ -428,6 +433,8 @@ pub async fn dispatcher(app: App) {
         let full = NO_ROOM.load(Ordering::Relaxed);
         let not_yet = |j: &Job| (none || full) && (j.kind == "download" || j.kind == "gallery") || too_soon(j.id);
         if METERED.load(Ordering::Relaxed) { app.jobs.hold_running(|j| waits_wifi(&app, j), WIFI); }
+        let tired = tired(&app);
+        if tired { app.jobs.hold_running(uses_data, TIRED); }
         let night: std::collections::HashSet<i64> = if night_wait(&app).is_some() { app.db.titles_going() } else { Default::default() };
         let big = |j: &Job| j.item_id.is_some_and(|i| night.contains(&i)) && !is_now(j);
         if !night.is_empty() { app.jobs.hold_running(big, NIGHT); }
@@ -441,7 +448,7 @@ pub async fn dispatcher(app: App) {
             for j in l.iter_mut().filter(|j| j.status == "queued" && is_now(j) && !not_yet(j)) { if !free(&at, j) { continue; } at.extend(j.item_id); j.status = "running".into(); ids.push(j.id); }
             let mut lanes = Lanes { limit, ..Default::default() };
             for j in l.iter().filter(|j| j.status == "running" && !is_now(j)) { lanes.count(j); }
-            for j in l.iter_mut().filter(|j| j.status == "queued" && !waits_wifi(&app, j) && !big(j) && !not_yet(j)) {
+            for j in l.iter_mut().filter(|j| j.status == "queued" && !waits_wifi(&app, j) && !(tired && uses_data(j)) && !big(j) && !not_yet(j)) {
                 if lanes.full() { break; }
                 if lanes.room(j) && free(&at, j) {
                     at.extend(j.item_id);
@@ -488,7 +495,7 @@ async fn run(app: App, id: u64) {
     // (paused just when it was ready: then it's ready)
     if res.is_ok() { app.jobs.update(id, |j| if j.status == "paused" { j.status = "running".into(); }); }
     let paused = app.jobs.get(id).is_some_and(|j| j.status == "paused");
-    if paused && app.jobs.get(id).is_some_and(|j| j.stage == WIFI || j.stage == NIGHT || j.stage == NET) {
+    if paused && app.jobs.get(id).is_some_and(|j| j.stage == WIFI || j.stage == TIRED || j.stage == NIGHT || j.stage == NET) {
         if let Some(item) = job.item_id {
             if app.db.item(item).is_some_and(|i| i.status != "done") { app.db.set_status(item, "queued", None, ""); }
         }
@@ -867,6 +874,10 @@ pub fn tidy_watched(app: &App) -> (usize, u64) {
         app.db.set_kv("tidied", &serde_json::json!({ "at": now(), "n": n, "bytes": bytes }).to_string());
     }
     (n, bytes)
+}
+/// What was only watched from torrents: looked at every ten minutes, because a phone can fill up quickly.
+pub async fn streamed_loop(app: App) {
+    loop { tokio::time::sleep(Duration::from_secs(600)).await; if crate::clock::sure() { crate::torrent::tidy_streamed(&app).await; } }
 }
 pub async fn tidy_loop(app: App) {
     tokio::time::sleep(Duration::from_secs(120)).await;

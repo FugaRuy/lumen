@@ -360,6 +360,25 @@ impl ManagedTorrent {
             .unwrap_or(false)
     }
 
+    /// (Lumen) The stretches of this file that are here, as parts of its length: [(0.0, 0.25), (0.98, 1.0)].
+    pub fn parts_here(&self, file_id: usize) -> Vec<(f64, f64)> {
+        let Some(meta) = self.metadata.load_full() else { return vec![] };
+        let Some(f) = meta.file_infos.get(file_id).filter(|f| f.len > 0) else { return vec![] };
+        let piece = meta.info.lengths().default_piece_length() as u64;
+        self.with_chunk_tracker(|ct| {
+            let have = ct.get_have_pieces().as_slice();
+            let mut out: Vec<(f64, f64)> = vec![];
+            for n in f.piece_range_usize() {
+                if !have.get(n).is_some_and(|b| *b) { continue; }
+                let at = |x: u64| (x.saturating_sub(f.offset_in_torrent) as f64 / f.len as f64).clamp(0.0, 1.0);
+                let (a, b) = (at(n as u64 * piece), at((n as u64 + 1) * piece));
+                match out.last_mut() { Some(l) if a - l.1 < 1e-9 => l.1 = b, _ => out.push((a, b)) }
+            }
+            out
+        })
+        .unwrap_or_default()
+    }
+
     pub async fn stream(self: Arc<Self>, file_id: usize) -> anyhow::Result<FileStream> {
         // Streams need live or paused state, so wait out the initial check
         // of existing data instead of failing while it runs.

@@ -49,6 +49,31 @@ pub fn file(ui: &AppWindow, f: std::path::PathBuf) {
     ask(ui, json!({ "file": lumen::torrent::as_text(&b) }), true, "Looking inside…");
 }
 
+/// Plays the first video you chose (or the first one there is), without downloading it.
+fn watch(ui: &AppWindow) {
+    let (Some(engine), a) = (engine(), ui.global::<AddState>()) else { return };
+    let v = FOUND.with(|f| match &*f.borrow() { Found::Torrent(v) => Some(v.clone()), _ => None });
+    let Some(v) = v else { return };
+    let picks: Vec<bool> = a.get_picks().iter().map(|p| p.selected).collect();
+    let films: Vec<(usize, &Value)> = v["files"].as_array().into_iter().flatten().enumerate().filter(|(_, f)| f["kind"] == "video" && f["locked"] != true).collect();
+    let Some((_, f)) = films.iter().find(|(i, _)| picks.get(*i) == Some(&true)).or(films.first()) else { return };
+    let (hash, idx) = (v["hash"].as_str().unwrap_or("").to_string(), f["idx"].as_u64().unwrap_or(0));
+    a.set_busy(true);
+    a.set_busy_text("Starting…".into());
+    let w = ui.as_weak();
+    crate::rt().spawn(async move {
+        let r = engine.call("POST", &format!("/api/torrents/{hash}/watch/{idx}"), Some(json!({}))).await;
+        let _ = w.upgrade_in_event_loop(move |ui| {
+            let a = ui.global::<AddState>();
+            a.set_busy(false);
+            match r {
+                Ok(r) => { a.set_open(false); if let Some(i) = r["item"].as_i64() { crate::player::open(ui.as_weak(), i); } }
+                Err(e) => a.set_error(e.to_string().into()),
+            }
+        });
+    });
+}
+
 /// Finds a link in shared text ("Look at this https://…").
 pub fn pick_link(t: &str) -> String {
     t.split_whitespace().find(|w| w.starts_with("http://") || w.starts_with("https://") || w.starts_with("magnet:") || w.starts_with("stremio://") || w.starts_with("tachiyomi://") || w.starts_with("mihon://")).unwrap_or(t.trim()).to_string()
@@ -56,6 +81,8 @@ pub fn pick_link(t: &str) -> String {
 
 pub fn wire(ui: &AppWindow) {
     let a = ui.global::<AddState>();
+    let w = ui.as_weak();
+    a.on_watch(move || { if let Some(ui) = w.upgrade() { watch(&ui); } });
     let w = ui.as_weak();
     a.on_back(move || { if let Some(ui) = w.upgrade() { ui.global::<AddState>().set_open(false); ui.invoke_focus_keys(); } });
     let w = ui.as_weak();
@@ -332,6 +359,7 @@ fn show_torrent(a: &AddState, v: Value) {
     }).collect();
     a.set_picks(model(picks));
     a.set_mode("torrent".into());
+    a.set_can_watch(v["files"].as_array().is_some_and(|l| l.iter().any(|f| f["kind"] == "video" && f["locked"] != true)));
     FOUND.with(|f| *f.borrow_mut() = Found::Torrent(v));
     count(a);
 }

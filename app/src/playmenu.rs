@@ -565,6 +565,30 @@ fn picture(ui: &AppWindow, path: &str) -> Option<Image> {
     None
 }
 
+/// A few minutes before the end of an episode: the next one is looked up, and its first part is got, so it starts at once instead of
+/// after half a minute of looking for people. Once for each; not over mobile data.
+pub fn prepare_next() {
+    static DONE: Mutex<String> = Mutex::new(String::new());
+    if lumen::jobs::METERED.load(Relaxed) { return; }
+    let Some(what) = ({ let w = WHOLE.lock(); w.list.get(w.at + 1).map(|e| (e.what.clone(), format!("{} S{:02}E{:02}", w.name, e.season, e.number))) }) else { return };
+    let key = match &what.0 { What::Item(i) => i.to_string(), What::Show { id, .. } => id.clone() };
+    { let mut d = DONE.lock(); if *d == key { return; } *d = key; }
+    let Some(engine) = crate::ENGINE.get().cloned() else { return };
+    crate::rt().spawn(async move {
+        let known = |i: i64| engine.app.db.item(i);
+        let item = match what.0 {
+            What::Item(i) => known(i),
+            What::Show { typ, id } => match engine.app.db.items_with_meta(&id).into_iter().next() {
+                Some(i) => Some(i),
+                None => crate::discover::take_best(&engine, &typ, &id, &what.1).await.and_then(known),
+            },
+        };
+        let Some(it) = item.filter(|i| i.status != "done") else { return };
+        let Some(part) = it.url.strip_prefix("torrent:") else { return };
+        if let Err(e) = lumen::torrent::again(&engine.app, part).await { return eprintln!("next: {e}"); }
+        match tokio::time::timeout(Duration::from_secs(200), lumen::torrent::prime(&engine.app, part)).await { Ok(Ok(())) => println!("next: ready"), Ok(Err(e)) => eprintln!("next: {e}"), Err(_) => eprintln!("next: too slow") }
+    });
+}
 fn play_nth(ui: &AppWindow, n: usize) {
     let Some((e, whole)) = ({ let w = WHOLE.lock(); w.list.get(n).filter(|_| n != w.at).cloned().map(|e| (e, w.name.clone())) }) else { return };
     match &e.what {

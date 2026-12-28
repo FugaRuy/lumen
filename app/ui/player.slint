@@ -83,6 +83,7 @@ component SeekBar inherits Rectangle {
     in property <float> duration;
     in property <float> buffered;   // seconds ahead that are ready
     in property <[Piece]> pieces;
+    in property <[Piece]> parts;    // what's on the phone already, of a film from a torrent (parts of the whole)
     in property <[float]> marks;    // what's skipped by itself (SponsorBlock)
     in property <bool> slim;
     in property <float> held: -1;   // where a swipe over the picture is
@@ -110,6 +111,15 @@ component SeekBar inherits Rectangle {
         background: #ffffff42;
         Rectangle { x: 0; width: clamp(root.ready * root.width - parent.from, 0px, parent.width); background: #ffffff5c; }
         Rectangle { x: 0; width: clamp(root.frac * root.width - parent.from, 0px, parent.width); background: Theme.primary; }
+    }
+    for p in root.parts: Rectangle {
+        property <float> from: max(p.a, root.frac);
+        visible: p.b > self.from;
+        x: self.from * root.width;
+        width: max(0px, (p.b - self.from) * root.width);
+        height: root.thick;
+        border-radius: min(root.thick / 2, 3px);
+        background: #ffffff70;
     }
     for m[i] in root.marks: Rectangle {
         visible: Math.mod(i, 2) == 0 && i + 1 < root.marks.length;
@@ -388,7 +398,7 @@ component Player inherits Rectangle {
             SeekBar {
                 horizontal-stretch: 1;
                 position: root.position; duration: root.duration; buffered: root.buffered;
-                pieces: PlayerState.pieces; marks: PlayerState.marks; slim: root.compact; held: root.seek-preview;
+                pieces: PlayerState.pieces; parts: PlayerState.parts; marks: PlayerState.marks; slim: root.compact; held: root.seek-preview;
                 seeking(t) => { root.seek-preview = t; }
                 seek(t) => { root.seek-preview = -1; root.seek(t); }
                 let-go => { root.seek-preview = -1; }
@@ -621,6 +631,7 @@ export global PlayerState {
     in-out property <length> top-inset;
     in-out property <length> bottom-inset;
     in-out property <length> side-inset;
+    in-out property <[Piece]> parts;
     in-out property <bool> bar-held;             // a finger is on the slider
     in-out property <float> seek-preview: -1;
     /// A YouTube watch page: small player on top, details and related videos below.

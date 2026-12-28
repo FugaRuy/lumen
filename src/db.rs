@@ -91,6 +91,10 @@ pub struct Settings {
     pub night_to: u32,
     /// Downloaded videos and podcasts go this many days after you watched them (0 = they stay).
     pub delete_watched_days: u32,
+    /// What you only watched from torrents goes this many days after you last watched it (0 = it stays).
+    pub streamed_days: u32,
+    /// Downloads wait while the battery is below 15 % and the phone isn't charging.
+    pub spare_battery: bool,
     /// The same for chapters of manga and novels you read. Bookmarked ones stay.
     pub delete_read_days: u32,
     pub presets: Vec<Preset>,
@@ -218,6 +222,8 @@ impl Default for Settings {
             night_from: 1,
             night_to: 7,
             delete_watched_days: 0,
+            streamed_days: 3,
+            spare_battery: false,
             delete_read_days: 0,
             presets: vec![
                 p("best", "Best (up to 1080p)", "-f bv*+ba/b -S res:1080,vcodec:h264,acodec:m4a --merge-output-format mp4", false),

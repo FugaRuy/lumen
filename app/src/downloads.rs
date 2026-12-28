@@ -83,6 +83,38 @@ fn said(e: &str) -> String {
     t.trim().to_string()
 }
 
+/// "Goes by itself in 2 days".
+fn goes(at: i64) -> String {
+    let left = at - lumen::db::now();
+    if left < 86_400 { "Goes by itself within a day".into() } else { format!("Goes by itself in {} days", (left + 43_200) / 86_400) }
+}
+/// How it is with a torrent, and what you can do with it.
+fn details(ui: &AppWindow, i: usize) {
+    let Some((hash, src, _)) = TORRENTS.with(|t| t.borrow().get(i).cloned()) else { return };
+    let (Some(e), false) = (engine(), hash.starts_with("loose:")) else { return };
+    let Some(v) = lumen::torrent::about(&e.app, &hash) else { return };
+    let n = |k: &str| v[k].as_u64().unwrap_or(0);
+    let kept = n("total") == 0 && n("kept_of") > 0;
+    let mut l = vec![if kept { format!("Only what you watched is here: {} of {}", size(n("kept")), size(n("kept_of"))) } else { format!("{} of {} is here", size(n("done")), size(n("total"))) }];
+    match n("found").max(n("connected")) { 0 => {} 1 => l.push("1 person shares it".into()), f => l.push(format!("Connected to {} of the {f} people who share it", n("connected"))) }
+    if n("uploaded") > 0 { l.push(format!("You gave others {}, {:.1} times what you got", size(n("uploaded")), v["ratio"].as_f64().unwrap_or(0.0))); }
+    if v["goes"].as_i64().unwrap_or(0) > 0 { l.push(format!("{}. It stays in your list", goes(v["goes"].as_i64().unwrap_or(0)))); }
+    use crate::menu::row;
+    let ic = ui.global::<crate::Icons>();
+    let mut rows = vec![];
+    if src.is_some() { rows.push(row("open", ic.get_play_arrow(), "Open it")); }
+    if kept { rows.push(row("rest", ic.get_download(), "Download all of it")); }
+    rows.push(row("share", ic.get_share(), "Share the link"));
+    rows.push(row("copy", ic.get_content_paste(), "Copy the link"));
+    let link = v["link"].as_str().unwrap_or("").to_string();
+    crate::menu::read(ui, v["name"].as_str().unwrap_or("Torrent"), "", &l.join("\n"), rows, move |ui, k| match k {
+        "open" => { if let Some(s) = src { crate::detail::open(ui, s); } }
+        "rest" => { lumen::torrent::get_rest(&e.app, &hash, None); soon(&ui.as_weak()); }
+        "share" => { if !crate::jvm::share_text(&link) { crate::toast(ui.as_weak(), "Sharing only works on the phone".into()); } }
+        _ => { crate::jvm::set_clipboard(&link); crate::toast(ui.as_weak(), "Copied".into()); }
+    });
+}
+
 fn job_row(j: &lumen::jobs::Job, engine: &lumen::Embedded, of: &Of) -> Job {
     let pct = j.progress / 100.0;
     let wait = if j.status == "queued" { lumen::jobs::waits_for(&engine.app, j) } else { String::new() };
@@ -253,6 +285,7 @@ pub fn wire(ui: &AppWindow) {
         soon(&w);
     });
     let w = ui.as_weak();
+    ds.on_torrent_details({ let w = w.clone(); move |i| { if let Some(ui) = w.upgrade() { details(&ui, i as usize); } } });
     ds.on_torrent_about(|i| ABOUT.with(|a| *a.borrow_mut() = TORRENTS.with(|t| t.borrow().get(i as usize).map(|t| t.0.clone())).unwrap_or_default()));
     ds.on_torrent_remove(move |files| {
         let hash = ABOUT.with(|a| std::mem::take(&mut *a.borrow_mut()));
@@ -356,7 +389,7 @@ pub fn refresh(ui: &AppWindow, with_storage: bool) {
                 let line = match status {
                     "kept" => {
                         let now = if state == "live" && t["down_mbps"].as_f64().is_some_and(|x| x >= 0.05) { format!("Watching, {} · ", speed(&t["down_mbps"])) } else { String::new() };
-                        format!("{now}Only what you watched is here: {} of {}", size(kept), size(of))
+                        format!("{now}{} of {} is here from watching{}", size(kept), size(of), match t["goes"].as_i64().unwrap_or(0) { 0 => String::new(), g => format!(". {}", goes(g).replace(" by itself", "")) })
                     }
                     "looking" => "Finding people who share it…".to_string(),
                     "error" => if err.is_empty() { "Not running".to_string() } else { err.to_string() },

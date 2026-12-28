@@ -378,9 +378,10 @@ pub fn in_small_window() -> bool {
     if !cfg!(target_os = "android") { return std::env::var("LUMEN_SMALL").is_ok_and(|p| Path::new(&p).exists()); }
     sys("inSmallWindow", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).is_some_and(|f| f > 0.5)
 }
-/// How full the battery is, in percent.
+pub fn charging() -> bool { sys("charging", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).is_some_and(|f| f > 0.5) }
+/// How full the battery is, in percent. (Desktop preview: the number in the file LUMEN_BATTERY.)
 pub fn battery() -> Option<i32> {
-    if !cfg!(target_os = "android") { return Some(47); }
+    if !cfg!(target_os = "android") { return Some(std::env::var("LUMEN_BATTERY").ok().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| t.trim().parse().ok()).unwrap_or(47)); }
     sys("battery", "(Landroid/app/Activity;)F", &[]).and_then(|v| v.f().ok()).map(|f| (f * 100.0).round() as i32).filter(|b| *b >= 0)
 }
 /// For the buttons on headphones and in a car: what plays, and where it is.

@@ -23,13 +23,14 @@ pub fn going(app: &App) -> Option<Going> {
     // (What waits for the night doesn't count: until then there's nothing to stay awake for. Night.java wakes Lumen up.)
     let night: HashSet<i64> = if jobs::night_wait(app).is_some() { app.db.titles_going() } else { Default::default() };
     let (going, waiting): (Vec<Job>, Vec<Job>) = app.jobs.snapshot().into_iter().filter(|j| matches!(j.status.as_str(), "running" | "queued"))
-        .filter(|j| j.status == "running" || jobs::is_now(j) || !j.item_id.is_some_and(|i| night.contains(&i))).partition(|j| j.status == "running" || !jobs::waits_wifi(app, j));
+        .filter(|j| j.status == "running" || jobs::is_now(j) || !j.item_id.is_some_and(|i| night.contains(&i))).partition(|j| j.status == "running" || !jobs::waits_wifi(app, j) && !(jobs::tired(app) && jobs::uses_data(j)));
     let torrents = torrent::downloading(app);
     let mut parts: Vec<f32> = going.iter().map(|j| if j.status == "running" { j.progress.clamp(0.0, 100.0) } else { 0.0 }).collect();
     parts.extend(torrents.iter().map(|t| t.1));
     if parts.is_empty() {
         if crate::manga::updating() { return Going::plain(-1, "Looking for new chapters", ""); }
         // Stopped by themselves: they must be able to go on by themselves too, also in the background.
+        if jobs::tired(app) && (!waiting.is_empty() || torrent::waiting(app)) { return Going::plain(jobs::WAITS, "Downloads wait for the charger", ""); }
         if !waiting.is_empty() || app.db.torrents().iter().any(|t| t.auto_paused && jobs::torrent_waits_wifi(app, &t.hash)) { return Going::plain(jobs::WAITS, "Downloads wait for Wi-Fi", ""); }
         if jobs::night_wait(app).is_none() && torrent::waiting(app) { return Going::plain(jobs::WAITS, "Torrents wait for the VPN", ""); }
         return if torrent::seeding(app) { Going::plain(-1, "Sharing torrents", "stop") } else { None };

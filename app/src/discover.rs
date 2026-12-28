@@ -700,6 +700,18 @@ static DEAD: parking_lot::Mutex<Vec<(String, lumen::clock::Since)>> = parking_lo
 pub fn skip_link(url: &str) { let mut d = DEAD.lock(); d.retain(|x| x.1.elapsed() < Duration::from_secs(600)); d.push((url.into(), lumen::clock::Since::now())); }
 fn dead(st: &Value) -> bool { st["url"].as_str().is_some_and(|u| DEAD.lock().iter().any(|d| d.0 == u && d.1.elapsed() < Duration::from_secs(600))) }
 
+/// The best source that answers, put in the library to be watched later (nothing plays, nothing is downloaded). None: there's none.
+pub async fn take_best(engine: &lumen::Embedded, typ: &str, vid: &str, title: &str) -> Option<i64> {
+    let r = engine.call("GET", &format!("/api/discover/streams/{}/{}?quick=1", enc(typ), enc(vid)), None).await.ok()?;
+    let l = r["streams"].as_array().cloned().unwrap_or_default();
+    for st in l.into_iter().filter(|s| s["kind"] != "external" && s["attrs"]["cam"] != true && s["attrs"]["seeders"] != 0 && !dead(s)).take(3) {
+        let ok = tokio::time::timeout(Duration::from_secs(40), engine.call("POST", "/api/discover/ready", Some(json!({ "stream": st, "title": title })))).await;
+        if !matches!(ok, Ok(Ok(_))) { continue; }
+        let r = engine.call("POST", "/api/discover/take", Some(json!({ "stream": st, "title": title, "meta_type": typ, "meta_id": vid }))).await.ok()?;
+        return r["item"].as_i64();
+    }
+    None
+}
 /// Finds the best stream (your preferred quality and size), adds it and plays it.
 pub fn play_best(ui: &AppWindow, typ: String, vid: String, title: String) {
     let Some(engine) = engine() else { return };

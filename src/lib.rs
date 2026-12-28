@@ -390,6 +390,7 @@ async fn boot_at(data: PathBuf, port: u16, key: String) -> anyhow::Result<(App, 
     tokio::spawn(manga::update_loop(app.clone()));
     tokio::spawn(ext::care(app.clone()));
     tokio::spawn(jobs::tidy_loop(app.clone()));
+    tokio::spawn(jobs::streamed_loop(app.clone()));
     tokio::spawn(safe::care(app.clone()));
     let router = api::router(app.clone());
     Ok((app, router))

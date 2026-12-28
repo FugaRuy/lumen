@@ -181,7 +181,7 @@ const ALSO: &[(&str, &str)] = &[
     ("casting", "chromecast airplay tv screen mirror"), ("output_button", "bluetooth"), ("small_window", "picture in picture pip popup background"), ("yt_small", "picture in picture pip mini player background"),
     ("sponsorblock", "ads advertisements"), ("yt-account", "login log in sign in google password"), ("skip_parts", "opening outro credits recap"), ("black_bars", "zoom fill crop letterbox"),
     ("sub_lang_1", "subtitles captions cc"), ("sub_lang_2", "subtitles captions cc"), ("auto_subs", "captions cc opensubtitles"), ("subtitles", "captions cc"), ("decoding", "hardware lag stutter battery hot"), ("ahead", "buffer cache"), ("cache_on_play", "cache offline"),
-    ("watched_at", "seen finished"), ("concurrency", "parallel simultaneous"), ("night_only", "schedule time charger"), ("delete_watched_days", "clean storage space free"), ("delete_read_days", "clean storage space free manga"),
+    ("watched_at", "seen finished"), ("concurrency", "parallel simultaneous"), ("night_only", "schedule time charger"), ("delete_watched_days", "clean storage space free"), ("streamed_days", "clean storage space free torrent cache streamed"), ("spare_battery", "power charger energy"), ("delete_read_days", "clean storage space free manga"),
     ("killswitch", "kill switch ip address hide"), ("seed_mode", "seed seeding upload ratio"), ("ul_limit_kb", "seed upload"), ("music_format", "mp3 flac opus audio quality"), ("music_goes_on", "autoplay radio similar"),
     ("yt_autoplay", "next video"), ("calm_titles", "clickbait thumbnails"), ("remember_searches", "history"), ("backup-now", "export save"), ("backup-restore", "import"), ("manga-mihon", "tachiyomi import"), ("podcasts-out", "export"),
     ("notify_closed", "background"), ("notify_done", "ready complete message background"), ("page:track-trakt", "scrobble history"), ("page:track-anilist", "scrobble anime list"), ("page:track-mal", "scrobble anime list"),
@@ -337,6 +337,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             let cur = presets.iter().find(|p| p["id"].as_str() == Some(&st("default_preset"))).and_then(|p| p["name"].as_str()).unwrap_or("");
             v.push(choice("default_preset", "Video quality", "For YouTube and other sites", cur, &names.iter().map(String::as_str).collect::<Vec<_>>()));
             v.push(switch("wifi_only", "Only on Wi-Fi", "Downloads wait while you're on mobile data. Watching and listening still work. New episodes and chapters that Lumen gets by itself always wait for Wi-Fi.", b("wifi_only")));
+            v.push(switch("spare_battery", "Not when the battery is low", "Below 15 % downloads wait until your phone charges. What you're watching goes on.", b("spare_battery")));
             v.push(amount("concurrency", "Downloads at once", "One song or chapter may go next to them", n("concurrency")));
             v.push(header("Movies and shows"));
             v.push(switch("night_only", "Only at night", &if b("night_only") { format!("From {} until {}, on Wi-Fi, also when Lumen is closed. Leave the phone on its charger. Songs, books and chapters don't wait.", hour(n("night_from")), hour(n("night_to"))) } else { "Big downloads wait for the night and for Wi-Fi".to_string() }, b("night_only")));
@@ -349,6 +350,8 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             let days = n("delete_watched_days") as i64;
             let names: Vec<&str> = TIDY.iter().map(|d| d.1).collect();
             v.push(choice("delete_watched_days", "Delete what I've watched", "Downloaded videos and podcasts. What you haven't finished and your own files always stay.", TIDY.iter().find(|d| d.0 == days).map(|d| d.1).unwrap_or(names[0]), &names));
+            let days = n("streamed_days") as i64;
+            v.push(choice("streamed_days", "Clear what I only watched", "Movies and episodes you watched from a torrent without downloading them. They stay in your list, and start again when you go on.", TIDY.iter().find(|d| d.0 == days).map(|d| d.1).unwrap_or(names[0]), &names));
             let days = n("delete_read_days") as i64;
             v.push(choice("delete_read_days", "Delete chapters I've read", "Downloaded ones, of manga and novels. Bookmarked chapters stay.", TIDY.iter().find(|d| d.0 == days).map(|d| d.1).unwrap_or(names[0]), &names));
             if let Some(t) = engine().and_then(|e| e.app.db.kv("tidied")).and_then(|t| serde_json::from_str::<Value>(&t).ok()) { v.push(info("Last time", &format!("{}: {} deleted, {} freed", lumen::clock::day(t["at"].as_i64().unwrap_or(0)), t["n"], lumen::measure::size(t["bytes"].as_u64().unwrap_or(0))))); }
@@ -645,7 +648,7 @@ pub fn wire(ui: &AppWindow) {
                     s[k.as_str()] = json!(id);
                 }
                 "mobile_quality" => s[k.as_str()] = json!(value_of(MOBILE, &val).unwrap_or_default()),
-                "delete_watched_days" | "delete_read_days" => s[k.as_str()] = json!(TIDY.iter().find(|d| d.1 == val).map(|d| d.0).unwrap_or(0)),
+                "delete_watched_days" | "delete_read_days" | "streamed_days" => s[k.as_str()] = json!(TIDY.iter().find(|d| d.1 == val).map(|d| d.0).unwrap_or(0)),
                 "night_from" | "night_to" => s[k.as_str()] = json!(val.split(':').next().and_then(|h| h.parse::<u32>().ok()).unwrap_or(0)),
                 "rate_limit" => s[k.as_str()] = json!(value_of(WEB_SPEED, &val).unwrap_or(val.clone())),
                 "sub_lang_1" | "sub_lang_2" => {
