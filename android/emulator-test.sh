@@ -677,7 +677,8 @@ if timeout 30 adb shell dumpsys window | grep mCurrentFocus | grep -q "$PKG"; th
 # Downloads while you use other apps (Android 14 and later: Loading.java), and waiting for Wi-Fi without anything running.
 ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=1280x720:rate=30:duration=40 -c:v libx264 -preset ultrafast -b:v 3M -minrate 3M -maxrate 3M -bufsize 1M /tmp/www/slow.mp4 ; ls -la /tmp/www/slow.mp4
 python3 tests/slow_server.py 9963 /tmp/www/slow.mp4 250 </dev/null >/dev/null 2>&1 & SLOW=$!
-trap 'kill $WWW ${TOR1:-} ${TOR2:-} ${MOCK:-} ${SLOW:-} 2>/dev/null || true' EXIT
+python3 tests/slow_server.py 9964 /tmp/www/slow.mp4 40 </dev/null >/dev/null 2>&1 & SLOWER=$!   # (one that's still busy when its Pause is pressed)
+trap 'kill $WWW ${TOR1:-} ${TOR2:-} ${MOCK:-} ${SLOW:-} ${SLOWER:-} 2>/dev/null || true' EXIT
 timeout 20 adb forward tcp:8686 tcp:8686 >/dev/null
 cat > /tmp/slow.py <<'EOF'
 import json, sys, time, urllib.request
@@ -688,7 +689,7 @@ def call(p, body=None):
 def state(i): return next(((x["status"], round(x["progress"]), x["stage"], x.get("error")) for x in call("/api/jobs") if x.get("item_id") == i), None)
 if sys.argv[1] == "add":
     s = call("/api/settings"); s.update(wifi_only=True, night_only=False); call("/api/settings", s)
-    t = call("/api/discover/take", {"title": f"Slow {sys.argv[2]}", "download": True, "meta_type": "movie", "meta_id": f"tt000010{sys.argv[2]}", "stream": {"kind": "direct", "url": f"http://10.0.2.2:9963/slow{sys.argv[2]}.mp4"}})
+    t = call("/api/discover/take", {"title": f"Slow {sys.argv[2]}", "download": True, "meta_type": "movie", "meta_id": f"tt000010{sys.argv[2]}", "stream": {"kind": "direct", "url": f"http://10.0.2.2:{sys.argv[3] if len(sys.argv) > 3 else 9963}/slow{sys.argv[2]}.mp4"}})
     open("/tmp/slow-id", "w").write(str(t["item"])); time.sleep(6); print("added:", state(t["item"]))
 else:
     i = int(open("/tmp/slow-id").read()); end = time.time() + int(sys.argv[2])
@@ -715,6 +716,14 @@ EOF
 )
   [ -n "$at" ] && timeout 30 adb shell input tap $at
 }
+timeout 30 adb logcat -d -s Lumen:* | grep -iE "as a job|KeepAlive|without a screen" | tail -5
+if timeout 30 adb shell dumpsys activity services $PKG | grep -q "KeepAlive"; then warn "the old way (6 hours a day) is still used"; else ok "downloads go on as a transfer you started"; fi
+if python3 /tmp/slow.py wait 200; then ok "a download finished while another app was open"; else warn "a download in the background didn't finish"; fi
+sleep 6 ; timeout 30 adb shell cmd statusbar expand-notifications ; sleep 2 ; shot 43b3-ready ; notes | grep "text="
+notes | grep -q "text=.*Ready to watch" && ok "told that it is ready" || warn "not told that the download is ready"
+timeout 30 adb shell cmd statusbar collapse
+timeout 60 adb shell am start -n $MAIN >/dev/null ; sleep 4
+python3 /tmp/slow.py add 3 9964 ; timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 6
 timeout 30 adb shell cmd statusbar expand-notifications ; sleep 2 ; shot 43b-downloading ; notes
 notes | grep -q "title=.*Downloading " && ok "the notification says what is downloading" || warn "the notification doesn't say what is downloading"
 if press Pause ; then
@@ -727,13 +736,13 @@ EOF
   notes | grep -q "title=.*Downloading " && ok "and Go on" || warn "Go on in the notification didn't work"
 else warn "there is no Pause in the notification"; fi
 timeout 30 adb shell cmd statusbar collapse
-timeout 30 adb logcat -d -s Lumen:* | grep -iE "as a job|KeepAlive|without a screen" | tail -5
-if timeout 30 adb shell dumpsys activity services $PKG | grep -q "KeepAlive"; then warn "the old way (6 hours a day) is still used"; else ok "downloads go on as a transfer you started"; fi
-if python3 /tmp/slow.py wait 200; then ok "a download finished while another app was open"; else warn "a download in the background didn't finish"; fi
-sleep 6 ; timeout 30 adb shell cmd statusbar expand-notifications ; sleep 2 ; shot 43b3-ready ; notes | grep "text="
-notes | grep -q "text=.*Ready to watch" && ok "told that it is ready" || warn "not told that the download is ready"
-timeout 30 adb shell cmd statusbar collapse
-timeout 60 adb shell am start -n $MAIN >/dev/null ; sleep 4
+python3 - <<'EOF'
+import json, urllib.request
+i = int(open("/tmp/slow-id").read()); B = "http://127.0.0.1:8686"
+for j in json.loads(urllib.request.urlopen(B + "/api/jobs", timeout=30).read()):
+    if j.get("item_id") == i: urllib.request.urlopen(urllib.request.Request(B + f"/api/jobs/{j['id']}/cancel", data=b"{}", headers={"content-type": "application/json"}), timeout=30)
+EOF
+timeout 60 adb shell am start -n $MAIN >/dev/null ; sleep 3
 timeout 30 adb shell svc wifi disable ; sleep 8 ; python3 /tmp/slow.py add 2 ; timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 20 ; job
 if timeout 30 adb shell dumpsys power | grep -iE "PARTIAL_WAKE_LOCK.*lumen"; then warn "Lumen keeps the phone awake while it only waits for Wi-Fi"; else ok "waiting for Wi-Fi keeps nothing awake"; fi
 timeout 30 adb shell svc wifi enable ; sleep 10 ; job ; timeout 20 adb forward tcp:8686 tcp:8686 >/dev/null
@@ -792,7 +801,7 @@ done
 ok "Lumen's own server only answers Lumen"
 echo "ALL GOOD"
 # The emulator can hang while shutting down (seen on GitHub's servers) — stop it hard ourselves.
-kill $WWW ${TOR1:-} ${TOR2:-} ${MOCK:-} ${SLOW:-} 2>/dev/null || true
+kill $WWW ${TOR1:-} ${TOR2:-} ${MOCK:-} ${SLOW:-} ${SLOWER:-} 2>/dev/null || true
 adb emu kill >/dev/null 2>&1 || true
 sleep 5
 pkill -9 -f qemu-system >/dev/null 2>&1 || true

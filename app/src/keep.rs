@@ -17,7 +17,13 @@ pub fn tick() {
     let what = lumen::card::now(&e.app, inside);
     // Everything you asked for is there: you're told, unless you see it yourself. (Sharing, or looking for new chapters, can go on for long.)
     if inside || crate::smooth::on_screen() { lumen::card::seen(); }
-    else if !what.contains("\"can\":\"pause\"") { if let Some(v) = lumen::card::ready(&e.app) { crate::jvm::downloaded(&v.to_string()); } }
+    else if !what.contains("\"can\":\"pause\"") {
+        if let Some(v) = lumen::card::ready(&e.app) {
+            crate::jvm::downloaded(&v.to_string());
+            // (not "97 %" next to "Ready to watch")
+            if what.is_empty() && !s.what.is_empty() { crate::jvm::working(""); *s = Shown::default(); return; }
+        }
+    }
     if !what.is_empty() {
         s.idle_since = None;
         // The notification doesn't need to change more often than every 3 seconds. (Paused: at once, or the button seems broken.)

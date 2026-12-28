@@ -731,7 +731,7 @@ async fn icon(State(app): State<App>, Path(pkg): Path<String>) -> Response {
     if b.is_none() {
         let url = stores(&app).iter().flat_map(|s| s.0.list.iter()).find(|e| e["pkg"].as_str() == Some(&pkg)).and_then(|e| e["icon"].as_str().map(String::from)).unwrap_or_default();
         if url.starts_with("http") {
-            if let Ok(x) = bytes(&url, 2 << 20).await { if crate::msrc::sniff_mime(&x).is_some() { let mut s = seen.lock(); if s.len() > 400 { s.clear(); } s.insert(pkg.clone(), x.clone()); b = Some(x); } }
+            if let Ok(x) = bytes(&url, 2 << 20).await { if crate::msrc::sniff_mime(&x).is_some() { let mut s = seen.lock(); if s.len() > 400 { s.clear(); } if x.len() < 256 << 10 { s.insert(pkg.clone(), x.clone()); } b = Some(x); } }
         }
     }
     let Some(b) = b else { return StatusCode::NOT_FOUND.into_response() };
