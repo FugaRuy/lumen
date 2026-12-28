@@ -161,16 +161,22 @@ fn add(ui: &AppWindow, kind: &str, dirs: Vec<PathBuf>) {
 pub fn poll(ui: &AppWindow) {
     let mut asking = ASKING.lock();
     let Some(kind) = asking.clone() else { return };
-    let Some(yes) = crate::jvm::media_answer() else { return };
+    let Some(may) = crate::jvm::media_answer() else { return };
+    let yes = may != crate::jvm::May::No;
     *asking = None;
     drop(asking);
     let file = OPENING.lock().take();
-    if let (true, Some(f)) = (yes, &file) { if std::fs::File::open(f).is_ok() { return play_file(ui, kind, f.clone(), false); } return crate::toast(ui.as_weak(), "Lumen can't reach that file. Move it to Movies, Music or Download and try again".into()); }
+    if let Some(f) = &file {
+        if yes && std::fs::File::open(f).is_ok() { return play_file(ui, kind, f.clone(), false); }
+        // (just this one, then: the app that gave it lets Lumen read it)
+        return crate::jvm::copy_last();
+    }
     if !yes {
         let what = if kind == "music" { "music" } else { "videos" };
         crate::backup::ask(ui, "own-allow", &format!("Lumen can't see your {what}"), &format!("To add {what} from this phone, allow it in the phone's settings: Permissions → {}.", if kind == "music" { "Music and audio" } else { "Photos and videos" }), "Open settings");
         return;
     }
+    if may == crate::jvm::May::Some { crate::toast_with(ui.as_weak(), "Lumen sees only the videos you chose. All of them: Permissions → Photos and videos".into(), "Open", |_| crate::jvm::app_settings()); }
     let w = ui.as_weak();
     ui.global::<SettingsState>().set_busy(true);
     crate::rt().spawn_blocking(move || {

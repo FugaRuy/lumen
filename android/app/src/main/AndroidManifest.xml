@@ -19,6 +19,8 @@
     <!-- Only asked for when you add your own videos or music (Settings, Your own files). -->
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <!-- Android 14 and later also offers "only some videos". Without this it would take them back as soon as Lumen is closed. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
     <!-- OpenGL ES 3 for the screens (Slint) and the video picture (mpv). -->

@@ -269,6 +269,8 @@ pub fn pick_files(purpose: &str, many: bool) {
 }
 /// Files another app opened with Lumen are on their way (the same copies as chosen files).
 pub fn expect_files() { *PICKING.lock() = Some("open".into()); }
+/// A copy of the video or song another app just handed over (when Lumen may not see your videos).
+pub fn copy_last() { expect_files(); sys("copyLast", "(Landroid/app/Activity;)V", &[]); }
 static PICKING: parking_lot::Mutex<Option<String>> = parking_lot::Mutex::new(None);
 pub enum Picked { Copying, Files(String, Vec<PathBuf>), Failed(String) }
 pub fn picked_files() -> Option<Picked> {
@@ -289,9 +291,11 @@ pub fn ask_media(kind: &str) {
         Ok(())
     });
 }
-pub fn media_answer() -> Option<bool> {
-    if !cfg!(target_os = "android") { return Some(true); }
-    match sys("mediaAnswer", "(Landroid/app/Activity;)F", &[])?.f().ok()? as i32 { 1 => Some(true), 2 => Some(false), _ => None }
+#[derive(Clone, Copy, PartialEq)]
+pub enum May { All, Some, No }
+pub fn media_answer() -> Option<May> {
+    if !cfg!(target_os = "android") { return Some(match std::env::var("LUMEN_MEDIA_MAY").as_deref() { Ok("some") => May::Some, Ok("no") => May::No, _ => May::All }); }
+    match sys("mediaAnswer", "(Landroid/app/Activity;)F", &[])?.f().ok()? as i32 { 1 => Some(May::All), 2 => Some(May::No), 3 => Some(May::Some), _ => None }
 }
 /// Videos or music on the phone (Desktop preview: under the folder in LUMEN_MEDIA_LIST). Empty when Lumen may not look.
 pub fn media_list(kind: &str) -> Vec<PathBuf> {

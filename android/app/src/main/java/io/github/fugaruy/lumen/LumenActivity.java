@@ -62,7 +62,9 @@ public class LumenActivity extends NativeActivity {
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
-        if (request == Sys.MEDIA) Sys.mediaAnswer = results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED ? 1 : 2;
+        if (request != Sys.MEDIA) return;
+        int yes = android.content.pm.PackageManager.PERMISSION_GRANTED;
+        Sys.mediaAnswer = results.length > 0 && results[0] == yes ? 1 : results.length > 1 && results[1] == yes ? 3 : 2;
     }
 
     @Override

@@ -189,6 +189,11 @@ public final class Sys {
         });
     }
 
+    /** The one below, last time: Lumen may read it for as long as it's open, also when it may not see your other videos. */
+    private static Uri lastMedia;
+    /** You said no to seeing all videos: then a copy of just this one (pickedFile hands it over). */
+    public static void copyLast(Activity a) { if (lastMedia != null) onPicked(a, new Intent().setData(lastMedia)); }
+
     /** A video or song on this phone that another app hands over: where it is, so it plays from there ("" = something else, or
      *  only that app can reach it: then it's copied). */
     private static String media(Activity a, Uri u, String type) {
@@ -204,6 +209,7 @@ public final class Sys {
             }
             if (p == null) return "";
             p = p.replaceFirst("^/(?:data/media|mnt/(?:user|pass_through|installer|androidwritable)/\\d+/emulated)/(\\d+)/", "/storage/emulated/$1/").replaceFirst("^/mnt/media_rw/", "/storage/");
+            lastMedia = u;
             return p.startsWith("/storage/") && !p.contains("/Android/data/") ? "lumen-media:" + (t.startsWith("audio/") ? "music" : "video") + ":" + p : "";
         } catch (Exception e) { return ""; }
     }
@@ -532,11 +538,16 @@ public final class Sys {
                 if (out == null) throw new java.io.IOException("empty");
                 copy(in, out);
             }
-            for (Uri o : old) cr.delete(o, null, null);
+            // (the new one is really there before the old one goes)
             v.clear();
             v.put(MediaStore.MediaColumns.IS_PENDING, 0);
-            if (!old.isEmpty()) v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
             cr.update(u, v, null, null);
+            if (!old.isEmpty()) {
+                for (Uri o : old) cr.delete(o, null, null);
+                v.clear();
+                v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                cr.update(u, v, null, null);
+            }
             return "ok";
         } catch (Exception e) {
             if (u != null) try { cr.delete(u, null, null); } catch (Exception ignored) { }
@@ -627,7 +638,12 @@ public final class Sys {
     static volatile boolean cameBack = false;
     public static float cameBack(Activity a) { return cameBack ? 1 : 0; }
 
-    /** The answer to askMedia: 0 none yet, 1 allowed, 2 not allowed. */
+    private static final String SOME = "android.permission.READ_MEDIA_VISUAL_USER_SELECTED";
+    private static boolean may(Context c, String p) { return c.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED; }
+    /** Android 14 and later: you can let Lumen see only the videos you point out. */
+    private static boolean some(String kind) { return Build.VERSION.SDK_INT >= 34 && !kind.equals("music"); }
+
+    /** The answer to askMedia: 0 none yet, 1 allowed, 2 not allowed, 3 only some. */
     static volatile int mediaAnswer = 0;
 
     private static String mediaPermission(String kind) {
@@ -640,7 +656,7 @@ public final class Sys {
         String p = mediaPermission(kind);
         if (a.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED) { mediaAnswer = 1; return; }
         mediaAnswer = 0;
-        a.runOnUiThread(() -> a.requestPermissions(new String[]{p}, MEDIA));
+        a.runOnUiThread(() -> a.requestPermissions(some(kind) ? new String[]{p, SOME} : new String[]{p}, MEDIA));
     }
 
     public static float mediaAnswer(Activity a) {
@@ -652,7 +668,7 @@ public final class Sys {
     /** Files of that kind on the phone, one path per line ("" when there are none or Lumen may not look). */
     public static String mediaList(Activity a, String kind) {
         boolean music = kind.equals("music");
-        if (a.checkSelfPermission(mediaPermission(kind)) != PackageManager.PERMISSION_GRANTED) return "";
+        if (!may(a, mediaPermission(kind)) && !(some(kind) && may(a, SOME))) return "";
         Uri u = music ? MediaStore.Audio.Media.EXTERNAL_CONTENT_URI : MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
         StringBuilder out = new StringBuilder();
         try (Cursor c = a.getContentResolver().query(u, new String[]{MediaStore.MediaColumns.DATA}, music ? MediaStore.Audio.Media.IS_MUSIC + "!=0" : null, null, MediaStore.MediaColumns.DATA)) {

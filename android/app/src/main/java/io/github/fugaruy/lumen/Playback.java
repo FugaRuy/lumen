@@ -230,8 +230,14 @@ public class Playback extends Service {
 
     private void post() {
         Notification n = build();
-        if (Build.VERSION.SDK_INT >= 29) startForeground(2, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-        else startForeground(2, n);
+        try {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(2, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            else startForeground(2, n);
+        } catch (IllegalStateException e) {
+            // (paused for long and started again from a car or headphones, while Lumen isn't on the screen: Android can say no)
+            android.util.Log.w("Lumen", "music notification: " + e);
+            getSystemService(NotificationManager.class).notify(2, n);
+        }
     }
 
     @Override public IBinder onBind(Intent intent) { return null; }
