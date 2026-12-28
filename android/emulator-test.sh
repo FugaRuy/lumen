@@ -689,7 +689,7 @@ def call(p, body=None):
 def state(i): return next(((x["status"], round(x["progress"]), x["stage"], x.get("error")) for x in call("/api/jobs") if x.get("item_id") == i), None)
 if sys.argv[1] == "add":
     s = call("/api/settings"); s.update(wifi_only=True, night_only=False); call("/api/settings", s)
-    t = call("/api/discover/take", {"title": f"Slow {sys.argv[2]}", "download": True, "meta_type": "movie", "meta_id": f"tt000010{sys.argv[2]}", "stream": {"kind": "direct", "url": f"http://10.0.2.2:{sys.argv[3] if len(sys.argv) > 3 else 9963}/slow{sys.argv[2]}.mp4"}})
+    t = call("/api/discover/take", {"title": f"Théâtre à Brăila {sys.argv[2]}", "download": True, "meta_type": "movie", "meta_id": f"zzslow{sys.argv[2]}", "stream": {"kind": "direct", "url": f"http://10.0.2.2:{sys.argv[3] if len(sys.argv) > 3 else 9963}/slow{sys.argv[2]}.mp4"}})
     open("/tmp/slow-id", "w").write(str(t["item"])); time.sleep(6); print("added:", state(t["item"]))
 else:
     i = int(open("/tmp/slow-id").read()); end = time.time() + int(sys.argv[2])
@@ -743,6 +743,8 @@ timeout 60 adb shell am start -n $MAIN >/dev/null ; sleep 4
 python3 /tmp/slow.py add 3 9964 ; timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 6
 timeout 30 adb shell cmd statusbar expand-notifications ; sleep 2 ; shot 43b-downloading ; notes
 notes | grep -q "title=.*Downloading " && ok "the notification says what is downloading" || warn "the notification doesn't say what is downloading"
+# (a title of 1898 came out of the film database with broken letters: are ours whole?)
+notes | grep -q "title=.*Théâtre à Brăila" && ok "letters with accents in a notification" || warn "letters with accents are broken in a notification"
 unfold "Downloading " ; shot 43b1-unfolded
 if press Pause ; then
   sleep 5 ; shot 43b2-paused ; notes | grep "title=" ; python3 - <<'EOF'
