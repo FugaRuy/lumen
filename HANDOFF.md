@@ -803,3 +803,16 @@ only ideas:
   opening in another player (then other apps could read what Lumen plays), moving files.
 - Checks: `watch_link.py`, `next_ready.py`, `torrent_feed.py` (with `python3 tests/torrents_mock.py /tmp/tor 6970 700`).
 
+## 28 Dec: "Pick for me" really random (version after 118)
+He kept getting the same ones. Why: genre lists were always asked from the top (page 1), only for the 4 genres he saw most, only 4 pages deep for "chance"; the same few titles of
+his own were on every wheel; nothing remembered what came by; a library with more than 8,000 unseen episodes (20,000 chapters) was cut off, so the newest never came up.
+Measured with the pretend add-on (25 spins): 19 different before with his own 3 titles on all 25 wheels; now 60 of 60 different and 868 different cards.
+- `src/pick.rs`: `Dice` (seeded by the system, SplitMix), `Memory` (table `picked`: only a number per title; on a wheel = 3 weeks away, landed = a year, yours 1 / 14 days,
+  `NEVER` = "Not for me"), `Depths` (kv `pick_depth`: how deep every list goes, learned), `wheel` + `stop` (when there's little left: the longest ago first), `known`/`learn`
+  (kv `pick_titles`: genres, year and rating of what he watched), `most` (slow add-ons don't hold it up).
+- Ways: a genre he likes (weighted, all genres), one he never watches, a year (first the ten years, then the year), far down a list but rated 7.4+, anywhere; reading: any page of
+  popular/new of his sources, two words out of a hat for free books, a walk through his own book servers; listening: everything ever played, radio of a random song, a random
+  playlist of a random mood.
+- The sheet "What may come up" (kept per kind: kv `pick_want_<kind>`), "Not for me" with Undo, the one before, no internet. `POST /api/pick` = what came by / forget / undo.
+- Check: `tests/ui/pick_for_me.py` (about 6 minutes).
+

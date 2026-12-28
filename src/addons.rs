@@ -231,6 +231,12 @@ pub fn lists(app: &App) -> Vec<Value> {
 /// A page of one of them. `next`: from where it goes on, if it does.
 pub async fn list_page(app: &App, key: &str, genre: &str, from: usize) -> Result<Value> {
     let l = lists(app).into_iter().find(|l| l["key"] == key).ok_or_else(|| anyhow!("That list isn't there any more"))?;
+    let v = raw_page(app, key, genre, from).await?;
+    let metas: Vec<Value> = v["metas"].as_array().into_iter().flatten().filter(|m| m["id"].is_string()).map(compact_meta).collect();
+    Ok(json!({ "next": (l["skip"] == true && metas.len() >= 10).then_some(from + metas.len()), "metas": metas }))
+}
+/// The same as the add-on gives it (with how long a movie takes, for instance).
+pub async fn raw_page(app: &App, key: &str, genre: &str, from: usize) -> Result<Value> {
     let mut p = key.splitn(3, '|');
     let (id, typ, cat) = (p.next().and_then(|i| i.parse::<i64>().ok()), p.next().unwrap_or(""), p.next().unwrap_or(""));
     let a = app.db.addons().into_iter().find(|a| Some(a.id) == id).ok_or_else(|| anyhow!("That add-on isn't there any more"))?;
@@ -238,9 +244,7 @@ pub async fn list_page(app: &App, key: &str, genre: &str, from: usize) -> Result
     if !genre.is_empty() { x.push(format!("genre={}", crate::words::enc(genre))); }
     if from > 0 { x.push(format!("skip={from}")); }
     let path = format!("catalog/{}/{}", crate::words::enc(typ), crate::words::enc(cat));
-    let v = get_json(app, &at(&a.base, &if x.is_empty() { format!("{path}.json") } else { format!("{path}/{}.json", x.join("&")) }), Duration::from_secs(1800)).await?;
-    let metas: Vec<Value> = v["metas"].as_array().into_iter().flatten().filter(|m| m["id"].is_string()).map(compact_meta).collect();
-    Ok(json!({ "next": (l["skip"] == true && metas.len() >= 10).then_some(from + metas.len()), "metas": metas }))
+    get_json(app, &at(&a.base, &if x.is_empty() { format!("{path}.json") } else { format!("{path}/{}.json", x.join("&")) }), Duration::from_secs(1800)).await
 }
 
 /// All browsable catalogs (those that don't require extra input), with their first page.

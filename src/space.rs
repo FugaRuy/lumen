@@ -362,6 +362,8 @@ pub fn forget(app: &App, sources: &[i64]) {
     let mut keys: Vec<String> = sources.iter().map(|s| format!("s:{s}")).chain(all.iter().map(|i| format!("i:{i}"))).collect();
     {
         let c = app.db.conn();
+        // (what "Pick for me" knows of the titles you watched, by name: it learns the others again)
+        let _ = c.execute("DELETE FROM settings WHERE key='kv:pick_titles'", []);
         for b in &bases {
             keys.push(format!("t:{b}"));
             let _ = c.execute("DELETE FROM settings WHERE key='kv:next:'||?1 OR (key LIKE 'kv:story%' AND substr(key, -length(?1) - 1)=':'||?1)", [b]);

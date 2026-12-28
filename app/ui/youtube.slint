@@ -441,7 +441,7 @@ export component YtPageScreen inherits Page {
     if YtPage.query != "" && YtPage.kind == "search" && !YtPage.typing: Elsewhere { x: 0; width: root.width; y: root.height - self.height - root.bottom-inset; here: "youtube"; query: YtPage.query; }
 }
 
-component FilterLine inherits VerticalLayout {
+export component FilterLine inherits VerticalLayout {
     in property <string> title;
     in property <[string]> words;
     in property <int> current;

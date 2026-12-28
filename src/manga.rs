@@ -907,11 +907,11 @@ fn in_library_map(app: &App, urls: &[String]) -> HashMap<String, (i64, bool)> {
     out
 }
 
-/// A page of what's popular on a source (for "Pick for me").
-pub async fn cards(app: &App, src: &Src, page: u32) -> Vec<Value> {
-    let r = if crate::ext::is(src) { crate::ext::browse(app, src, "popular", "", page, &Default::default()).await } else { msrc::browse(src, "popular", "", page).await };
+/// A page of what's popular or new on a source (for "Pick for me").
+pub async fn cards(app: &App, src: &Src, mode: &str, page: u32) -> anyhow::Result<Vec<Value>> {
+    let (l, _) = if crate::ext::is(src) { crate::ext::browse(app, src, mode, "", page, &Default::default()).await? } else { msrc::browse(src, mode, "", page).await? };
     let lib = |u: &str| in_library_map(app, &[u.to_string()]).get(u).map(|x| x.0);
-    r.map(|(c, _)| c).unwrap_or_default().iter().map(|c| json!({ "url": c.url, "title": c.title, "cover": img_url(&src.id, &c.cover, &src.base), "cover_src": c.cover, "id": lib(&c.url) })).collect()
+    Ok(l.iter().map(|c| json!({ "url": c.url, "title": c.title, "cover": img_url(&src.id, &c.cover, &src.base), "cover_src": c.cover, "id": lib(&c.url) })).collect())
 }
 async fn browse_get(s: State<App>, id: Path<String>, Query(q): Query<BrowseQ>) -> R { browse(s, id, Json(q)).await }
 async fn browse(State(app): State<App>, Path(id): Path<String>, Json(q): Json<BrowseQ>) -> R {

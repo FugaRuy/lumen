@@ -3064,6 +3064,8 @@ dependencies = [
 [[package]]
 name = "i-slint-backend-android-activity"
 version = "1.19.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee75286caf6135e251f83e1494631a625e2f80b1b435037f3d344138134fd0f6"
 dependencies = [
  "android-activity 0.5.2",
  "android-activity 0.6.2",
@@ -3239,6 +3241,8 @@ dependencies = [
 [[package]]
 name = "i-slint-core"
 version = "1.19.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8764dedbc051cd5813c320dfe91e0c5be99169f171e1385c6fc183ae7e1b90ba"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
@@ -3320,6 +3324,8 @@ dependencies = [
 [[package]]
 name = "i-slint-renderer-skia"
 version = "1.19.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8cfe63a57dc99c4a502b5cd805458380a98bcd30c80b21260d40597026fea11b"
 dependencies = [
  "bytemuck",
  "cfg_aliases",

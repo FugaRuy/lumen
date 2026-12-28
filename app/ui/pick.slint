@@ -1,7 +1,8 @@
 // "Pick for me": spins through things to watch, read or listen to and stops at one (app/src/pick.rs).
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, Label, StateLayer, LinearProgress, FilledButton, Choice, Touch } from "components.slint";
+import { IconButton, Label, StateLayer, LinearProgress, FilledButton, TextButton, Choice, Chip, Touch } from "components.slint";
+import { FilterLine } from "youtube.slint";
 
 export struct PickCard { title: string, sub: string, because: string, why: string, image: image, has-image: bool }
 
@@ -17,11 +18,81 @@ export global PickState {
     in-out property <bool> landed;
     in-out property <int> pick;              // the card it stops at
     in-out property <int> at: 0;             // how far the strip is, in cards (it goes round several times)
+    // What may come up (the sheet), kept for each kind by the engine.
+    in-out property <bool> wanting;
+    in-out property <bool> changed;
+    in-out property <int> from;              // 0 everything · 1 yours · 2 new to you
+    in-out property <int> what;              // 0 both · 1 movies or manga · 2 shows or books
+    in-out property <int> rated;             // 0 any · 1 6+ · 2 7+ · 3 8+
+    in-out property <int> age;               // 0 any · 1 since 2020 · 2 2000–2019 · 3 before 2000
+    in-out property <string> genre;
+    in-out property <[string]> genres;
+    in-out property <string> limits;         // the same in words, "" = none
+    in-out property <int> past;              // how many titles came by so far
+    in-out property <bool> lost;             // no internet
+    in-out property <bool> earlier;          // there's one before this
+    callback done();                         // the sheet closes
+    callback clear();
+    callback forget();
+    callback not-for-me();
+    callback previous();
     callback choose(int, int);               // kind, minutes
     callback spin();
     callback landed-now();
     callback go();
     callback back();
+}
+
+/// What may come up on the wheel.
+component WantSheet inherits Rectangle {
+    in property <length> bottom-inset;
+    width: 100%; height: 100%;
+    background: Theme.scrim;
+    function set() { PickState.changed = true; }
+    TouchArea { clicked => { PickState.done(); } }
+    Rectangle {
+        y: parent.height - self.height;
+        height: min(parent.height - 40px, wl.preferred-height);
+        background: Theme.surface-container-low;
+        border-top-left-radius: Theme.corner-xl; border-top-right-radius: Theme.corner-xl;
+        clip: true;
+        TouchArea { }
+        Flickable {
+            width: 100%; height: 100%;
+            content-width: self.width; content-height: wl.preferred-height;
+            wl := VerticalLayout {
+                padding-top: 10px; padding-bottom: root.bottom-inset + 20px; spacing: 18px;
+                Rectangle { height: 14px; Rectangle { width: 32px; height: 4px; border-radius: 2px; background: Theme.on-surface-variant.with-alpha(0.4); } }
+                HorizontalLayout { padding-left: 24px; Label { text: "What may come up"; font-family: Theme.display; font-weight: Type.bold; font-size: 22px; } }
+                FilterLine { padding-left: 24px; padding-right: 24px; title: "From"; words: ["Everything", "Yours", "New to you"]; current: PickState.from; picked(i) => { PickState.from = i; root.set(); } }
+                if PickState.kind < 2: FilterLine { padding-left: 24px; padding-right: 24px; title: "What"; words: PickState.kind == 0 ? ["Both", "Movies", "Shows"] : ["Both", "Manga", "Books"]; current: PickState.what; picked(i) => { PickState.what = i; root.set(); } }
+                if PickState.kind == 0 && PickState.genres.length > 0: VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout { padding-left: 24px; Label { text: "Genre"; font-size: Type.title-small; font-weight: Type.medium; color: Theme.on-surface-variant; } }
+                    Flickable {
+                        height: 40px; content-width: gl.preferred-width;
+                        gl := HorizontalLayout {
+                            padding-left: 24px; padding-right: 24px; spacing: 6px; alignment: start;
+                            Chip { y: 2px; text: "Any"; selected: PickState.genre == ""; clicked => { PickState.genre = ""; root.set(); } }
+                            for g in PickState.genres: Chip { y: 2px; text: g; selected: PickState.genre == g; clicked => { PickState.genre = PickState.genre == g ? "" : g; root.set(); } }
+                        }
+                    }
+                }
+                if PickState.kind == 0: FilterLine { padding-left: 24px; padding-right: 24px; title: "Rated"; words: ["Any", "6 or more", "7 or more", "8 or more"]; current: PickState.rated; picked(i) => { PickState.rated = i; root.set(); } }
+                if PickState.kind == 0: FilterLine { padding-left: 24px; padding-right: 24px; title: "Made"; words: ["Any time", "Since 2020", "2000–2019", "Older"]; current: PickState.age; picked(i) => { PickState.age = i; root.set(); } }
+                HorizontalLayout {
+                    padding-left: 24px; padding-right: 12px; spacing: 8px;
+                    Label { horizontal-stretch: 1; text: PickState.past > 0 ? PickState.past + (PickState.past == 1 ? " title" : " titles") + " came by so far. They stay away for 3 weeks, and what the wheel stopped at for a year. Yours come back sooner." : "What came by stays away for 3 weeks, and what the wheel stopped at for a year. Yours come back sooner."; font-size: 13px; color: Theme.on-surface-variant; wrap: word-wrap; vertical-alignment: center; }
+                    if PickState.past > 0: TextButton { y: (parent.height - self.height) / 2; text: "Start over"; clicked => { PickState.forget(); } }
+                }
+                HorizontalLayout {
+                    padding-left: 24px; padding-right: 24px; spacing: 8px;
+                    TextButton { y: (parent.height - self.height) / 2; text: "Clear"; enabled: PickState.from + PickState.what + PickState.rated + PickState.age > 0 || PickState.genre != ""; clicked => { PickState.clear(); } }
+                    FilledButton { text: "Show"; big: true; horizontal-stretch: 1; clicked => { PickState.done(); } }
+                }
+            }
+        }
+    }
 }
 
 export component PickScreen inherits Rectangle {
@@ -41,9 +112,11 @@ export component PickScreen inherits Rectangle {
     VerticalLayout {
         padding-top: root.top-inset + 8px; padding-bottom: root.bottom-inset + 20px;
         HorizontalLayout {
-            padding-left: 4px; padding-right: 16px;
+            padding-left: 4px; padding-right: 4px;
             IconButton { icon: Icons.arrow-back; ink: Theme.on-surface; clicked => { PickState.back(); } }
             Label { horizontal-stretch: 1; text: "Pick for me"; font-family: Theme.display; font-weight: Type.bold; font-size: Type.title-large; vertical-alignment: center; }
+            if PickState.earlier && !PickState.spinning: IconButton { icon: Icons.undo; ink: Theme.on-surface; accessible-role: button; accessible-label: "The one before"; clicked => { PickState.previous(); } }
+            IconButton { icon: PickState.limits != "" ? Icons.tune-fill : Icons.tune; ink: PickState.limits != "" ? Theme.primary : Theme.on-surface; accessible-role: button; accessible-label: "What may come up"; clicked => { if !PickState.spinning { PickState.wanting = true; } } }
         }
         HorizontalLayout {
             padding: 16px; padding-top: 10px; padding-bottom: 8px; spacing: 6px;
@@ -93,13 +166,24 @@ export component PickScreen inherits Rectangle {
             if PickState.landed: Label { text: root.won.because; font-size: 13.5px; font-weight: Type.medium; color: Theme.primary; horizontal-alignment: center; overflow: elide; }
             if PickState.landed: Label { text: root.won.title; font-family: Theme.display; font-weight: Type.bold; font-size: 25px; horizontal-alignment: center; wrap: word-wrap; max-height: 62px; overflow: elide; }
             if PickState.landed: Label { text: root.won.sub; color: Theme.on-surface-variant; horizontal-alignment: center; overflow: elide; }
-            if !PickState.landed && !PickState.spinning && PickState.cards.length > 0: Label { text: "Some are yours, some fit you, some are pure chance."; color: Theme.on-surface-variant; font-size: Type.body-large; horizontal-alignment: center; wrap: word-wrap; }
+            if !PickState.landed && !PickState.spinning && PickState.cards.length > 0: Label { text: PickState.lost ? "No internet, so only what's on this phone" : PickState.limits != "" ? PickState.limits : PickState.from == 1 ? "All of them are yours" : PickState.from == 2 ? "Some fit you, some are pure chance" : "Some are yours, some fit you, some are pure chance"; color: Theme.on-surface-variant; font-size: Type.body-large; horizontal-alignment: center; wrap: word-wrap; }
         }
         HorizontalLayout {
             padding-left: 24px; padding-right: 24px; spacing: 10px;
+            if PickState.landed: Rectangle {
+                width: 56px; height: 56px; border-radius: 28px; background: Theme.on-surface.with-alpha(0.09);
+                accessible-role: button; accessible-label: "Not for me"; accessible-action-default => { PickState.not-for-me(); }
+                StateLayer { border-radius: 28px; pressed: nta.pressed; }
+                Image { source: Icons.thumb-down; width: 22px; height: 22px; colorize: Theme.on-surface-variant; }
+                nta := TouchArea { clicked => { PickState.not-for-me(); } }
+            }
             if PickState.landed: FilledButton { horizontal-stretch: 1; big: true; tonal: true; text: "Again"; icon: Icons.casino; clicked => { PickState.spin(); } }
             if PickState.landed: FilledButton { horizontal-stretch: 1; big: true; text: PickState.kind == 2 ? "Play" : "Open"; icon: Icons.play-arrow-fill; clicked => { PickState.go(); } }
-            if !PickState.landed: FilledButton { horizontal-stretch: 1; big: true; text: PickState.spinning ? "…" : "Spin"; icon: Icons.casino; clicked => { if !PickState.spinning && PickState.cards.length > 0 { PickState.spin(); } } }
+            if !PickState.landed && (PickState.cards.length > 0 || PickState.loading): FilledButton { horizontal-stretch: 1; big: true; opacity: PickState.cards.length > 0 ? 1 : 0.38; text: PickState.spinning ? "…" : "Spin"; icon: Icons.casino; clicked => { if !PickState.spinning && PickState.cards.length > 0 { PickState.spin(); } } }
+            // Nothing to spin: what can be done about it.
+            if !PickState.landed && PickState.cards.length == 0 && !PickState.loading: FilledButton { horizontal-stretch: 1; big: true; tonal: true; text: PickState.lost || (PickState.limits == "" && PickState.minutes == 0) ? "Try again" : "Let everything come up"; clicked => { if !PickState.lost { PickState.clear(); } PickState.changed = true; PickState.done(); } }
         }
     }
+
+    if PickState.wanting: WantSheet { bottom-inset: root.bottom-inset; }
 }

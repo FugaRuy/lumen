@@ -69,7 +69,7 @@ pub async fn search(app: &App, section: &str, q: &str) -> Result<Value> {
     let mut errors: Vec<String> = vec![];
     match section {
         "book" | "novel" => {
-            let (g, o) = tokio::join!(gutenberg_search(app, q), openlibrary_search(app, q));
+            let (g, o) = tokio::join!(gutenberg(app, q, 0), openlibrary_search(app, q));
             match g { Ok(v) => out.extend(v), Err(e) => errors.push(format!("Project Gutenberg: {e}")) }
             match o { Ok(v) => out.extend(v), Err(e) => errors.push(format!("Open Library: {e}")) }
         }
@@ -89,9 +89,8 @@ pub async fn search(app: &App, section: &str, q: &str) -> Result<Value> {
 }
 
 /// Free books by a word.
-pub async fn gutenberg(app: &App, q: &str) -> Result<Vec<Value>> { gutenberg_search(app, q).await }
-async fn gutenberg_search(app: &App, q: &str) -> Result<Vec<Value>> {
-    let xml = get_text(app, &format!("https://www.gutenberg.org/ebooks/search.opds/?query={}", enc(q))).await?;
+pub async fn gutenberg(app: &App, q: &str, from: usize) -> Result<Vec<Value>> {
+    let xml = get_text(app, &format!("https://www.gutenberg.org/ebooks/search.opds/?query={}{}", enc(q), if from > 0 { format!("&start_index={}", from + 1) } else { String::new() })).await?;
     Ok(parse_gutenberg(&xml))
 }
 
