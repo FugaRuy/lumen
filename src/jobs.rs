@@ -793,7 +793,7 @@ pub fn night_plans(app: &App) -> Option<u32> {
 }
 
 /// "Delete what I've watched" (or read): downloads of videos and podcasts, and of chapters, go so many days after you watched
-/// or read them. Never your own files, never what you're still in the middle of, never a bookmarked chapter. Returns how many went and how much room that made.
+/// or read them. (Watched before it was here: then the clock was wrong, and it counts from the day it came.) Never your own files, never what you're still in the middle of, never a bookmarked chapter. Returns how many went and how much room that made.
 pub fn tidy_watched(app: &App) -> (usize, u64) {
     let (seen, read) = { let s = app.settings(); (s.delete_watched_days as i64, s.delete_read_days as i64) };
     if seen == 0 && read == 0 { return (0, 0); }
@@ -801,7 +801,7 @@ pub fn tidy_watched(app: &App) -> (usize, u64) {
     for it in app.db.downloaded_items() {
         let chapter = matches!(it.section.as_str(), "manga" | "novel");
         let days = if chapter { read } else if matches!(it.section.as_str(), "" | "yt" | "audiobook") { seen } else { 0 };
-        if days == 0 || chapter && app.db.is_bookmarked(it.id) || !it.watched || it.last_played == 0 || now() - it.last_played < days * 86_400 || !crate::export::owned(app, &it) { continue; }
+        if days == 0 || chapter && app.db.is_bookmarked(it.id) || !it.watched || it.last_played == 0 || now() - it.last_played.max(it.added_at) < days * 86_400 || !crate::export::owned(app, &it) { continue; }
         bytes += std::fs::metadata(&it.file).map(|m| m.len()).unwrap_or(0);
         crate::api::remove_files_pub(app, &it);
         app.db.clear_file(it.id);
@@ -816,6 +816,8 @@ pub fn tidy_watched(app: &App) -> (usize, u64) {
 pub async fn tidy_loop(app: App) {
     tokio::time::sleep(Duration::from_secs(120)).await;
     loop {
+        // (a phone whose clock is a year ahead would delete all of it)
+        if !crate::clock::sure() { tokio::time::sleep(Duration::from_secs(600)).await; continue; }
         let a = app.clone();
         let _ = tokio::task::spawn_blocking(move || tidy_watched(&a)).await;
         tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
@@ -1040,13 +1042,16 @@ mod wifi_tests {
         let ids: Vec<i64> = (0..4).map(|n| {
             let id = app.db.insert_reading(sid, "manga", &crate::db::Entry { url: format!("https://m/c/{n}"), title: format!("Chapter {n}"), idx: n, ..Default::default() }, "msrc").unwrap().0;
             let f = dir.join(format!("Chapter {n}.cbz")); std::fs::write(&f, b"pages").unwrap();
-            app.db.conn().execute("UPDATE items SET status='done', file=?2, watched=?3, bookmark=?4, last_played=?5 WHERE id=?1", rusqlite::params![id, f.to_string_lossy(), n != 1, n == 2, super::now() - if n == 3 { 3600 } else { 3 * 86_400 }]).unwrap();
+            app.db.conn().execute("UPDATE items SET status='done', file=?2, watched=?3, bookmark=?4, last_played=?5, added_at=?5-60 WHERE id=?1", rusqlite::params![id, f.to_string_lossy(), n != 1, n == 2, super::now() - if n == 3 { 3600 } else { 3 * 86_400 }]).unwrap();
             id
         }).collect();
         assert_eq!(super::tidy_watched(&app).0, 0, "never, unless you ask for it");
         app.settings.write().delete_watched_days = 1;
         assert_eq!(super::tidy_watched(&app).0, 0, "that one is about videos");
         app.settings.write().delete_read_days = 1;
+        app.db.conn().execute("UPDATE items SET added_at=?1", [super::now() - 3600]).unwrap();
+        assert_eq!(super::tidy_watched(&app).0, 0, "read before it was here: the clock was wrong then");
+        app.db.conn().execute("UPDATE items SET added_at=last_played-60", []).unwrap();
         assert_eq!(super::tidy_watched(&app).0, 1);
         let there: Vec<bool> = ids.iter().map(|i| app.db.item(*i).unwrap().status == "done").collect();
         assert_eq!(there, [false, true, true, true], "read; not read; bookmarked; read an hour ago");

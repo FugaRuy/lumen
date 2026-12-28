@@ -51,6 +51,13 @@ impl UpTo for Response {
     async fn json_up_to(self, max: usize) -> anyhow::Result<serde_json::Value> { Ok(serde_json::from_slice(&self.up_to(max).await?)?) }
 }
 
+/// The time, by the clock of the one that answers. (Not one in the house: its clock can be wrong as well.)
+fn said(r: &reqwest::Result<Response>) {
+    let Ok(r) = r else { return };
+    if r.url().scheme() != "https" { return; }
+    let h = |n: &str| r.headers().get(n).and_then(|v| v.to_str().ok()).unwrap_or("");
+    crate::clock::told(h("date"), h("age"));
+}
 pub trait Again { fn again(self) -> impl std::future::Future<Output = reqwest::Result<Response>> + Send; }
 impl Again for RequestBuilder {
     async fn again(self) -> reqwest::Result<Response> {
@@ -58,10 +65,11 @@ impl Again for RequestBuilder {
             let Some(r) = self.try_clone() else { break };
             match r.send().await {
                 Err(e) if broke_off(&e) && !crate::jobs::NO_NET.load(std::sync::atomic::Ordering::Relaxed) => tokio::time::sleep(Duration::from_millis(wait)).await,
-                r => return r,
+                r => { said(&r); return r }
             }
         }
         let r = self.send().await;
+        said(&r);
         if let Err(e) = &r { note(e); }
         r
     }

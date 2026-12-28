@@ -33,6 +33,19 @@ fn awake_or_not() -> std::time::Duration {
 /// long time ago: Lumen didn't look for new episodes any more until that day.
 pub fn ago(t: i64) -> i64 { let d = now() - t; if d < -120 { i64::MAX / 4 } else { d.max(0) } }
 
+/// What a site said the time is, next to this phone's own clock: (its time, the stopwatch then).
+static TOLD: std::sync::Mutex<Option<(i64, Since)>> = std::sync::Mutex::new(None);
+/// Every answer from the internet has the time in it. (`age`: how long it had been waiting somewhere on the way.)
+pub fn told(date: &str, age: &str) {
+    let Ok(d) = chrono::DateTime::parse_from_rfc2822(date) else { return };
+    *TOLD.lock().unwrap_or_else(|e| e.into_inner()) = Some((d.timestamp() + age.parse::<i64>().unwrap_or(0).max(0), Since::now()));
+}
+/// Is this phone's clock right, as far as the internet knows? False as well when that isn't known yet. For what can't be taken back,
+/// like deleting what you watched a week ago: a phone that wakes up in the wrong year would delete all of it.
+pub fn sure() -> bool {
+    TOLD.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(t, at)| (now() - t - at.elapsed().as_secs() as i64).abs() < DAY)
+}
+
 /// The number of a day (0 = 1 January 1970), and back (Howard Hinnant's "days from civil").
 pub fn number(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
@@ -113,6 +126,17 @@ pub fn comes(t: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_wrong_clock() {
+        assert!(!sure(), "nobody said anything yet");
+        let as_sent = |t: i64| chrono::DateTime::from_timestamp(t, 0).unwrap().format("%a, %d %b %Y %H:%M:%S GMT").to_string();
+        for (off, age, ok) in [(0, "", true), (-7000, "7000", true), (300 * DAY, "", false), (-300 * DAY, "", false), (-30 * DAY, "2592000", true), (2 * 3600, "x", true)] {
+            told(&as_sent(now() + off), age);
+            assert_eq!(sure(), ok, "{off} {age}");
+        }
+        told("yesterday or so", "");
+        assert!(sure(), "what can't be read doesn't count");
+    }
     #[test]
     fn a_stopwatch_runs() {
         let t = Since::now();
