@@ -765,3 +765,27 @@ What each round was about, what it changed, and what to know when you touch it a
   buttons go through `Night.onReceive` → `Night.press` → `keep::press`. Checks: `tests/ui/downloads_card.py`, and on the emulator `press`.
 - **Comparing words** (round 103): `words::Look` everywhere, `has(text, words)` in SQL (`db::teach`). No LIKE for what somebody typed.
 
+## 28 Dec: rounds 104 to 120 (version after 117)
+What to keep to from now on:
+
+- **Book servers with a password** (`src/signin.rs`): Basic and Digest (Calibre). It asks before sending one over http. `books::login`, `not_let_in`.
+- **Little room** (split screen, sideways): `Room.short`, `Room.squat`; every vertical `Flickable` has `content-width: self.width`. Check:
+  `tests/ui/split_screen.py W H`, `new_big.py`.
+- **YouTube account**: Google is asked twice before Lumen says you're signed out (`ytaccount::ended`, `AccountState.ran-out`). Check: `accounts.py`.
+- **Look around** (`app/src/explore.rs`): the lists of the add-ons with their genres and pages (`addons::lists`, `list_page`). Check: `look_around.py`.
+- **What's really new**: `news::only_new` (podcasts, by guid or name and date), `manga::moved` (chapters whose address changed).
+- **Mobile data** (`jobs.rs`): what Lumen starts by itself goes through `enqueue_by_itself` / `by_itself` and waits for Wi-Fi, whatever "Only on
+  Wi-Fi" says; what you tap on goes through `enqueue_download`. `over_mobile` + `net::mobile`: the message with "Wait for Wi-Fi". `Job.size`. Check:
+  `mobile_data.py`.
+- **Answers come packed**: reqwest's `gzip`. A file that's downloaded has to be asked for with `again::AsItIs::as_it_is`, or how big it is isn't known.
+- **Podcast feeds**: `jobs::feed` with ETag / Last-Modified (`feed:<source>` = address, tag, date; only when its episodes are here).
+- **Sites that are down** are asked once instead of four times for 20 seconds (`again::DOWN`); a download takes the quick add-ons first (`grab`).
+- **Clips** (`src/clips.rs`): `Want.sound`, `Want.sub`, `letters` (subtitles drawn by ffmpeg's libass with a font from `font`), `media::smaller` (short side,
+  even numbers, HDR to ordinary colours), `AGAIN` for a lost connection. The phone's ffmpeg has libass, zscale and tonemap. Check: `clips.py`, test
+  `as_you_saw_it`.
+- **Private space**: `space::sweep` after a move (list of downloads, VACUUM, checkpoint). `undo::remove` takes the empty folder of a title with it. Check:
+  `private_move.py` searches every file for the name.
+- **Before the first picture** `player::blank` makes the screen black: mpv shows the last picture of the one before for a moment. Check: `other_picture.py`.
+- **Everything Ruy ever reported** in one check: `his_reports.py`. Add what he reports next.
+- A bad connection: `bash slow.sh on 300 800 3`, then `slow_net.py` and `slow_tap.py`; `bash slow.sh off`.
+

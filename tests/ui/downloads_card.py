@@ -18,7 +18,7 @@ def until(f,t=40):
 bad=[]
 def want(what,ok,got): print('ok  ' if ok else 'BAD ',what,'' if ok else got,flush=True); (not ok) and bad.append(what)
 sh("pkill -x lumen-preview; rm -rf /tmp/mky; cp -r /tmp/shb /tmp/mky; rm -f /tmp/w/keep /tmp/w/ready"); up('/tmp/mky',wait=10,LUMEN_KEEP=KEEP,LUMEN_READY=READY); tap(300,30,.5); back(2.2); back(2.2)
-post('/api/settings',{'dl_limit_kb':300})
+post('/api/settings',{'rate_limit':'1M'})
 its=[i for i in api('/api/items?section=yt&limit=400') if i['status']=='remote'][:3] or [i for i in api('/api/items?limit=2000') if i['status']=='remote' and 'youtube' in i['url']][:3]
 print([i['title'] for i in its])
 go({"to":"away"},1)
@@ -27,7 +27,7 @@ v=until(lambda v:v.get('far',-1)>0); print(v); want('three files, how far, and P
 go({"to":"press","what":"pause"},2.5); v=says(); print(v); want('paused, and it says so at once',v.get('paused')==True and 'to go' in v['text'],v)
 time.sleep(6); st=[api('/api/items?ids='+str(i['id'])) for i in its][:0]; want('they stay paused',says().get('paused')==True,says())
 go({"to":"press","what":"resume"},2.5); v=says(); print(v); want('and go on',v.get('title','').startswith('Downloading'),v)
-post('/api/settings',{'dl_limit_kb':0})
+post('/api/settings',{'rate_limit':''})
 v=until(lambda v:v.get('can')!='pause',90); want('nothing left to pause',v.get('can')!='pause',v); time.sleep(3)
 r=says(READY); print(r); want('told that they are ready',bool(r) and r['title']==f'{len(its)} downloads are ready',r)
 sh('rm -f /tmp/w/ready'); go({"to":"back"},1); go(json.loads(r['open']) if r else {"to":"downloads"},2.5); shot('card1')

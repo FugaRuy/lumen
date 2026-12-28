@@ -10,7 +10,7 @@ up('/tmp/mky',wait=15,LUMEN_METERED='/tmp/metered'); tap(300,30,.5); back(2.2); 
 st=api('/api/settings'); st=st.get('settings',st); st.update(rate_limit='1M',night_only=False,wifi_only=False); print(str(api('/api/settings',st))[:80])
 go({"to":"show","type":"movie","id":"zzm9","name":"Driftwood"},6); tap(252,367,3.5); s('said'); print(jobs())
 go({"to":"downloads"},2.5); s('dl')
-tt('Wait for Wi-Fi') ; time.sleep(3); s('waits'); print(jobs())
+tap(318,700,1); time.sleep(3); s('waits'); print(jobs())
 j=jobs(); 
 if not j or j[0][1]!='queued': bad.append('it should wait for Wi-Fi')
 os.remove('/tmp/metered'); time.sleep(5); s('wifi'); print(jobs())

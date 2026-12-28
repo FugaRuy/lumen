@@ -1,18 +1,18 @@
 What's new in Lumen, for the screen after an update and for the download page. One line each, newest version only.
 
-- Fixed: books and comics opened from another app could fail to be added
-- Downloads: pause them and go on right from the notification, and get told when they're ready
-- Searching your own things: "beyonce" finds Beyoncé, "spiderman" finds Spider-Man, and words can be in any order
-- Searching: "Also in" at the bottom looks for the same words in Music, YouTube, Watch, Manga or Books with one tap
-- YouTube: links to a channel or playlist open in Lumen
-- Books: see how far you are in the whole book and how long you still need
-- Audiobooks: how much is left of the whole book, and a few seconds back after a break
-- Torrents: open a .torrent file, and see readable names instead of codes and dots
-- Torrents: a full phone pauses them, and they go on by themselves once there's room
-- Fixed: deleting one torrent could delete the files of another with the same name
-- Fixed: several episodes from one torrent at the same time could fail
-- Downloads: torrents that failed or are still searching are in the list, so you can try them again or take them out
-- Restoring a backup: films from torrents can be downloaded again too
-- Manga with thousands of chapters opens four times faster
-- What goes wrong is said in plain words, also when the date on your phone is the reason
-- Safer: other apps can't send Lumen anywhere, and a broken site or book can't fill your phone's memory
+- Watch: look around in everything your add-ons have, by genre and by list, for movies and series
+- Fixed: a film that was loading could have the picture of a YouTube video behind it
+- Mobile data: what Lumen starts by itself, like a new episode, waits for Wi-Fi
+- Mobile data: download a film and you see how big it is, with a button to wait for Wi-Fi
+- Downloads: every one says how big it is
+- Downloads start sooner when one of your add-ons is slow or down
+- Clips: with the sound and the subtitles you have on, also from films that stream from a link
+- Clips: HDR films keep normal colours, tall videos stay sharp
+- Books: your own Calibre, Komga or Kavita at home works with a password
+- Music: tap a song on slow internet and the bar shows it's still loading
+- Music: heart, download and lyrics work for the song that waits after you open Lumen
+- YouTube: when Google has signed you out, Lumen says so and you sign in with one tap
+- Podcasts and manga: no doubles when a site changes its addresses
+- Storage: see what half-finished downloads take, and get rid of them
+- Split screen and sideways: buttons and pages fit
+- Private space: moving something there leaves nothing of its name behind

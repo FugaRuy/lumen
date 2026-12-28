@@ -48,7 +48,7 @@ pub fn mobile() {
     if !crate::smooth::on_screen() { return; }
     let (l, size) = lumen::jobs::over_mobile(&e.app);
     if l.is_empty() { return; }
-    crate::toast_with(w.clone(), format!("{} over your mobile data", if l.len() == 1 { format!("Getting {}", lumen::measure::size(size)) } else { format!("Getting {} downloads, {},", l.len(), lumen::measure::size(size)) }), "Wait for Wi-Fi", move |ui| {
+    crate::toast_long(w.clone(), format!("{} over your mobile data", if l.len() == 1 { format!("Getting {}", lumen::measure::size(size)) } else { format!("Getting {} downloads, {},", l.len(), lumen::measure::size(size)) }), "Wait for Wi-Fi", move |ui| {
         for i in l { lumen::jobs::by_itself(&e.app, i); }
         crate::toast(ui.as_weak(), "It waits for Wi-Fi. In Downloads you can still start it".into());
     });

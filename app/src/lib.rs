@@ -444,6 +444,10 @@ pub fn toast(ui: slint::Weak<AppWindow>, msg: String) {
 pub fn toast_with(ui: slint::Weak<AppWindow>, msg: String, button: &'static str, act: impl FnOnce(&AppWindow) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { show_toast(&ui, &msg, button, Some(Box::new(act)), 7000); } });
 }
+/// The same, longer on the screen: something that costs money.
+pub fn toast_long(ui: slint::Weak<AppWindow>, msg: String, button: &'static str, act: impl FnOnce(&AppWindow) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = ui.upgrade() { show_toast(&ui, &msg, button, Some(Box::new(act)), 14000); } });
+}
 fn show_toast(ui: &AppWindow, msg: &str, button: &str, act: Option<Box<dyn FnOnce(&AppWindow)>>, ms: u64) {
     let n = TOAST_N.with(|t| { t.set(t.get() + 1); t.get() });
     TOAST_DO.with(|t| *t.borrow_mut() = act);
