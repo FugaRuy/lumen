@@ -683,8 +683,11 @@ fn passes(st: &Value, f: &Filters, set: &crate::db::Settings) -> bool {
 /// Pick the best stream for one movie/episode under the filters and start downloading it.
 pub async fn grab(app: &App, typ: &str, vid: &str, title: &str, f: &Filters) -> Result<Value> {
     let set = app.settings();
-    let list = streams(app, typ, vid).await;
-    let best = list["streams"].as_array().into_iter().flatten().find(|st| passes(st, f, &set)).cloned()
+    let pick = |l: &Value| l["streams"].as_array().into_iter().flatten().find(|st| passes(st, f, &set)).cloned();
+    // One add-on can take half a minute to answer. When the others have it in the quality you want, that isn't waited for.
+    let quick = streams_quick(app, typ, vid, true).await;
+    let good = pick(&quick).filter(|b| quick["late"] != true || b["attrs"]["res"].as_i64() == Some(f.res.or(set.lines()).unwrap_or(2160)));
+    let best = match good { Some(b) => Some(b), None => pick(&streams(app, typ, vid).await) }
         .ok_or_else(|| anyhow!("None of the sources has it in the quality or size you want. Pick one yourself from the list, or change it in Settings → Quality"))?;
     take(app, &best, title, true, Some((typ, vid))).await
 }

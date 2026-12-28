@@ -63,10 +63,19 @@ fn said(r: &reqwest::Result<Response>) {
 pub trait AsItIs { fn as_it_is(self) -> Self; }
 impl AsItIs for RequestBuilder { fn as_it_is(self) -> Self { self.header("Accept-Encoding", "identity") } }
 
+/// Sites that couldn't be reached a moment ago, after all the tries: for a while they're asked only once. (An add-on that's down
+/// made everything that asks all of them wait almost two seconds, every time.)
+static DOWN: parking_lot::Mutex<Vec<(String, std::time::Instant)>> = parking_lot::Mutex::new(vec![]);
+const REST: Duration = Duration::from_secs(20);
+fn is_down(host: &str) -> bool { let mut d = DOWN.lock(); d.retain(|x| x.1.elapsed() < REST); d.iter().any(|x| x.0 == host) }
+fn went(host: &str, down: bool) { let mut d = DOWN.lock(); d.retain(|x| x.0 != host); if down && !host.is_empty() { d.push((host.into(), std::time::Instant::now())); } }
+
 pub trait Again { fn again(self) -> impl std::future::Future<Output = reqwest::Result<Response>> + Send; }
 impl Again for RequestBuilder {
     async fn again(self) -> reqwest::Result<Response> {
+        let host = self.try_clone().and_then(|r| r.build().ok()).and_then(|r| r.url().host_str().map(|h| format!("{h}:{}", r.url().port_or_known_default().unwrap_or(0)))).unwrap_or_default();
         for wait in WAITS {
+            if is_down(&host) { break; }
             let Some(r) = self.try_clone() else { break };
             match r.send().await {
                 Err(e) if broke_off(&e) && !crate::jobs::NO_NET.load(std::sync::atomic::Ordering::Relaxed) => tokio::time::sleep(Duration::from_millis(wait)).await,
@@ -76,6 +85,7 @@ impl Again for RequestBuilder {
         let r = self.send().await;
         said(&r);
         if let Err(e) = &r { note(e); }
+        went(&host, r.as_ref().is_err_and(broke_off));
         r
     }
 }
@@ -132,5 +142,8 @@ mod tests {
         let (at, n) = site(9).await;
         assert!(c.post(&at).body("x").again().await.is_err());
         assert_eq!(n.load(std::sync::atomic::Ordering::SeqCst), 4, "then it gives up");
+        // (for a while it's asked once, so nothing waits for it)
+        assert!(c.get(&at).again().await.is_err());
+        assert_eq!(n.load(std::sync::atomic::Ordering::SeqCst), 5);
     }
 }
