@@ -397,7 +397,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             let yt = engine().map(|e| lumen::ytaccount::list(&e.app)).unwrap_or_default();
             let names: Vec<&str> = yt["accounts"].as_array().into_iter().flatten().filter_map(|a| a["name"].as_str()).collect();
             v.push(action("yt-account", "YouTube and Music", &if names.is_empty() { "Not signed in".to_string() } else { format!("Signed in: {}", names.join(", ")) }, if names.is_empty() { "Sign in" } else { "Manage" }, false));
-            v.push(header("Keeps track of what you watch and read"));
+            v.push(header("Your watch and read lists"));
             for t in track.as_array().into_iter().flatten() {
                 let (id, user, err) = (t["id"].as_str().unwrap_or(""), t["user"].as_str().unwrap_or(""), t["error"].as_str().unwrap_or(""));
                 let name = t["name"].as_str().unwrap_or(id);

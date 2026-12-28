@@ -30,8 +30,10 @@ export component PickScreen inherits Rectangle {
     background: Theme.surface;
     TouchArea { }
     property <int> n: max(1, PickState.cards.length);
-    property <length> cw: PickState.kind == 2 ? 168px : 148px;
-    property <length> ch: PickState.kind == 2 ? 168px : 222px;
+    // (as high as fits: with big letters and the small player, Spin was behind it)
+    property <length> room: (root.height - root.top-inset - root.bottom-inset - (PickState.kind == 0 ? 384px : 348px)) / 1.12;
+    property <length> ch: max(96px, min(root.room, PickState.kind == 2 ? 168px : 222px));
+    property <length> cw: PickState.kind == 2 ? root.ch : root.ch / 1.5;
     property <length> step: root.cw + 14px;
     property <PickCard> won: PickState.cards[mod(PickState.pick, root.n)];
     Rectangle { background: @linear-gradient(180deg, Theme.glow.with-alpha(0.25) 0%, Theme.glow.with-alpha(0.85) 38%, Theme.glow.with-alpha(0) 72%); }
@@ -49,7 +51,7 @@ export component PickScreen inherits Rectangle {
         }
         if PickState.kind == 0: HorizontalLayout {
             padding-left: 16px; padding-right: 16px; spacing: 6px;
-            for t in [{ m: 0, n: "Any time" }, { m: 25, n: "25 min" }, { m: 45, n: "45 min" }, { m: 90, n: "1½ h" }, { m: 120, n: "2 h" }]: Choice { text: t.n; on: PickState.minutes == t.m; clicked => { if !PickState.spinning { PickState.choose(0, t.m); } } }
+            for t in [{ m: 0, n: "Any" }, { m: 25, n: "25 min" }, { m: 45, n: "45 min" }, { m: 90, n: "1½ h" }, { m: 120, n: "2 h" }]: Choice { text: t.n; on: PickState.minutes == t.m; clicked => { if !PickState.spinning { PickState.choose(0, t.m); } } }
         }
 
         // the strip

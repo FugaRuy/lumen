@@ -1218,7 +1218,7 @@ fn page_menu(ui: &AppWindow, what: &str, i: i32) {
             rows.push(row("open", if unit == "part" { ic.get_play_arrow_fill() } else { ic.get_menu_book() }, if unit == "part" { "Listen" } else { "Read" }));
             if r.status != "done" { rows.push(row("get", ic.get_download(), if r.status == "queued" || r.status == "downloading" { "Stop the download" } else { "Download" })); }
             rows.push(if r.read { row("unread", ic.get_visibility_off(), "Mark as unread") } else { row("read", ic.get_check(), "Mark as read") });
-            if list.first().and_then(|f| f["id"].as_i64()) != Some(r.id as i64) && unit != "book" { rows.push(row("read_before", ic.get_done_all(), &format!("Mark every {unit} before it as read"))); }
+            if list.first().and_then(|f| f["id"].as_i64()) != Some(r.id as i64) && unit != "book" { rows.push(row("read_before", ic.get_done_all(), &format!("Mark all {unit}s before it as read"))); }
             let others: Vec<Value> = list.iter().find(|x| x["id"].as_i64() == Some(r.id as i64)).map(|x| versions(&list, x).into_iter().cloned().collect()).unwrap_or_default();
             let group = |v: &Value| v["scanlator"].as_str().filter(|s| !s.is_empty()).unwrap_or("Nobody named").to_string();
             if !others.is_empty() { rows.push(crate::menu::row2("versions", ic.get_swap_horiz(), "Read another version", &others.iter().map(group).collect::<Vec<_>>().join(", "))); }
