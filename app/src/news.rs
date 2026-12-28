@@ -135,6 +135,11 @@ fn go(ui: &AppWindow, o: &Value, tapped: bool) {
         "manga" | "page" => { tab(crate::TAB_READ); crate::read::open_page(ui, to == "manga", id) }
         "show" => { tab(crate::TAB_WATCH); let s = |k: &str| o[k].as_str().unwrap_or("").to_string(); crate::discover::open_show(ui, s("type"), s("id"), s("name"), s("poster")) }
         "read" => if e.app.db.item(id).is_some() { tab(crate::TAB_READ); crate::reader::open(ui, id) },
+        // (the preview's own ways in, for the checks)
+        "look" if !cfg!(target_os = "android") => crate::explore::open(ui, o["key"].as_str().unwrap_or(""), o["genre"].as_str().unwrap_or("")),
+        "shelf" if !cfg!(target_os = "android") => crate::catalogs::open(ui, o["file"].as_str().unwrap_or(""), "A shelf"),
+        "storage" if !cfg!(target_os = "android") => crate::storage::open(ui),
+        "search" if !cfg!(target_os = "android") => crate::discover::open(ui),
         "add-source" => { tab(crate::TAB_READ); crate::connect::open(ui, ""); }
         "play" => if e.app.db.item(id).is_some() { tab(crate::TAB_WATCH); if e.app.db.item(id).is_some_and(|i| i.section == "music" || crate::music::is_talk(&i)) { crate::open_item(ui, id) } else { crate::player::open(ui.as_weak(), id) } },
         "sign-in" => if o["open"] == true { ui.global::<crate::AccountState>().invoke_sign_in("youtube".into()) } else { crate::account::ask_now(ui, "youtube") },

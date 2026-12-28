@@ -1,7 +1,7 @@
 // "See all": one shelf as a full-screen grid (2 columns for posters on a phone, more on wider screens).
 import { Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Card, MediaCard, TopBar, EmptyState, Page, Word, WordTabs, Label, StateLayer, LinearProgress, Net } from "components.slint";
+import { Room, Card, MediaCard, TopBar, EmptyState, Page, Word, WordTabs, Label, StateLayer, LinearProgress, Net } from "components.slint";
 
 export global GridState {
     in-out property <bool> open;
@@ -123,8 +123,8 @@ export component ExploreScreen inherits Page {
     in property <length> bottom-inset;
     TouchArea { }
     VerticalLayout {
-        TopBar { title: "Look around"; top-inset: root.top-inset; back: true; back-clicked => { ExploreState.back(); } }
-        if ExploreState.types.length > 1: WordTabs { words: ExploreState.types; current: ExploreState.type; picked(n) => { ExploreState.pick-type(n); } }
+        TopBar { title: "Look around"; top-inset: root.top-inset; back: true; back-clicked => { ExploreState.back(); } words: ExploreState.types; current: ExploreState.type; picked(n) => { ExploreState.pick-type(n); } }
+        if ExploreState.types.length > 1 && !Room.low: WordTabs { words: ExploreState.types; current: ExploreState.type; picked(n) => { ExploreState.pick-type(n); } }
         if ExploreState.several || ExploreState.genres: HorizontalLayout {
             vertical-stretch: 0;
             padding-left: 16px; padding-right: 16px; padding-bottom: 8px; spacing: 8px;

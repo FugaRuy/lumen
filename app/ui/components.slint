@@ -811,8 +811,9 @@ export component EmptyState inherits VerticalLayout {
     callback clicked();
     alignment: center;
     spacing: 12px;
-    padding: 32px;
-    HorizontalLayout {
+    padding: Room.short ? 12px : 32px;
+    // (on its side there isn't room for both the picture and the button)
+    if !Room.short || root.action == "": HorizontalLayout {
         alignment: center;
         Rectangle {
             width: 96px; height: 96px; border-radius: 48px;
