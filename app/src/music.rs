@@ -324,7 +324,7 @@ thread_local! {
 /// Your music is back where it was, paused.
 fn music_back(ui: &AppWindow) {
     let Some((queue, order, at, shuffle, repeat, pos)) = WAITING.with(|w| w.borrow_mut().take()) else { return };
-    with(|p| { p.queue = queue; p.order = order; p.at = at; p.shuffle = shuffle; p.repeat = repeat; p.start_at = pos; p.waits = current(p).map(|q| q.id); p.loaded = None; });
+    with(|p| { p.queue = queue; p.order = order; p.at = at; p.shuffle = shuffle; p.repeat = repeat; p.start_at = pos; p.waits = current(p).map(|q| q.id); p.loaded = None; p.lyrics.clear(); p.synced = false; });
     let Some(q) = with(|p| current(p)) else { return };
     if let Some(m) = AUDIO.get() { let _ = m.set("pause", "yes"); } // (the next tap on Play loads it, from its place)
     let (ns, turn) = (ui.global::<NowState>(), with(|p| p.turn));
@@ -340,6 +340,8 @@ fn music_back(ui: &AppWindow) {
     ns.set_playing(false);
     ns.set_loading(false);
     ns.set_view("".into());
+    ns.set_lyrics(ModelRc::default());
+    ns.set_liked(q.id > 0 && engine().is_some_and(|e| e.app.db.is_liked(q.id)));
     ns.set_has(true);
     crate::look::small(ui);
     show_queue(ui);
@@ -513,11 +515,14 @@ pub fn show_remote(ui: &AppWindow, video: &str, status: &str, pct: f32) {
 }
 
 pub fn now_loaded() -> Option<i64> { with(|p| p.loaded) }
+/// The song in the player: playing, or waiting for Play since Lumen was opened or a video took its place. (Its buttons did nothing
+/// then: only the loaded one counted.)
+pub fn in_player() -> Option<i64> { with(|p| p.loaded.or(p.waits)) }
 /// Some number below `n`.
 pub fn random(n: usize) -> usize { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() as usize / 1000).unwrap_or(0) % n.max(1) }
 
 /// What's playing (0 = a YouTube Music song that's still being looked up).
-pub fn current_item() -> Option<i64> { with(|p| p.loaded).filter(|i| *i > 0) }
+pub fn current_item() -> Option<i64> { in_player().filter(|i| *i > 0) }
 
 pub fn song_of(q: &Q, current: Option<i64>) -> Song {
     let mut sub = vec![];
@@ -918,18 +923,22 @@ fn load_current(ui: &AppWindow) {
             });
         }
         if q.talk { return; }
-        // lyrics
-        let lyr = engine.call("GET", &format!("/api/music/lyrics/{}", q.id), None).await.unwrap_or(Value::Null);
-        let (lines, synced) = parse_lyrics(&lyr);
-        let shown: Vec<SharedString> = lines.iter().map(|l| SharedString::from(l.1.as_str())).collect();
-        with(|p| if p.loaded == Some(q.id) { p.lyrics = lines; p.synced = synced; });
-        let _ = slint::invoke_from_event_loop(move || {
-            let Some(ui) = w.upgrade() else { return };
-            if with(|p| p.loaded) != Some(q.id) { return; }
-            let ns = ui.global::<NowState>();
-            ns.set_lyrics_note(if !shown.is_empty() { "" } else if lyr["instrumental"] == true { "This song has no words" } else if lyr["unreachable"] == true { "The lyrics come from the internet (lrclib.net), and that can't be reached now" } else { "No lyrics found for this song" }.into());
-            ns.set_lyrics(model(shown));
-        });
+        words_of(engine, w, q.id).await;
+    });
+}
+
+/// Fetches a song's words, and shows them if it's still the one in the player.
+async fn words_of(engine: Arc<lumen::Embedded>, w: slint::Weak<AppWindow>, id: i64) {
+    let lyr = engine.call("GET", &format!("/api/music/lyrics/{}", id), None).await.unwrap_or(Value::Null);
+    let (lines, synced) = parse_lyrics(&lyr);
+    let shown: Vec<SharedString> = lines.iter().map(|l| SharedString::from(l.1.as_str())).collect();
+    with(|p| if p.loaded.or(p.waits) == Some(id) { p.lyrics = lines; p.synced = synced; });
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(ui) = w.upgrade() else { return };
+        if in_player() != Some(id) { return; }
+        let ns = ui.global::<NowState>();
+        ns.set_lyrics_note(if !shown.is_empty() { "" } else if lyr["instrumental"] == true { "This song has no words" } else if lyr["unreachable"] == true { "The lyrics come from the internet (lrclib.net), and that can't be reached now" } else { "No lyrics found for this song" }.into());
+        ns.set_lyrics(model(shown));
     });
 }
 
@@ -1070,7 +1079,7 @@ pub fn pause() {
 }
 
 /// Stops when what's playing is about to leave the library.
-pub fn stop_if(ui: &AppWindow, ids: &[i64]) { if with(|p| p.loaded).is_some_and(|l| ids.contains(&l)) { stop(ui); } }
+pub fn stop_if(ui: &AppWindow, ids: &[i64]) { if in_player().is_some_and(|l| ids.contains(&l)) { stop(ui); } }
 
 fn stop(ui: &AppWindow) {
     let video = with(|p| current(p).is_some_and(|q| q.video));
@@ -1489,8 +1498,31 @@ fn change_taste(ui: &AppWindow, what: &'static str, value: String, then: impl Fn
     });
 }
 
+thread_local! {
+    static ENTER: RefCell<String> = const { RefCell::new(String::new()) };
+    /// The names that were found. (The list with their pictures is on the screen a moment later.)
+    static FOUND: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
+}
+/// Enter behind an artist's name: the artist it is, not whatever was typed ("beyonce" is Beyoncé, and "zz" is nobody).
+fn like_typed(ui: &AppWindow, t: &str) {
+    let ms = ui.global::<MusicState>();
+    let t = t.trim();
+    if t.is_empty() { return; }
+    if ms.get_ask_busy() { ENTER.with(|e| *e.borrow_mut() = t.to_string()); return; }
+    let b = lumen::words::bare(t);
+    let found = FOUND.with(|f| f.borrow().clone());
+    match found.iter().find(|f| lumen::words::bare(f) == b).or(found.first().filter(|f| lumen::words::bare(f).starts_with(&b))) {
+        Some(f) => ms.invoke_like(f.as_str().into(), true),
+        None if found.is_empty() && crate::net::off() => ms.invoke_like(t.into(), true),
+        None if found.is_empty() => crate::toast(ui.as_weak(), format!("No artist found for “{t}”")),
+        // (the keyboard goes: it lies over the list)
+        None => { ui.invoke_focus_keys(); crate::toast(ui.as_weak(), "Tap the artist you mean".into()); }
+    }
+}
 fn find_artist(ui: &AppWindow, q: String) {
     let ms = ui.global::<MusicState>();
+    ENTER.with(|e| e.borrow_mut().clear());
+    FOUND.with(|f| f.borrow_mut().clear());
     if q.trim().len() < 2 { ms.set_found_artists(ModelRc::default()); ms.set_ask_busy(false); return; }
     ms.set_ask_busy(true);
     let n = SEARCH_N.with(|s| { let mut s = s.borrow_mut(); *s += 1; *s });
@@ -1506,10 +1538,16 @@ fn find_artist(ui: &AppWindow, q: String) {
                 if SEARCH_N.with(|s| *s.borrow()) != n { return; }
                 let ms = ui.global::<MusicState>();
                 ms.set_ask_busy(false);
+                let mine: Vec<String> = ms.get_likes().iter().map(|l| l.to_lowercase()).collect();
                 tunes::show(&ui, "found", list.iter().map(|v| {
+                    let kind = if mine.contains(&v["title"].as_str().unwrap_or("").to_lowercase()) { "mine" } else { "artist" };
                     let sub = v["artist"].as_str().unwrap_or("").split(['·', '•']).map(str::trim).filter(|p| *p != "Artist").collect::<Vec<_>>().join(" · ");
-                    json!({ "kind": "artist", "id": v["id"], "title": v["title"], "artist": sub, "thumb": v["thumb"] })
+                    json!({ "kind": kind, "id": v["id"], "title": v["title"], "artist": sub, "thumb": v["thumb"] })
                 }).collect(), 56.0);
+                // (Enter was pressed before this came in)
+                let typed = ENTER.with(|e| std::mem::take(&mut *e.borrow_mut()));
+                FOUND.with(|f| *f.borrow_mut() = list.iter().filter_map(|v| v["title"].as_str().map(String::from)).collect());
+                if !typed.is_empty() { like_typed(&ui, &typed); }
             });
         });
     });
@@ -1929,6 +1967,11 @@ pub fn wire(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return };
         ui.global::<NowState>().set_view(v.clone());
         if v == "queue" { show_queue(&ui); }
+        // (a song that waits for Play has its words too)
+        if let (true, Some(id), Some(e)) = (v == "lyrics" && with(|p| p.loaded.is_none() && p.lyrics.is_empty()), current_item(), engine()) {
+            ui.global::<NowState>().set_lyrics_note("Looking for lyrics…".into());
+            crate::rt().spawn(words_of(e, ui.as_weak(), id));
+        }
     });
     let w = ui.as_weak();
     ns.on_play_at(move |row| {
@@ -1983,7 +2026,7 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ns.on_more(move || {
         let Some(ui) = w.upgrade() else { return };
-        if let Some(id) = with(|p| p.loaded) { ui.global::<MusicState>().invoke_more(id as i32, "".into()); }
+        if let Some(id) = current_item() { ui.global::<MusicState>().invoke_more(id as i32, "".into()); }
     });
     let w = ui.as_weak();
     ns.on_sleep(move |min| {
@@ -2075,6 +2118,8 @@ pub fn wire(ui: &AppWindow) {
         let a = ui.global::<NowState>().get_artist().split([',', '&']).next().unwrap_or("").trim().to_string();
         if !a.is_empty() { open_artist(&ui, a); }
     });
+    let w = ui.as_weak();
+    ms.on_like_typed(move |t| { if let Some(ui) = w.upgrade() { like_typed(&ui, &t); } });
     let w = ui.as_weak();
     ms.on_like(move |a, on| {
         let Some(ui) = w.upgrade() else { return };

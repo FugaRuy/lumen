@@ -65,6 +65,7 @@ export global MusicState {
     callback get-pick(int);
     callback more-pick(int);
     callback find-artist(string);
+    callback like-typed(string);
     callback like(string, bool);
     // Playlists and albums
     in-out property <bool> loading;
@@ -738,7 +739,7 @@ component AskPart inherits Rectangle {
             spacing: 12px;
             Display { text: "Who do you like to listen to?"; font-size: Type.headline; wrap: word-wrap; }
             Label { text: "Add a few artists. Lumen then picks songs like theirs, not the charts."; font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap; }
-            TextField { label: "Artist"; text <=> MusicState.ask-text; edited(t) => { MusicState.find-artist(t); } accepted(t) => { if t != "" { MusicState.like(t, true); } } }
+            TextField { label: "Artist"; text <=> MusicState.ask-text; edited(t) => { MusicState.find-artist(t); } accepted(t) => { MusicState.like-typed(t); } }
             if MusicState.likes.length > 0: Flickable {
                 height: 40px;
                 content-width: lk.preferred-width;
@@ -752,12 +753,12 @@ component AskPart inherits Rectangle {
                 for a in MusicState.found-artists: Rectangle {
                     height: 72px;
                     StateLayer { pressed: ata.pressed; border-radius: 16px; }
-                    ata := TouchArea { clicked => { MusicState.like(a.title, true); } }
+                    ata := TouchArea { clicked => { MusicState.like(a.title, a.kind != "mine"); a.kind = a.kind == "mine" ? "artist" : "mine"; } }
                     HorizontalLayout {
                         spacing: 16px;
                         SquareArt { width: 56px; height: 56px; y: 8px; corner: 28px; image: a.image; has-image: a.has-image; placeholder: Icons.person; }
                         VerticalLayout { alignment: center; horizontal-stretch: 1; Label { text: a.title; font-size: Type.body-large; font-weight: Type.medium; overflow: elide; } Label { text: a.sub; font-size: 13px; color: Theme.on-surface-variant; overflow: elide; } }
-                        Image { source: Icons.add; width: 28px; height: 28px; y: 22px; colorize: Theme.primary; }
+                        Image { source: a.kind == "mine" ? Icons.check : Icons.add; width: 28px; height: 28px; y: 22px; colorize: Theme.primary; }
                     }
                 }
             }

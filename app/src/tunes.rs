@@ -521,7 +521,7 @@ pub fn like(ui: &AppWindow, item: i64) {
     let Some(engine) = engine() else { return };
     let on = !engine.app.db.is_liked(item);
     if let Err(e) = engine.app.db.like(item, on) { crate::toast(ui.as_weak(), format!("Couldn't save it: {e}")); return; }
-    if now_loaded() == Some(item) { ui.global::<NowState>().set_liked(on); }
+    if crate::music::in_player() == Some(item) { ui.global::<NowState>().set_liked(on); }
     crate::toast(ui.as_weak(), if on { "In Liked songs".into() } else { "Taken out of Liked songs".into() });
     let ls = ui.global::<ListState>();
     if ls.get_open() && ls.get_kind() == "liked" { if let Some(p) = engine.app.db.liked_playlist() { open_list(ui, true, p); } }
