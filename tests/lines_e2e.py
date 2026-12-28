@@ -6,11 +6,11 @@ EXE = os.path.abspath(sys.argv[1]); ONLY = sys.argv[2:]; W = "/tmp/lumen-lines";
 def S(): return f"http://127.0.0.{HOST[0]}:{SP}"   # (Lumen remembers what helped at a server: every test has its own)
 shutil.rmtree(W, ignore_errors=True); os.makedirs(W)
 MB = 1 << 20; DATA = random.Random(5).randbytes(96 * MB); DATA = b"\x1aE\xdf\xa3" + DATA[4:]; SUM = hashlib.sha256(DATA).hexdigest()
-class C: line = 1000; total = 0; most = 0; code = 503; breaks = 0; gone = False; lie = ""; size = 96 * MB   # KB/s a line, KB/s together (0 = any), lines at most (0 = any)
+class C: line = 1000; total = 0; most = 0; code = 503; breaks = 0; gone = False; dead = False; lie = ""; size = 96 * MB   # KB/s a line, KB/s together (0 = any), lines at most (0 = any)
 now, top, asked, told, lock = set(), [0], [0], [], threading.Lock(); bucket = [0.0]
 def reset(same=False, **k):
     HOST[0] += not same; time.sleep(1.5)   # (what was still going on has stopped)
-    for a, v in dict(line=1000, total=0, most=0, code=503, breaks=0, gone=False, lie="", size=96 * MB).items(): setattr(C, a, k.get(a, v))
+    for a, v in dict(line=1000, total=0, most=0, code=503, breaks=0, gone=False, dead=False, lie="", size=96 * MB).items(): setattr(C, a, k.get(a, v))
     top[0] = asked[0] = 0; told.clear(); bucket[0] = 0
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"; timeout = 60
@@ -18,6 +18,7 @@ class H(http.server.BaseHTTPRequestHandler):
     def short(s, code, h={}):
         s.send_response(code); [s.send_header(k, v) for k, v in {"content-length": "0", **h}.items()]; s.end_headers()
     def do_GET(s):
+        if C.dead: s.close_connection = True; s.connection.close(); return
         told.append((s.path, s.headers.get("authorization"), s.headers.get("x-site"), s.headers.get("range")))
         if s.path.startswith("/go/"): return s.short(302, {"location": f"http://127.0.0.1:{SP}/film/{s.path[4:]}?t={int(C.gone)}"})
         if "?t=0" in s.path and C.gone: return s.short(410)
@@ -44,6 +45,7 @@ class H(http.server.BaseHTTPRequestHandler):
             t = time.time(); sent = 0; step = 32768
             while a <= z:
                 b = DATA[a:min(a + step, z + 1)]
+                if C.dead: s.close_connection = True; s.connection.shutdown(2); return
                 if C.breaks and sent > C.breaks * MB: s.close_connection = True; s.connection.shutdown(2); return
                 if C.total:
                     with lock: bucket[0] = max(bucket[0], time.time()) + len(b) / 1024 / C.total; w = bucket[0]
@@ -141,7 +143,6 @@ if part("watch"):
         try: urllib.request.build_opener(No).open(urllib.request.Request(s["fast"], headers={"Range": "bytes=0-"}), timeout=30); c = 200, ""
         except urllib.error.HTTPError as e: c = e.code, e.headers.get("location")
         want(f"something odd ({lie}): the player gets the link itself", c == (307, s["url"]), c)
-    reset(line=400); i = take(download=False); d = take(); time.sleep(5); a = job(d)["progress"]; b, t, w, r = read(source(i)["fast"], 0, 12 * MB); n = (job(d)["progress"] - a) / 100 * 96 / t; want("a download makes room while you watch", n < 0.9, f"{n:.1f} MB/s (without: {4*.4:.1f} or more)"); call(f"/api/jobs/{job(d)['id']}/cancel", {})
     setting(lines=1); i = take(download=False); want("one line chosen: the player does it itself", not source(i).get("fast")); setting(lines=0)
 if part("three"):
     for code in (503, 403): reset(line=300, most=3, code=code); i = take(download=False); f = source(i)["fast"]; b, t, w, r = read(f, 0, 30 * MB); want(f"no more than 3 allowed ({code})", b == DATA[:30 * MB] and top[0] <= 3 and t < 45, f"{len(b)/MB:.0f} MB in {t:.0f} s")
@@ -158,4 +159,12 @@ if part("list"):    # a film as a list of small pieces (m3u8)
         long_ = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f], capture_output=True, text=True).stdout or 0)
         want("one piece at a time" if n else "eight pieces at a time", s == "done" and top[0] == (1 if n else 8) and abs(long_ - 160) < 1, f"{s} in {t:.0f} s, {top[0]} at the same time, {long_:.0f} s of film {e}")
     want("a good deal faster", took[0] < took[1] / 2.5, took); setting(lines=0)
+if part("room"):
+    reset(line=400); i = take(download=False); d = take(); time.sleep(5); a = job(d)["progress"]; b, t, w, r = read(source(i)["fast"], 0, 12 * MB); n = (job(d)["progress"] - a) / 100 * 96 / t; want("a download makes room while you watch", n < 0.9, f"{n:.1f} MB/s (without: {4*.4:.1f} or more)"); call(f"/api/jobs/{job(d)['id']}/cancel", {})
+if part("tunnel"):   # no internet for forty seconds, over one line and over more
+    for line, what in ((30000, "one line"), (300, "more lines")):
+        reset(line=line); i = take(download=False); f = source(i)["fast"]; n = 40 * MB if line > 1000 else 14 * MB
+        def tunnel(): time.sleep(.6 if line > 1000 else 14); C.dead = True; time.sleep(40); C.dead = False
+        threading.Thread(target=tunnel, daemon=True).start(); b, t, w, r = read(f, 0, n); want(f"forty seconds in a tunnel ({what}): it goes on", b == DATA[:n] and t > 38, f"{len(b)/MB:.0f} MB in {t:.0f} s, at most {top[0]} lines")
+    reset(line=2000); i = take(); time.sleep(4); C.dead = True; time.sleep(40); C.dead = False; s, t, x, e = wait(i); want("a download too", s == "done" and whole(i), f"{s} {e}")
 print("ALL GOOD" if not bad else f"NOT GOOD {bad}"); print("".join(l for l in open(W + "/log", errors="replace") if "panick" in l)); eng.terminate()

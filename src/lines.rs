@@ -141,6 +141,9 @@ fn needed(app: &App, item: i64, total: u64) -> f64 {
     total as f64 / long * 2.5
 }
 
+/// So long without anything: a tunnel is over by then, and the player itself doesn't wait longer than a minute.
+const PATIENCE: Duration = Duration::from_secs(52);
+
 /// One piece of a film for the player, fetched ahead.
 struct Piece { rx: tokio::sync::mpsc::UnboundedReceiver<Result<bytes::Bytes, ()>>, task: tokio::task::JoinHandle<()>, done: std::sync::Arc<std::sync::atomic::AtomicBool>, flows: std::sync::Arc<std::sync::atomic::AtomicBool> }
 impl Drop for Piece { fn drop(&mut self) { self.task.abort(); } }
@@ -176,7 +179,7 @@ impl From {
         let (done, flows) = (std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
         let (me, over, flow) = (self.clone(), done.clone(), flows.clone());
         let task = tokio::spawn(async move {
-            let (mut pos, mut tries) = (from, 0u32);
+            let (mut pos, mut tries, mut seen, mut firm) = (from, 0u32, Since::now(), 0);
             while pos <= to {
                 match me.ask(pos, Some(to)).await {
                     Ok(mut r) if r.status().as_u16() == 206 || pos == 0 => {
@@ -185,6 +188,7 @@ impl From {
                             let b = b.slice(..b.len().min((to + 1 - pos) as usize));
                             pos += b.len() as u64;
                             flow.store(true, Relaxed);
+                            seen = Since::now();
                             me.got.fetch_add(b.len() as u64, Relaxed);
                             if tx.send(Ok(b)).is_err() { return; }
                             if pos > to { break; }
@@ -194,14 +198,15 @@ impl From {
                     Ok(_) => { tries += 1; }
                     Err(e) => {
                         tries += 1;
+                        if e.parse().is_ok_and(final_no) { firm += 1; }
                         // (once can be a line of before that the server is still counting)
                         if tries > 1 && e.parse().is_ok_and(turned_away) { me.refused.store(true, Relaxed); }
                     }
                 }
                 if pos <= to { flow.store(false, Relaxed); }
                 if pos <= to && tries > 0 {
-                    if tries > 6 { let _ = tx.send(Err(())); return; }
-                    tokio::time::sleep(Duration::from_millis((250u64 << tries).min(4000))).await;
+                    if firm > 6 || seen.elapsed() > PATIENCE { let _ = tx.send(Err(())); return; }
+                    tokio::time::sleep(Duration::from_millis((250u64 << tries.min(6)).min(4000))).await;
                 }
             }
             over.store(true, Relaxed);
@@ -260,7 +265,7 @@ pub async fn serve(app: &App, token: &str, range: Option<&str>) -> axum::respons
         let mut line = Some(first);
         let mut have = Some(begin);
         let (mut waited, mut since) = (Duration::ZERO, Since::now());
-        let mut empty = 0;
+        let (mut empty, mut seen, mut firm) = (0u32, Since::now(), 0);
         let (mut last, mut grew, begun, mut lowered) = (0.0f64, false, Since::now(), None::<Since>);
         let mut flowed = [0usize; 3]; // over how many lines something came in, in the last three seconds
         loop {
@@ -269,13 +274,14 @@ pub async fn serve(app: &App, token: &str, range: Option<&str>) -> axum::respons
             let t = std::time::Instant::now();
             let b: bytes::Bytes = if let Some(b) = have.take() { b } else if let Some(r) = &mut line {
                 match tokio::time::timeout(Duration::from_secs(20), r.chunk()).await {
-                    Ok(Ok(Some(b))) => { empty = 0; from.got.fetch_add(b.len() as u64, Relaxed); b }
+                    Ok(Ok(Some(b))) => { (empty, seen) = (0, Since::now()); from.got.fetch_add(b.len() as u64, Relaxed); b }
                     _ => {
                         // Broke off (or paused for so long that the server hung up): on from here.
                         empty += 1;
-                        if empty > 5 { break; }
-                        if empty > 1 { tokio::time::sleep(Duration::from_millis(300u64 << empty)).await; }
-                        match from.ask(pos, Some(cut - 1)).await { Ok(r) if r.status().as_u16() == 206 || pos == 0 => line = Some(r), _ => {} }
+                        if empty == 1 { seen = Since::now(); } // (paused for an hour isn't an hour without internet)
+                        if firm > 5 || seen.elapsed() > PATIENCE { break; }
+                        if empty > 1 { tokio::time::sleep(Duration::from_millis((300u64 << empty.min(5)).min(4000))).await; }
+                        match from.ask(pos, Some(cut - 1)).await { Ok(r) if r.status().as_u16() == 206 || pos == 0 => line = Some(r), Err(e) if e.parse().is_ok_and(final_no) => firm += 1, _ => {} }
                         waited += t.elapsed();
                         continue;
                     }

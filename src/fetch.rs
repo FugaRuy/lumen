@@ -255,7 +255,14 @@ async fn get_all(app: &App, jid: u64, parts: &[Part]) -> Result<()> {
                         got.fetch_add(now.len() as u64, Relaxed);
                         brake.took(now.len()).await;
                         b = &b[now.len()..];
-                        if pos < stop { continue; }
+                        if pos < stop {
+                            // Too many now (you started watching something): this one stops here, and not at the end of its piece.
+                            if stop - pos > 1 << 19 {
+                                let over = { let mut b = board.lock(); let over = b.lines() > allowed(); if over { b.stop(me); } over };
+                                if over { f.flush().await.map_err(|e| No::Final(room(e).to_string()))?; return Ok(()); }
+                            }
+                            continue;
+                        }
                         f.flush().await.map_err(|e| No::Final(room(e).to_string()))?;
                         p.write_note(&have[r.n].lock());
                         let mut b = board.lock();

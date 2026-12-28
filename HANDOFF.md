@@ -826,7 +826,8 @@ He asked for what download managers do: several lines to a server that limits th
 - **Watching a direct link** (`lines::watch`, `serve`, `/stream/film/<token>`; `fast` next to `url` in the answer of `/api/items/{id}/source`): one line as long as that carries the
   film (`needed`: size / length * 2.5), else 2, 4, 8, each fetching 2 MB ahead (at most 32 MB in memory). Anything odd (a list, no ranges, refused): 307 to the link itself, so the
   player does it as before. A TV gets the link. m3u8 isn't done here: the player reads those itself, one piece at a time.
-- While you watch, downloads go on over one line (`lines::watching`).
+- While you watch, downloads go on over one line (`lines::watching`); the others stop at once, in the middle of a piece.
+- Forty seconds without internet (a tunnel): the film and the download wait and go on (`PATIENCE`).
 - Setting `lines` (0 = automatic) in Settings, Downloads; the row says "11 MB/s over 16 lines"; the player's Video info "a direct link, over 8 lines".
 - Checks: `tests/lines_e2e.py target/debug/lumen [part]` (about 7 minutes: a limit a line, a full connection, turned away with 403/429/503, breaking off, moving, pausing, two at
   once, watching, lists), `tests/ui/more_lines.py` (needs /tmp/big/long.mkv of 7 minutes at 9 Mbit/s).
