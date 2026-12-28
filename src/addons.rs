@@ -788,15 +788,16 @@ pub async fn check_follows(app: &App, hours: i64, how: crate::news::How) {
         eps.sort_by_key(|v| (v["season"].as_i64().unwrap_or(0), v["episode"].as_i64().unwrap_or(0)));
         for v in eps {
             let vid = s(&v, "id");
-            if vid.is_empty() || app.db.have_meta(&vid) { continue; }
+            // (one you've seen already isn't news)
+            if vid.is_empty() || app.db.have_meta(&vid) || seen.contains(&vid) { continue; }
             let title = ep_title(&name, &v);
             if aired(&v, Some(now() - 7 * 86_400)) {
                 let text = title.strip_prefix(&name).unwrap_or(&title).trim();
                 let open = json!({ "to": "show", "type": typ, "id": id, "name": name, "poster": poster });
                 crate::news::add(app, crate::news::News { kind: "shows", key: &format!("ep:{vid}"), title: &name, text, open }, how);
             }
-            // (not one you've seen already, and not again and again what you removed a month ago)
-            if how.light || !download || seen.contains(&vid) || !aired(&v, Some(now() - 21 * 86_400)) { continue; }
+            // (not again and again what you removed a month ago)
+            if how.light || !download || !aired(&v, Some(now() - 21 * 86_400)) { continue; }
             match grab(app, &typ, &vid, &title, &Filters::default()).await {
                 Ok(_) => protect::log(app, "info", &format!("New episode downloading: {title}")),
                 Err(e) => protect::log(app, "info", &format!("{title}: {e}")),

@@ -307,6 +307,44 @@ pub fn write_opml(app: &App) -> Option<String> {
 
 /// The address without yt-dlp's note at the end.
 pub fn bare(url: &str) -> &str { url.split("#__youtubedl_smuggle=").next().unwrap_or(url) }
+/// The episode's own number in its feed ("guid"), from that note.
+fn number_of(url: &str) -> Option<String> {
+    let note = crate::reader::percent_decode(&url.split_once("#__youtubedl_smuggle=")?.1.replace('+', " "));
+    serde_json::from_str::<Value>(&note).ok()?["force_videoid"].as_str().filter(|g| !g.trim().is_empty()).map(String::from)
+}
+/// Leaves the episodes in `feed` that aren't in the library yet. An address says little: a lot of podcasts change it (another
+/// advertisement, uploaded again, moved to another host), and all episodes came in twice then, with a notification for each. So it's
+/// the episode's own number that counts, or else its name together with the second it came out. A known one gets its new address, and
+/// keeps your place, its download, everything.
+pub fn only_new(app: &App, source: i64, old: &[crate::db::Item], feed: &mut Vec<crate::db::Entry>) {
+    use std::collections::HashMap;
+    // (some feeds give every episode the same number: those say nothing)
+    fn once<K: std::hash::Hash + Eq>(l: impl Iterator<Item = (Option<K>, i64)>) -> HashMap<K, i64> {
+        let mut m: HashMap<K, Option<i64>> = HashMap::new();
+        for (k, v) in l { if let Some(k) = k { m.entry(k).and_modify(|x| *x = None).or_insert(Some(v)); } }
+        m.into_iter().filter_map(|(k, v)| Some((k, v?))).collect()
+    }
+    let dates = app.db.dates(source);
+    let name = |t: &str| crate::words::bare(&crate::links::one_line(t));
+    let by_url: HashMap<&str, i64> = old.iter().map(|i| (bare(&i.url), i.id)).collect();
+    let by_number = once(old.iter().map(|i| (number_of(&i.url), i.id)));
+    let by_time = once(old.iter().map(|i| (dates.get(&i.id).map(|d| (name(&i.title), *d)), i.id)));
+    let numbers = once(feed.iter().enumerate().map(|(n, e)| (number_of(&e.url), n as i64)));
+    let mut taken: std::collections::HashSet<i64> = feed.iter().filter_map(|e| by_url.get(bare(&e.url)).copied()).collect();
+    feed.retain(|e| {
+        let known = by_url.get(bare(&e.url)).copied();
+        let id = known.or_else(|| {
+            number_of(&e.url).filter(|g| numbers.contains_key(g)).and_then(|g| by_number.get(&g).copied())
+                .or_else(|| (e.date > 0).then(|| by_time.get(&(name(&e.title), e.date)).copied()).flatten())
+                .filter(|id| taken.insert(*id))
+        });
+        let Some(id) = id else { return true };
+        if known.is_none() { app.db.moved_to(id, &e.url); }
+        // (episodes from before Lumen kept dates and notes get them now)
+        if !dates.contains_key(&id) { app.db.set_about(id, e.date, &e.about); }
+        false
+    });
+}
 /// Like Python's json.dumps: anything that isn't ASCII is written as \uXXXX.
 fn ascii_json(s: &str) -> String {
     let q = serde_json::to_string(s).unwrap_or_default();
@@ -327,6 +365,31 @@ pub async fn check_closed(data: PathBuf) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_episode_that_moved_is_the_same_one() {
+        let app = crate::test_app();
+        let sid = app.db.upsert_source("https://pod.example/feed", "Pod", "feed", "").unwrap();
+        let ep = |url: &str, guid: &str, title: &str, date: i64| crate::db::Entry { url: if guid.is_empty() { url.into() } else { format!("{url}#__youtubedl_smuggle={}", jobs::urlenc(&format!("{{\"force_videoid\": {}}}", ascii_json(guid)))) }, title: title.into(), date, audio: true, ..Default::default() };
+        let items = || app.db.items(&crate::db::ItemQuery { source: Some(sid), section: Some("*".into()), limit: Some(99), ..Default::default() }).unwrap();
+        for e in [ep("https://a/1.mp3?t=1", "g é 1", "One", 100), ep("https://a/2.mp3?t=1", "g2", "Two", 200), ep("https://a/3.mp3", "", "Three", 300), ep("https://a/4.mp3", "", "Three", 400)] { app.db.insert_item(sid, &e).unwrap(); }
+        let ids: Vec<i64> = items().iter().map(|i| i.id).collect();
+        app.db.set_progress(ids[0], 33.0, Some(100.0));
+        // The same feed with other addresses, and one that's really new.
+        let mut feed = vec![ep("https://b/5.mp3?t=2", "g5", "Five", 500), ep("https://b/4.mp3", "", "Three", 400), ep("https://b/3.mp3", "", "three", 300), ep("https://b/2.mp3?t=2", "g2", "Two (with a better sound)", 201), ep("https://b/1.mp3?t=2", "g é 1", "One", 100)];
+        only_new(&app, sid, &items(), &mut feed);
+        assert_eq!(feed.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(), ["Five"]);
+        let now = items();
+        assert_eq!(now.iter().map(|i| i.id).collect::<Vec<_>>(), ids);
+        assert!(now.iter().all(|i| i.url.starts_with("https://b/")), "{:?}", now.iter().map(|i| &i.url).collect::<Vec<_>>());
+        // A feed that gives all of them the same number: then that isn't a number.
+        let mut feed: Vec<_> = (6..9).map(|n| ep(&format!("https://c/{n}.mp3"), "always the same", &format!("E{n}"), n * 100)).collect();
+        only_new(&app, sid, &items(), &mut feed);
+        assert_eq!(feed.len(), 3);
+        for e in &feed { app.db.insert_item(sid, e).unwrap(); }
+        let mut feed: Vec<_> = (6..11).map(|n| ep(&format!("https://c/{n}.mp3"), "always the same", &format!("E{n}"), n * 100)).collect();
+        only_new(&app, sid, &items(), &mut feed);
+        assert_eq!(feed.len(), 2);
+    }
     const FEED: &str = r#"<?xml version="1.0"?><rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" version="2.0"><channel><title>T</title><itunes:author>Me</itunes:author><itunes:image href="http://h/a.jpg"/>
         <item><title>Two</title><itunes:title>x</itunes:title><guid>1-3 é"</guid><pubDate>Thu, 03 Dec 2026 08:00:00 GMT</pubDate><itunes:duration>1:06:40</itunes:duration><description>Short</description><itunes:summary>&lt;p&gt;Longer &amp;amp; better&lt;/p&gt;</itunes:summary><enclosure url="http://h/e.mp3?f=1&amp;e=3" type="audio/mpeg"/></item>
         <item><title>No file</title></item></channel></rss>"#;

@@ -849,11 +849,7 @@ pub async fn check_source(app: &App, source_id: i64, how: crate::news::How) -> R
     } else if let Some((_, mut feed)) = { app.db.touch_source(source_id); podcast(app, &src.url).await? } {
         // The newest goes before the ones that are already there (a feed's first episode is number 1).
         let old = app.db.items(&crate::db::ItemQuery { source: Some(source_id), section: Some("*".into()), limit: Some(100_000), ..Default::default() }).unwrap_or_default();
-        let have: std::collections::HashMap<&str, i64> = old.iter().map(|i| (crate::news::bare(&i.url), i.id)).collect();
-        // (episodes from before Lumen kept dates and notes get them now)
-        let dates = app.db.dates(source_id);
-        for e in feed.iter() { if let Some(id) = have.get(crate::news::bare(&e.url)).filter(|id| !dates.contains_key(id)) { app.db.set_about(*id, e.date, &e.about); } }
-        feed.retain(|e| !have.contains_key(crate::news::bare(&e.url)));
+        crate::news::only_new(app, source_id, &old, &mut feed);
         let first = old.iter().map(|i| i.idx).min().unwrap_or(1);
         let n = feed.len() as i64;
         for (i, e) in feed.iter_mut().enumerate() { e.idx = first - n + i as i64; }

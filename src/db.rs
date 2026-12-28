@@ -574,6 +574,8 @@ impl Db {
         let Ok(mut st) = c.prepare("SELECT id, date_upload FROM items WHERE source_id=?1 AND date_upload>0") else { return Default::default() };
         st.query_map(params![source_id], |r| Ok((r.get(0)?, r.get(1)?))).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default()
     }
+    /// The same episode, at another address now.
+    pub fn moved_to(&self, id: i64, url: &str) { let _ = self.c().execute("UPDATE OR IGNORE items SET url=?2 WHERE id=?1", params![id, url]); }
     pub fn set_about(&self, id: i64, date: i64, about: &str) { let _ = self.c().execute("UPDATE items SET date_upload=?2, about=?3 WHERE id=?1", params![id, date, about]); }
     /// What an episode is about, in the words of its makers.
     pub fn about(&self, id: i64) -> String { self.c().query_row("SELECT about FROM items WHERE id=?1", params![id], |r| r.get(0)).unwrap_or_default() }

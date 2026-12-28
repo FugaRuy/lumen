@@ -248,12 +248,45 @@ pub async fn refresh(app: &App, id: i64, details: bool, chapters: bool) -> Resul
     if !chapters { return Ok(Refreshed { new: vec![], total: 0 }); }
     let list = match ready { Some(l) => l, None => msrc::chapters(&src, &m.url).await? };
     if list.is_empty() { bail!("No chapters were found. The site may have changed, or this title has none yet"); }
+    keep_chapters(app, id, m.in_library, &list)
+}
+
+/// Some sites put a code in every address and change it now and then: all chapters were new then, and Lumen had forgotten what you
+/// read. A chapter that's gone from the list, while one with the same number (from the same people) came in at an address nobody
+/// knew, is the same chapter: it gets the new address, and keeps your place and its download.
+fn moved(tx: &rusqlite::Connection, id: i64, list: &[msrc::Chap]) -> Result<()> {
+    let old: Vec<(i64, String, f64, String, String)> = {
+        let mut st = tx.prepare("SELECT id, url, chap_num, uploader, title FROM items WHERE source_id=?1")?;
+        let v = st.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<f64>>(2)?.unwrap_or(-1.0), r.get(3)?, r.get(4)?)))?.filter_map(|x| x.ok()).collect(); v
+    };
+    let now: HashSet<&str> = list.iter().map(|c| c.url.as_str()).collect();
+    let mut gone: Vec<&(i64, String, f64, String, String)> = old.iter().filter(|o| !now.contains(o.1.as_str())).collect();
+    if gone.is_empty() { return Ok(()); }
+    let had: HashSet<&str> = old.iter().map(|o| o.1.as_str()).collect();
+    let fresh: Vec<&msrc::Chap> = list.iter().filter(|c| !had.contains(c.url.as_str())).collect();
+    // Exactly the same first; then the same number, if there's just one of that number on both sides.
+    for exact in [true, false] {
+        for c in &fresh {
+            let name = crate::links::one_line(&c.name);
+            let same = |o: &(i64, String, f64, String, String)| if let (Some(n), true) = (c.number, o.2 >= 0.0) { o.2 == n && (!exact || o.3 == c.scanlator) } else { exact && o.4 == name && o.3 == c.scanlator };
+            let n = gone.iter().filter(|o| same(o)).count();
+            if n == 0 || n > 1 && !exact || !exact && fresh.iter().filter(|x| x.number == c.number).count() > 1 { continue; }
+            let i = gone.iter().position(|o| same(o)).unwrap_or(0);
+            if tx.execute("UPDATE OR IGNORE items SET url=?2 WHERE id=?1", params![gone[i].0, c.url])? > 0 { gone.remove(i); }
+        }
+    }
+    Ok(())
+}
+
+/// The chapters as the site has them now: new ones are added, known ones get their name, those that are gone go.
+fn keep_chapters(app: &App, id: i64, in_library: bool, list: &[msrc::Chap]) -> Result<Refreshed> {
     let first_time = one::<i64>(app, "SELECT COUNT(*) FROM items WHERE source_id=?1", &[&id]).unwrap_or(0) == 0;
-    let mark_new = !first_time && m.in_library;
+    let mark_new = !first_time && in_library;
     let mut new = vec![];
     {
         let c = app.db.conn();
         let tx = c.unchecked_transaction()?;
+        moved(&tx, id, list)?;
         let keep: HashSet<String> = list.iter().map(|x| x.url.clone()).collect();
         for (i, ch) in list.iter().enumerate() {
             let existing: Option<(i64, Option<i64>)> = tx.query_row("SELECT id, source_id FROM items WHERE url=?1", params![ch.url], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
@@ -1524,4 +1557,33 @@ async fn migrate(State(app): State<App>, Json(b): Json<MigrateB>) -> R {
     exec(&app, "INSERT OR IGNORE INTO mcat_items(source_id, cat_id) SELECT ?1, cat_id FROM mcat_items WHERE source_id=?2", &[&new_id, &old.id]);
     if !b.keep_old { set_library(&app, old.id, false, None); }
     Ok(Json(json!({ "id": new_id, "copied": copied })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_chapter_that_moved_is_the_same_one() {
+        let app = crate::test_app();
+        let id = open(&app, "x", "https://m.example/one", "One", "").unwrap();
+        let ch = |url: &str, n: f64, by: &str, name: &str| msrc::Chap { url: format!("https://m.example/{url}"), name: name.into(), number: (n >= 0.0).then_some(n), date: 0, scanlator: by.into() };
+        let rows = || q_rows(&app, "SELECT id, url, watched, position, new_at>0 FROM items WHERE source_id=?1 ORDER BY idx", &[&id], |r| Ok(json!([r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, f64>(3)?, r.get::<_, bool>(4)?])));
+        let first = vec![ch("aa/3", 3.0, "A", "Chapter 3"), ch("aa/2b", 2.0, "B", "Chapter 2"), ch("aa/2", 2.0, "A", "Chapter 2"), ch("aa/1", 1.0, "", "Chapter 1"), ch("aa/x", -1.0, "", "Extra")];
+        assert_eq!(keep_chapters(&app, id, true, &first).unwrap().new.len(), 0);
+        let was = rows();
+        app.db.conn().execute("UPDATE items SET watched=1 WHERE url LIKE '%/1' OR url LIKE '%/2b'", []).unwrap();
+        app.db.conn().execute("UPDATE items SET position=7 WHERE url LIKE '%/x'", []).unwrap();
+        // The whole site has other addresses now, and there's a new chapter.
+        let again = vec![ch("bb/4", 4.0, "A", "Chapter 4"), ch("bb/3", 3.0, "A", "Chapter 3"), ch("bb/2b", 2.0, "B", "Chapter 2"), ch("bb/2", 2.0, "A", "Chapter 2: with a name now"), ch("bb/1", 1.0, "C", "Chapter 1"), ch("bb/x", -1.0, "", "Extra")];
+        let r = keep_chapters(&app, id, true, &again).unwrap();
+        let now = rows();
+        assert_eq!((r.new.len(), now.len()), (1, 6), "{now:?}");
+        assert!(now.iter().all(|x| x[1].as_str().unwrap().contains("/bb/")), "{now:?}");
+        assert_eq!(now[1..].iter().map(|x| x[0].clone()).collect::<Vec<_>>(), was.iter().map(|x| x[0].clone()).collect::<Vec<_>>());
+        assert_eq!(now.iter().map(|x| (x[2].as_i64().unwrap(), x[4].as_bool().unwrap())).collect::<Vec<_>>(), [(0, true), (0, false), (1, false), (1, false), (1, false), (0, false)], "(2 by A counts as read along with 2 by B: versions.rs)");
+        assert_eq!(now[5][3], 7.0);
+        // Nothing moved: nothing changes, and a chapter that was taken away goes.
+        assert_eq!(keep_chapters(&app, id, true, &again[1..]).unwrap().new.len(), 0);
+        assert_eq!(rows().len(), 5);
+    }
 }
