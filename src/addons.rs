@@ -64,7 +64,7 @@ fn has_catalogs(m: &Value) -> bool {
 }
 
 /// Like Stremio: make sure there's always a catalog (Cinemeta) so stream-only addons
-/// such as Torrentio have titles to work with. Called at startup and after adding an addon.
+/// that only have streams have titles to work with. Called at startup and after adding an addon.
 pub async fn ensure_catalog(app: &App) -> Option<String> {
     let addons = app.db.addons();
     let has_subs = addons.iter().any(|a| a.manifest["resources"].as_array().into_iter().flatten()
@@ -174,6 +174,10 @@ pub async fn add(app: &App, url: &str) -> Result<Value> {
 }
 
 /// Does this addon offer `resource` for this type and id?
+/// Is there an add-on that says where to play things from? (Without one there are only titles.)
+pub fn can_play(app: &App) -> bool {
+    app.db.addons().iter().any(|a| a.manifest["resources"].as_array().into_iter().flatten().any(|r| r == "stream" || r["name"] == "stream"))
+}
 pub(crate) fn supports(m: &Value, resource: &str, typ: &str, id: Option<&str>) -> bool {
     let top_types: Vec<String> = m["types"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let top_prefixes = m.get("idPrefixes").and_then(Value::as_array).cloned();
@@ -383,7 +387,7 @@ pub async fn subtitles(app: &App, typ: &str, id: &str) -> Vec<Value> {
     out
 }
 
-/// What a stream's name/description says about it (Torrentio-style text).
+/// What a stream's name/description says about it (as add-ons for torrents write it).
 pub fn attrs(st: &Value) -> Value {
     let text = format!("{} {} {}", s(st, "name"), s(st, "title"), s(st, "description"));
     let low = text.to_lowercase();
@@ -843,11 +847,11 @@ mod tests {
     #[test]
     fn stream_attrs_and_ranking() {
         let set = crate::db::Settings::default();
-        let a = attrs(&json!({ "name": "Torrentio\n1080p", "title": "Show.S01E01.1080p.WEB.x265 Dual Audio\n👤 250 💾 1.4 GB ⚙️ Site\n🇯🇵 / 🇬🇧" }));
+        let a = attrs(&json!({ "name": "Streams\n1080p", "title": "Show.S01E01.1080p.WEB.x265 Dual Audio\n👤 250 💾 1.4 GB ⚙️ Site\n🇯🇵 / 🇬🇧" }));
         assert_eq!(a["res"], 1080); assert_eq!(a["seeders"], 250); assert_eq!(a["dual"], true); assert_eq!(a["eng_dub"], true);
         assert!((a["size_gb"].as_f64().unwrap() - 1.4).abs() < 0.01);
-        let b = attrs(&json!({ "name": "Torrentio\n2160p", "title": "Show.S01E01.2160p.WEB\n👤 900 💾 9 GB" }));
-        let c = attrs(&json!({ "name": "Torrentio\n1080p", "title": "Movie.2024.HDCAM\n👤 5000 💾 800 MB" }));
+        let b = attrs(&json!({ "name": "Streams\n2160p", "title": "Show.S01E01.2160p.WEB\n👤 900 💾 9 GB" }));
+        let c = attrs(&json!({ "name": "Streams\n1080p", "title": "Movie.2024.HDCAM\n👤 5000 💾 800 MB" }));
         assert_eq!(c["cam"], true); assert!((c["size_gb"].as_f64().unwrap() - 0.78).abs() < 0.01);
         assert!(score(&a, &set) > score(&b, &set), "1080p dual audio beats 4K for a 1080p preference");
         assert!(score(&b, &set) > score(&c, &set), "cam is last");

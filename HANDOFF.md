@@ -6,7 +6,7 @@ before touching anything.
 ## What Lumen is
 
 Ruy's personal all-in-one media app, written in Rust. It watches, downloads and keeps
-movies/shows (via Stremio add-ons such as Torrentio), YouTube, YouTube Music, music, podcasts,
+movies/shows (via Stremio add-ons), YouTube, YouTube Music, music, podcasts,
 manga, books and novels, with everything playable offline.
 
 - Repo: `FugaRuy/lumen` (**public** since 23 Dec 2026: never commit anything personal). Pushing to `main` builds the Android app on GitHub Actions.
@@ -107,7 +107,7 @@ second mpv instance with no video.
   - Start a virtual screen: `Xvfb :9 -screen 0 1080x1300x24`
   - Run: `SLINT_SCALE_FACTOR=1 target/debug/lumen-preview --data /tmp/sdata`
   - Drive it with `xdotool`; capture with `import -window root -crop 412x915+0+0`.
-  - Mock Stremio add-on: `/tmp/mockaddon/server.py` on port 7811. It gives Torrentio-style
+  - Mock Stremio add-on: `/tmp/mockaddon/server.py` on port 7811. It gives torrent-style
     sources with direct links, so the sources list can be played locally.
 - CI:
   - Every push to `main` builds Android, except pushes that only change `.md` files. Windows builds only
@@ -119,7 +119,7 @@ second mpv instance with no video.
     blocked; use the REST `gh api` calls.
   - On success the Android job publishes `Lumen.apk` to the `android-latest` release:
     https://github.com/FugaRuy/lumen/releases/tag/android-latest
-- The workspace can't reach youtube.com, Torrentio or OpenSubtitles. YouTube is only tested on
+- The workspace can't reach youtube.com or OpenSubtitles. YouTube is only tested on
   CI, through `LUMEN_LIVE_YT=1 cargo test --lib yt::tests::live_youtube` (`YT-LIVE` lines).
   GitHub's machines get YouTube's robot check when actually playing, so playback can't be
   checked on the emulator. Only Ruy's phone shows real playback.
@@ -135,11 +135,10 @@ All of this is pushed.
      and when the player closes.
    - mpv volume is forced to 100 so the phone's volume rules.
    - Volume keys were never swallowed (Slint leaves them unhandled).
-2. **Sources (add-ons)** is its own top-level Settings page. It has one-tap Torrentio
-   (`https://torrentio.strem.fun/manifest.json`), "Paste a link" (reads the clipboard) and
+2. **Sources (add-ons)** is its own top-level Settings page. It has "Paste a link" (reads the clipboard) and
    "Type a link". Add a link and links shared to Lumen also accept `manifest.json` and
-   `stremio://` links. **Needs Ruy to confirm adding Torrentio works on his network.** Belgian
-   providers may block it; if so, the error text will say so.
+   `stremio://` links. Belgian providers may block some; if so, the error text
+   will say so. (No add-on for torrents is named or linked anywhere in Lumen: he adds those himself.)
 3. **YouTube and YouTube Music playback goes through the engine** (40810c2).
    - Before, mpv got "loading failed" on the phone when it opened googlevideo links itself.
    - Now `/stream/yt/{random token}` fetches the file in 4 MB ranges with the engine's own HTTP
@@ -151,7 +150,7 @@ All of this is pushed.
      filter chips (All, 4K, 1080p, 720p, SD, Dual audio). "Best match" is what Play picks.
    - Tapping an episode opens a sheet with that episode's sources; a downloaded episode just
      plays.
-   - With no source add-on, the page shows "Add Torrentio".
+   - With no source add-on, the page shows "Add an add-on".
 5. **Settings split into categories:** Playback, Sources, Stream quality, Subtitles, Downloads
    (with Storage), YouTube, Music, Reading, Accounts & sync, Appearance, Advanced (Torrents,
    Speed limits, Tools), About.
@@ -507,7 +506,7 @@ multimedia app requirements, Chromium's `CodecNeedsFlushWorkaround`.
 ## Known problems and open work
 
 - His report of slow scrolling (24 Dec, 19:58) is worked on in the second APK; wait for what he says about it.
-- Not confirmed on his phone: night downloads, shaking, sharing a report, PDFs, music home, gestures and brightness, adding Torrentio, a real VPN.
+- Not confirmed on his phone: night downloads, shaking, sharing a report, PDFs, music home, gestures and brightness, a real VPN.
 - GitHub's machines get YouTube's robot check in the emulator, so real playback only shows on his phone.
 - `LUMEN_VERSION_CODE` is probably always 1 (the checkout on GitHub has no history).
 - Followed sites without a feed still use yt-dlp for checks, only while the app is open.

@@ -21,7 +21,7 @@ export struct Episode {
 export struct SrcItem {
     quality: string,      // "4K", "1080p", "720p", "SD", "?"
     name: string,         // the release name
-    info: string,         // "12.4 GB · 230 seeders · ThePirateBay · Torrentio"
+    info: string,         // "12.4 GB · 230 seeders · where it's from"
     tags: string,         // "HDR · HEVC · Dual audio"
     best: bool,           // what Play would pick
     warn: bool,           // a cam copy or no seeders
@@ -100,7 +100,7 @@ export global DetailState {
     callback play-source(int);
     callback download-source(int);
     callback pick-src-filter(int);
-    callback add-torrentio();
+    callback add-source();
     callback episode-sources(int);
     callback close-sheet();
 }
@@ -179,8 +179,8 @@ component SourceList inherits VerticalLayout {
         padding-top: 8px;
         padding-bottom: 8px;
         spacing: 12px;
-        Label { text: "No torrent sources set up yet. Sources come from add-ons such as Torrentio. Add it to see every torrent for movies and episodes."; color: Theme.on-surface-variant; font-size: Type.body-medium; wrap: word-wrap; }
-        HorizontalLayout { alignment: start; FilledButton { text: "Add Torrentio"; icon: Icons.extension; clicked => { DetailState.add-torrentio(); } } }
+        Label { text: "Lumen knows this one, but not yet where to play it from. That comes from add-ons: paste the link of one you use."; color: Theme.on-surface-variant; font-size: Type.body-medium; wrap: word-wrap; }
+        HorizontalLayout { alignment: start; FilledButton { text: "Add an add-on"; icon: Icons.extension; clicked => { DetailState.add-source(); } } }
     }
     if DetailState.src-more != "": Rectangle {
         height: 48px;

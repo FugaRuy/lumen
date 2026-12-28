@@ -127,6 +127,7 @@ fn add(ui: &AppWindow) {
 /// What was open underneath shows the new source.
 fn refresh(ui: &AppWindow) {
     crate::settings::reload(ui.as_weak());
+    crate::discover::look_again(ui);
     if ui.get_tab() == crate::TAB_READ { crate::read::refresh(ui); }
     if ui.get_tab() == crate::TAB_WATCH { crate::watch::refresh(ui.as_weak()); }
 }

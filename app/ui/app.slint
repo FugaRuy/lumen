@@ -69,9 +69,9 @@ component WatchTab inherits Rectangle {
         if root.shelves.length == 0 && root.popular.length == 0 && !root.has-hero && !root.loading: EmptyState {
             vertical-stretch: 1;
             icon: Icons.movie;
-            title: "Nothing to watch yet";
-            body: "Movies, shows, anime and podcasts you add or start show up here.";
-            action: "Search"; clicked => { root.search(); }
+            title: Net.off ? "No downloaded videos" : "Nothing to watch yet";
+            body: Net.off ? "What you download can be watched without internet." : "Movies, shows, anime and podcasts you add or start show up here.";
+            action: Net.off ? "" : "Search"; clicked => { root.search(); }
         }
         if root.shelves.length > 0 || root.popular.length > 0 || root.has-hero: Scroller {
             place: "watch";

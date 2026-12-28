@@ -687,6 +687,7 @@ fn dead(st: &Value) -> bool { st["url"].as_str().is_some_and(|u| DEAD.lock().ite
 /// Finds the best stream (your preferred quality and size), adds it and plays it.
 pub fn play_best(ui: &AppWindow, typ: String, vid: String, title: String) {
     let Some(engine) = engine() else { return };
+    if nowhere(ui, &engine) { return; }
     let turn = crate::player::show_loading(ui, false, &title, "Finding the best stream…");
     let w = ui.as_weak();
     crate::rt().spawn(async move {
@@ -701,7 +702,7 @@ pub fn play_best(ui: &AppWindow, typ: String, vid: String, title: String) {
         // one is asked as well, and the first that answers is played.
         let mut few: std::collections::VecDeque<Value> = streams.into_iter().filter(good).take(5).collect();
         if few.is_empty() {
-            let msg = match r { Err(e) => format!("Couldn't look for streams: {e}"), Ok(_) if streams_dead => "The links for this don't work any more, and there's no other one right now. Try again later, or look under Sources on its page.".into(), Ok(_) => "No playable stream found for this.".into() };
+            let msg = match r { Err(e) => format!("Couldn't look for streams: {e}"), Ok(_) if streams_dead => "The links for this don't work any more, and there's no other one right now. Try again later, or look under Sources on its page.".into(), Ok(_) => "None of your add-ons has a source for this right now.".into() };
             crate::player::fail_turn(w, msg, turn);
             return;
         }
@@ -774,8 +775,15 @@ pub fn download(ui: &AppWindow, n: Option<usize>) {
     }
     fetch(ui, n, vec![]);
 }
+/// Nothing that says where to play or download from: says so, instead of looking for what can't be found.
+fn nowhere(ui: &AppWindow, engine: &lumen::Embedded) -> bool {
+    if lumen::addons::can_play(&engine.app) { return false; }
+    crate::toast_with(ui.as_weak(), "Lumen doesn't know yet where to get this from. That takes an add-on".into(), "Add", |ui| crate::connect::open(ui, ""));
+    true
+}
 fn fetch(ui: &AppWindow, n: Option<usize>, episodes: Vec<String>) {
     let Some(engine) = engine() else { return };
+    if nowhere(ui, &engine) { return; }
     let Some((typ, id, body, label)) = crate::detail::with_title(|t| {
         if !episodes.is_empty() { return (t.typ.clone(), t.id.clone(), json!({ "episodes": episodes }), format!("{} episode{}", episodes.len(), if episodes.len() == 1 { "" } else { "s" })); }
         match n {
@@ -897,13 +905,11 @@ struct Src {
 
 thread_local! { static SRC: RefCell<Src> = RefCell::new(Src::default()); }
 
-pub const TORRENTIO: &str = "https://torrentio.strem.fun/manifest.json";
-
 fn quality(res: i64) -> &'static str {
     match res { r if r >= 2160 => "4K", 1440 => "1440p", 1080 => "1080p", 720 => "720p", r if r > 0 => "SD", _ => "?" }
 }
 
-/// The release name: the first line of the stream's title (Torrentio puts the file name there).
+/// The release name: the first line of the stream's title (add-ons for torrents put the file name there).
 fn release_name(st: &Value) -> String {
     let t = st["title"].as_str().or(st["description"].as_str()).unwrap_or("");
     let first = t.lines().map(str::trim).find(|l| !l.is_empty() && !l.contains('👤') && !l.contains('💾')).unwrap_or("");
@@ -1032,10 +1038,7 @@ fn load_sources(ui: &AppWindow, typ: String, vid: String, name: String, label: S
         };
         let streams: Vec<Value> = streams.into_iter().filter(|s| s["kind"] != "external").collect();
         // no add-on that gives streams at all?
-        let no_addon = streams.is_empty() && errors.is_empty() && r.is_ok() && {
-            let a = engine.call("GET", "/api/addons", None).await.unwrap_or(json!([]));
-            !a.as_array().into_iter().flatten().any(|x| x["resources"].as_array().is_some_and(|r| r.iter().any(|y| y == "stream")))
-        };
+        let no_addon = streams.is_empty() && !lumen::addons::can_play(&engine.app);
         let _ = w.upgrade_in_event_loop(move |ui| {
             if SRC.with(|s| s.borrow().n) != n { return; }
             let ds = ui.global::<DetailState>();
@@ -1138,29 +1141,11 @@ pub fn pick_src_filter(ui: &AppWindow, i: i32) {
     show_sources(ui);
 }
 
-/// Adds the Torrentio add-on, then looks again.
-pub fn add_torrentio(ui: &AppWindow) {
-    let Some(engine) = engine() else { return };
-    ui.global::<DetailState>().set_src_state("loading".into());
-    let w = ui.as_weak();
-    crate::rt().spawn(async move {
-        let r = engine.call("POST", "/api/addons", Some(json!({ "url": TORRENTIO }))).await;
-        let w2 = w.clone();
-        let _ = slint::invoke_from_event_loop(move || {
-            let Some(ui) = w2.upgrade() else { return };
-            match r {
-                Ok(_) => {
-                    let (typ, vid, name, label) = SRC.with(|s| { let s = s.borrow(); (s.typ.clone(), s.vid.clone(), s.name.clone(), s.label.clone()) });
-                    load_sources(&ui, typ, vid, name, label);
-                }
-                Err(e) => {
-                    let ds = ui.global::<DetailState>();
-                    ds.set_src_state("error".into());
-                    ds.set_src_note(format!("Couldn't add Torrentio: {e}").into());
-                }
-            }
-        });
-    });
+/// An add-on was added: the page that had no sources looks again.
+pub fn look_again(ui: &AppWindow) {
+    if !matches!(ui.global::<DetailState>().get_src_state().as_str(), "no-addon" | "empty" | "error") { return; }
+    let (typ, vid, name, label) = SRC.with(|s| { let s = s.borrow(); (s.typ.clone(), s.vid.clone(), s.name.clone(), s.label.clone()) });
+    if !vid.is_empty() { load_sources(ui, typ, vid, name, label); }
 }
 
 /// An episode was tapped: play it if it's downloaded, else show its sources.

@@ -27,12 +27,12 @@ class A(http.server.BaseHTTPRequestHandler):
     def log_message(s,*a): pass
     def do_GET(s):
         p=unquote(s.path); print(p,flush=True)
-        if p=='/manifest.json': b={"id":"t.tor","name":"Torrentio","version":"1.0.0","description":"","resources":["meta","stream"],"types":["movie","series"],"idPrefixes":["tq"],"catalogs":[]}
+        if p=='/manifest.json': b={"id":"t.tor","name":"Streams","version":"1.0.0","description":"","resources":["meta","stream"],"types":["movie","series"],"idPrefixes":["tq"],"catalogs":[]}
         elif p.startswith('/meta'): b={"meta":{"id":"tq1","type":"series","name":"Test Show","poster":"","description":"A made-up show.","videos":[{"id":f"tq1:1:{n}","season":1,"episode":n,"title":f"Part {n}","released":"2025-02-01T00:00:00.000Z"} for n in (1,2,3)]}}
         elif p.startswith('/stream'):
             e=int(p.split(':')[2].split('.')[0]); i=[k for k,f in enumerate(files) if f.startswith(f'Test.Show.S01E0{e}')][0]
-            b={"streams":[{"name":"Torrentio\n1080p","title":f"{N}\n{files[i]}\n👤 25 💾 0.1 GB ⚙️ Site","infoHash":H,"fileIdx":i,"sources":["tracker:http://127.0.0.1:6970/announce"],"behaviorHints":{"filename":files[i]}},
-                {"name":"Torrentio\n2160p","title":f"Dead.Show.2160p\n👤 1 💾 9 GB ⚙️ Site","infoHash":"f"*40,"fileIdx":0,"sources":["tracker:http://127.0.0.1:6970/announce"]}]}
+            b={"streams":[{"name":"Streams\n1080p","title":f"{N}\n{files[i]}\n👤 25 💾 0.1 GB ⚙️ Site","infoHash":H,"fileIdx":i,"sources":["tracker:http://127.0.0.1:6970/announce"],"behaviorHints":{"filename":files[i]}},
+                {"name":"Streams\n2160p","title":f"Dead.Show.2160p\n👤 1 💾 9 GB ⚙️ Site","infoHash":"f"*40,"fileIdx":0,"sources":["tracker:http://127.0.0.1:6970/announce"]}]}
         else: s.send_response(404); s.end_headers(); return
         b=json.dumps(b).encode(); s.send_response(200); s.send_header('content-length',str(len(b))); s.end_headers(); s.wfile.write(b)
 rate=sys.argv[1] if len(sys.argv)>1 else '0'

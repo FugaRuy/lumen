@@ -573,7 +573,7 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ds.on_pick_src_filter(move |i| { if let Some(ui) = w.upgrade() { crate::discover::pick_src_filter(&ui, i); } });
     let w = ui.as_weak();
-    ds.on_add_torrentio(move || { if let Some(ui) = w.upgrade() { crate::discover::add_torrentio(&ui); } });
+    ds.on_add_source(move || { if let Some(ui) = w.upgrade() { crate::connect::open(&ui, ""); } });
     let w = ui.as_weak();
     ds.on_episode_sources(move |n| { if let Some(ui) = w.upgrade() { crate::discover::episode_sources(&ui, n as usize); } });
     let w = ui.as_weak();

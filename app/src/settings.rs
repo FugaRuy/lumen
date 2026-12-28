@@ -185,7 +185,7 @@ const ALSO: &[(&str, &str)] = &[
     ("killswitch", "kill switch ip address hide"), ("seed_mode", "seed seeding upload ratio"), ("ul_limit_kb", "seed upload"), ("music_format", "mp3 flac opus audio quality"), ("music_goes_on", "autoplay radio similar"),
     ("yt_autoplay", "next video"), ("calm_titles", "clickbait thumbnails"), ("remember_searches", "history"), ("backup-now", "export save"), ("backup-restore", "import"), ("manga-mihon", "tachiyomi import"), ("podcasts-out", "export"),
     ("notify_closed", "background"), ("notify_done", "ready complete message background"), ("page:track-trakt", "scrobble history"), ("page:track-anilist", "scrobble anime list"), ("page:track-mal", "scrobble anime list"),
-    ("connect", "repository extension store link url manga site feed rss"), ("space-open", "hidden secret code lock vault"), ("addons", "stremio torrentio plugins extensions"), ("reading", "books mihon extensions"), ("own", "folder import local usb"), ("storage", "space memory free clear cache"), ("tools", "update downloader"), ("backup", "export import"), ("about", "version number licence"), ("tester", "test broken doesn't work"),
+    ("connect", "repository extension store link url manga site feed rss"), ("space-open", "hidden secret code lock vault"), ("addons", "stremio plugins extensions"), ("reading", "books mihon extensions"), ("own", "folder import local usb"), ("storage", "space memory free clear cache"), ("tools", "update downloader"), ("backup", "export import"), ("about", "version number licence"), ("tester", "test broken doesn't work"),
 ];
 /// What fits the words you typed, each under the name of its page. They work right there.
 fn find(ic: &crate::Icons) -> Vec<SetRow> {
@@ -304,9 +304,6 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
         }
         "addons" => {
             v.push(SetRow { icon: ic.get_add(), ..r("connect", "big", "Add an add-on", "Paste its link: Lumen sees what it is") });
-            if !addon_list.iter().any(|a| a["name"] == "Torrentio" || a["url"].as_str().is_some_and(|u| u.contains("torrentio"))) {
-                v.push(action("add-torrentio", "Torrentio", "Torrents for movies, shows and anime", "Add", false));
-            }
             if addon_list.is_empty() { v.push(empty(ic.get_extension_fill(), "No add-ons yet", "They bring movies and shows, their details and subtitles.")); } else { v.push(header("Your add-ons")); }
             if !addon_list.is_empty() { v.push(action("test-addons", "Do they work?", "Tests each one and says how fast it is, or why it doesn't work", "Test", false)); }
             for a in &addon_list {
@@ -691,16 +688,6 @@ pub fn wire(ui: &AppWindow) {
         }
         match k.as_str() {
             "test-addons" => { crate::tester::open(&ui); }
-            "add-torrentio" => {
-                ui.global::<SettingsState>().set_busy(true);
-                crate::rt().spawn(async move {
-                    match engine.call("POST", "/api/addons", Some(json!({ "url": crate::discover::TORRENTIO }))).await {
-                        Ok(_) => crate::toast(w.clone(), "Added Torrentio. Movies and episodes now list their torrents".into()),
-                        Err(e) => crate::toast(w.clone(), format!("Couldn't add it: {e}")),
-                    }
-                    reload(w);
-                });
-            }
             "vpn-check" => {
                 ui.global::<SettingsState>().set_busy(true);
                 crate::rt().spawn(async move {
