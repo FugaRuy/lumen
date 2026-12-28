@@ -27,6 +27,7 @@ def pace(n):
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(s,*a): pass
     def out(s,b,c=200,t='application/json',h={}):
+        if c==200 and len(b)>800 and ('json' in t or 'text' in t or 'html' in t) and 'gzip' in (s.headers.get('accept-encoding') or ''): b=__import__('gzip').compress(b,6); h={**h,'content-encoding':'gzip'}  # (as the real one does)
         s.send_response(c); s.send_header('content-type',t); s.send_header('content-length',str(len(b)))
         for k,v in h.items(): s.send_header(k,v)
         s.end_headers()

@@ -92,7 +92,17 @@ impl Surface {
         if small { self.small_one(ui); }
         let into = self.small.as_ref().filter(|_| small).map(|s| (s.fb.0.get() as i32, s.size));
         let (Some(r), gl) = (&self.renderer, &self.gl) else { return };
-        let skip = std::env::var("LUMEN_NO_VIDEO_DRAW").is_ok() || small && into.is_none();
+        let blank = crate::player::blank();
+        let skip = std::env::var("LUMEN_NO_VIDEO_DRAW").is_ok() || small && into.is_none() || blank;
+        if blank && !(small && into.is_none()) {
+            // Nothing of the new one yet. mpv keeps showing the last picture of the one before for a moment: a film that was
+            // loading had a YouTube video behind it.
+            gl.bind_framebuffer(glow::FRAMEBUFFER, NonZeroU32::new(into.map_or(prev_fb, |i| i.0) as u32).map(glow::NativeFramebuffer));
+            gl.disable(glow::SCISSOR_TEST);
+            gl.color_mask(true, true, true, true);
+            gl.clear_color(0.0, 0.0, 0.0, 1.0);
+            gl.clear(glow::COLOR_BUFFER_BIT);
+        }
         if !skip {
             // Hand mpv a clean state: whatever Slint drew last (clipping, blending, stencil) must not leak in.
             gl.bind_vertex_array(None);

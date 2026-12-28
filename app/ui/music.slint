@@ -299,7 +299,7 @@ component Bars inherits Rectangle {
     for i in 4: Rectangle {
         x: i * 5px;
         width: 3px;
-        height: NowState.playing ? 4px + 12px * abs(sin((NowState.beat * (41 + i * 17) + i * 67) * 1deg)) : 3px;
+        height: NowState.playing && !NowState.loading ? 4px + 12px * abs(sin((NowState.beat * (41 + i * 17) + i * 67) * 1deg)) : 3px;
         y: parent.height - self.height;
         border-radius: 1.5px;
         background: root.ink;
@@ -1288,7 +1288,9 @@ export component MiniPlayer inherits Rectangle {
             }
         }
         Rectangle { x: 0; y: parent.height - 3px; height: 3px; background: NowState.tint-ink.with-alpha(0.18); }
-        Rectangle { x: 0; y: parent.height - 3px; height: 3px; width: parent.width * (NowState.duration > 0 ? min(1, NowState.position / NowState.duration) : 0); background: NowState.tint-bright; }
+        // (tapped, and not there yet: that's what it says)
+        if NowState.loading: LinearProgress { x: 0; y: parent.height - 3px; width: parent.width; height: 3px; track: transparent; ink: NowState.tint-bright; }
+        if !NowState.loading: Rectangle { x: 0; y: parent.height - 3px; height: 3px; width: parent.width * (NowState.duration > 0 ? min(1, NowState.position / NowState.duration) : 0); background: NowState.tint-bright; }
     }
 }
 

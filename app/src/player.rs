@@ -97,6 +97,8 @@ thread_local! {
 const SPEEDS: [f64; 8] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
 
 pub fn mpv() -> Option<Arc<Mpv>> { MPV.get().cloned() }
+/// Something is about to play, and its first picture isn't there yet.
+pub fn blank() -> bool { NOW.lock().as_ref().is_none_or(|n| !n.loaded) }
 pub fn playing_id() -> Option<i64> { NOW.lock().as_ref().map(|n| n.id) }
 fn jumped() { *JUMPED.lock() = Some(Instant::now()); }
 /// The last item that was opened (for "Try again").
