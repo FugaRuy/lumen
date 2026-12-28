@@ -737,3 +737,25 @@ What each round was about, what it changed, and what to know when you touch it a
 - Manga by more groups: `src/versions.rs`, column `items.twin`. Choosing several: `read::choose`, `choose_manga`, `ChosenTop`, `ChosenBar`.
 - Slider: `bar-held`, `of` (see `tests/ui/slider_held.py`); a jump while the size changes: `LATER`, `going_to`.
 
+## 28 Dec: rounds 87 to 100 (version after 114)
+- **Books**: `how_long_a_book_still_is`; notes are kept with Back; whole words in Find. **Audiobooks**: what's left of all parts, a bit back
+  after a break.
+- **Storage** says the same everywhere (`space.rs`, `export::here`); a full phone: `torrent::NO_ROOM`, `look_for_room`, `jobs::LOW`.
+- **Also in** (`Elsewhere`/`AlsoIn` in `components.slint`, `past::elsewhere`, `youtube::find`): the strip at the bottom of every search. It has
+  to be solid behind its buttons. YouTube links: `yt::place`, `is_page`, `go_to`. A `%` or `_` in a search is just a sign: `db::like` + ESCAPE.
+- **Torrents**: every torrent has a folder of its own (`folder_for`, `others_in`); names: `clean_name`, `season_in`, `numbered`; `.torrent`
+  files: `as_text`, `magnet_of`, `addlink::file`; one change to a torrent at a time (`torrent::turn`); failed or searching ones in Downloads
+  (`loose`, `once_more`, `never_mind`). Test with `tests/torrents_mock.py` and `tests/torrents.py`.
+- **Backups**: `Settings::read` takes settings one by one, so one odd value doesn't reset the rest. Test `from_the_first_version`.
+- **Speed**: `page_rows` in `manga.rs` is shared, not copied; app settings are kept in memory (`KEPT`). Check: `tests/ui/open_big.py`.
+- **Readable**: `tests/ui/contrast.py` measures every word on 35 pages. Slint can't talk to TalkBack on Android yet.
+- **Errors**: `again::why` (date of the phone, certificate), `words::clear`, `probe::plain`. Check: `tests/what_it_says.py`.
+- **Killed in the middle**: everything that's written goes through `lumen::write_whole`. Checks: `tests/killed.py`, `tests/killed_restoring.py`.
+- **Android**: `READ_MEDIA_VISUAL_USER_SELECTED` (`May::Some`), `Sys.copyLast`, `Playback.post`. In the emulator test a file from "another app"
+  is a `file://` out of Lumen's own media folder.
+- **Security**: `again::UpTo` puts a maximum on every answer (`up_to`, `text_up_to`, `json_up_to`); `reader::ONE_FILE`; `Sys.key` marks Lumen's
+  own notifications (`debug.lumen.open` lets the emulator test in). `msrc::site_of`: neighbours on co.uk or github.io are different sites.
+  Known and left as it is: a Chromecast's own certificate can't be checked (`AsItComes`), `http://` sources are allowed, and add-on links
+  with a key in them are part of a backup (the page says so).
+- **One of each**: `lumen::words::enc` for words in an address, `words::some` ("3 songs"), `crate::engine()` in the app (`start_engine` starts it).
+
