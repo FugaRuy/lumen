@@ -42,7 +42,7 @@ struct Looked { bytes: bytes::Bytes, name: String, files: Vec<(usize, String, u6
 
 fn session(app: &App) -> Result<Arc<Session>> {
     current(app).ok_or_else(|| {
-        anyhow!(app.torrents.start_error.lock().clone().unwrap_or_else(|| "Torrent engine is starting…".into()))
+        anyhow!(app.torrents.start_error.lock().clone().unwrap_or_else(|| "Torrents are still starting. Try again in a few seconds".into()))
     })
 }
 
@@ -51,15 +51,16 @@ pub fn torrent_dir(app: &App) -> PathBuf {
     if s.torrent_dir.trim().is_empty() { PathBuf::from(&s.media_dir).join("Torrents") } else { PathBuf::from(s.torrent_dir.trim()) }
 }
 
+pub const NO_VPN: &str = "Torrents only play with your VPN on, and it isn't connected. Connect it and try again";
 fn kill_switch_blocks(app: &App) -> Option<String> {
     let s = app.settings();
     if s.killswitch && protect::adapter_up(&s.vpn_adapter).is_none() {
         Some(if s.vpn_adapter.is_empty() {
-            "Kill switch is on but no VPN adapter is chosen (Torrents → Protection).".into()
+            "Torrents only run with a VPN, and none is chosen. Settings → Advanced → Torrents".into()
         } else if s.vpn_adapter == protect::AUTO {
             "Torrents only run with a VPN, and none is connected. Connect it and try again.".into()
         } else {
-            format!("Blocked by kill switch: your VPN ({}) is not connected.", s.vpn_adapter)
+            format!("Torrents only run with your VPN ({}), and it isn't connected", s.vpn_adapter)
         })
     } else {
         None
@@ -266,7 +267,7 @@ fn parse_hash(h: &str) -> Result<Id20> {
 }
 
 fn handle(app: &App, hash: &str) -> Result<Arc<librqbit::ManagedTorrent>> {
-    session(app)?.get(TorrentIdOrHash::Hash(parse_hash(hash)?)).ok_or_else(|| anyhow!("Torrent not found"))
+    session(app)?.get(TorrentIdOrHash::Hash(parse_hash(hash)?)).ok_or_else(|| anyhow!("That torrent isn't in Lumen any more"))
 }
 
 /// The names of the files in a torrent you have, in its own order.
@@ -292,7 +293,7 @@ pub async fn inspect(app: &App, magnet_or_url: Option<String>, file_b64: Option<
             let is_hash = u.len() == 40 && u.chars().all(|c| c.is_ascii_hexdigit());
             let u = if is_hash { format!("magnet:?xt=urn:btih:{u}") } else { u };
             if !(u.starts_with("magnet:") || u.starts_with("http://") || u.starts_with("https://")) {
-                bail!("Paste a magnet link, a link to a .torrent file, or upload a .torrent file");
+                bail!("Paste a magnet link or a link to a .torrent file");
             }
             AddTorrent::from_url(u)
         }
@@ -418,6 +419,8 @@ fn in_words(e: &str) -> String {
     if l.contains("not a valid magnet") { return "That magnet link isn't whole. Copy all of it and try again".into(); }
     if l.contains("path traversal") { return "This torrent wants to put files outside its own folder. That's never right, so Lumen doesn't open it".into(); }
     if l.contains("error decoding torrent") { return "What's behind that link isn't a .torrent file. Open its page in your browser: maybe you have to sign in there, or the link is old".into(); }
+    if let Some(r) = crate::again::reason(&l) { return r.into(); }
+    if l.contains(" returned ") || l.contains("reading response body") { return crate::probe::plain(e); }
     if l.contains("downloading torrent metadata") { return "Couldn't get that .torrent file: its site doesn't answer".into(); }
     crate::words::clear(e)
 }
@@ -509,7 +512,7 @@ fn taken(p: &Path) -> u64 {
 /// source id and the first playable item.
 pub async fn add(app: &App, hash: &str, wanted: Vec<usize>, watch: bool) -> Result<Value> {
     let Looked { bytes, name, files, peers, from } = app.torrents.pending.lock().get(hash).cloned()
-        .ok_or_else(|| anyhow!("Look the torrent up again first"))?;
+        .ok_or_else(|| anyhow!("That was looked up too long ago. Open the link once more"))?;
     let sess = session(app)?;
     let s = app.settings();
 
@@ -537,7 +540,7 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>, watch: bool) -> Resu
     chosen.sort();
     chosen.dedup();
     if chosen.is_empty() {
-        bail!("No files selected (risky files are blocked by your protection settings)");
+        bail!("Pick at least one file. Programs aren't downloaded");
     }
 
     let folder = folder_for(app, hash, &name);

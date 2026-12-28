@@ -215,7 +215,7 @@ async fn anilist(app: &App, query: &str, vars: Value) -> Result<Value> {
         if code.as_u16() == 401 || e["status"].as_i64() == Some(401) { disconnect_with(app, "anilist", "AniList signed you out. Press Connect again"); }
         bail!("AniList: {}", e["message"].as_str().unwrap_or("error"));
     }
-    if !code.is_success() { bail!("AniList answered {code}"); }
+    if !code.is_success() { bail!("AniList doesn't work right now ({code}). Try again later"); }
     Ok(v["data"].clone())
 }
 
@@ -293,7 +293,7 @@ async fn trakt_req(app: &App, method: reqwest::Method, path: &str, body: Option<
     let r = rq.send().await.context("Couldn't reach Trakt")?;
     let st = r.status();
     if st.as_u16() == 401 { disconnect_with(app, "trakt", "Trakt signed you out. Press Connect again"); bail!("Trakt signed you out"); }
-    if !st.is_success() { bail!("Trakt answered {st}"); }
+    if !st.is_success() { bail!("Trakt doesn't work right now ({st}). Try again later"); }
     Ok(r.json().await.unwrap_or_default())
 }
 async fn trakt_get(app: &App, path: &str) -> Result<Value> { trakt_req(app, reqwest::Method::GET, path, None).await }

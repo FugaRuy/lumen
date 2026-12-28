@@ -32,6 +32,17 @@ async fn get(url: &str, login: Option<(&str, &str)>) -> Result<Got> {
 fn found(kind: &str, tab: i32, name: &str, about: String, url: &str) -> Value { json!({ "kind": kind, "tab": tab, "name": name, "about": about, "url": url }) }
 fn plural(n: usize, one: &str, many: &str) -> String { if n == 1 { format!("1 {one}") } else { format!("{n} {many}") } }
 
+/// A site that answers with a number instead of a page.
+fn refused(host: &str, status: u16) -> String {
+    match status {
+        404 | 410 => format!("{host} has nothing at that address ({status}). Is the whole link there?"),
+        401 | 403 => format!("{host} refuses ({status}). Maybe you have to sign in there, or it doesn't let apps in"),
+        429 => format!("{host} wants a pause (429). Try again in a few minutes"),
+        500.. => format!("{host} has a problem of its own ({status}). Try again later"),
+        _ => format!("{host} answered with error {status}. Check the address"),
+    }
+}
+
 /// What a link is. Nothing is added yet.
 pub async fn look(app: &App, link: &str) -> Result<Value> {
     let mut link = link.trim().to_string();
@@ -77,7 +88,7 @@ fn understand<'a>(app: &'a App, link: &'a str, g: Got, depth: u8) -> std::pin::P
         if g.status == 401 { let mut v = found("catalog", 3, &host, "A private catalog: it asks for your name and password".into(), link); v["login"] = json!(true); return Ok(v); }
         let xml = g.kind.contains("xml") || g.text().starts_with("<?xml") || g.text().starts_with("<feed") || g.text().starts_with("<rss");
         let html = !xml && (g.kind.contains("html") || g.first() == b'<');
-        if g.status >= 400 && !html { bail!("{host} answered with error {}. Check the address", g.status); }
+        if g.status >= 400 && !html { bail!(refused(&host, g.status)); }
         if g.first() == b'{' || g.first() == b'[' { if let Ok(j) = serde_json::from_slice::<Value>(g.text().as_bytes()) { return json_source(app, link, &g, j).await; } }
         if xml { return feed(app, link, &g).await; }
         if html { return page(app, link, &g, depth).await; }
@@ -234,7 +245,7 @@ async fn page(app: &App, link: &str, g: &Got, depth: u8) -> Result<Value> {
             if x.status < 400 && x.text().contains("<feed") { if let Ok(v) = feed(app, &u, &x).await { return Ok(v); } }
         }
     }
-    if g.status >= 400 { bail!("{host} answered with error {}. Check the address", g.status); }
+    if g.status >= 400 { bail!(refused(&host, g.status)); }
     bail!("{host} is an ordinary website: it has no catalog, feed or add-on for apps, and it isn't built like the manga sites Lumen knows. If somebody made a source for it (for Mihon, or an add-on for Stremio), paste the link of that instead")
 }
 

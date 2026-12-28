@@ -27,7 +27,7 @@ pub(crate) async fn run_json(app: &App, args: &[String]) -> Result<Value> {
     c.args(args);
     let out = tokio::time::timeout(Duration::from_secs(240), c.output())
         .await
-        .map_err(|_| anyhow!("Timed out looking this up"))?
+        .map_err(|_| anyhow!("That took too long to look up. Try again"))?
         .map_err(|e| anyhow!("Couldn't start yt-dlp ({e}). See Settings → Advanced → yt-dlp."))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let line = stdout.lines().rev().find(|l| l.trim_start().starts_with('{'));
@@ -37,7 +37,7 @@ pub(crate) async fn run_json(app: &App, args: &[String]) -> Result<Value> {
             let err = String::from_utf8_lossy(&out.stderr);
             let msg = err.lines().filter(|l| l.contains("ERROR")).next_back().unwrap_or(err.trim());
             let msg = msg.replace("ERROR: ", "");
-            if msg.trim().is_empty() { bail!("yt-dlp couldn't read that (exit code {})", out.status.code().unwrap_or(-1)); }
+            if msg.trim().is_empty() { bail!("Lumen couldn't get anything from that link"); }
             bail!("{}", friendly(&msg.chars().take(400).collect::<String>()))
         }
     }
@@ -177,7 +177,7 @@ pub async fn probe(app: &App, url: &str, limit: Option<u32>) -> Result<Probe> {
             entries: vec![e],
         });
     }
-    bail!("Could not read that channel")
+    bail!("Couldn't read that channel")
 }
 
 /// Does this address give sound or picture straight away, and not a page?
@@ -200,7 +200,7 @@ pub async fn resolve(app: &App, url: &str, audio: bool) -> Result<String> {
     c.args(["--no-warnings", "--ignore-config", "--no-playlist", "-g", "-f", fmt, url]);
     let out = tokio::time::timeout(Duration::from_secs(90), c.output())
         .await
-        .map_err(|_| anyhow!("Timed out getting the stream"))?
+        .map_err(|_| anyhow!("That took too long to answer. Try again"))?
         .map_err(|e| anyhow!("Couldn't start yt-dlp ({e}). See Settings → Advanced → yt-dlp."))?;
     let text = String::from_utf8_lossy(&out.stdout);
     match text.lines().find(|l| l.starts_with("http")) {
@@ -282,7 +282,7 @@ pub async fn subtitles(app: &App, it: &crate::db::Item) -> Result<Vec<Value>> {
     if !it.url.starts_with("http") { return Ok(vec![]); }
     let mut c = app.ytdlp();
     c.args(["--no-warnings", "--ignore-config", "--no-playlist", "--skip-download", "-J", &crate::music::stream_target(&it.url)]);
-    let out = tokio::time::timeout(Duration::from_secs(60), c.output()).await.map_err(|_| anyhow!("Timed out"))??;
+    let out = tokio::time::timeout(Duration::from_secs(60), c.output()).await.map_err(|_| anyhow!("That took too long. Try again"))??;
     let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| anyhow!("No subtitle list"))?;
     let want: Vec<String> = app.settings().sub_langs.split(',').map(|x| x.trim().trim_end_matches(".*").to_lowercase()).filter(|x| !x.is_empty()).collect();
     let pick = |m: &Value, auto: bool| -> Vec<Value> {

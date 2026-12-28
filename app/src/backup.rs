@@ -31,7 +31,7 @@ pub fn now(ui: &AppWindow) {
     crate::rt().spawn(async move {
         match make(false).await {
             Ok(n) => { saved(); crate::toast(w.clone(), format!("Saved in Downloads → Lumen ({})", lumen::measure::size(n))); }
-            Err(e) => crate::toast(w.clone(), format!("Couldn't back up: {e}")),
+            Err(e) => crate::toast(w.clone(), format!("Couldn't back up: {}", lumen::words::clear(&format!("{e:#}")))),
         }
         crate::settings::reload(w);
     });
@@ -79,7 +79,7 @@ pub fn before_update(ui: &AppWindow, url: String) {
     crate::rt().spawn(async move {
         match make(false).await {
             Ok(_) => { saved(); crate::toast(w.clone(), "Backup saved. The download opens in your browser.".into()); crate::jvm::open_url(&url); }
-            Err(e) => crate::toast(w.clone(), format!("Couldn't back up, so nothing was opened: {e}")),
+            Err(e) => crate::toast(w.clone(), format!("Couldn't back up, so nothing was opened: {}", lumen::words::clear(&format!("{e:#}")))),
         }
         crate::settings::reload(w);
     });
@@ -115,7 +115,7 @@ fn restart_after(w: Weak<AppWindow>, what: &'static str, f: impl FnOnce(&lumen::
         let r = tokio::task::spawn_blocking(move || f(&engine.app)).await.map_err(anyhow::Error::from).and_then(|r| r);
         match r {
             Ok(()) => { crate::toast(w, format!("{what}. Lumen is restarting…")); tokio::time::sleep(std::time::Duration::from_millis(1200)).await; crate::jvm::restart(); }
-            Err(e) => { crate::toast(w.clone(), format!("{e}")); crate::settings::reload(w); }
+            Err(e) => { crate::toast(w.clone(), lumen::words::clear(&format!("{e:#}"))); crate::settings::reload(w); }
         }
     });
 }

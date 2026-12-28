@@ -241,7 +241,7 @@ pub async fn spawn_stream(app: &App, input: &str, info: &Value, mode: &str, audi
         }
     }
     let child = cmd(&tool(app, "ffmpeg")).args(&a).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
-        .map_err(|e| anyhow!("Couldn't start ffmpeg: {e}"))?;
+        .map_err(|e| anyhow!("The part of Lumen that reads videos didn't start. Close Lumen and open it again ({e})"))?;
     Ok(child)
 }
 
@@ -463,7 +463,7 @@ pub async fn subtitle_vtt(app: &App, it: &Item, key: &str) -> Result<String> {
     let n: usize = key.get(1..).and_then(|x| x.parse().ok()).unwrap_or(0);
     let source: String = match key.get(..1).unwrap_or("") {
         "e" => {
-            let input = input_for(app, it).ok_or_else(|| anyhow!("file not available"))?;
+            let input = input_for(app, it).ok_or_else(|| anyhow!("That file isn't on your phone any more"))?;
             let info = probe(app, &input).await?;
             extract_embedded(app, it, &input, &info).await?;
             return cached_vtt(&cached).ok_or_else(|| anyhow!("This subtitle couldn't be read"));

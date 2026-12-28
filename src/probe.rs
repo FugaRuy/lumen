@@ -39,15 +39,17 @@ pub fn plain(e: &str) -> String {
     let e = e.split(" [check:").next().unwrap_or(e).trim();
     let l = e.to_lowercase();
     let has = |w: &[&str]| w.iter().any(|x| l.contains(x));
-    let code = crate::re!(r"(?i)(?:http error|error|answered|status)\D{0,20}\b([45]\d\d)\b").captures(e).and_then(|c| c[1].parse::<u16>().ok());
-    if has(&["unable to resolve host", "dns error", "failed to lookup address", "no address associated"]) { return "The site can't be found. It may have moved or closed, or your internet provider blocks it".into(); }
+    let code = crate::re!(r"(?i)(?:http error|error|answered|status|returned)\D{0,20}\b([45]\d\d)\b").captures(e).and_then(|c| c[1].parse::<u16>().ok());
+    if has(&["unable to resolve host", "dns error", "failed to lookup address", "no address associated", "failed to resolve", "name or service not known", "nodename nor servname", "getaddrinfo"]) { return "The site can't be found. It may have moved or closed, or your internet provider blocks it".into(); }
     if has(&["timeout", "timed out", "took too long", "no answer within"]) { return "No answer. The site is down or very slow".into(); }
     if has(&["connection refused", "failed to connect", "no connection", "connection reset", "couldn't reach", "unexpected end of stream"]) { return "The site can't be reached right now".into(); }
+    if has(&["a network error has occurred", "broke off", "incompleteread", "connection broken", "end of file before", "reading response body"]) { return "The connection broke off. Try again".into(); }
+    if let Some(r) = crate::again::reason(&l) { return r.into(); }
     if has(&["certificate", "ssl", "handshake"]) { return "The site's secure connection is broken".into(); }
     match code {
         Some(401) => return "It wants you to sign in (401)".into(),
         Some(403) => return "The site refuses (403). It may block apps, or want to see a person first".into(),
-        Some(404 | 410) => return format!("The page isn't there any more ({}). The source is probably out of date", code.unwrap()),
+        Some(404 | 410) => return format!("The page isn't there any more ({}). The link or the source is out of date", code.unwrap()),
         Some(429) => return "Too many questions at once (429). Try again in a few minutes".into(),
         Some(c) if c >= 500 => return format!("The site has a problem of its own ({c}). Try again later"),
         _ => {}

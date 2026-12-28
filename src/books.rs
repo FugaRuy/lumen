@@ -561,11 +561,13 @@ pub struct Series {
 pub async fn gallery_probe(app: &App, url: &str) -> Result<Series> {
     let mut c = app.tools.gallerydl_cmd();
     c.args(["-j", "-o", "lang=en"]).arg("--").arg(url);
-    let out = tokio::time::timeout(Duration::from_secs(120), c.output()).await.map_err(|_| anyhow!("Timed out reading that link"))??;
+    let out = tokio::time::timeout(Duration::from_secs(120), c.output()).await.map_err(|_| anyhow!("That link took too long to answer. Try again"))?.map_err(|e| anyhow!("The part of Lumen that reads such sites (gallery-dl) didn't start: {}", e.kind()))?;
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     let v: Value = serde_json::from_str(text.trim()).map_err(|_| {
         let err = String::from_utf8_lossy(&out.stderr);
-        anyhow!("{}", err.lines().filter(|l| l.contains("rror")).next_back().unwrap_or("gallery-dl couldn't read that link").trim())
+        // ("[gallery-dl][error] Unsupported URL 'https://…'", "[site][error] HttpError: '404 Not Found' for '…'")
+        let said = err.lines().filter(|l| l.contains("rror")).next_back().unwrap_or("").trim();
+        if said.is_empty() || said.contains("Unsupported URL") { anyhow!("Lumen doesn't know that site, and found nothing there it can read") } else { anyhow!("{}", crate::probe::plain(said.rsplit("][error] ").next().unwrap_or(said))) }
     })?;
     Ok(parse_gallery_json(&v, url))
 }
@@ -683,7 +685,7 @@ fn dest_dir(app: &App, section: &str, shelf: &str) -> PathBuf {
 /// file | gallery | webnovel.
 pub async fn download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<()> {
     let item_id = job.item_id.ok_or_else(|| anyhow!("missing item"))?;
-    let it = app.db.item(item_id).ok_or_else(|| anyhow!("Item was removed"))?;
+    let it = app.db.item(item_id).ok_or_else(|| anyhow!("It was taken out of your library"))?;
     if it.status == "done" && Path::new(&it.file).exists() { return Ok(()); } // (stopped at the very end, and wanted after all)
     let section = if it.section.is_empty() { "book".to_string() } else { it.section.clone() };
     let src = it.source_id.and_then(|x| app.db.source(x));

@@ -129,7 +129,7 @@ async fn ask(app: &App, word: &str) -> anyhow::Result<Value> {
     let r = app.http.get(format!("{base}/api/rest_v1/page/definition/{}?redirect=true", crate::jobs::urlenc(word).replace('+', "%20")))
         .header("User-Agent", "Lumen (https://github.com/FugaRuy/lumen)").timeout(std::time::Duration::from_secs(10)).again().await.map_err(|_| anyhow::anyhow!("Couldn't reach the dictionary. Is there internet?"))?;
     if r.status().as_u16() == 404 { return Ok(Value::Null); }
-    Ok(r.error_for_status().map_err(|e| anyhow::anyhow!("The dictionary said {}", e.status().map(|s| s.as_u16()).unwrap_or(0)))?.json().await?)
+    Ok(r.error_for_status().map_err(|e| anyhow::anyhow!("The dictionary doesn't answer right now ({}). Try again later", e.status().map(|s| s.as_u16()).unwrap_or(0)))?.json().await?)
 }
 pub async fn word(app: &App, w: &str, lang: &str) -> anyhow::Result<Vec<Value>> {
     static KNOWN: parking_lot::Mutex<Vec<(String, Vec<Value>)>> = parking_lot::Mutex::new(Vec::new());

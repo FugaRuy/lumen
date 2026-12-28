@@ -323,7 +323,7 @@ pub fn settled(app: &App, item: i64, file: &Path) -> Result<()> {
     crate::fetch::clean(app, item);
     if app.db.item(item).is_some() { return Ok(()); }
     let _ = if file.is_dir() { std::fs::remove_dir_all(file) } else { std::fs::remove_file(file) };
-    bail!("Item was removed")
+    bail!("It was taken out of your library")
 }
 
 pub fn enqueue_gallery(app: &App, url: &str) -> u64 {
@@ -578,7 +578,7 @@ async fn run_tool(mut c: tokio::process::Command, mut cancel: oneshot::Receiver<
 
 async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<()> {
     let item_id = job.item_id.ok_or_else(|| anyhow!("missing item"))?;
-    let item = app.db.item(item_id).ok_or_else(|| anyhow!("Item was removed"))?;
+    let item = app.db.item(item_id).ok_or_else(|| anyhow!("It was taken out of your library"))?;
     // Books, comics, web novels and audiobook files have their own downloaders.
     if ["file", "gallery", "webnovel", "webnovel-chain", "msrc"].contains(&job.preset.as_str()) {
         return crate::books::download(app, job, cancel).await;

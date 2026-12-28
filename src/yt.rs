@@ -171,7 +171,7 @@ async fn call_q(app: &App, music: bool, endpoint: &str, query: &str, mut body: V
     if let Some((headers, id)) = signed_in { for (k, v) in headers { r = r.header(k, v); } account = id; }
     let resp = r.again().await.context("Couldn't reach YouTube")?;
     let status = resp.status();
-    if !status.is_success() { bail!("YouTube answered {status}"); }
+    if !status.is_success() { bail!("YouTube doesn't work right now ({}). Try again in a few minutes", status.as_u16()); }
     if let Some(id) = &account { ytaccount::keep(app, id, resp.headers()); }
     let v: Value = resp.json().await.context("YouTube sent something unexpected")?;
     match &account {

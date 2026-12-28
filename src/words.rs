@@ -4,6 +4,8 @@
 pub fn clear(e: &str) -> String {
     let e = e.trim();
     if ["database or disk is full", "No space left on device", "os error 28"].iter().any(|x| e.contains(x)) { return "your phone is full. Make some room (Settings, Storage) and try again".into(); }
+    if ["Couldn't reach", "error sending request", "doesn't answer"].iter().any(|x| e.contains(x)) { if let Some(w) = crate::again::why() { return w.into(); } }
+    for (x, w) in [("os error 13", "Android doesn't let Lumen use that file or folder"), ("Permission denied", "Android doesn't let Lumen use that file or folder"), ("os error 2)", "that file isn't there any more"), ("database is locked", "Lumen is still busy saving something. Try again in a moment"), ("os error 30", "nothing can be saved in that folder")] { if e.contains(x) { return w.into(); } }
     if !e.contains(" for url (") && !e.contains("error ") && !e.contains("HTTP status") && !e.contains("timed out") { return e.to_string(); }
     let t = crate::re!(r"\s*for url \([^)\s]*\)?").replace_all(e, "");
     let t = crate::re!(r"HTTP status (?:client|server) error \((\d{3})[^)]*\)").replace_all(&t, |c: &regex::Captures| match &c[1] {
@@ -60,6 +62,7 @@ mod tests {
         assert_eq!(c("a.example: HTTP status client error (404 Not Found) for url (https://a.example/x)"), "a.example: that isn't there any more (404)");
         assert_eq!(c("HTTP status server error (503 Service Unavailable) for url (https://a.example/x)"), "it has a problem of its own, try again later (503)");
         assert_eq!(c("Add a title first"), "Add a title first");
+        assert_eq!(c("No such file or directory (os error 2)"), "that file isn't there any more");
         assert_eq!(super::once("Couldn't reach YouTube: Couldn't reach YouTube"), "Couldn't reach YouTube");
         assert_eq!(super::once("Couldn't download: Couldn't reach a.example"), "Couldn't download: no answer from a.example");
         assert!(super::clear("database or disk is full").starts_with("your phone is full"));

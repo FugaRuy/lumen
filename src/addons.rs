@@ -548,9 +548,9 @@ pub async fn ready(app: &App, st: &Value, title: &str) -> Result<()> {
         return Ok(());
     }
     if s(st, "kind") != "torrent" { return Ok(()); }
-    let magnet = magnet_for(st, title).ok_or_else(|| anyhow!("Broken torrent stream"))?;
+    let magnet = magnet_for(st, title).ok_or_else(|| anyhow!("This link from the source is broken. Take another one from the list"))?;
     let info = torrent::inspect(app, Some(magnet), None).await?;
-    if !info["files"].as_array().is_some_and(|f| f.iter().any(|f| f["kind"] == "video" || f["kind"] == "audio")) { bail!("No playable file in this torrent"); }
+    if !info["files"].as_array().is_some_and(|f| f.iter().any(|f| f["kind"] == "video" || f["kind"] == "audio")) { bail!("There's no video in this torrent. Take another one from the list"); }
     Ok(())
 }
 
@@ -585,7 +585,7 @@ pub fn direct(app: &App, item: i64) -> Option<Value> { app.db.kv(&format!("direc
 async fn take_inner(app: &App, st: &Value, title: &str, download: bool) -> Result<Value> {
     match s(st, "kind").as_str() {
         "torrent" => {
-            let magnet = magnet_for(st, title).ok_or_else(|| anyhow!("Broken torrent stream"))?;
+            let magnet = magnet_for(st, title).ok_or_else(|| anyhow!("This link from the source is broken. Take another one from the list"))?;
             let turn = torrent::turn(&s(st, "infoHash"));
             let _one = turn.lock().await;
             let info = torrent::inspect(app, Some(magnet), None).await?;
@@ -596,9 +596,9 @@ async fn take_inner(app: &App, st: &Value, title: &str, download: bool) -> Resul
                         .max_by_key(|f| f["len"].as_u64().unwrap_or(0))
                         .and_then(|f| f["idx"].as_u64()).map(|i| i as usize)
                 })
-                .ok_or_else(|| anyhow!("No playable file in this torrent"))?;
+                .ok_or_else(|| anyhow!("There's no video in this torrent. Take another one from the list"))?;
             let locked = files.iter().any(|f| f["idx"] == want && f["locked"] == true);
-            if locked { bail!("Blocked: that file is a program or script, not a video"); }
+            if locked { bail!("That's a program, not a video, so Lumen doesn't open it. Take another one from the list"); }
             // Bring along the subtitles that belong to the chosen file.
             let mut pick = vec![want];
             let at = |i: usize| files.get(i).and_then(|f| f["idx"].as_u64()).map(|i| i as usize);
@@ -624,7 +624,7 @@ async fn take_inner(app: &App, st: &Value, title: &str, download: bool) -> Resul
             Ok(json!({ "item": id, "source": src }))
         }
         "external" => Ok(json!({ "external": s(st, "externalUrl") })),
-        _ => bail!("Unsupported stream"),
+        _ => bail!("Lumen can't play this kind of link. Take another one from the list"),
     }
 }
 
@@ -654,7 +654,7 @@ pub async fn grab(app: &App, typ: &str, vid: &str, title: &str, f: &Filters) -> 
     let set = app.settings();
     let list = streams(app, typ, vid).await;
     let best = list["streams"].as_array().into_iter().flatten().find(|st| passes(st, f, &set)).cloned()
-        .ok_or_else(|| anyhow!("no stream matched your filters"))?;
+        .ok_or_else(|| anyhow!("None of the sources has it in the quality or size you want. Pick one yourself from the list, or change it in Settings → Quality"))?;
     take(app, &best, title, true, Some((typ, vid))).await
 }
 

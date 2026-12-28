@@ -36,7 +36,7 @@ pub async fn look(app: &App) -> Result<Value> {
     if own.is_empty() { return Ok(json!({ "newer": false })); }
     let at = std::env::var("LUMEN_LATEST").unwrap_or_else(|_| LATEST.into());
     let r = app.http.get(at).header("User-Agent", "Lumen").timeout(Duration::from_secs(15)).again().await?;
-    if !r.status().is_success() { bail!("GitHub answered {}", r.status().as_u16()); }
+    if !r.status().is_success() { bail!("GitHub doesn't answer right now ({}). Try again later", r.status().as_u16()); }
     Ok(read(&r.json().await?, &own))
 }
 

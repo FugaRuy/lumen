@@ -246,7 +246,7 @@ fn client() -> &'static reqwest::Client {
 async fn bytes(url: &str, max: usize) -> Result<Vec<u8>> {
     let host = crate::msrc::host_of(url);
     let mut r = client().get(url).again().await.map_err(|_| anyhow!("Couldn't reach {host}. Check the link and your internet"))?;
-    if !r.status().is_success() { bail!("{host} answered with error {} for {url}", r.status().as_u16()); }
+    if !r.status().is_success() { bail!("{host} answered with error {}. Try again later", r.status().as_u16()); }
     let mut out = vec![];
     while let Some(b) = r.chunk().await.map_err(|_| anyhow!("The download from {host} was cut off. Try again"))? { out.extend_from_slice(&b); if out.len() > max { bail!("{url} is too big to be a source"); } }
     if out.starts_with(&[0x1f, 0x8b]) {

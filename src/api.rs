@@ -349,7 +349,7 @@ async fn play(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<PlayQ
     app.db.touch_played(id);
     let torrent_blocked = it.url.starts_with("torrent:") && it.status != "done" && app.torrents.blocked.load(std::sync::atomic::Ordering::Relaxed);
     if torrent_blocked {
-        return Err(anyhow::anyhow!("Kill switch: connect your VPN to stream torrents").into());
+        return Err(anyhow::anyhow!(torrent::NO_VPN).into());
     }
     if it.status == "error" && it.url.starts_with("torrent:") {
         return Err(anyhow::anyhow!(it.error.clone()).into());
@@ -372,7 +372,7 @@ async fn play(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<PlayQ
     }
     if let Some(rest) = it.url.strip_prefix("torrent:") {
         if app.torrents.blocked.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err(anyhow::anyhow!("Kill switch: connect your VPN to stream torrents").into());
+            return Err(anyhow::anyhow!(torrent::NO_VPN).into());
         }
         if it.status == "error" {
             return Err(anyhow::anyhow!(it.error.clone()).into());
@@ -528,7 +528,7 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
     } else if let Some(input) = media::input_for(&app, &it) {
         if it.url.starts_with("torrent:") && it.status != "done" {
             if app.torrents.blocked.load(std::sync::atomic::Ordering::Relaxed) {
-                return Err(anyhow::anyhow!("Kill switch: connect your VPN to stream torrents").into());
+                return Err(anyhow::anyhow!(torrent::NO_VPN).into());
             }
             if it.status == "error" { return Err(anyhow::anyhow!(it.error.clone()).into()); }
             torrent::again(&app, it.url.trim_start_matches("torrent:")).await?;
