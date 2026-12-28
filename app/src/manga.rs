@@ -427,8 +427,8 @@ fn search(ui: &AppWindow) {
 /// Of your library.
 async fn have_of(engine: &lumen::Embedded, q: &str) -> Vec<Value> {
     let lib = engine.call("GET", "/api/manga/library", None).await.unwrap_or(Value::Null);
-    let low = q.trim().to_lowercase();
-    lib["manga"].as_array().into_iter().flatten().filter(|m| s(m, "title").to_lowercase().contains(&low)).take(12)
+    let look = lumen::words::Look::new(q);
+    lib["manga"].as_array().into_iter().flatten().filter(|m| look.fits(&s(m, "title"))).take(12)
         .map(|m| json!({ "id": m["id"], "title": m["title"], "cover": format!("/api/manga/cover/{}", m["id"]), "in_library": true, "mine": true })).collect()
 }
 /// While typing: what you have. The sources are asked with Enter.

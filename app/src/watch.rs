@@ -275,11 +275,11 @@ fn on_phone(engine: &lumen::Embedded) -> Vec<ShelfData> {
 /// What you have that fits a search: whole shows and movies, and single videos of anything else.
 pub fn yours(engine: &lumen::Embedded, q: &str) -> Vec<CardData> {
     let (db, off) = (&engine.app.db, crate::net::off());
-    let low = q.to_lowercase();
-    let mut v: Vec<CardData> = db.sources().unwrap_or_default().iter().filter(|s| s.title.to_lowercase().contains(&low) && (!off || s.downloaded > 0)).map(source_card).collect();
+    let look = lumen::words::Look::new(q);
+    let mut v: Vec<CardData> = db.sources().unwrap_or_default().iter().filter(|s| look.fits(&s.title) && (!off || s.downloaded > 0)).map(source_card).collect();
     let items = db.items(&ItemQuery { q: Some(q.into()), sort: Some("added".into()), limit: Some(60), ..Default::default() }).unwrap_or_default();
     // (an episode only when its own name fits; its show is there already)
-    v.extend(items.iter().filter(|i| i.title.to_lowercase().contains(&low) && (!off || i.status == "done")).filter(|i| !v.iter().any(|s| s.title == i.title)).map(item_card).take(20).collect::<Vec<_>>());
+    v.extend(items.iter().filter(|i| look.fits(&i.title) && (!off || i.status == "done")).filter(|i| !v.iter().any(|s| s.title == i.title)).map(item_card).take(20).collect::<Vec<_>>());
     v.truncate(30);
     v
 }

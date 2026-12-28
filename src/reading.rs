@@ -36,12 +36,13 @@ pub async fn marks_drop(axum::extract::State(app): axum::extract::State<App>, ax
 
 // ---------------------------------------------------------------- finding words
 
-/// Letters as people type them: small, and without accents.
+/// Letters as people type them: small, and without accents. (Latin and Greek only: in Japanese and Korean the marks make another letter.)
 fn plain(c: char) -> char {
+    use unicode_normalization::UnicodeNormalization;
     match c {
-        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'À' | 'Á' | 'Â' | 'Ã' | 'Ä' | 'Å' => 'a', 'ç' | 'Ç' => 'c', 'è' | 'é' | 'ê' | 'ë' | 'È' | 'É' | 'Ê' | 'Ë' => 'e',
-        'ì' | 'í' | 'î' | 'ï' | 'Ì' | 'Í' | 'Î' | 'Ï' => 'i', 'ñ' | 'Ñ' => 'n', 'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'Ò' | 'Ó' | 'Ô' | 'Õ' | 'Ö' => 'o', 'ù' | 'ú' | 'û' | 'ü' | 'Ù' | 'Ú' | 'Û' | 'Ü' => 'u',
-        '’' | '‘' => '\'', '“' | '”' => '"', '–' | '—' => '-', '\u{a0}' | '\n' => ' ',
+        '’' | '‘' => '\'', '“' | '”' | '„' | '«' | '»' => '"', '–' | '—' => '-', '\u{a0}' | '\n' => ' ',
+        'ø' | 'Ø' => 'o', 'ł' | 'Ł' => 'l', 'ё' | 'Ё' => 'е', // (the last one is Russian)
+        '\u{80}'..='\u{3ff}' | '\u{1e00}'..='\u{1fff}' => std::iter::once(c).nfd().next().unwrap_or(c).to_lowercase().next().unwrap_or(c),
         c => c.to_lowercase().next().unwrap_or(c),
     }
 }

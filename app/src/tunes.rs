@@ -488,9 +488,8 @@ fn more_albums(ui: &AppWindow) {
 /// Puts the songs in the order asked for, with only those asked for.
 pub fn arrange(ui: &AppWindow) {
     let ms = ui.global::<MusicState>();
-    let (only, sort, q) = (ms.get_songs_offline() || crate::net::off(), ms.get_songs_sort(), ms.get_songs_query().trim().to_lowercase());
-    let has = |s: &str| s.to_lowercase().contains(&q);
-    let mut l: Vec<Q> = SONGS.with(|s| s.borrow().iter().map(|s| &s.0).filter(|s| (!only || s.offline) && (q.is_empty() || has(&s.title) || has(&s.artist) || has(&s.album))).cloned().collect());
+    let (only, sort, q) = (ms.get_songs_offline() || crate::net::off(), ms.get_songs_sort(), lumen::words::Look::new(&ms.get_songs_query()));
+    let mut l: Vec<Q> = SONGS.with(|s| s.borrow().iter().map(|s| &s.0).filter(|s| (!only || s.offline) && (q.none() || q.fits(&format!("{} {} {}", s.title, s.artist, s.album)))).cloned().collect());
     // "The Low Tide" is under L.
     let key = |s: &str| { let s = s.trim().to_lowercase(); s.strip_prefix("the ").map(String::from).unwrap_or(s) };
     match sort { 1 => l.sort_by_cached_key(|s| key(&s.title)), 2 => l.sort_by_cached_key(|s| (s.artist.is_empty(), key(&s.artist), key(&s.album), key(&s.title))), _ => {} }

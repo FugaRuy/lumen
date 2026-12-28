@@ -486,6 +486,9 @@ public final class Sys {
         try (Cursor c = a.getContentResolver().query(u, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (c != null && c.moveToFirst()) n = c.getString(0);
         } catch (Exception ignored) { }
+        // Not every app says what the file is called: then the end of its address, when that looks like a name. (What kind of file it
+        // is, own::with_ending finds out if this doesn't say so either.)
+        if (n == null || n.isEmpty()) { String e = u.getLastPathSegment(); if (e != null) { e = e.substring(Math.max(e.lastIndexOf('/'), e.lastIndexOf(':')) + 1); if (e.indexOf('.') > 0) n = e; } }
         n = n == null ? "" : n.replaceAll("[\\p{Cntrl}/\\\\:*?\"<>|]", "_").trim();
         while (n.startsWith(".")) n = n.substring(1);
         if (n.isEmpty()) n = "file";

@@ -1,6 +1,8 @@
 What's new in Lumen, for the screen after an update and for the download page. One line each, newest version only.
 
-- Fixed: books, comics and audiobooks from your phone's own files couldn't be added
+- Fixed: books and comics opened from another app could fail to be added
+- Downloads: pause them and go on right from the notification, and get told when they're ready
+- Searching your own things: "beyonce" finds Beyoncé, "spiderman" finds Spider-Man, and words can be in any order
 - Searching: "Also in" at the bottom looks for the same words in Music, YouTube, Watch, Manga or Books with one tap
 - YouTube: links to a channel or playlist open in Lumen
 - Books: see how far you are in the whole book and how long you still need

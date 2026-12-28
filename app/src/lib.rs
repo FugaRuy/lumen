@@ -377,6 +377,7 @@ fn picked_now(ui: &AppWindow, p: jvm::Picked) {
         jvm::Picked::Files(what, files) => (what, files),
     };
     eprintln!("files for “{what}”: {}", files.len());
+    let files: Vec<PathBuf> = files.into_iter().map(lumen::own::with_ending).collect();
     match what.as_str() {
         "open" => opened(ui, files),
         "subtitle" => if let Some(f) = files.into_iter().next() { player::subs::picked(ui, f) },
@@ -389,6 +390,7 @@ fn picked_now(ui: &AppWindow, p: jvm::Picked) {
 }
 /// A book, comic or source opened with Lumen from another app.
 fn opened(ui: &AppWindow, files: Vec<PathBuf>) {
+    let files: Vec<PathBuf> = files.into_iter().map(lumen::own::with_ending).collect();
     let ext = |f: &PathBuf| f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let (apk, files): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().partition(|f| ext(f) == "apk");
     if let Some(f) = apk.into_iter().next() { connect::file(ui, f); return; }

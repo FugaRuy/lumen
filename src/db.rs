@@ -397,12 +397,19 @@ pub struct Db(Mutex<Connection>);
 pub const NEXT_ITEM: &str = "(SELECT MAX(IFNULL((SELECT MAX(id) FROM items),0), IFNULL((SELECT CAST(value AS INTEGER) FROM settings WHERE key='kv:top:items'),0))+1)";
 pub const NEXT_SOURCE: &str = "(SELECT MAX(IFNULL((SELECT MAX(id) FROM sources),0), IFNULL((SELECT CAST(value AS INTEGER) FROM settings WHERE key='kv:top:sources'),0))+1)";
 
-/// Words to look for with LIKE … ESCAPE '\\': % and _ count as the signs they are.
-fn like(q: &str) -> String { format!("%{}%", q.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")) }
+/// has(text, words) in a question to the library: compared as in `words::Look`.
+fn teach(c: &Connection) -> rusqlite::Result<()> {
+    use rusqlite::functions::FunctionFlags as F;
+    c.create_scalar_function("has", 2, F::SQLITE_UTF8 | F::SQLITE_DETERMINISTIC, |x| {
+        let look = x.get_or_create_aux(1, |v| -> Result<_, rusqlite::types::FromSqlError> { Ok(crate::words::Look::new(v.as_str()?)) })?;
+        Ok(look.fits(x.get_raw(0).as_str().unwrap_or("")))
+    })
+}
 
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
         let c = Connection::open(path)?;
+        teach(&c)?;
         c.execute_batch(SCHEMA)?;
         // Upgrades for libraries created by older versions (errors mean "already there").
         for sql in [
@@ -678,8 +685,8 @@ impl Db {
         }
         let mut args: Vec<rusqlite::types::Value> = vec![];
         if let Some(t) = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-            args.push(like(t).into());
-            sql += &format!(" AND (i.title LIKE ?{0} ESCAPE '\\' OR s.title LIKE ?{0} ESCAPE '\\' OR i.uploader LIKE ?{0} ESCAPE '\\')", args.len());
+            args.push(t.to_string().into());
+            sql += &format!(" AND has(i.title||' '||IFNULL(s.title,'')||' '||IFNULL(i.uploader,'')||' '||IFNULL(i.artist,''), ?{})", args.len());
         }
         if let Some(s) = q.source {
             args.push(s.into());
@@ -1004,11 +1011,10 @@ impl Db {
     /// The Songs list: your library's songs, and those you played (or downloaded) from YouTube Music.
     pub fn music_items(&self, q: &str, limit: i64) -> Vec<Item> {
         let c = self.c();
-        let like = like(q);
         let Ok(mut st) = c.prepare(&format!(
-            "SELECT {ITEM_COLS} WHERE (i.section='music' OR (i.url LIKE 'https://music.youtube.com/watch?v=%' AND (i.last_played>0 OR i.status='done'))) AND (?1='%%' OR i.title LIKE ?1 ESCAPE '\\' OR i.artist LIKE ?1 ESCAPE '\\' OR i.album LIKE ?1 ESCAPE '\\')
+            "SELECT {ITEM_COLS} WHERE (i.section='music' OR (i.url LIKE 'https://music.youtube.com/watch?v=%' AND (i.last_played>0 OR i.status='done'))) AND (?1='' OR has(i.title||' '||IFNULL(i.artist,'')||' '||IFNULL(i.album,''), ?1))
              ORDER BY i.added_at DESC, i.album, COALESCE(i.track, i.idx) LIMIT ?2")) else { return vec![] };
-        let mut all: Vec<Item> = st.query_map(params![like, limit], row_item).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default();
+        let mut all: Vec<Item> = st.query_map(params![q.trim(), limit], row_item).map(|m| m.filter_map(|x| x.ok()).collect()).unwrap_or_default();
         // A song you saved and also played from YouTube Music shows once: the library's, unless only the other has a file.
         let done = |i: &Item| i.status == "done";
         let lib: std::collections::HashMap<String, bool> = all.iter().filter(|i| i.section == "music").filter_map(|i| Some((crate::yt::video_id(&i.url)?, done(i)))).collect();
@@ -1283,7 +1289,8 @@ mod tests {
         let look = |q: &str| d.items(&ItemQuery { q: Some(q.into()), ..Default::default() }).unwrap().into_iter().map(|i| i.title).collect::<Vec<_>>();
         assert_eq!(look("%"), ["100% pure"]);
         assert_eq!(look("_"), ["snake_case"]);
-        assert_eq!(look(r"k\s"), [r"back\slash"]);
+        assert_eq!(look(r"back\s"), [r"back\slash"]);
+        assert_eq!(look("case snake"), ["snake_case"], "in any order");
         assert_eq!(look("plain"), ["Plain"]);
         let _ = std::fs::remove_file(&p);
     }

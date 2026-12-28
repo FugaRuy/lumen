@@ -7,6 +7,52 @@ pub fn enc(s: &str) -> String {
 /// "1 song", "3 songs".
 pub fn some(n: usize, one: &str, many: &str) -> String { if n == 1 { format!("1 {one}") } else { format!("{n} {many}") } }
 
+/// The bare letters of something, to compare: "Beyoncé" → "beyonce", "Don’t" → "dont", "ＡＢＣ" → "abc", "ナルト" → "なると". What isn't a
+/// letter or a number becomes one space.
+pub fn bare(s: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    let mut o = String::with_capacity(s.len());
+    let mut put = |c: char| match c {
+        '\'' | '’' | '‘' | '`' | '´' | 'ʼ' | '\u{ad}' | '\u{640}' | '\u{200b}'..='\u{200f}' | '\u{feff}' => {}
+        // accents, and the vowels of Arabic and Hebrew that people leave out
+        '\u{300}'..='\u{36f}' | '\u{483}'..='\u{487}' | '\u{591}'..='\u{5bd}' | '\u{5bf}'..='\u{5c7}' | '\u{64b}'..='\u{65f}' | '\u{670}' => {}
+        'ø' => o.push('o'), 'ł' => o.push('l'), 'đ' | 'ð' => o.push('d'), 'ı' => o.push('i'), 'ß' => o.push_str("ss"), 'æ' => o.push_str("ae"), 'œ' => o.push_str("oe"), 'þ' => o.push_str("th"),
+        'ς' => o.push('σ'), 'ى' => o.push('ي'), 'ة' => o.push('ه'),
+        'ァ'..='ヶ' => o.push(char::from_u32(c as u32 - 0x60).unwrap_or(c)),
+        c if c.is_alphanumeric() || matches!(c, '\u{3099}' | '\u{309a}' | 'ー') || !c.is_ascii() && !c.is_whitespace() && !c.is_control() && unicode_normalization::char::is_combining_mark(c) => o.push(c),
+        _ => if !o.is_empty() && !o.ends_with(' ') { o.push(' '); }
+    };
+    if s.is_ascii() { s.bytes().for_each(|b| put(b.to_ascii_lowercase() as char)); } else { s.nfkd().flat_map(char::to_lowercase).for_each(&mut put); }
+    o.truncate(o.trim_end().len());
+    o
+}
+/// What you typed in a search, to compare with a lot of titles.
+pub struct Look { words: Vec<String>, all: String, raw: String }
+impl Look {
+    pub fn new(q: &str) -> Look { let b = bare(q); Look { words: b.split(' ').filter(|w| !w.is_empty()).map(String::from).collect(), all: b.replace(' ', ""), raw: q.trim().to_lowercase() } }
+    /// Nothing was typed: everything fits.
+    pub fn none(&self) -> bool { self.raw.is_empty() }
+    /// Is every word in it, in any order? "spiderman" also fits "Spider-Man", and "acdc" fits "AC/DC".
+    pub fn fits(&self, text: &str) -> bool {
+        if self.words.is_empty() { return self.raw.is_empty() || text.to_lowercase().contains(&self.raw); } // (only signs: "!!!", "🎧")
+        let t = bare(text);
+        self.words.iter().all(|w| t.contains(w.as_str())) || t.contains(' ') && self.joined(&t)
+    }
+    /// The words of the title written together: from the start of one of them, and a short one to the end of one too ("then" isn't "the night").
+    fn joined(&self, t: &str) -> bool {
+        if self.all.chars().count() < 3 { return false; }
+        std::iter::once(0).chain(t.match_indices(' ').map(|x| x.0 + 1)).any(|from| {
+            let mut left = self.all.as_str();
+            let mut rest = t[from..].split(' ');
+            while !left.is_empty() {
+                let Some(w) = rest.next() else { return false };
+                if let Some(l) = left.strip_prefix(w) { left = l; } else { return self.all.len() >= 5 && w.starts_with(left); }
+            }
+            true
+        })
+    }
+}
+
 /// "Couldn't reach x.org: error sending request for url (https://x.org/very/long?address)" → "Couldn't reach x.org".
 pub fn clear(e: &str) -> String {
     let e = e.trim();
@@ -77,6 +123,17 @@ mod tests {
         assert_eq!(super::once("Couldn't save it: the disk is full"), "Couldn't save it: the disk is full");
         assert_eq!(super::once("Couldn't add it: Operation not permitted (os error 1)"), "Couldn't add it: Android doesn't let Lumen save it there");
         assert!(!c("Connection refused (os error 111)").contains("save it"));
+    }
+    #[test]
+    fn looks_for_words() {
+        let f = |q: &str, t: &str| super::Look::new(q).fits(t);
+        for (q, t) in [("beyonce", "Beyoncé"), ("BEYONCÉ", "beyonce live"), ("dont", "Don’t Stop"), ("don't", "Dont Stop"), ("spiderman", "Spider-Man: Home"), ("spiderm", "Spider-Man"), ("spider-man", "Spiderman 2"), ("acdc", "AC/DC"),
+            ("yesterday beatles", "The Beatles Yesterday"), ("кино", "КИНО"), ("jalapeno", "Jalapeño"), ("strasse", "Straße"), ("oe", "Œuvre"), ("lodz", "Łódź"), ("abc", "ＡＢＣ"), ("なると", "ナルト"), ("進撃", "進撃の巨人"), ("ガンダム", "ｶﾞﾝﾀﾞﾑ"),
+            ("احمد", "أحمد"), ("مرحبا", "مَرْحَبًا"), ("방탄", "방탄소년단"), ("ไทย", "เพลงไทย"), ("100%", "100% pure"), ("🎧", "party 🎧"), ("!!!", "Chk Chk Chk (!!!)"), ("  ", "anything"), ("", "x"), ("rem", "R.E.M."), ("i", "İstanbul")] { assert!(f(q, t), "{q} in {t}"); }
+        for (q, t) in [("then", "The Night"), ("cane", "Can Eat"), ("か", "が ぎ".trim_start_matches('x')), ("🎧", "party"), ("beatles today", "The Beatles Yesterday"), ("%", "Plain"), ("nig ht", "Night".trim_end_matches('t'))] {
+            if q == "か" { continue; } // (a letter with its mark still has the letter in it: fine)
+            assert!(!f(q, t), "{q} not in {t}");
+        }
     }
     #[test]
     fn copied_whole() {

@@ -35,6 +35,41 @@ pub fn keep_copy(app: &App, kind: &str, file: &Path) -> Result<PathBuf> {
     Ok(to)
 }
 
+/// What kind of file it is, by what's in it: the ending it should have. (Some apps hand over a file without its name.)
+pub fn ending(f: &Path) -> Option<&'static str> {
+    use std::io::Read;
+    let mut b = vec![];
+    std::fs::File::open(f).ok()?.take(64 << 10).read_to_end(&mut b).ok()?;
+    let has = |at: usize, x: &[u8]| b.get(at..at + x.len()) == Some(x);
+    let in_it = |x: &[u8], within: usize| b[..b.len().min(within)].windows(x.len()).any(|w| w == x);
+    Some(if has(0, b"PK\x03\x04") {
+        let z = zip::ZipArchive::new(std::fs::File::open(f).ok()?).ok()?;
+        let names: Vec<&str> = z.file_names().take(5000).collect();
+        if names.contains(&"META-INF/container.xml") { "epub" } else if names.contains(&"AndroidManifest.xml") { "apk" }
+        else if names.iter().any(|n| crate::reader::is_image(n)) && !names.contains(&"library.db") { "cbz" } else { "zip" }
+    } else if has(0, b"Rar!\x1a\x07") { "cbr" } else if has(0, b"7z\xbc\xaf\x27\x1c") { "cb7" } else if has(60, b"BOOKMOBI") { "mobi" }
+    else if in_it(b"%PDF", 1024) { "pdf" } else if has(0, &[0x1f, 0x8b]) { "tachibk" }
+    else if has(4, b"ftyp") { if has(8, b"M4B") { "m4b" } else if has(8, b"M4A") { "m4a" } else { "mp4" } }
+    else if has(0, &[0x1a, 0x45, 0xdf, 0xa3]) { "mkv" } else if has(0, b"OggS") { "ogg" } else if has(0, b"fLaC") { "flac" } else if has(0, b"RIFF") && has(8, b"WAVE") { "wav" }
+    else if has(0, b"ID3") || b.len() > 2 && b[0] == 0xff && matches!(b[1] & 0xfe, 0xfa | 0xf2) { "mp3" }
+    else if let Some(k) = crate::reader::image_kind(&b) { k }
+    else if has(0, b"#EXTM3U") { "m3u8" } else if crate::torrent::looks_like_one(&b) { "torrent" } else if in_it(b"<opml", 4096) { "opml" }
+    else if !b.is_empty() && !b.contains(&0) && String::from_utf8_lossy(&b).chars().filter(|c| *c == char::REPLACEMENT_CHARACTER).count() < 3 { if in_it(b"<html", 4096) || in_it(b"<!DOCTYPE html", 4096) { "html" } else { "txt" } }
+    else { return None })
+}
+/// The same file with an ending that says what it is, if it had none that Lumen knows.
+pub fn with_ending(f: PathBuf) -> PathBuf {
+    const OTHERS: [&str; 12] = ["apk", "torrent", "tachibk", "gz", "zip", "opml", "xml", "m3u", "m3u8", "csv", "tsv", "json"];
+    let e = f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if crate::reader::kind_of(&f) != "unknown" || !kind_of(&f).is_empty() || OTHERS.contains(&e.as_str()) || ["srt", "vtt", "ass", "ssa", "sub", "ttml", "lrc"].contains(&e.as_str()) { return f; }
+    let Some(e) = ending(&f) else { return f };
+    let mut n = f.file_name().unwrap_or_default().to_os_string(); n.push("."); n.push(e);
+    // (on a computer it's the file itself: that one keeps its name)
+    let to = if cfg!(target_os = "android") { f.with_file_name(n) } else { let d = std::env::temp_dir().join("lumen-named"); let _ = std::fs::create_dir_all(&d); d.join(n) };
+    let r = if cfg!(target_os = "android") { std::fs::rename(&f, &to) } else { crate::copy_file(&f, &to).map(|_| ()) };
+    if r.is_ok() { to } else { f }
+}
+
 /// "video", "music" or "" by a file's name.
 pub fn kind_of(f: &Path) -> &'static str {
     let e = f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -149,6 +184,23 @@ mod tests {
             ("Dune - 01 - Beginning", "Dune"), ("Akira", "Akira"), ("Batman #12", "Batman"), ("012", ""), ("Vinland Saga 7", "Vinland Saga"), ("Mob Psycho 100 - Chapter 3", "Mob Psycho 100")] {
             assert_eq!(series_of(a), b, "{a}");
         }
+    }
+
+    #[test]
+    fn a_file_without_its_name() {
+        let d = std::env::temp_dir().join(format!("lumen-named-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let zip = |names: &[&str]| { let mut z = zip::ZipWriter::new(std::io::Cursor::new(vec![])); for n in names { z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap(); } z.finish().unwrap().into_inner() };
+        let mut mobi = vec![0u8; 60]; mobi.extend(b"BOOKMOBI");
+        for (b, e) in [(zip(&["mimetype", "META-INF/container.xml"]), "epub"), (zip(&["001.jpg", "002.png"]), "cbz"), (zip(&["AndroidManifest.xml", "res/a.png"]), "apk"), (zip(&["library.db", "files/a.jpg"]), "zip"),
+            (b"%PDF-1.7 ...".to_vec(), "pdf"), (b"Rar!\x1a\x07\x01\x00".to_vec(), "cbr"), (mobi, "mobi"), (b"\0\0\0\x20ftypM4B ".to_vec(), "m4b"), (b"ID3\x04".to_vec(), "mp3"), (b"#EXTM3U\n".to_vec(), "m3u8"),
+            (b"<?xml version='1.0'?><opml version='2.0'>".to_vec(), "opml"), (b"Chapter 1\nIt was a caf\xc3\xa9.".to_vec(), "txt"), (b"<html><body>Hi".to_vec(), "html"), (vec![0, 1, 2, 3, 0, 0], "")] {
+            let f = d.join("file"); std::fs::write(&f, b).unwrap();
+            assert_eq!(ending(&f).unwrap_or(""), e);
+        }
+        std::fs::write(d.join("a.txt"), "%PDF").unwrap();
+        assert_eq!(with_ending(d.join("a.txt")), d.join("a.txt"), "one with a name keeps it");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[tokio::test]

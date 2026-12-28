@@ -286,10 +286,9 @@ fn show_season(ui: &AppWindow, i: usize) {
         let Some(p) = p.as_ref() else { return (vec![], 0) };
         // Looking for something: in all of it, not only in this year or season.
         let ds = ui.global::<DetailState>();
-        let (text, new, here) = (ds.get_find_text().to_lowercase(), ds.get_only_new(), ds.get_only_here());
-        let words: Vec<&str> = text.split_whitespace().collect();
-        if ds.get_can_sift() && (new || here || !words.is_empty()) {
-            let fits = |it: &&Item| (!new || !it.watched) && (!here || it.status == "done") && { let t = it.title.to_lowercase(); words.iter().all(|w| t.contains(w)) };
+        let (text, new, here) = (lumen::words::Look::new(&ds.get_find_text()), ds.get_only_new(), ds.get_only_here());
+        if ds.get_can_sift() && (new || here || !text.none()) {
+            let fits = |it: &&Item| (!new || !it.watched) && (!here || it.status == "done") && text.fits(&it.title);
             return (p.items.iter().filter(fits).cloned().collect(), p.source);
         }
         if let Some(g) = p.groups.get(i) { let of: std::collections::HashSet<i64> = g.1.iter().copied().collect(); return (p.items.iter().filter(|it| of.contains(&it.id)).cloned().collect(), p.source); }

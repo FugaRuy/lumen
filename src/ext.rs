@@ -651,6 +651,7 @@ async fn refresh(State(app): State<App>, Json(b): Json<Value>) -> R {
 async fn list(State(app): State<App>, Query(p): Query<HashMap<String, String>>) -> R {
     let g = |k: &str| p.get(k).map(|x| x.trim().to_lowercase()).unwrap_or_default();
     let (words, lang, store, adult) = (g("q"), g("lang"), p.get("store").cloned().unwrap_or_default(), g("adult") == "1");
+    let look = crate::words::Look::new(&words);
     let have = installed(&app);
     let mut rows = vec![];
     let mut languages: HashMap<String, usize> = HashMap::new();
@@ -661,8 +662,7 @@ async fn list(State(app): State<App>, Query(p): Query<HashMap<String, String>>) 
             let l: std::collections::HashSet<&str> = e["sources"].as_array().into_iter().flatten().filter_map(|x| x["lang"].as_str()).chain(e["lang"].as_str()).collect();
             for x in &l { *languages.entry(x.to_string()).or_default() += 1; }
             if !lang.is_empty() && !l.contains(lang.as_str()) && !l.contains("all") { continue; }
-            if !words.is_empty() && !e["name"].as_str().unwrap_or("").to_lowercase().contains(&words)
-                && !e["sources"].as_array().into_iter().flatten().any(|x| x["name"].as_str().unwrap_or("").to_lowercase().contains(&words) || x["base"].as_str().unwrap_or("").to_lowercase().contains(&words)) { continue; }
+            if !look.none() && !look.fits(e["name"].as_str().unwrap_or("")) && !e["sources"].as_array().into_iter().flatten().any(|x| look.fits(x["name"].as_str().unwrap_or("")) || look.fits(x["base"].as_str().unwrap_or(""))) { continue; }
             rows.push(row(e, s, &have));
         }
     }

@@ -835,16 +835,15 @@ fn book_search(ui: &AppWindow, q: String) {
 /// What you have of it already: books that stand alone, and series.
 fn own_books(q: &str, section: &str) -> Vec<Value> {
     let Some(e) = engine() else { return vec![] };
-    let low = q.trim().to_lowercase();
-    if low.is_empty() { return vec![]; }
-    let fits = |t: &str| t.to_lowercase().contains(&low);
+    let look = lumen::words::Look::new(q);
+    if look.none() { return vec![]; }
     let shelves = e.app.db.shelves(section);
-    let mut l: Vec<Value> = shelves.iter().filter(|s| !s["url"].as_str().unwrap_or("").starts_with("lumen:") && (fits(s["title"].as_str().unwrap_or("")) || fits(s["author"].as_str().unwrap_or(""))))
+    let mut l: Vec<Value> = shelves.iter().filter(|s| !s["url"].as_str().unwrap_or("").starts_with("lumen:") && look.fits(&format!("{} {}", s["title"].as_str().unwrap_or(""), s["author"].as_str().unwrap_or(""))))
         .map(|s| json!({ "own_shelf": s["id"], "title": s["title"], "author": s["author"], "from": "In your library", "cover": format!("/api/cover/s/{}", s["id"]) })).collect();
     let alone = shelves.iter().filter(|s| s["url"].as_str().unwrap_or("").starts_with("lumen:")).filter_map(|s| s["id"].as_i64()).next();
     if let Some(sid) = alone {
         let items = e.app.db.items(&lumen::db::ItemQuery { source: Some(sid), q: Some(q.trim().into()), sort: Some("title".into()), limit: Some(200), ..Default::default() }).unwrap_or_default();
-        l.extend(items.iter().filter(|i| fits(&i.title) || fits(&i.uploader)).map(|i| json!({ "own": i.id, "title": i.title, "author": i.uploader, "from": "In your library", "cover": if i.status == "done" { format!("/api/read/item/{}/cover", i.id) } else { i.thumb.clone() } })));
+        l.extend(items.iter().filter(|i| look.fits(&format!("{} {}", i.title, i.uploader))).map(|i| json!({ "own": i.id, "title": i.title, "author": i.uploader, "from": "In your library", "cover": if i.status == "done" { format!("/api/read/item/{}/cover", i.id) } else { i.thumb.clone() } })));
     }
     l.truncate(8);
     l

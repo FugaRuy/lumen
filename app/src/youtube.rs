@@ -399,7 +399,8 @@ fn suggest(ui: &AppWindow, q: String) {
     }
     let gen = with(|s| { s.suggest_gen += 1; s.suggest_gen });
     let low = q.trim().to_lowercase();
-    let before: Vec<SharedString> = ui.global::<crate::Past>().get_youtube().iter().filter(|p| p.to_lowercase().contains(&low) && p.to_lowercase() != low).take(3).collect();
+    let look = lumen::words::Look::new(&low);
+    let before: Vec<SharedString> = ui.global::<crate::Past>().get_youtube().iter().filter(|p| look.fits(p) && p.to_lowercase() != low).take(3).collect();
     yp.set_suggestions(model(before.clone()));
     let w = ui.as_weak();
     let t = slint::Timer::default();

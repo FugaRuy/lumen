@@ -318,12 +318,12 @@ fn chapter_like(p: &FsPath) -> bool {
 fn local_list(app: &App, q: &str) -> Vec<(PathBuf, String)> {
     let root = local_dir(app);
     let _ = std::fs::create_dir_all(&root);
-    let q = q.trim().to_lowercase();
+    let q = crate::words::Look::new(q);
     let mut out: Vec<(PathBuf, String)> = std::fs::read_dir(&root).into_iter().flatten().flatten()
         .map(|e| e.path())
         .filter(|p| p.is_dir() || chapter_like(p))
         .map(|p| { let n = p.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(); (p, n) })
-        .filter(|(_, n)| !n.starts_with('.') && (q.is_empty() || n.to_lowercase().contains(&q)))
+        .filter(|(_, n)| !n.starts_with('.') && q.fits(n))
         .collect();
     out.sort_by(|a, b| crate::reader::natural_cmp(&a.1, &b.1));
     out
