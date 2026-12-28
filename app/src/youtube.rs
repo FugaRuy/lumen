@@ -2,6 +2,8 @@
 //! Everything comes straight from YouTube through the engine (no yt-dlp). Pictures load just
 //! around where you are and are dropped far behind, so long feeds stay light.
 
+use crate::engine;
+use lumen::words::enc;
 use crate::model;
 use crate::{AppWindow, Comment, Icons, PlayerState, Vid, YtPage, YtState, YtWatch};
 use serde_json::{json, Value};
@@ -53,8 +55,6 @@ struct St {
 
 thread_local! { static S: RefCell<St> = RefCell::new(St::default()); }
 fn with<R>(f: impl FnOnce(&mut St) -> R) -> R { S.with(|s| f(&mut s.borrow_mut())) }
-fn engine() -> Option<Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
-fn enc(s: &str) -> String { s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect() }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Which { Feed, Page, Related }
@@ -859,12 +859,11 @@ fn set_later(ui: &AppWindow, v: Value, on: bool) {
     if ui.global::<YtState>().get_view() == 3 { load_feed(ui, false); }
     if on { crate::toast(ui.as_weak(), "Saved for later. It's in YouTube → Later".into()); }
     else { crate::toast_with(ui.as_weak(), "Taken off your list".into(), "Undo", move |ui| {
-        if let Some(e) = engine_of() { lumen::ytmore::set_later(&e.app, &v, true); }
+        if let Some(e) = crate::engine() { lumen::ytmore::set_later(&e.app, &v, true); }
         if with(|s| s.current["id"] == v["id"]) { ui.global::<YtWatch>().set_later(true); }
         if ui.global::<YtState>().get_view() == 3 { load_feed(ui, false); }
     }); }
 }
-fn engine_of() -> Option<Arc<lumen::Embedded>> { engine() }
 
 fn held(ui: &AppWindow, w: Which, i: i32) {
     let (Some(engine), Some(v)) = (engine(), list(w, |l| l.items.get(i.max(0) as usize).cloned())) else { return };
@@ -906,13 +905,13 @@ fn held(ui: &AppWindow, w: Which, i: i32) {
             crate::toast(ui.as_weak(), "Link copied".into());
         }
         "forget" => {
-            let Some(e) = engine_of() else { return };
+            let Some(e) = crate::engine() else { return };
             let url = format!("https://www.youtube.com/watch?v={}", v["id"].as_str().unwrap_or(""));
             let Some(it) = e.app.db.item_by_url(&url).and_then(|i| e.app.db.item(i)) else { return };
             let _ = e.app.db.conn().execute("UPDATE items SET last_played=0 WHERE id=?1", [it.id]);
             load_feed(ui, false);
             let (id, at) = (it.id, it.last_played);
-            crate::toast_with(ui.as_weak(), "Taken out of History".into(), "Undo", move |ui| { if let Some(e) = engine_of() { let _ = e.app.db.conn().execute(&format!("UPDATE items SET last_played={at} WHERE id=?1"), [id]); } load_feed(ui, false); });
+            crate::toast_with(ui.as_weak(), "Taken out of History".into(), "Undo", move |ui| { if let Some(e) = crate::engine() { let _ = e.app.db.conn().execute(&format!("UPDATE items SET last_played={at} WHERE id=?1"), [id]); } load_feed(ui, false); });
         }
         _ => {}
     });

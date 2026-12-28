@@ -1,6 +1,7 @@
 //! Downloads tab: live list of jobs and torrents with pause / resume / cancel / retry,
 //! and the storage summary.
 
+use crate::engine;
 use crate::model;
 use crate::{AppWindow, DownloadsState, Job};
 use lumen::measure::size;
@@ -17,7 +18,6 @@ thread_local! {
     static TICK: RefCell<u32> = const { RefCell::new(0) };
 }
 
-fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
 
 
 fn kind_of(j: &lumen::jobs::Job, engine: &lumen::Embedded) -> String {

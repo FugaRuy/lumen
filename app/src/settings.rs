@@ -1,6 +1,7 @@
 //! Settings screen: playback, downloads, music, reading, torrents, add-ons, tracking, appearance, about.
 //! Rows are built here from the engine's settings; changes are saved straight away.
 
+use crate::engine;
 use crate::model;
 use crate::{AppWindow, SetRow, SetTile, SettingsState};
 use serde_json::{json, Value};
@@ -18,7 +19,6 @@ thread_local! {
 
 fn at() -> String { STACK.with(|s| s.borrow().last().cloned().unwrap_or_default()) }
 
-fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
 
 /// Settings this app keeps for itself (look), next to the engine's data.
 fn local_path() -> Option<std::path::PathBuf> { engine().map(|e| e.app.data.join("app-settings.json")) }

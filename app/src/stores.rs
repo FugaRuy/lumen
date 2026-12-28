@@ -1,5 +1,7 @@
 //! The stores with sources for manga: search, language, install, update; and the page of an installed one (its own
 //! settings), which is a settings page.
+use crate::engine;
+use lumen::words::enc;
 use crate::model;
 use crate::settings::{action, choice_row, header, info, switch, text};
 use crate::{AppWindow, SetRow, SettingsState, StoreItem, StoreState};
@@ -12,8 +14,6 @@ use std::collections::HashSet;
 struct St { store: String, items: Vec<Value>, langs: Vec<String>, lang: String, n: u64, asked: HashSet<usize>, busy: HashSet<String> }
 thread_local! { static S: RefCell<St> = RefCell::default(); static TYPING: RefCell<Option<slint::Timer>> = const { RefCell::new(None) }; }
 fn with<R>(f: impl FnOnce(&mut St) -> R) -> R { S.with(|s| f(&mut s.borrow_mut())) }
-fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
-fn enc(s: &str) -> String { s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect() }
 fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
 
 /// "en" → "English"; codes nobody knows stay as they are.

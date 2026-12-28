@@ -2,12 +2,12 @@
 //! web novels and text. Pages load just ahead of where you are and are dropped behind you, so long
 //! chapters don't fill the phone's memory. Progress is saved as you read.
 
+use crate::engine;
 use crate::model;
 use crate::{book, AppWindow, PageImg, ReaderState};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc};
 use std::cell::RefCell;
-use std::sync::Arc;
 
 /// What's open.
 #[derive(Default, Clone)]
@@ -48,7 +48,6 @@ thread_local! {
     static O: RefCell<Open> = RefCell::new(Open::default());
 }
 
-pub fn engine() -> Option<Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
 pub fn with<R>(f: impl FnOnce(&mut Open) -> R) -> R { O.with(|o| f(&mut o.borrow_mut())) }
 
 /// Opens a library item to read (manga chapter, comic, book, novel).

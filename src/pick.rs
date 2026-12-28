@@ -65,14 +65,14 @@ fn lists(app: &App) -> Vec<List> {
             let extra: Vec<&Value> = c["extra"].as_array().into_iter().flatten().collect();
             if extra.iter().any(|e| e["isRequired"] == true && e["name"] != "genre") { continue; }
             let genres: Vec<String> = extra.iter().find(|e| e["name"] == "genre").and_then(|e| e["options"].as_array()).into_iter().flatten().filter_map(|g| g.as_str()).filter(|g| !g.chars().all(|c| c.is_ascii_digit())).map(String::from).collect();
-            out.push(((a.base.clone(), format!("catalog/{}/{}", addons::enc(&typ), addons::enc(s(c, "id")))), typ, genres, extra.iter().any(|e| e["name"] == "skip")));
+            out.push(((a.base.clone(), format!("catalog/{}/{}", crate::words::enc(&typ), crate::words::enc(s(c, "id")))), typ, genres, extra.iter().any(|e| e["name"] == "skip")));
         }
     }
     out
 }
 async fn ask(app: &App, list: &List, genre: &str, skip: usize) -> Vec<Value> {
     let mut x = vec![];
-    if !genre.is_empty() { x.push(format!("genre={}", addons::enc(genre))); }
+    if !genre.is_empty() { x.push(format!("genre={}", crate::words::enc(genre))); }
     if skip > 0 && list.3 { x.push(format!("skip={skip}")); }
     let (base, path) = &list.0;
     let url = addons::at(base, &if x.is_empty() { format!("{path}.json") } else { format!("{path}/{}.json", x.join("&")) });

@@ -13,7 +13,7 @@ fn mangas() -> Vec<i64> { crate::settings::local()["english_manga"].as_array().i
 /// A chapter was opened.
 pub fn opened(ui: &AppWindow) {
     let id = reader::with(|o| o.manga);
-    let on = id > 0 && mangas().contains(&id) && reader::engine().is_some_and(|e| lumen::eyes::ready(&e.app));
+    let on = id > 0 && mangas().contains(&id) && crate::engine().is_some_and(|e| lumen::eyes::ready(&e.app));
     ui.global::<ReaderState>().set_english(on);
     ui.global::<ReaderState>().set_english_note("".into());
 }
@@ -21,7 +21,7 @@ pub fn opened(ui: &AppWindow) {
 pub fn toggle(ui: &AppWindow) {
     let rs = ui.global::<ReaderState>();
     if rs.get_english() { set(ui, false); return; }
-    let Some(e) = reader::engine() else { return };
+    let Some(e) = crate::engine() else { return };
     if lumen::eyes::ready(&e.app) { set(ui, true); rs.set_controls(false); return; }
     if let Some(j) = lumen::eyes::job(&e.app) { crate::toast(ui.as_weak(), format!("Still getting what it needs: {:.0} %", j.progress)); return; }
     crate::backup::ask(ui, "eyes-get", "Japanese pages in English?", &format!("The phone reads the speech bubbles and writes English in them. The first time it gets {} MB; after that it works without internet, and no page leaves your phone. It isn't perfect.", lumen::eyes::size() / 1_000_000), "Get it");
@@ -42,7 +42,7 @@ fn set(ui: &AppWindow, on: bool) {
 pub fn act(ui: &AppWindow, key: &str) -> bool {
     match key {
         "eyes-get" => {
-            let Some(e) = reader::engine() else { return true };
+            let Some(e) = crate::engine() else { return true };
             let w = ui.as_weak();
             let id = match lumen::eyes::prepare(&e.app) { Ok(id) => id, Err(x) => { crate::toast(w, x.to_string()); return true; } };
             crate::toast(w.clone(), "Getting it. The pages turn English when it's there".into());
@@ -59,7 +59,7 @@ pub fn act(ui: &AppWindow, key: &str) -> bool {
                 }
             });
         }
-        "eyes-delete" => { if let Some(e) = reader::engine() { let w = ui.as_weak(); crate::rt().spawn_blocking(move || { lumen::eyes::delete(&e.app); crate::settings::reload(w); }); } }
+        "eyes-delete" => { if let Some(e) = crate::engine() { let w = ui.as_weak(); crate::rt().spawn_blocking(move || { lumen::eyes::delete(&e.app); crate::settings::reload(w); }); } }
         _ => return false,
     }
     true
@@ -84,7 +84,7 @@ pub fn go_on(ui: &AppWindow) {
     note(ui);
     let rs = ui.global::<ReaderState>();
     if !rs.get_open() || !rs.get_english() || reader::with(|o| o.translating) { return; }
-    let (Some(i), Some(engine)) = (next(ui), reader::engine()) else { return };
+    let (Some(i), Some(engine)) = (next(ui), crate::engine()) else { return };
     let (path, gen, width) = reader::with(|o| { o.translating = true; (o.pages[i].clone(), o.gen, o.width_px) });
     let cut = rs.get_cut() && rs.get_mode() != "webtoon";
     let w = ui.as_weak();

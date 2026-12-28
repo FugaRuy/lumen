@@ -1,6 +1,7 @@
 //! One-tap downloads: the big round button on videos, songs, episodes and sources. No questions asked (the quality is
 //! the one from Settings); the button then shows how far it is, here kept up to date on every screen that shows it.
 
+use crate::engine;
 use crate::{AppWindow, DetailState, ListState, MusicSearchState, MusicState, NowState, Song, Vid, YtPage, YtState, YtWatch};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc};
@@ -12,7 +13,6 @@ use std::collections::HashMap;
 struct Shown { video: Option<String>, source: Option<String> }
 
 thread_local! { static WATCH: RefCell<HashMap<i64, Shown>> = RefCell::new(HashMap::new()); }
-fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
 
 fn job_state(jobs: &[lumen::jobs::Job], item: i64) -> Option<(&'static str, f32)> {
     let j = jobs.iter().rev().find(|j| j.item_id == Some(item) && j.kind == "download" && matches!(j.status.as_str(), "running" | "queued" | "paused"))?;

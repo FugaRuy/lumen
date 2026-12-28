@@ -1,13 +1,13 @@
 //! Signing in to YouTube: the question on the Music and YouTube tabs, Google's page (SignIn.java shows it in a window of
 //! its own; the cookies it leaves go straight to the engine, `lumen::ytaccount`), and who's used for what.
 
+use crate::engine;
 use crate::{Acc, AccountState, AppWindow};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
-fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
 
 thread_local! {
     /// "Not now": not again until the app is started again.

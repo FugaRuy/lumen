@@ -1,6 +1,7 @@
 //! "Add a link": YouTube and other sites (yt-dlp), podcast feeds, magnet / .torrent links,
 //! and picture galleries (gallery-dl).
 
+use crate::engine;
 use crate::model;
 use crate::images::{self, Slot};
 use crate::{AddState, AppWindow, Pick};
@@ -21,7 +22,6 @@ thread_local! {
     static N: RefCell<u64> = const { RefCell::new(0) };
 }
 
-fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
 
 fn is_torrent(u: &str) -> bool {
     let l = u.to_ascii_lowercase();

@@ -1,5 +1,12 @@
 //! What went wrong, in words for a person instead of for a programmer.
 
+/// A word for in a web address: "a b/c" → "a%20b%2Fc". (Right in every part of it: a "+" is only a space after the "?".)
+pub fn enc(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+/// "1 song", "3 songs".
+pub fn some(n: usize, one: &str, many: &str) -> String { if n == 1 { format!("1 {one}") } else { format!("{n} {many}") } }
+
 /// "Couldn't reach x.org: error sending request for url (https://x.org/very/long?address)" → "Couldn't reach x.org".
 pub fn clear(e: &str) -> String {
     let e = e.trim();

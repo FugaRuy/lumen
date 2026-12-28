@@ -1,6 +1,8 @@
 //! The Music tab: what's on Home, Songs, Playlists and Albums, a mood's page and the new releases, and the colours and
 //! pictures of its tiles. (music.rs plays; src/taste.rs and src/collection.rs choose.)
 
+use crate::engine;
+use lumen::words::enc;
 use crate::model;
 use crate::images::{self, Pixels, Slot};
 use crate::look;

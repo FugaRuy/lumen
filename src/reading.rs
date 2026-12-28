@@ -126,7 +126,7 @@ pub fn meanings(v: &Value, word: &str, lang: &str) -> Vec<Value> {
 }
 async fn ask(app: &App, word: &str) -> anyhow::Result<Value> {
     let base = std::env::var("LUMEN_WORDS_API").unwrap_or_else(|_| "https://en.wiktionary.org".into());
-    let r = app.http.get(format!("{base}/api/rest_v1/page/definition/{}?redirect=true", crate::jobs::urlenc(word).replace('+', "%20")))
+    let r = app.http.get(format!("{base}/api/rest_v1/page/definition/{}?redirect=true", crate::words::enc(word)))
         .header("User-Agent", "Lumen (https://github.com/FugaRuy/lumen)").timeout(std::time::Duration::from_secs(10)).again().await.map_err(|_| anyhow::anyhow!("Couldn't reach the dictionary. Is there internet?"))?;
     if r.status().as_u16() == 404 { return Ok(Value::Null); }
     Ok(r.error_for_status().map_err(|e| anyhow::anyhow!("The dictionary doesn't answer right now ({}). Try again later", e.status().map(|s| s.as_u16()).unwrap_or(0)))?.json().await?)
@@ -149,10 +149,6 @@ pub async fn word(app: &App, w: &str, lang: &str) -> anyhow::Result<Vec<Value>> 
     }
     let mut k = KNOWN.lock(); if k.len() > 200 { k.remove(0); } k.push((key, out.clone()));
     Ok(out)
-}
-pub async fn word_get(axum::extract::State(app): axum::extract::State<App>, axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>) -> R {
-    let g = |k: &str| q.get(k).cloned().unwrap_or_default();
-    Ok(axum::Json(json!(word(&app, &g("w"), &g("lang")).await?)))
 }
 
 #[cfg(test)]

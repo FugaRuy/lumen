@@ -30,7 +30,6 @@ async fn get(url: &str, login: Option<(&str, &str)>) -> Result<Got> {
 
 /// Which tab it belongs to (the app's numbers: 1 YouTube, 2 Watch, 3 Read).
 fn found(kind: &str, tab: i32, name: &str, about: String, url: &str) -> Value { json!({ "kind": kind, "tab": tab, "name": name, "about": about, "url": url }) }
-fn plural(n: usize, one: &str, many: &str) -> String { if n == 1 { format!("1 {one}") } else { format!("{n} {many}") } }
 
 /// A site that answers with a number instead of a page.
 fn refused(host: &str, status: u16) -> String {
@@ -73,7 +72,7 @@ pub async fn look(app: &App, link: &str) -> Result<Value> {
 async fn store(app: &App, link: &str) -> Result<Value> {
     let s = crate::ext::read_store(link).await?;
     let adult = s.list.iter().filter(|e| e["adult"] == 2).count();
-    let mut v = found("store", 3, &s.name, format!("A store with {} for manga, made for Mihon", plural(s.list.len(), "source", "sources")), &s.url);
+    let mut v = found("store", 3, &s.name, format!("A store with {} for manga, made for Mihon", crate::words::some(s.list.len(), "source", "sources")), &s.url);
     v["count"] = json!(s.list.len());
     v["adult"] = json!(adult);
     v["exists"] = json!(one::<i64>(app, "SELECT COUNT(*) FROM xstores WHERE url=?1 OR key=?2", &[&s.url, &s.key]).unwrap_or(0) > 0);
@@ -130,7 +129,7 @@ async fn json_source(app: &App, link: &str, g: &Got, j: Value) -> Result<Value> 
         v["about"] = json!(format!("A source file for {}. {}", msrc::host_of(&s.base), v["about"].as_str().unwrap_or("")));
         return Ok(v);
     }
-    if j["sources"].is_array() { return Ok(found("list", 3, &Some(t(&j, "name")).filter(|n| !n.is_empty()).unwrap_or(host), format!("A list with {} for Lumen", plural(j["sources"].as_array().unwrap().len(), "source", "sources")), link)); }
+    if j["sources"].is_array() { return Ok(found("list", 3, &Some(t(&j, "name")).filter(|n| !n.is_empty()).unwrap_or(host), format!("A list with {} for Lumen", crate::words::some(j["sources"].as_array().unwrap().len(), "source", "sources")), link)); }
     if j["metadata"].is_object() && (j["navigation"].is_array() || j["publications"].is_array()) { bail!("{host} has a catalog in the newer form (OPDS 2). Lumen reads the usual one (OPDS 1): look for a link that ends in /opds or .xml"); }
     bail!("{host} sent data, but not a source Lumen knows");
 }
@@ -146,7 +145,7 @@ async fn feed(app: &App, link: &str, g: &Got) -> Result<Value> {
             if x.contains("<enclosure") || x.contains("rel=\"enclosure\"") { return Ok(found("link", 2, &title(&f, &host), "A podcast: opens in Add a link, where you can follow it".into(), link)); }
             bail!("{host} has a news feed there, without books or episodes in it");
         }
-        let about = match (books, folders) { (0, n) => format!("A catalog with {}", plural(n, "section", "sections")), (n, 0) => format!("A catalog with {} on its first page", plural(n, "book", "books")), (b, n) => format!("A catalog with {} and {} on its first page", plural(n, "section", "sections"), plural(b, "book", "books")) };
+        let about = match (books, folders) { (0, n) => format!("A catalog with {}", crate::words::some(n, "section", "sections")), (n, 0) => format!("A catalog with {} on its first page", crate::words::some(n, "book", "books")), (b, n) => format!("A catalog with {} and {} on its first page", crate::words::some(n, "section", "sections"), crate::words::some(b, "book", "books")) };
         let mut v = found("catalog", 3, &title(&f, &host), about, &g.url);
         v["exists"] = json!(app.db.catalogs().iter().any(|c| c.url == g.url || c.url == link));
         v["sample"] = json!(e.iter().filter_map(|b| b["title"].as_str()).filter(|t| !t.is_empty()).take(4).collect::<Vec<_>>());
@@ -168,7 +167,7 @@ async fn site(app: &App, s: &msrc::Src, def: Value, kind: &str, link: &str) -> R
     for mode in ["popular", "latest"] {
         match msrc::browse(s, mode, "", 1).await {
             Ok((c, _)) if !c.is_empty() => {
-                let mut v = found(kind, 3, &s.name, format!("Manga site. Lumen found {} on its first page", plural(c.len(), "title", "titles")), link);
+                let mut v = found(kind, 3, &s.name, format!("Manga site. Lumen found {} on its first page", crate::words::some(c.len(), "title", "titles")), link);
                 v["def"] = def;
                 v["sample"] = json!(c.iter().take(4).map(|c| &c.title).collect::<Vec<_>>());
                 v["exists"] = json!(crate::manga::all_sources(app).iter().any(|x| x.id == s.id));
@@ -213,7 +212,7 @@ async fn page(app: &App, link: &str, g: &Got, depth: u8) -> Result<Value> {
         if let Some(n) = novel.filter(|n| n.chapters.len() >= 5) {
             let n = crate::webnovel::Index { chapters: crate::webnovel::in_order(n.chapters), ..n };
             // (a list in pages: how many there are is seen when it's added)
-            let many = if n.next.is_some() { "many chapters".to_string() } else { plural(n.chapters.len(), "chapter", "chapters") };
+            let many = if n.next.is_some() { "many chapters".to_string() } else { crate::words::some(n.chapters.len(), "chapter", "chapters") };
             let mut v = found("novel", 3, &n.title, format!("A novel with {many}. Lumen adds it to Read → Novels"), link);
             v["sample"] = json!(n.chapters.iter().take(3).map(|c| &c.1).collect::<Vec<_>>());
             return Ok(v);

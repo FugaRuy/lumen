@@ -233,7 +233,7 @@ async fn opds_search(app: &App, c: &crate::db::Catalog, q: &str) -> Result<Value
 
 /// The words in a catalog's search address. Its other blanks ("{startPage?}") stay empty.
 pub fn fill(tpl: &str, q: &str) -> String {
-    let q = enc(q).replace('+', "%20"); // (the words can be a part of the path, where "+" is a plus)
+    let q = crate::words::enc(q); // (the words can be a part of the path, where "+" is a plus)
     let t = tpl.replace("{searchTerms}", &q).replace("{?query}", &format!("?query={q}"));
     crate::re!(r"\{[^{}]*\}").replace_all(&t, "").into_owned()
 }

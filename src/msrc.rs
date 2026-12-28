@@ -184,9 +184,15 @@ pub fn site_passed(url: &str, cookies: Vec<(String, String)>, ua: &str) {
     forget_host(&host);
 }
 
+/// "img.one.com" → "one.com": the site an address belongs to. Not "co.uk", and not "github.io": what's in front of those are
+/// different people, and one never gets the cookies of the other.
 fn site_of(host: &str) -> String {
+    const SHARED: [&str; 16] = ["github.io", "gitlab.io", "pages.dev", "workers.dev", "netlify.app", "vercel.app", "web.app", "firebaseapp.com", "herokuapp.com", "onrender.com", "blogspot.com", "wordpress.com", "tumblr.com", "weebly.com", "neocities.org", "duckdns.org"];
+    if host.parse::<std::net::IpAddr>().is_ok() { return host.to_string(); }
     let parts: Vec<&str> = host.split('.').collect();
-    if parts.len() > 2 { parts[parts.len() - 2..].join(".") } else { host.to_string() }
+    let last = |n: usize| parts[parts.len().saturating_sub(n)..].join(".");
+    let two = parts.len() > 2 && (SHARED.contains(&last(2).as_str()) || parts[parts.len() - 1].len() == 2 && ["co", "com", "net", "org", "gov", "edu", "ac", "or", "ne", "go", "gob", "web", "info", "biz", "in"].contains(&parts[parts.len() - 2]));
+    last(if two { 3 } else { 2 })
 }
 
 /// (cookies, user agent) saved for this host or its parent site.
@@ -1474,6 +1480,12 @@ mod tests {
         assert_eq!(jstr(jpath(&v, "$['total']")[0]), "2");
     }
 
+    #[test]
+    fn whose_cookies() {
+        for (a, b, same) in [("img.one.com", "www.one.com", true), ("one.com", "img.one.com", true), ("one.co.uk", "two.co.uk", false), ("img.one.co.uk", "one.co.uk", true), ("one.github.io", "two.github.io", false), ("192.168.1.5", "10.0.1.5", false), ("one.com.br", "two.com.br", false), ("a.one.to", "b.one.to", true), ("one.to", "two.to", false)] {
+            assert_eq!(site_of(a) == site_of(b), same, "{a} and {b}");
+        }
+    }
     #[test]
     fn dates_and_numbers() {
         let now = crate::db::now();

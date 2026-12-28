@@ -1,5 +1,6 @@
 //! "My sources": which of them work, how fast, and what to do about the ones that don't (src/probe.rs does the testing).
 
+use lumen::words::enc;
 use crate::model;
 use crate::{menu, AppWindow, Icons, TestRow, TestState, TestStep};
 use futures::StreamExt;
@@ -21,7 +22,6 @@ thread_local! {
 }
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
-fn enc(s: &str) -> String { crate::music::enc(s) }
 fn secs(x: f64) -> String { if x < 9.95 { format!("{x:.1} s") } else { format!("{x:.0} s") } }
 
 pub fn open(ui: &AppWindow) {

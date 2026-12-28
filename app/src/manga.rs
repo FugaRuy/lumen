@@ -1,6 +1,8 @@
 //! Manga extras: the sources and categories pages in Settings → Manga, Mihon backups, search in
 //! every source at once, and moving a series to another source.
 
+use crate::engine;
+use lumen::words::enc;
 use crate::model;
 use crate::images::{self, Slot};
 use crate::settings::{action, header, info, page_row, switch, text};
@@ -10,7 +12,6 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 
 thread_local! {
     /// A site that was recognised and waits for a yes.
@@ -22,8 +23,6 @@ thread_local! {
     static PICK: RefCell<Option<usize>> = const { RefCell::new(None) };
 }
 
-fn engine() -> Option<Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
-fn enc(s: &str) -> String { s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect() }
 fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
 
 // ---------------------------------------------------------------- settings pages

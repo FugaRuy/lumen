@@ -1,12 +1,12 @@
 //! Notifications: what to tell you about (Settings → Notifications), the "What's new" list (the bell on Watch),
 //! taps on a notification, and the check Android runs while Lumen is closed (Checker.java).
 
+use crate::engine;
 use crate::settings::{action, header, page_row, switch};
 use crate::{AppWindow, SetRow, SettingsState};
 use serde_json::Value;
 use slint::ComponentHandle;
 
-fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
 
 /// Once, when the engine is ready.
 pub fn start(ui: &AppWindow) {

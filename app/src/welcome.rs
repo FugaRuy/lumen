@@ -1,6 +1,7 @@
 //! The first start after installing: your backup back, or fresh. After a backup was put back: what's here again and what
 //! only you can do (sign in, download again). And: is there a newer Lumen?
 
+use crate::engine;
 use crate::model;
 use crate::settings::{action, header, info};
 use crate::{AppWindow, BackRow, Icons, SetRow, WelcomeState};
@@ -15,7 +16,6 @@ thread_local! {
     static LOOKED: Cell<Option<Instant>> = const { Cell::new(None) };
     static TIMER: RefCell<Option<slint::Timer>> = const { RefCell::new(None) };
 }
-fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
 
 fn count(app: &App, sql: &str) -> i64 { app.db.conn().query_row(sql, [], |r| r.get(0)).unwrap_or(0) }
 fn empty(app: &App) -> bool { count(app, "SELECT (SELECT COUNT(*) FROM items) + (SELECT COUNT(*) FROM msources) + (SELECT COUNT(*) FROM xstores) + (SELECT COUNT(*) FROM playlists)") == 0 }

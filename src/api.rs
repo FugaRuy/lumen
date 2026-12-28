@@ -52,7 +52,6 @@ pub fn router(app: App) -> Router {
         .route("/api/items/{id}", get(get_item).delete(delete_item))
         .route("/api/items/{id}/play", post(play))
         .route("/api/items/{id}/source", post(native_source))
-        .route("/api/items/{id}/next", get(next_item))
         .route("/api/items/{id}/progress", post(progress))
         .route("/api/items/{id}/download", post(download_item))
         .route("/api/items/{id}/remove-file", post(remove_file))
@@ -81,9 +80,7 @@ pub fn router(app: App) -> Router {
         .route("/api/eyes/page", post(crate::eyes::try_page).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)))
         .route("/api/export/job/{id}/file", get(export_file))
         .route("/api/storage", get(storage))
-        .route("/api/storage/here", get(storage_here))
         .route("/api/manga/check", get(site_check_state).post(site_check_open))
-        .route("/api/manga/check/passed", post(site_check_passed))
         .route("/api/manga/import/mihon", post(mihon_import).layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024)))
         .route("/api/track", get(track_home))
         .route("/api/track/search", get(track_search))
@@ -114,7 +111,6 @@ pub fn router(app: App) -> Router {
         .route("/api/read/item/{id}/marks", get(crate::reading::marks_get).post(crate::reading::marks_set))
         .route("/api/read/item/{id}/marks/{mark}", axum::routing::delete(crate::reading::marks_drop))
         .route("/api/read/item/{id}/find", get(crate::reading::find_get))
-        .route("/api/read/word", get(crate::reading::word_get))
         .route("/api/read/item/{id}/page/{n}", get(read_page))
         .route("/api/read/item/{id}/f/{*path}", get(read_file))
         .route("/api/catalogs", get(catalogs_list).post(catalogs_add))
@@ -144,7 +140,6 @@ pub fn router(app: App) -> Router {
         .route("/api/ytm/browse/{id}", get(ytm_browse))
         .route("/api/ytm/radio/{id}", get(ytm_radio))
         .route("/api/ytm/search", get(ytm_search))
-        .route("/api/ytm/recent", get(ytm_recent))
         .route("/api/ytm/foryou", get(ytm_foryou))
         .route("/api/ytm/taste", post(ytm_taste))
         .route("/api/ytm/artists", get(ytm_artists))
@@ -152,7 +147,6 @@ pub fn router(app: App) -> Router {
         .route("/api/ytm/moods", get(ytm_moods))
         .route("/api/ytm/mood", get(ytm_mood))
         .route("/api/ytm/account", get(ytm_account))
-        .route("/api/music/like", post(music_like))
         .route("/api/music", get(music_home))
         .route("/api/music/search", get(music_search))
         .route("/api/music/add", post(music_add))
@@ -295,10 +289,6 @@ async fn get_item(State(app): State<App>, Path(id): Path<i64>) -> R {
     Ok(Json(serde_json::to_value(it)?))
 }
 
-async fn next_item(State(app): State<App>, Path(id): Path<i64>) -> R {
-    Ok(Json(serde_json::to_value(app.db.next_item(id))?))
-}
-
 #[derive(Deserialize)]
 struct PlayQ { refresh: Option<bool> }
 
@@ -382,16 +372,7 @@ async fn play(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<PlayQ
         return Ok(Json(json!({ "local": false, "src": format!("/torrent/{rest}"), "subs": [], "audio": it.is_audio, "caching": true, "torrent": true, "mode": "direct" })));
     }
     let src = stream_url(&app, id, &it.url, it.is_audio, q.refresh.unwrap_or(false)).await?;
-    let s = app.settings();
-    let mut caching = false;
-    if s.cache_on_play && !watched_only(&it) && !app.jobs.active_for(id) {
-        let preset = if !it.preset.is_empty() { it.preset.clone() }
-            else if it.section == "music" { crate::music::preset_for(&s.music_format) }
-            else if it.is_audio { "audio".into() } else { s.default_preset.clone() };
-        caching = jobs::enqueue_download(&app, id, &preset).is_some();
-    } else if app.jobs.active_for(id) {
-        caching = true;
-    }
+    let caching = kept_while_playing(&app, &it);
     prefetch_next(&app, id);
     Ok(Json(json!({ "local": false, "src": src, "subs": [], "audio": it.is_audio, "caching": caching, "mode": "direct" })))
 }
@@ -466,7 +447,6 @@ async fn ytm_albums(State(app): State<App>, q: Q) -> R { Ok(Json(json!(crate::co
 async fn ytm_moods(State(app): State<App>) -> R { Ok(Json(json!(crate::collection::moods(&app).await?))) }
 async fn ytm_mood(State(app): State<App>, q: Q) -> R { Ok(Json(crate::yt::music_mood(&app, qs(&q, "params").unwrap_or("")).await?)) }
 async fn ytm_account(State(app): State<App>) -> R { Ok(Json(crate::yt::music_account(&app).await?)) }
-async fn ytm_recent(State(app): State<App>) -> R { Ok(Json(json!(crate::yt::music_recent(&app, 30)))) }
 async fn ytm_search(State(app): State<App>, q: Q) -> R { Ok(Json(json!(crate::yt::music_search(&app, qs(&q, "q").unwrap_or(""), qs(&q, "filter").unwrap_or("songs")).await?))) }
 
 /// For YouTube, `quality` is the size you picked in the player; without it it's the best this connection and phone can
@@ -551,13 +531,7 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
     } else {
         if it.status == "done" { app.db.clear_file(id); }
         let u = stream_url(&app, id, &it.url, it.is_audio, false).await?;
-        let s = app.settings();
-        if s.cache_on_play && !watched_only(&it) && !app.jobs.active_for(id) {
-            let preset = if !it.preset.is_empty() { it.preset.clone() }
-                else if it.section == "music" { crate::music::preset_for(&s.music_format) }
-                else if it.is_audio { "audio".into() } else { s.default_preset.clone() };
-            caching = jobs::enqueue_download(&app, id, &preset).is_some();
-        } else if app.jobs.active_for(id) { caching = true; }
+        caching = kept_while_playing(&app, &it);
         u
     };
     prefetch_next(&app, id);
@@ -596,6 +570,15 @@ async fn stream_url(app: &App, id: i64, url: &str, audio: bool, refresh: bool) -
     let u = ytdlp::resolve(app, &crate::music::stream_target(url), audio).await?;
     app.streams.lock().insert(id, (u.clone(), crate::clock::Since::now()));
     Ok(u)
+}
+
+/// "Keep what you play" is on: this one is downloaded while it plays. (Or it was being downloaded already.)
+fn kept_while_playing(app: &App, it: &crate::db::Item) -> bool {
+    if app.jobs.active_for(it.id) { return true; }
+    let s = app.settings();
+    if !s.cache_on_play || watched_only(it) { return false; }
+    let preset = if !it.preset.is_empty() { it.preset.clone() } else if it.section == "music" { crate::music::preset_for(&s.music_format) } else if it.is_audio { "audio".into() } else { s.default_preset.clone() };
+    jobs::enqueue_download(app, it.id, &preset).is_some()
 }
 
 /// Movies and shows: "Keep what you stream" doesn't fetch the whole film next to the one that's playing; that would take
@@ -1410,13 +1393,6 @@ async fn music_download(State(app): State<App>, Json(b): Json<MusicDlB>) -> R {
     Ok(Json(json!({ "queued": queued, "total": ids.len() })))
 }
 
-/// {"item": id, "on": bool} puts a song in Liked songs or takes it out; without "on" it only says whether it's there.
-async fn music_like(State(app): State<App>, Json(b): Json<Value>) -> R {
-    let item = b["item"].as_i64().ok_or_else(|| anyhow::anyhow!("Which song?"))?;
-    if let Some(on) = b["on"].as_bool() { app.db.like(item, on)?; }
-    Ok(Json(json!({ "liked": app.db.is_liked(item), "playlist": app.db.liked_playlist() })))
-}
-
 async fn music_forget(State(app): State<App>, Path(id): Path<i64>) -> R {
     crate::yt::forget_song(&app, id)?;
     Ok(Json(json!({ "ok": true })))
@@ -1506,7 +1482,7 @@ async fn playlist_file(State(app): State<App>, Path(id): Path<i64>, q: Q) -> Res
     let (name, b) = crate::lists::write(&app, id, qs(&q, "kind").unwrap_or("csv"))?;
     let mut r = b.into_response();
     r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
-    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename*=UTF-8''{}", crate::music::enc(&name))) { r.headers_mut().insert(header::CONTENT_DISPOSITION, v); }
+    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename*=UTF-8''{}", crate::words::enc(&name))) { r.headers_mut().insert(header::CONTENT_DISPOSITION, v); }
     Ok(r)
 }
 
@@ -1675,7 +1651,7 @@ async fn read_export(State(app): State<App>, Json(b): Json<Value>) -> R {
     let path = crate::books::export(&app, &ids, b["format"].as_str().unwrap_or("original"), b["name"].as_str().unwrap_or("")).await?;
     let exports = std::path::PathBuf::from(app.settings().media_dir).join("Exports");
     let name = path.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
-    let url = if path.starts_with(&exports) { format!("/api/read/exports/{}", crate::jobs::urlenc(&name).replace('+', "%20")) }
+    let url = if path.starts_with(&exports) { format!("/api/read/exports/{}", crate::words::enc(&name)) }
         else { format!("/media/{}?dl=1", ids.first().copied().unwrap_or(0)) };
     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     Ok(Json(json!({ "path": path, "name": name, "url": url, "size": size })))
@@ -1799,25 +1775,12 @@ async fn site_check_open(Extension(Local(local)): Extension<Local>, Json(b): Jso
         None => Err(anyhow::anyhow!("This works in the Lumen app on your PC (not in a browser tab)").into()),
     }
 }
-/// The Android app's check screen reports the cookies and browser identity it got.
-async fn site_check_passed(Extension(Local(local)): Extension<Local>, Json(b): Json<Value>) -> R {
-    pc_only(local)?;
-    let cookies: Vec<(String, String)> = b["cookies"].as_str().unwrap_or("").split(';')
-        .filter_map(|p| p.trim().split_once('=').map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))).filter(|(k, _)| !k.is_empty()).collect();
-    crate::msrc::site_passed(b["url"].as_str().unwrap_or(""), cookies, b["ua"].as_str().unwrap_or(""));
-    Ok(Json(json!({ "ok": true })))
-}
 async fn site_check_state(Query(q): Query<CheckQ>) -> R {
     Ok(Json(json!({ "passed": crate::msrc::has_passed(&q.url) })))
 }
 async fn storage(State(app): State<App>) -> R {
     let a = app.clone();
     Ok(Json(tokio::task::spawn_blocking(move || crate::export::report(&a)).await?))
-}
-/// What's on this phone, by show, manga or album.
-async fn storage_here(State(app): State<App>, q: Q) -> R {
-    let (a, l) = (app.clone(), qs(&q, "label").map(str::to_string));
-    Ok(Json(json!(tokio::task::spawn_blocking(move || crate::export::here(&a, l.as_deref())).await?)))
 }
 async fn storage_clean(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(b): Json<Value>) -> R {
     pc_only(local)?;

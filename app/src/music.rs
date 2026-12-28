@@ -3,6 +3,8 @@
 //! notification / lock-screen / headphone controls (Playback.java).
 
 pub use crate::model;
+use crate::engine;
+use lumen::words::enc;
 use crate::images::{self, Slot};
 use crate::mpv::{Event, Mpv};
 use crate::tunes;
@@ -154,7 +156,6 @@ thread_local! {
     static LIST_IDS: RefCell<Vec<i64>> = const { RefCell::new(Vec::new()) };
 }
 
-pub fn engine() -> Option<Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
 fn with<R>(f: impl FnOnce(&mut Player) -> R) -> R { let mut g = P.lock(); f(g.get_or_insert_with(Player::default)) }
 fn audio() -> Option<Arc<Mpv>> {
     if let Some(m) = AUDIO.get() { return Some(m.clone()); }
@@ -1381,9 +1382,6 @@ fn yours(engine: &lumen::Embedded, q: &str, kind: i32) -> Vec<Value> {
     }
 }
 
-pub fn enc(s: &str) -> String {
-    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
-}
 
 // ---------------------------------------------------------------- YouTube Music
 

@@ -590,7 +590,6 @@ pub async fn care(app: App) {
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/ext", get(all))
-        .route("/api/ext/look", post(look))
         .route("/api/ext/stores", post(store_add).delete(store_remove))
         .route("/api/ext/refresh", post(refresh))
         .route("/api/ext/list", get(list))
@@ -629,11 +628,6 @@ async fn all(State(app): State<App>) -> R {
     Ok(Json(json!({ "supported": supported(), "stores": st.iter().map(|(s, c)| json!({ "url": s.url, "name": s.name, "site": s.site, "count": s.list.len(), "checked": c })).collect::<Vec<_>>(), "installed": mine, "updates": up })))
 }
 
-/// What a link is, before anything is added.
-async fn look(State(app): State<App>, Json(b): Json<Value>) -> R {
-    let s = read_store(b["url"].as_str().unwrap_or("")).await?;
-    Ok(Json(json!({ "url": s.url, "name": s.name, "site": s.site, "count": s.list.len(), "adult": s.list.iter().filter(|e| e["adult"] == 2).count(), "exists": stores(&app).iter().any(|x| x.0.url == s.url || x.0.key == s.key) })))
-}
 async fn store_add(State(app): State<App>, Extension(Local(local)): Extension<Local>, Json(b): Json<Value>) -> R {
     crate::api::pc_only(local)?;
     Ok(Json(store_save(&app, b["url"].as_str().unwrap_or("")).await?))

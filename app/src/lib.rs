@@ -76,6 +76,8 @@ pub const TAB_READ: i32 = 3;
 pub const TAB_SETTINGS: i32 = 4;
 
 pub static ENGINE: OnceLock<Arc<lumen::Embedded>> = OnceLock::new();
+/// The engine, once it has started.
+pub fn engine() -> Option<Arc<lumen::Embedded>> { ENGINE.get().cloned() }
 static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
 pub fn rt() -> &'static tokio::runtime::Runtime {
@@ -83,7 +85,7 @@ pub fn rt() -> &'static tokio::runtime::Runtime {
 }
 
 /// Starts the engine (if not yet) and waits for it.
-pub async fn engine(data: PathBuf) -> anyhow::Result<Arc<lumen::Embedded>> {
+pub async fn start_engine(data: PathBuf) -> anyhow::Result<Arc<lumen::Embedded>> {
     if let Some(e) = ENGINE.get() { return Ok(e.clone()); }
     // Tests reach the engine without its key. (On a phone only a computer on a cable can turn that on.)
     let open = match jvm::test_switch("debug.lumen.open").as_deref() { Some("yes") => true, Some("no") => false, _ => cfg!(not(target_os = "android")) };
@@ -198,7 +200,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     let weak = ui.as_weak();
     rt().spawn(async move {
         let reopened = std::fs::remove_file(data.join("reopened")).is_ok();
-        match engine(data).await {
+        match start_engine(data).await {
             Ok(_) => {
                 mark("library open");
                 if let Some(s) = lumen::safe::said() { toast(weak.clone(), s); }

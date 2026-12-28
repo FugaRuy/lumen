@@ -32,7 +32,6 @@ impl Log {
     }
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String { if n == 1 { format!("1 {one}") } else { format!("{n} {many}") } }
 
 /// An error of a site or a source, in words that say what to do.
 pub fn plain(e: &str) -> String {
@@ -127,7 +126,7 @@ async fn youtube(app: &App, log: &mut Log) -> Out {
         let v = crate::yt::search(app, "big buck bunny", "", Default::default(), None).await?;
         let n = v["items"].as_array().or(v.as_array()).map_or(0, |a| a.len());
         if n == 0 { bail!("YouTube found nothing") }
-        Ok(((), plural(n, "result", "results")))
+        Ok(((), crate::words::some(n, "result", "results")))
     }).await?;
     // The first video ever put on YouTube.
     log.step("Play a video", async {
@@ -137,7 +136,7 @@ async fn youtube(app: &App, log: &mut Log) -> Out {
     log.step("Search for music", async {
         let l = crate::yt::music_search(app, "beethoven", "songs").await?;
         if l.is_empty() { bail!("YouTube Music found nothing") }
-        Ok(((), plural(l.len(), "song", "songs")))
+        Ok(((), crate::words::some(l.len(), "song", "songs")))
     }).await?;
     Ok(None)
 }
@@ -158,10 +157,10 @@ async fn addon(app: &App, id: i64, log: &mut Log) -> Out {
     if let Some(c) = cat {
         looked += 1;
         let n = log.step("Titles to browse", async {
-            let v = crate::addons::fresh(app, &crate::addons::at(&a.base, &format!("catalog/{}/{}.json", crate::addons::enc(&t(&c, "type")), crate::addons::enc(&t(&c, "id"))))).await?;
+            let v = crate::addons::fresh(app, &crate::addons::at(&a.base, &format!("catalog/{}/{}.json", crate::words::enc(&t(&c, "type")), crate::words::enc(&t(&c, "id"))))).await?;
             let l = v["metas"].as_array().cloned().unwrap_or_default();
             let names: Vec<&str> = l.iter().filter_map(|x| x["name"].as_str()).take(2).collect();
-            Ok((l.len(), if l.is_empty() { "None in the first list".into() } else { format!("{}: {}", plural(l.len(), "title", "titles"), names.join(", ")) }))
+            Ok((l.len(), if l.is_empty() { "None in the first list".into() } else { format!("{}: {}", crate::words::some(l.len(), "title", "titles"), names.join(", ")) }))
         }).await?;
         useful += (n > 0) as usize;
     }
@@ -172,7 +171,7 @@ async fn addon(app: &App, id: i64, log: &mut Log) -> Out {
             let v = crate::addons::fresh(app, &crate::addons::at(&a.base, &format!("{res}/movie/{}.json", FILM.0))).await?;
             if res == "meta" { let n = v["meta"]["name"].as_str().unwrap_or("").to_string(); return Ok((!n.is_empty() as usize, if n.is_empty() { "Nothing for the test film".into() } else { n })); }
             let n = v[key].as_array().map_or(0, |l| l.len());
-            Ok((n, if n == 0 { format!("None for the test film, {}", FILM.1) } else { format!("{} for the test film", plural(n, one, many)) }))
+            Ok((n, if n == 0 { format!("None for the test film, {}", FILM.1) } else { format!("{} for the test film", crate::words::some(n, one, many)) }))
         }).await?;
         useful += (n > 0) as usize;
     }
@@ -190,7 +189,7 @@ async fn comics(app: &App, id: &str, log: &mut Log) -> Out {
     let cards = log.step("Its list", async {
         let (c, _) = if apk { ext::browse(app, &src, mode, "", 1, &Value::Null).await? } else { msrc::browse(&src, mode, "", 1).await? };
         if c.is_empty() { bail!("The list is empty. The site changed, or the source needs an update") }
-        let s = plural(c.len(), "title", "titles");
+        let s = crate::words::some(c.len(), "title", "titles");
         Ok((c, s))
     }).await.map_err(|e| if unset(&e) { anyhow!("setup: It has no server address yet. Fill it in in its settings") } else { e })?;
     // The first ones may have no chapters yet: up to three tries.
@@ -201,7 +200,7 @@ async fn comics(app: &App, id: &str, log: &mut Log) -> Out {
             let m = manga::Manga { id: 0, msrc: src.id.clone(), url: c.url.clone(), title: c.title.clone(), thumb: c.cover.clone(), author: String::new(), in_library: false, follow: false, fetched_at: 0, status: String::new() };
             let l = if apk { ext::update(app, &src, &m, false, true).await?.1 } else { msrc::chapters(&src, &c.url).await? };
             if l.is_empty() { bail!("“{}” has no chapters", c.title) }
-            let s = format!("{} in “{}”", plural(l.len(), "chapter", "chapters"), c.title);
+            let s = format!("{} in “{}”", crate::words::some(l.len(), "chapter", "chapters"), c.title);
             Ok((l, s))
         }).await;
         match r { Ok(l) => { found = Some(l); break; } Err(e) => { let check = e.to_string().contains("[check:"); last = Some(e); if check { break; } } }
@@ -212,7 +211,7 @@ async fn comics(app: &App, id: &str, log: &mut Log) -> Out {
     let pages = log.step("Opening a chapter", async {
         let l = if apk { ext::pages(app, &src, &ch.url).await? } else { msrc::pages(&src, &ch.url).await? };
         if l.is_empty() { bail!("The chapter has no pages. It may be locked on the site") }
-        let s = format!("{} in {}", plural(l.len(), "page", "pages"), ch.name);
+        let s = format!("{} in {}", crate::words::some(l.len(), "page", "pages"), ch.name);
         Ok((l, s))
     }).await?;
     log.step("Loading a page", async {
@@ -224,7 +223,7 @@ async fn comics(app: &App, id: &str, log: &mut Log) -> Out {
         let word = cards[0].title.split_whitespace().max_by_key(|w| w.chars().count()).unwrap_or("a").to_string();
         let n = log.step("Search", async {
             let (c, _) = if apk { ext::browse(app, &src, "search", &word, 1, &Value::Null).await? } else { msrc::browse(&src, "search", &word, 1).await? };
-            Ok((c.len(), format!("{} for “{word}”", plural(c.len(), "title", "titles"))))
+            Ok((c.len(), format!("{} for “{word}”", crate::words::some(c.len(), "title", "titles"))))
         }).await?;
         if n == 0 { return Ok(Some(("empty", format!("Reading works, but its search finds nothing for “{word}”, which is in its own list")))); }
     }
@@ -234,7 +233,7 @@ async fn comics(app: &App, id: &str, log: &mut Log) -> Out {
 async fn catalog(app: &App, id: i64, log: &mut Log) -> Out {
     let c = app.db.catalogs().into_iter().find(|c| c.id == id).ok_or_else(|| anyhow!("It isn't in Lumen any more"))?;
     let count = |f: &Value| { let e = f["entries"].as_array().cloned().unwrap_or_default(); let b = e.iter().filter(|x| x["url"].is_string()).count(); (b, e.iter().filter(|x| x["nav"].is_string() && x["url"].is_null()).count()) };
-    let words = |(b, n): (usize, usize)| match (b, n) { (0, n) => plural(n, "section", "sections"), (b, 0) => plural(b, "book", "books"), (b, n) => format!("{} and {}", plural(n, "section", "sections"), plural(b, "book", "books")) };
+    let words = |(b, n): (usize, usize)| match (b, n) { (0, n) => crate::words::some(n, "section", "sections"), (b, 0) => crate::words::some(b, "book", "books"), (b, n) => format!("{} and {}", crate::words::some(n, "section", "sections"), crate::words::some(b, "book", "books")) };
     let mut feed = log.step("Opens", async {
         let f = crate::books::opds_open(app, &c.url).await?;
         let n = count(&f);

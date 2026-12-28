@@ -159,7 +159,7 @@ async fn ask_json(app: &App, url: &str) -> Result<Value> {
     Ok(v)
 }
 /// The links found for this a moment ago don't work (any more): next time the add-ons are asked again.
-pub fn forget_streams(app: &App, id: &str) { let end = format!("/{}.json", enc(id)); app.addons.cache.lock().retain(|u, _| !(u.contains("/stream/") && u.ends_with(&end))); }
+pub fn forget_streams(app: &App, id: &str) { let end = format!("/{}.json", crate::words::enc(id)); app.addons.cache.lock().retain(|u, _| !(u.contains("/stream/") && u.ends_with(&end))); }
 
 pub async fn add(app: &App, url: &str) -> Result<Value> {
     let (manifest_url, base) = normalize(url)?;
@@ -199,13 +199,6 @@ pub(crate) fn supports(m: &Value, resource: &str, typ: &str, id: Option<&str>) -
     false
 }
 
-pub(crate) fn enc(x: &str) -> String {
-    x.bytes().map(|b| match b {
-        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
-        _ => format!("%{b:02X}"),
-    }).collect()
-}
-
 fn compact_meta(m: &Value) -> Value {
     json!({
         "id": m["id"], "type": m["type"], "name": m["name"], "poster": m["poster"],
@@ -228,9 +221,9 @@ pub async fn discover(app: &App, quick: bool) -> (Value, bool) {
                 let need: Vec<&Value> = c["extra"].as_array().into_iter().flatten().filter(|e| e["isRequired"] == true).collect();
                 let [e] = need.as_slice() else { continue };
                 let Some(first) = e["options"].as_array().and_then(|o| o.first()).and_then(|o| o.as_str()) else { continue };
-                more = format!("/{}={}", enc(&s(e, "name")), enc(first));
+                more = format!("/{}={}", crate::words::enc(&s(e, "name")), crate::words::enc(first));
             }
-            let url = at(&a.base, &format!("catalog/{}/{}{more}.json", enc(&s(&c, "type")), enc(&s(&c, "id"))));
+            let url = at(&a.base, &format!("catalog/{}/{}{more}.json", crate::words::enc(&s(&c, "type")), crate::words::enc(&s(&c, "id"))));
             let (app, name, addon) = (app.clone(), s(&c, "name"), s(&a.manifest, "name"));
             let typ = s(&c, "type");
             tasks.push(Box::pin(async move {
@@ -251,7 +244,7 @@ pub async fn search(app: &App, q: &str, quick: bool) -> (Value, bool) {
             let searchable = c["extra"].as_array().into_iter().flatten().any(|e| s(e, "name") == "search")
                 || c["extraSupported"].as_array().into_iter().flatten().any(|e| e.as_str() == Some("search"));
             if !searchable { continue; }
-            let url = at(&a.base, &format!("catalog/{}/{}/search={}.json", enc(&s(&c, "type")), enc(&s(&c, "id")), enc(q)));
+            let url = at(&a.base, &format!("catalog/{}/{}/search={}.json", crate::words::enc(&s(&c, "type")), crate::words::enc(&s(&c, "id")), crate::words::enc(q)));
             let (app, name, typ) = (app.clone(), s(&c, "name"), s(&c, "type"));
             let addon = s(&a.manifest, "name");
             tasks.push(Box::pin(async move {
@@ -295,7 +288,7 @@ pub fn normalize_videos(m: &mut Value) {
 pub async fn meta(app: &App, typ: &str, id: &str) -> Result<Value> { meta_newer(app, typ, id, 3600).await }
 /// `secs`: how old remembered details may be.
 async fn meta_newer(app: &App, typ: &str, id: &str, secs: u64) -> Result<Value> {
-    let list: Vec<String> = app.db.addons().iter().filter(|a| supports(&a.manifest, "meta", typ, Some(id))).map(|a| at(&a.base, &format!("meta/{}/{}.json", enc(typ), enc(id)))).collect();
+    let list: Vec<String> = app.db.addons().iter().filter(|a| supports(&a.manifest, "meta", typ, Some(id))).map(|a| at(&a.base, &format!("meta/{}/{}.json", crate::words::enc(typ), crate::words::enc(id)))).collect();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     // The first of your add-ons that knows it. One that's slow, or has nothing, doesn't hold up the next.
     let (mut next, mut busy) = (0, 0);
@@ -324,7 +317,7 @@ pub async fn streams_quick(app: &App, typ: &str, id: &str, quick: bool) -> Value
     let mut tasks: Vec<Asked<(String, Result<Value>)>> = vec![];
     for a in app.db.addons() {
         if !supports(&a.manifest, "stream", typ, Some(id)) { continue; }
-        let url = at(&a.base, &format!("stream/{}/{}.json", enc(typ), enc(id)));
+        let url = at(&a.base, &format!("stream/{}/{}.json", crate::words::enc(typ), crate::words::enc(id)));
         let (app, addon) = (app.clone(), s(&a.manifest, "name"));
         tasks.push(Box::pin(async move {
             let v = get_json(&app, &url, Duration::from_secs(600)).await;
@@ -362,11 +355,11 @@ pub async fn streams_quick(app: &App, typ: &str, id: &str, quick: bool) -> Value
 /// the file ("filename", "videoSize", "videoHash"), so the ones that were made for it come first.
 pub async fn all_subtitles(app: &App, typ: &str, id: &str, said: &[(&str, String)]) -> Result<Vec<Value>> {
     let (mut out, mut asked, mut wrong): (Vec<Value>, usize, Option<anyhow::Error>) = (vec![], 0, None);
-    let more = said.iter().filter(|x| !x.1.is_empty()).map(|(k, v)| format!("{k}={}", enc(v))).collect::<Vec<_>>().join("&");
+    let more = said.iter().filter(|x| !x.1.is_empty()).map(|(k, v)| format!("{k}={}", crate::words::enc(v))).collect::<Vec<_>>().join("&");
     for a in app.db.addons() {
         if !supports(&a.manifest, "subtitles", typ, Some(id)) { continue; }
         asked += 1;
-        let plain = format!("subtitles/{}/{}", enc(typ), enc(id));
+        let plain = format!("subtitles/{}/{}", crate::words::enc(typ), crate::words::enc(id));
         let list = |r: &Result<Value>| r.as_ref().ok().and_then(|v| v["subtitles"].as_array().cloned()).filter(|l| !l.is_empty());
         let mut r = if more.is_empty() { Err(anyhow!("-")) } else { get_json(app, &at(&a.base, &format!("{plain}/{more}.json")), Duration::from_secs(6 * 3600)).await };
         // (one that is only files on a server knows nothing about file names)
@@ -451,10 +444,10 @@ pub fn score(a: &Value, set: &crate::db::Settings) -> f64 {
 fn magnet_for(st: &Value, title: &str) -> Option<String> {
     let hash = s(st, "infoHash");
     if hash.len() != 40 { return None; }
-    let mut m = format!("magnet:?xt=urn:btih:{hash}&dn={}", enc(title));
+    let mut m = format!("magnet:?xt=urn:btih:{hash}&dn={}", crate::words::enc(title));
     for src in st["sources"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         if let Some(tr) = src.strip_prefix("tracker:") {
-            m.push_str(&format!("&tr={}", enc(tr)));
+            m.push_str(&format!("&tr={}", crate::words::enc(tr)));
         }
     }
     Some(m)

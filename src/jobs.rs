@@ -508,6 +508,17 @@ pub async fn run_tool_pub(c: tokio::process::Command, cancel: oneshot::Receiver<
     run_tool(c, cancel, on_line).await
 }
 
+/// What a tool says, line by line. (As raw bytes: tools on Windows often use the console's own letters, and one odd character
+/// must not end it and hide the real error.)
+async fn lines_of(from: impl tokio::io::AsyncRead + Unpin, is_err: bool, to: tokio::sync::mpsc::UnboundedSender<(bool, String)>) {
+    let mut r = BufReader::new(from);
+    let mut buf = Vec::new();
+    while r.read_until(b'\n', &mut buf).await.is_ok_and(|n| n > 0) {
+        let _ = to.send((is_err, String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']).to_string()));
+        buf.clear();
+    }
+}
+
 /// Spawn a tool, feed every output line to `on_line`, and stop early if cancelled.
 async fn run_tool(mut c: tokio::process::Command, mut cancel: oneshot::Receiver<()>, mut on_line: impl FnMut(&str)) -> Result<(bool, Vec<String>)> {
     c.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -515,44 +526,8 @@ async fn run_tool(mut c: tokio::process::Command, mut cancel: oneshot::Receiver<
     c.process_group(0);
     let mut child = c.spawn().map_err(|e| anyhow!("Could not start the download tool: {e}"))?;
     let (ltx, mut lrx) = tokio::sync::mpsc::unbounded_channel::<(bool, String)>();
-    if let Some(out) = child.stdout.take() {
-        let t = ltx.clone();
-        tokio::spawn(async move {
-            // Read raw bytes: Windows tools often print in the console's code page, not UTF-8,
-            // and one odd character must not end the stream (and hide the real error).
-            let mut r = BufReader::new(out);
-            let mut buf = Vec::new();
-            loop {
-                buf.clear();
-                match r.read_until(b'\n', &mut buf).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        let l = String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']).to_string();
-                        let _ = t.send((false, l));
-                    }
-                }
-            }
-        });
-    }
-    if let Some(err) = child.stderr.take() {
-        let t = ltx.clone();
-        tokio::spawn(async move {
-            // Read raw bytes: Windows tools often print in the console's code page, not UTF-8,
-            // and one odd character must not end the stream (and hide the real error).
-            let mut r = BufReader::new(err);
-            let mut buf = Vec::new();
-            loop {
-                buf.clear();
-                match r.read_until(b'\n', &mut buf).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        let l = String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']).to_string();
-                        let _ = t.send((true, l));
-                    }
-                }
-            }
-        });
-    }
+    if let Some(out) = child.stdout.take() { tokio::spawn(lines_of(out, false, ltx.clone())); }
+    if let Some(err) = child.stderr.take() { tokio::spawn(lines_of(err, true, ltx.clone())); }
     drop(ltx);
     let mut errors = vec![];
     let mut tail = String::new();

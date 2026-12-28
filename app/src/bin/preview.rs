@@ -54,7 +54,7 @@ fn main() -> anyhow::Result<()> {
     ui.show()?;
 
     let shelves = if flag("--demo") { demo() } else {
-        let engine = lumen_app::rt().block_on(lumen_app::engine(data))?;
+        let engine = lumen_app::rt().block_on(lumen_app::start_engine(data))?;
         watch::fetch(&engine)
     };
     watch::apply(&ui, &shelves);

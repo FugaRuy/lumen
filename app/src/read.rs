@@ -2,6 +2,7 @@
 //! and audiobooks (shelves, continue reading, free catalogs), the page for each series, source
 //! browsing and book search.
 
+use crate::engine;
 use crate::model;
 use crate::covers::{carry, covers, near};
 use crate::images::{self, Slot};
@@ -11,7 +12,6 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 const SECTIONS: [&str; 4] = ["manga", "book", "novel", "audiobook"];
@@ -44,7 +44,6 @@ thread_local! {
     static S: RefCell<St> = RefCell::new(St::default());
 }
 fn with<R>(f: impl FnOnce(&mut St) -> R) -> R { S.with(|s| f(&mut s.borrow_mut())) }
-fn engine() -> Option<Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
 
 fn card(id: i64, title: &str, sub: String, badge: String, progress: f32, offline: bool) -> Card {
     Card { id: id as i32, is_source: true, picked: false, title: title.into(), sub: sub.into(), badge: badge.into(), duration: "".into(), progress, offline, image: Default::default(), has_image: false }

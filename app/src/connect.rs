@@ -1,4 +1,5 @@
 //! "Add a source": paste any link, see what it is, add it (src/connect.rs does the looking).
+use crate::engine;
 use crate::{AppWindow, ConnectState};
 use serde_json::{json, Value};
 use slint::ComponentHandle;
@@ -12,7 +13,6 @@ thread_local! {
     /// An .apk file that waits for a yes.
     static FILE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
-fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
 fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
 
 const TRUST: &str = "Sources from a store are small programs, written by the people behind it. Lumen runs each one in a closed box: it can't open your files, your library or your sign-ins. It does learn what you search for, open and fill in there.";

@@ -1,6 +1,7 @@
 //! A show / movie / channel / podcast page: cover, Play or Continue, Download, follow, seasons and
 //! episodes with their download state (kept up to date while the page is open).
 
+use lumen::words::enc;
 use crate::model;
 use crate::images::{self, Slot};
 use crate::{AppWindow, DetailState, Episode};
@@ -377,7 +378,7 @@ pub fn open_title(ui: &AppWindow, title: crate::discover::Title) {
     let timer = slint::Timer::default();
     let w = ui.as_weak();
     timer.start(slint::TimerMode::Repeated, Duration::from_secs(2), move || { if let Some(ui) = w.upgrade() { update(&ui); } });
-    crate::story::load(ui, format!("/api/story/{}/{}", crate::discover::enc(&title.typ), crate::discover::enc(&title.id)));
+    crate::story::load(ui, format!("/api/story/{}/{}", enc(&title.typ), enc(&title.id)));
     OPENING.set((OPENING.get().0 + 1, false));
     PAGE.with(|p| *p.borrow_mut() = Some(Page { source: 0, items: vec![], seasons: vec![], groups: vec![], dates: Default::default(), title: Some(title), _timer: timer, looking: false }));
     ui.global::<DetailState>().set_square(false);

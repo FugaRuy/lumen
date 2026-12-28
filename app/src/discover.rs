@@ -2,6 +2,8 @@
 //! results as you type, and title pages (shared with library shows) with one-tap
 //! "play the best stream" and downloads.
 
+use crate::engine;
+use lumen::words::enc;
 use crate::model;
 use crate::images::{self, Slot};
 use crate::{AppWindow, Card, DetailState, Episode, SearchState, Shelf};
@@ -39,11 +41,7 @@ thread_local! {
     static SEASON_N: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
 
-pub fn enc(s: &str) -> String {
-    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
-}
 
 pub fn wire(ui: &AppWindow) {
     let ss = ui.global::<SearchState>();

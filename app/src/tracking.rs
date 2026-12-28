@@ -1,5 +1,6 @@
 //! "Tracking" of a manga or show (app/ui/track.slint): its status, progress and score on AniList and MyAnimeList, and which
 //! title it is there. Titles with the very same name are found by themselves (src/track.rs of the engine, `find_itself`).
+use crate::engine;
 use crate::model;
 use crate::{AppWindow, TrackHit, TrackState, TrackSvc};
 use serde_json::{json, Value};
@@ -11,7 +12,6 @@ use std::collections::HashMap;
 struct St { source: i64, kind: String, links: Vec<Value>, services: Vec<(String, String)>, found: Vec<Value>, turn: u64 }
 thread_local! { static ST: RefCell<St> = RefCell::new(St::default()); }
 fn with<R>(f: impl FnOnce(&mut St) -> R) -> R { ST.with(|s| f(&mut s.borrow_mut())) }
-fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
 const STATUS: [&str; 5] = ["current", "completed", "paused", "dropped", "planning"];
 
 /// Is there something to track with? (Only then it's in the menus.)

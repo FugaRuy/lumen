@@ -2,7 +2,7 @@
 //! finding words. (Opening things, pages and progress: reader.rs. What is kept: src/reading.rs of the engine.)
 
 use crate::model;
-use crate::reader::{engine, with};
+use crate::{engine, reader::with};
 use lumen::reader::Run;
 use crate::{AppWindow, Block, HitRow, Meaning, ReaderState, Spot, TocRow};
 use serde_json::{json, Value};

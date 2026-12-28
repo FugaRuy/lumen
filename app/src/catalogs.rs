@@ -1,4 +1,6 @@
 //! Book catalogs (OPDS): sections inside sections, books you read or keep.
+use crate::engine;
+use lumen::words::enc;
 use crate::model;
 use crate::{AppWindow, CatRow, CatalogState};
 use serde_json::{json, Value};
@@ -12,8 +14,6 @@ struct Level { title: String, entries: Vec<Value>, next: Option<String> }
 struct St { levels: Vec<Level>, root: String, n: u64, asked: std::collections::HashSet<usize>, more: bool, states: std::collections::HashMap<String, (&'static str, i64)> }
 thread_local! { static S: RefCell<St> = RefCell::default(); }
 fn with<R>(f: impl FnOnce(&mut St) -> R) -> R { S.with(|s| f(&mut s.borrow_mut())) }
-fn engine() -> Option<std::sync::Arc<lumen::Embedded>> { crate::ENGINE.get().cloned() }
-fn enc(s: &str) -> String { s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect() }
 fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
 
 pub fn open(ui: &AppWindow, url: &str, title: &str) {

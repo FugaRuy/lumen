@@ -28,7 +28,7 @@ mod java {
         if let Err(e) = crate::android::tell_engine(&files, &libs, if media.as_os_str().is_empty() { &files } else { &media }) { crate::android::log(&format!("night: {e:#}")); return; }
         // Nothing starts before the network is known.
         lumen::jobs::METERED.store(true, super::Relaxed);
-        match crate::rt().block_on(crate::engine(files.join("lumen"))) { Ok(_) => crate::android::log("night: going on with downloads"), Err(e) => crate::android::log(&format!("night: {e:#}")) }
+        match crate::rt().block_on(crate::start_engine(files.join("lumen"))) { Ok(_) => crate::android::log("night: going on with downloads"), Err(e) => crate::android::log(&format!("night: {e:#}")) }
     }
 
     #[no_mangle]
