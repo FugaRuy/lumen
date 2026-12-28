@@ -31,7 +31,7 @@ pub fn keep_copy(app: &App, kind: &str, file: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(&dir)?;
     let (stem, ext) = (file.file_stem().unwrap_or_default().to_string_lossy().to_string(), file.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default());
     let to = (1..).map(|n| dir.join(if n == 1 { format!("{stem}{ext}") } else { format!("{stem} ({n}){ext}") })).find(|p| !p.exists()).unwrap();
-    if std::fs::rename(file, &to).is_err() { std::fs::copy(file, &to)?; let _ = std::fs::remove_file(file); }
+    crate::move_file(file, &to)?;
     Ok(to)
 }
 
@@ -130,7 +130,7 @@ pub async fn add_books(app: &App, section: &str, files: &[PathBuf]) -> Result<Bo
         let to = dir.join(&file);
         // One that was in the library but whose file was gone: it's there again, with your place in it.
         if !to.exists() && app.db.has_url(&format!("file:{}", to.display())) { back += 1; }
-        if std::fs::rename(f, &to).is_err() { std::fs::copy(f, &to)?; let _ = std::fs::remove_file(f); }
+        crate::move_file(f, &to)?;
         placed.push(to);
     }
     if placed.is_empty() { return Ok(r); }

@@ -758,4 +758,6 @@ What each round was about, what it changed, and what to know when you touch it a
   Known and left as it is: a Chromecast's own certificate can't be checked (`AsItComes`), `http://` sources are allowed, and add-on links
   with a key in them are part of a backup (the page says so).
 - **One of each**: `lumen::words::enc` for words in an address, `words::some` ("3 songs"), `crate::engine()` in the app (`start_engine` starts it).
-
+- **Files on the phone's shared storage** (found by the emulator test, 28 Dec): `std::fs::copy` also gives the copy the rights of the original,
+  which Android refuses there, so every book, comic or audiobook you added from the phone failed. Always use `lumen::copy_file` and
+  `lumen::move_file`. Check: `tests/ui/shared_storage.py` (pretends such a storage with an `LD_PRELOAD`).

@@ -327,7 +327,7 @@ pub fn save_to_downloads(path: &Path, folder: &str, name: &str) -> anyhow::Resul
         let d = PathBuf::from(std::env::var("LUMEN_DOWNLOADS").map_err(|_| anyhow::anyhow!("There's no Downloads folder here"))?);
         let d = d.join(folder);
         std::fs::create_dir_all(&d)?;
-        std::fs::copy(path, d.join(name))?;
+        lumen::copy_file(path, &d.join(name))?;
         return Ok(());
     }
     let r = with_activity(|env, act| {

@@ -198,13 +198,15 @@ pub async fn run(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<
     if p.id == "original" {
         app.jobs.update(jid, |j| j.stage = "copying".into());
         let (src, d) = (PathBuf::from(&it.file), dest.clone());
+        let mut copying = tokio::task::spawn_blocking(move || crate::copy_file(&src, &d));
         tokio::select! {
-            r = tokio::task::spawn_blocking(move || std::fs::copy(&src, &d)) => { r??; }
-            _ = cancel => { let _ = std::fs::remove_file(&dest); bail!("Cancelled"); }
+            r = &mut copying => { r??; }
+            // (it can't be stopped halfway: what it makes goes as soon as it's there)
+            _ = cancel => { tokio::spawn(async move { let _ = copying.await; let _ = std::fs::remove_file(&dest); }); bail!("Cancelled"); }
         }
         let mut extras = vec![];
         for (s, _) in sidecar_subs(app, &it) {
-            if let Some(n) = s.file_name() { let to = dest.with_file_name(n); if std::fs::copy(&s, &to).is_ok() { extras.push(to); } }
+            if let Some(n) = s.file_name() { let to = dest.with_file_name(n); if crate::copy_file(&s, &to).is_ok() { extras.push(to); } }
         }
         finish(app, jid, &dest, extras).await?;
         return Ok(());
@@ -318,7 +320,7 @@ pub async fn run(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Result<
                     let stem = dest.file_stem().unwrap_or_default().to_string_lossy().to_string();
                     let name = if lang.is_empty() { format!("{stem}.{ext}") } else { format!("{stem}.{lang}.{ext}") };
                     let to = dest.with_file_name(name);
-                    if std::fs::copy(s, &to).is_ok() { extras.push(to); }
+                    if crate::copy_file(s, &to).is_ok() { extras.push(to); }
                 }
             }
             finish(app, jid, &dest, extras).await

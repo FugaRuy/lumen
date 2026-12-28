@@ -199,7 +199,8 @@ pub fn chosen(ui: &AppWindow, section: String, files: Vec<PathBuf>, open: bool) 
         };
         let r = lumen::own::add_books(&engine.app, &section, &files).await;
         crate::settings::reload(w.clone());
-        let r = match r { Ok(r) => r, Err(e) => return crate::toast(w, format!("Couldn't add it: {e}")) };
+        let r = match r { Ok(r) => r, Err(e) => { eprintln!("adding files to {section}: {e:#}"); return crate::toast(w, format!("Couldn't add it: {e}")); } };
+        eprintln!("added to {section}: {} new, {} there, {} not for here, {} broken", r.new, r.items.len(), r.bad.len(), r.broken.len());
         let mut no = vec![];
         if !r.bad.is_empty() { no.push(format!("Lumen can't open {}", r.bad.join(", "))); }
         match r.broken.as_slice() { [] => {} [one] => no.push(one.1.clone()), l => no.push(format!("Couldn't open {}", l.iter().map(|b| b.0.as_str()).collect::<Vec<_>>().join(", "))) }

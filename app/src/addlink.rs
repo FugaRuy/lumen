@@ -320,7 +320,7 @@ fn show_torrent(a: &AddState, v: Value) {
     let files = v["files"].as_array().cloned().unwrap_or_default();
     a.set_title(v["title"].as_str().or(v["name"].as_str()).unwrap_or("Torrent").into());
     let total: u64 = files.iter().filter_map(|f| f["len"].as_u64()).sum();
-    a.set_sub(format!("{} · {}{}", if files.len() == 1 { "1 file".to_string() } else { format!("{} files", files.len()) }, lumen::measure::size(total), if v["already"] == true { "\nYou have this one. What you choose here comes with it" } else { "" }).into());
+    a.set_sub(format!("{} · {}{}", if files.len() == 1 { "1 file".to_string() } else { format!("{} files", files.len()) }, lumen::measure::size(total), if v["already"] == true && files.len() == 1 { "\nYou have this one already" } else if v["already"] == true { "\nYou have this one. What you choose here comes with it" } else { "" }).into());
     a.set_warning(v["warnings"].as_array().into_iter().flatten().filter_map(|w| w.as_str()).map(|w| w.trim_start_matches(['⚠', '\u{fe0f}', ' '])).collect::<Vec<_>>().join("\n").into());
     let picks: Vec<Pick> = files.iter().map(|f| {
         let path = f["path"].as_str().unwrap_or("");

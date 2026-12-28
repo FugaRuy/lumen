@@ -449,7 +449,7 @@ async fn place(app: &App, from: &FsPath, key: Option<&str>, pkg: Option<&str>, s
     let to = file(app, &p);
     let (part, back) = (to.with_extension("part"), to.with_extension("old"));
     let _ = std::fs::remove_file(&part);
-    std::fs::copy(from, &part)?;
+    crate::copy_file(from, &part)?;
     // Android 14 and up only load code from files nobody can change.
     let mut perm = std::fs::metadata(&part)?.permissions();
     perm.set_readonly(true);

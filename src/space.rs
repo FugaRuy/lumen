@@ -167,7 +167,7 @@ fn blank(app: &App, dir: &Path, along: bool) -> Result<()> {
     Ok(())
 }
 fn copy_all(from: &Path, to: &Path) -> Result<()> {
-    if from.is_file() { if let Some(p) = to.parent() { std::fs::create_dir_all(p)?; } std::fs::copy(from, to)?; return Ok(()); }
+    if from.is_file() { if let Some(p) = to.parent() { std::fs::create_dir_all(p)?; } crate::copy_file(from, to)?; return Ok(()); }
     let Ok(l) = std::fs::read_dir(from) else { return Ok(()) };
     std::fs::create_dir_all(to)?;
     for f in l.flatten() { copy_all(&f.path(), &to.join(f.file_name()))?; }
@@ -305,12 +305,12 @@ pub fn carry(app: &App, sources: &[i64]) -> Result<Vec<PathBuf>> {
                     // Your marks in a book, what a link needs to play, and what a song was called before you changed it.
                     for k in ["marks", "direct", "song-was"] { if let Some(m) = from.query_row("SELECT value FROM settings WHERE key=?1", [format!("kv:{k}:{old}")], |r| r.get::<_, String>(0)).optional()? { tx.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?1,?2)", rusqlite::params![format!("kv:{k}:{new}"), m])?; } }
                     // English subtitles the phone wrote for it.
-                    for e in ["json", "srt"] { let f = app.data.join("subs").join(format!("heard-{old}.{e}")); if f.exists() { let _ = std::fs::create_dir_all(to.join("subs")); let _ = std::fs::copy(&f, to.join("subs").join(format!("heard-{new}.{e}"))); } }
+                    for e in ["json", "srt"] { let f = app.data.join("subs").join(format!("heard-{old}.{e}")); if f.exists() { let _ = std::fs::create_dir_all(to.join("subs")); let _ = crate::copy_file(&f, to.join("subs").join(format!("heard-{new}.{e}"))); } }
                     // Subtitles you got for it (the number of the video is in their names).
                     if let Some(v) = from.query_row("SELECT value FROM settings WHERE key=?1", [format!("kv:subs:{old}")], |r| r.get::<_, String>(0)).optional()? {
                         tx.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?1,?2)", rusqlite::params![format!("kv:subs:{new}"), v.replace(&format!("kept-{old}-"), &format!("kept-{new}-"))])?;
                         let start = format!("kept-{old}-");
-                        for f in std::fs::read_dir(app.data.join("subs")).into_iter().flatten().flatten() { let n = f.file_name().to_string_lossy().to_string(); if n.starts_with(&start) { let _ = std::fs::create_dir_all(to.join("subs")); let _ = std::fs::copy(f.path(), to.join("subs").join(n.replacen(&start, &format!("kept-{new}-"), 1))); } }
+                        for f in std::fs::read_dir(app.data.join("subs")).into_iter().flatten().flatten() { let n = f.file_name().to_string_lossy().to_string(); if n.starts_with(&start) { let _ = std::fs::create_dir_all(to.join("subs")); let _ = crate::copy_file(f.path(), to.join("subs").join(n.replacen(&start, &format!("kept-{new}-"), 1))); } }
                     }
                     // "Follow this show" is kept by the show's own number.
                     let meta = text(&i, "meta_id");

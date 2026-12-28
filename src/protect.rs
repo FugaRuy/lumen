@@ -130,10 +130,7 @@ pub fn neutralize(app: &App, path: &Path) -> String {
     let _ = std::fs::create_dir_all(&q);
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
     let dest = q.join(format!("{}-{name}.quarantined", now()));
-    if std::fs::rename(path, &dest).is_err() {
-        // Different drive: copy then delete.
-        if std::fs::copy(path, &dest).is_ok() { let _ = std::fs::remove_file(path); }
-    }
+    let _ = crate::move_file(path, &dest);
     format!("moved to quarantine ({})", dest.display())
 }
 

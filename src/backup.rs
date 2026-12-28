@@ -59,7 +59,7 @@ fn put_own(from: &Path, to: &Path, take: bool) {
     for (n, f) in own_files(from) {
         let t = to.join(n);
         if let Some(d) = t.parent() { let _ = std::fs::create_dir_all(d); }
-        let _ = if take { std::fs::rename(&f, &t) } else { std::fs::copy(&f, &t).map(|_| ()) };
+        let _ = if take { std::fs::rename(&f, &t) } else { crate::copy_file(&f, &t).map(|_| ()) };
     }
 }
 

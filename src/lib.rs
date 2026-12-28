@@ -281,20 +281,40 @@ pub async fn open_light(data: PathBuf) -> Option<App> {
     Some(app)
 }
 
-/// Writes a file whole or not at all: next to it first, then in its place. (A phone can close Lumen halfway, and half a cover or
-/// half the subtitles would be there for ever.)
-pub fn write_whole(file: &std::path::Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+/// The name something has while it's being written.
+fn half_of(file: &std::path::Path) -> std::path::PathBuf {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let mut name = file.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".{}.half", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    let half = file.with_file_name(name);
+    file.with_file_name(name)
+}
+/// Writes a file whole or not at all: next to it first, then in its place. (A phone can close Lumen halfway, and half a cover or
+/// half the subtitles would be there for ever.)
+pub fn write_whole(file: &std::path::Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let half = half_of(file);
     let r = std::fs::write(&half, bytes).and_then(|_| std::fs::rename(&half, file));
     if r.is_err() { let _ = std::fs::remove_file(&half); }
     r
 }
+/// Copies a file, whole or not at all. Never `std::fs::copy`: that gives the copy the rights of the original as well, which Android
+/// doesn't allow on the phone's shared storage ("Operation not permitted"), and what's left is an empty file.
+pub fn copy_file(from: impl AsRef<std::path::Path>, to: impl AsRef<std::path::Path>) -> std::io::Result<u64> {
+    let to = to.as_ref();
+    let mut r = std::fs::File::open(from)?;
+    if r.metadata()?.is_dir() { return Err(std::io::Error::other("that's a folder")); }
+    let half = half_of(to);
+    let n = std::fs::File::create(&half).and_then(|mut w| std::io::copy(&mut r, &mut w)).and_then(|n| std::fs::rename(&half, to).map(|_| n));
+    if n.is_err() { let _ = std::fs::remove_file(&half); }
+    n
+}
+/// Moves a file, also between the phone's own storage and Lumen's.
+pub fn move_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    if std::fs::rename(from, to).is_ok() { return Ok(()); }
+    copy_file(from, to)?;
+    let _ = std::fs::remove_file(from);
+    Ok(())
+}
 
-/// Opens the library, starts every background task (downloads, torrents, updates, tracking) and
-/// returns the engine plus its API. Used by the desktop server and, in-process, by the Android app.
 /// What was being written when Lumen was closed.
 fn sweep_halves(dir: &std::path::Path, deep: u32) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -305,6 +325,8 @@ fn sweep_halves(dir: &std::path::Path, deep: u32) {
     }
 }
 
+/// Opens the library, starts every background task (downloads, torrents, updates, tracking) and
+/// returns the engine plus its API. Used by the desktop server and, in-process, by the Android app.
 pub async fn boot(data: PathBuf, port: u16) -> anyhow::Result<(App, axum::Router)> { boot_at(data, port, String::new()).await }
 async fn boot_at(data: PathBuf, port: u16, key: String) -> anyhow::Result<(App, axum::Router)> {
     std::fs::create_dir_all(&data)?;

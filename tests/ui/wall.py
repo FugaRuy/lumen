@@ -53,7 +53,7 @@ if __name__=='__main__':
             want(f'{f.__name__} → YouTube',s,open=True,yt=True,page=True,small=False,speed=lambda v:v in (1,1.0),title=lambda t:'Garden' in t or 'LIGHTHOUSE' in t,youtube=lambda v:v in (True,None))
             back(2.5); s=st(); want('   small',s,open=False,small=True,yt=True)
             go({"to":"now"},3); s=st(); want('   big again',s,open=True,page=True,small=False,yt=True)
-            back(2.2); tap(345,712,1.5); s=st(); want('   closed',s,open=False,small=False)
+            back(2.2); tap(345,769 if f is from_sources else 712,1.5); s=st(); want('   closed',s,open=False,small=False)
             for _ in range(3): back(1.7)
     print(f'{n} looked at, {len(bad)} wrong',bad,log('panic|broke')[:3])
     print('ALL GOOD' if not bad and alive() else 'NOT GOOD')
