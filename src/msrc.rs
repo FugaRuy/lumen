@@ -300,7 +300,7 @@ async fn fetch_from(who: &str, rate: u64, r: &Req) -> Result<(String, String)> {
     let cf = res.headers().contains_key("cf-mitigated") || res.headers().get("server").and_then(|v| v.to_str().ok()).is_some_and(|s| s.contains("cloudflare"));
     // (in the letters the page says it's in: old sites don't say it in the answer itself)
     let said = res.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|v| v.to_lowercase().contains("charset"));
-    let text = if said || r.kind != "html" { res.text().await.unwrap_or_default() } else { res.bytes().await.map(|b| crate::reader::text_of(&b)).unwrap_or_default() };
+    let text = if said || r.kind != "html" { crate::again::UpTo::text_up_to(res, 40 << 20).await.unwrap_or_default() } else { crate::again::UpTo::up_to(res, 40 << 20).await.map(|b| crate::reader::text_of(&b)).unwrap_or_default() };
     if !status.is_success() {
         if (status.as_u16() == 403 || status.as_u16() == 503 || status.as_u16() == 429) && (cf || text.contains("challenge-platform") || text.contains("Just a moment")) {
             bail!("{host} wants to check {}that you're a person. Open its page, pass the check there, and come back [check:{}]", if has_passed(&r.url) { "again " } else { "" }, origin_of(&r.url));
@@ -1337,7 +1337,7 @@ pub async fn fetch_image(headers: &[(String, String)], url: &str) -> Result<(Vec
         match client().get(url).headers(h.clone()).timeout(Duration::from_secs(60)).send().await {
             Ok(res) if res.status().is_success() => {
                 let ct = res.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-                let b = res.bytes().await?.to_vec();
+                let b = crate::again::UpTo::up_to(res, 120 << 20).await?;
                 let mime = sniff_mime(&b).map(str::to_string).unwrap_or(ct);
                 if !mime.starts_with("image/") { bail!("{host} sent something that isn't a picture"); }
                 return Ok((b, mime));

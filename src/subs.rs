@@ -206,7 +206,7 @@ pub async fn take(app: &App, id: i64, url: &str, lang: &str, title: &str, on: bo
     if !url.starts_with("http") { bail!("That isn't a link"); }
     let r = app.http.get(url).timeout(Duration::from_secs(30)).again().await?.error_for_status()?;
     if r.content_length().is_some_and(|n| n > 20 << 20) { bail!("That's too big for subtitles"); }
-    let b = r.bytes().await?;
+    let b = crate::again::UpTo::up_to(r, 20 << 20).await?;
     store(app, id, url, &b, code(lang), title, on)
 }
 /// A file of your own.

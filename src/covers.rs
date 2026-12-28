@@ -333,7 +333,7 @@ async fn screen_online(app: &App, title: &str, year: Option<i64>, series: bool) 
 }
 
 async fn get(app: &App, url: &str) -> Option<Value> {
-    app.http.get(url).timeout(Duration::from_secs(12)).again().await.ok()?.error_for_status().ok()?.json().await.ok()
+    crate::again::UpTo::json_up_to(app.http.get(url).timeout(Duration::from_secs(12)).again().await.ok()?.error_for_status().ok()?, 20 << 20).await.ok()
 }
 
 /// Deezer's catalogue (no account needed): the album's art, or the album art of the song.

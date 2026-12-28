@@ -2,7 +2,7 @@
 //! no data twice, and what you downloaded still has its picture without internet.
 use crate::again::Again;
 use crate::App;
-use anyhow::{bail, Result};
+use anyhow::Result;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -52,10 +52,7 @@ pub async fn get(app: &App, url: &str) -> Result<Vec<u8>> {
 }
 async fn fetch(app: &App, url: &str) -> Result<Vec<u8>> {
     let r = app.http.get(url).timeout(Duration::from_secs(20)).again().await?.error_for_status()?;
-    if r.content_length().is_some_and(|n| n > ONE as u64) { bail!("picture too big"); }
-    let b = r.bytes().await?;
-    if b.len() > ONE { bail!("picture too big"); }
-    Ok(b.to_vec())
+    crate::again::UpTo::up_to(r, ONE).await
 }
 
 /// Pictures of what's on the phone.

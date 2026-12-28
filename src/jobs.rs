@@ -930,7 +930,7 @@ pub async fn podcast(app: &App, url: &str) -> Result<Option<(crate::news::Head, 
     if r.content_length().is_some_and(|n| n > 40 << 20) { return Ok(None); }
     let kind = r.headers().get("content-type").and_then(|t| t.to_str().ok()).unwrap_or("").to_lowercase();
     if kind.contains("html") || ["audio", "video", "image", "application/octet", "application/zip", "application/pdf"].iter().any(|k| kind.starts_with(k)) { return Ok(None); }
-    let text = r.text().await?;
+    let text = crate::again::UpTo::text_up_to(r, 40 << 20).await?;
     let Some((head, mut v)) = crate::news::rss(&text).filter(|v| !v.1.is_empty()) else { return Ok(None) };
     // Some feeds list the oldest first.
     if v.first().map(|x| x.date).unwrap_or(0) < v.last().map(|x| x.date).unwrap_or(0) { v.reverse(); }

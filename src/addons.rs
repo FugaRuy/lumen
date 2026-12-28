@@ -151,7 +151,7 @@ async fn ask_json(app: &App, url: &str) -> Result<Value> {
             c => format!("{host} answered with number {c}"),
         });
     }
-    let v: Value = r.json().await.map_err(|_| anyhow!("The add-on sent something Lumen can't read"))?;
+    let v: Value = crate::again::UpTo::json_up_to(r, 40 << 20).await.map_err(|_| anyhow!("The add-on sent something Lumen can't read"))?;
     let mut c = app.addons.cache.lock();
     c.insert(url.to_string(), (v.clone(), crate::clock::Since::now()));
     // (a list of a thousand episodes is a lot to remember: the oldest ones go)

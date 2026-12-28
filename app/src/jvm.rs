@@ -468,7 +468,9 @@ pub fn show_news(news: &str) {
 /// Where the tapped notification goes (read once). Desktop preview: the text in the file LUMEN_TAP.
 pub fn news_tap() -> Option<String> {
     if !cfg!(target_os = "android") { let p = std::env::var("LUMEN_TAP").ok()?; let s = std::fs::read_to_string(&p).ok()?; let _ = std::fs::remove_file(p); return Some(s); }
-    sys_string("newsTap")
+    let s = sys_string("newsTap")?;
+    // (another app can't send Lumen anywhere; the test on the emulator can, with the switch only a computer on the cable can set)
+    match s.strip_prefix('?') { None => Some(s), Some(t) if test_switch("debug.lumen.open").is_some() => Some(t.into()), Some(_) => None }
 }
 /// The phone looks for new things every this many hours, also while Lumen is closed (0 = off).
 pub fn schedule_check(hours: u32) { sys_text("scheduleCheck", &hours.to_string()); }

@@ -26,6 +26,31 @@ fn note(e: &reqwest::Error) {
 }
 pub fn why() -> Option<&'static str> { WHY.lock().filter(|w| w.0.elapsed() < Duration::from_secs(8)).map(|w| w.1) }
 
+/// An answer of somebody else's server, but no more of it than makes sense. One that never stops talking (broken, or on purpose)
+/// would fill the phone's memory until Android closes Lumen.
+pub trait UpTo {
+    fn up_to(self, max: usize) -> impl std::future::Future<Output = anyhow::Result<Vec<u8>>> + Send;
+    /// In the letters the server says it's in.
+    fn text_up_to(self, max: usize) -> impl std::future::Future<Output = anyhow::Result<String>> + Send;
+    fn json_up_to(self, max: usize) -> impl std::future::Future<Output = anyhow::Result<serde_json::Value>> + Send;
+}
+impl UpTo for Response {
+    async fn up_to(mut self, max: usize) -> anyhow::Result<Vec<u8>> {
+        let host = self.url().host_str().unwrap_or("The site").to_string();
+        let much = || anyhow::anyhow!("{host} sends far more than it should, so Lumen stopped");
+        if self.content_length().is_some_and(|n| n > max as u64) { return Err(much()); }
+        let mut b = Vec::with_capacity(self.content_length().unwrap_or(0) as usize);
+        while let Some(x) = self.chunk().await? { if b.len() + x.len() > max { return Err(much()); } b.extend_from_slice(&x); }
+        Ok(b)
+    }
+    async fn text_up_to(self, max: usize) -> anyhow::Result<String> {
+        let kind = self.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
+        let letters = kind.split("charset=").nth(1).map(|c| c.split(';').next().unwrap_or(c).trim().trim_matches('"').to_string()).and_then(|c| encoding_rs::Encoding::for_label(c.as_bytes())).unwrap_or(encoding_rs::UTF_8);
+        Ok(letters.decode(&self.up_to(max).await?).0.into_owned())
+    }
+    async fn json_up_to(self, max: usize) -> anyhow::Result<serde_json::Value> { Ok(serde_json::from_slice(&self.up_to(max).await?)?) }
+}
+
 pub trait Again { fn again(self) -> impl std::future::Future<Output = reqwest::Result<Response>> + Send; }
 impl Again for RequestBuilder {
     async fn again(self) -> reqwest::Result<Response> {
@@ -59,6 +84,25 @@ mod tests {
             if i >= bad { let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nhi").await; }
         } });
         (at, n)
+    }
+    #[tokio::test]
+    async fn never_too_much() {
+        let c = reqwest::Client::builder().no_proxy().build().unwrap();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}/", l.local_addr().unwrap());
+        // Says nothing about how much it is, and goes on for ever.
+        tokio::spawn(async move { loop {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut b = [0; 2048];
+            let n = s.read(&mut b).await.unwrap_or(0);
+            let short = String::from_utf8_lossy(&b[..n]).contains("/short");
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=iso-8859-1\r\nconnection: close\r\n\r\n").await;
+            if short { let _ = s.write_all(b"caf\xe9").await; continue; }
+            tokio::spawn(async move { while s.write_all(&[b'x'; 65536]).await.is_ok() {} });
+        } });
+        let e = c.get(&at).send().await.unwrap().up_to(1 << 20).await.unwrap_err().to_string();
+        assert!(e.contains("far more than it should"), "{e}");
+        assert_eq!(c.get(format!("{at}short")).send().await.unwrap().text_up_to(100).await.unwrap(), "café");
     }
     #[test]
     fn whose_fault() {

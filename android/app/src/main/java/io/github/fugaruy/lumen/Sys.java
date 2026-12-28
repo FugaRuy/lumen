@@ -730,7 +730,7 @@ public final class Sys {
     }
 
     private static Notification.Builder one(Context c, String channel, String group, JSONObject o, int alert) throws org.json.JSONException {
-        Intent tap = new Intent(c, LumenActivity.class).setAction("news").putExtra("news", o.getString("open")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Intent tap = new Intent(c, LumenActivity.class).setAction("news").putExtra("news", o.getString("open")).putExtra("key", key(c)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         int id = o.getInt("id");
         String title = o.getString("title");
         JSONArray lines = o.getJSONArray("lines");
@@ -752,14 +752,23 @@ public final class Sys {
     /** For the running app (called from Rust). */
     public static void news(Activity a, String news) { showNews(a.getApplicationContext(), news); }
 
-    /** Where the tapped notification goes (read once), or "". */
+    /** A word only this Lumen knows, in its own notifications: other apps can start Lumen too, but not tell it where to go. */
+    static synchronized String key(Context c) {
+        android.content.SharedPreferences p = c.getSharedPreferences("tap", Context.MODE_PRIVATE);
+        String k = p.getString("key", "");
+        if (k.isEmpty()) { k = java.util.UUID.randomUUID().toString(); p.edit().putString("key", k).apply(); }
+        return k;
+    }
+
+    /** Where the tapped notification goes (read once), or "". "?…": it isn't one of Lumen's own. */
     public static String newsTap(Activity a) {
         Intent i = a.getIntent();
         String s = i == null ? null : i.getStringExtra("news");
         if (s == null) return "";
+        boolean ours = key(a).equals(i.getStringExtra("key"));
         i.removeExtra("news");
         // Opened again from the list of recent apps: Android repeats the old tap.
-        return (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0 ? "" : s;
+        return (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0 ? "" : ours ? s : "?" + s;
     }
 
     /** Looks for new things every this many hours, also while Lumen is closed ("0" = off). */

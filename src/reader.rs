@@ -79,6 +79,8 @@ fn open_zip(path: &Path) -> Result<zip::ZipArchive<std::fs::File>> {
     zip::ZipArchive::new(f).context("This file is damaged, or isn't really a book or comic")
 }
 
+/// The most one page, picture or chapter in a book or comic can be.
+const ONE_FILE: u64 = 150 << 20;
 pub fn zip_read(path: &Path, name: &str) -> Result<Vec<u8>> {
     let mut z = open_zip(path)?;
     // Some books get the letter case of their own links wrong.
@@ -86,9 +88,11 @@ pub fn zip_read(path: &Path, name: &str) -> Result<Vec<u8>> {
         let want = name.to_lowercase();
         z.file_names().find(|n| n.to_lowercase() == want).map(String::from).ok_or_else(|| anyhow!("Not in the book: {name}"))?
     };
-    let mut f = z.by_name(&real)?;
-    let mut buf = Vec::with_capacity(f.size() as usize);
-    f.read_to_end(&mut buf)?;
+    let f = z.by_name(&real)?;
+    // (what it says about its size can be anything: a file of a few kilobytes can become more than a phone has)
+    let mut buf = Vec::with_capacity((f.size() as usize).min(32 << 20));
+    f.take(ONE_FILE + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 > ONE_FILE { bail!("There's a page or picture in it that's far too big to be real"); }
     Ok(buf)
 }
 
@@ -654,7 +658,7 @@ fn repack(path: &Path, kind: &str, to: &Path) -> Result<()> {
                 let name = en.name().replace('\\', "/");
                 if !en.is_directory() && wanted(&name) {
                     let mut b = vec![];
-                    std::io::Read::read_to_end(rd, &mut b)?;
+                    std::io::Read::read_to_end(&mut std::io::Read::take(rd, ONE_FILE), &mut b)?;
                     if let Err(e) = put(&name, &b) { wrong = Some(e); return Ok(false); }
                 }
                 Ok(true)

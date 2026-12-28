@@ -13,7 +13,7 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
 /// Letters and numbers only, for comparing titles.
 fn bare(t: &str) -> String { t.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect() }
 
-async fn json_of(r: reqwest::RequestBuilder) -> Result<Value> { Ok(r.header("User-Agent", UA).header("Accept", "application/json").timeout(Duration::from_secs(12)).again().await?.error_for_status()?.json().await?) }
+async fn json_of(r: reqwest::RequestBuilder) -> Result<Value> { crate::again::UpTo::json_up_to(r.header("User-Agent", UA).header("Accept", "application/json").timeout(Duration::from_secs(12)).again().await?.error_for_status()?, 20 << 20).await }
 
 /// The anime on AniList, by MyAnimeList number or by name and year.
 async fn anime(app: &App, mal: Option<u64>, name: &str, year: i64) -> Option<Value> {

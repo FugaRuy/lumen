@@ -1359,7 +1359,7 @@ async fn fetch_json(url: &str) -> Result<Value> {
     let res = reqwest::Client::builder().user_agent(msrc::UA).timeout(Duration::from_secs(25)).build()?
         .get(url).again().await.map_err(|e| anyhow!("Couldn't reach {}: {e}", msrc::host_of(url)))?;
     if !res.status().is_success() { bail!("{} answered with an error ({})", msrc::host_of(url), res.status()); }
-    let t = res.text().await?;
+    let t = crate::again::UpTo::text_up_to(res, 40 << 20).await?;
     serde_json::from_str(t.trim_start_matches('\u{feff}')).map_err(|_| anyhow!("That link doesn't lead to a Lumen source or source list (JSON)"))
 }
 

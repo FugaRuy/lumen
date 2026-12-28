@@ -482,7 +482,7 @@ pub async fn subtitle_vtt(app: &App, it: &Item, key: &str) -> Result<String> {
         "y" => {
             let list = crate::ytdlp::subtitles(app, it).await?;
             let url = list.get(n).and_then(|s| s["url"].as_str()).ok_or_else(|| anyhow!("subtitle not found"))?.to_string();
-            let t = app.http.get(&url).timeout(Duration::from_secs(30)).again().await?.error_for_status()?.text().await?;
+            let t = crate::again::UpTo::text_up_to(app.http.get(&url).timeout(Duration::from_secs(30)).again().await?.error_for_status()?, 20 << 20).await?;
             let t = clean_youtube_vtt(&t);
             if !t.starts_with("WEBVTT") { bail!("YouTube sent no subtitles"); }
             let _ = crate::write_whole(&cached, &t);

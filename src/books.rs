@@ -36,7 +36,7 @@ async fn get_text(app: &App, url: &str, auth: Option<(&str, &str)>) -> Result<St
     let res = r.again().await.map_err(|e| anyhow!("{}", crate::words::clear(&format!("Couldn't reach {}: {e}", host_of(url)))))?;
     if res.status() == reqwest::StatusCode::UNAUTHORIZED { bail!("{} wants your name and password. Remove it in Read → Books → Browse and add it again with them", host_of(url)); }
     let res = res.error_for_status().map_err(|e| anyhow!("{}", crate::words::clear(&format!("{}: {e}", host_of(url)))))?;
-    Ok(res.text().await?)
+    crate::again::UpTo::text_up_to(res, 40 << 20).await
 }
 
 async fn get_json(app: &App, url: &str) -> Result<Value> {
@@ -988,7 +988,7 @@ pub async fn export(app: &App, ids: &[i64], format: &str, name: &str) -> Result<
                 Some(u) => app.http.get(&u).header("User-Agent", UA).again().await.ok().and_then(|r| r.error_for_status().ok()),
                 None => None,
             };
-            let cover = match cover { Some(r) => r.bytes().await.ok().map(|b| b.to_vec()), None => None };
+            let cover = match cover { Some(r) => crate::again::UpTo::up_to(r, 30 << 20).await.ok(), None => None };
             let cover = cover.and_then(|b| { let ext = if b.starts_with(&[0x89, b'P']) { "png" } else if b.starts_with(&[0xFF, 0xD8]) { "jpg" } else { return None }; Some((b, ext)) });
             let dest = unique(out_dir.join(format!("{stem}.epub")));
             let title = if name.is_empty() { src.map(|s| s.title).unwrap_or_else(|| items[0].title.clone()) } else { name.to_string() };
