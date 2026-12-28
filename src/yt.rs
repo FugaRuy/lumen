@@ -1752,15 +1752,15 @@ static PROXY: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<S
 pub fn proxied(app: &App, url: &str, ua: &str, of: Option<(String, bool, bool)>) -> String {
     let ours = url.starts_with("https://") || url.starts_with(&api_base("https://")); // (or the pretend YouTube of a test)
     if url.is_empty() || !ours || url.contains(".m3u8") || url.contains("/manifest/") { return url.to_string(); }
-    let mut seed = [0u8; 16];
-    getrandom_fill(&mut seed);
-    let token: String = seed.iter().map(|b| format!("{b:02x}")).collect();
+    let token = token();
     let mut m = PROXY.lock();
     m.retain(|_, p| p.made.elapsed() < Duration::from_secs(6 * 3600));
     m.insert(token.clone(), Proxied { url: url.to_string(), ua: ua.to_string(), made: Since::now(), of });
     app.here(&format!("/stream/yt/{token}"))
 }
 
+/// A name nobody can guess.
+pub(crate) fn token() -> String { let mut seed = [0u8; 16]; getrandom_fill(&mut seed); seed.iter().map(|b| format!("{b:02x}")).collect() }
 fn getrandom_fill(buf: &mut [u8]) {
     use std::io::Read;
     if std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(buf)).is_ok() { return; }

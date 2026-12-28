@@ -126,7 +126,7 @@ fn job_row(j: &lumen::jobs::Job, engine: &lumen::Embedded, of: &Of) -> Job {
         "running" => {
             let mut p = vec![far];
             if !j.stage.is_empty() && j.stage != "download" && j.stage != "downloading" { p.push(j.stage.clone()); }
-            if !j.speed.is_empty() { p.push(j.speed.clone()); }
+            if !j.speed.is_empty() { p.push(if j.lines > 1 && lumen::yt::video_id(&j.url).is_none() { format!("{} over {} lines", j.speed, j.lines) } else { j.speed.clone() }); }
             if !j.eta.is_empty() { p.push(lumen::measure::left(&j.eta)); }
             p.join(" · ")
         }

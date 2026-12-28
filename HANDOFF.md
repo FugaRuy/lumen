@@ -816,3 +816,19 @@ Measured with the pretend add-on (25 spins): 19 different before with his own 3 
 - The sheet "What may come up" (kept per kind: kv `pick_want_<kind>`), "Not for me" with Undo, the one before, no internet. `POST /api/pick` = what came by / forget / undo.
 - Check: `tests/ui/pick_for_me.py` (about 6 minutes).
 
+## 28 Dec, evening: more lines to one server (version after 119)
+He asked for what download managers do: several lines to a server that limits the speed of each.
+- `src/lines.rs`: `Grow` (how many: doubles while that's at least 12 % faster, goes back when not, `refused` = no more than work, much later one more), `Line` (never more than
+  `MOST` = 16 to one server, of everything together), `helped`/`start_with` (what helped at a server, only in memory), `after_moving` (a key or cookie only goes to the first server).
+- **Downloads** (`fetch.rs::get_all`): `Board` gives every line a run of 4 MB pieces (about ten seconds of work), at the end half of what the busiest still has to do.
+  A link that is a file starts with 4 and grows to 16; YouTube stays at 4, piece by piece. Reqwest has no HTTP/2 here (no such feature), so every line really is a connection.
+- **Lists of small pieces** (m3u8, yt-dlp): `--concurrent-fragments` 8 (was one by one). Not with a speed limit.
+- **Watching a direct link** (`lines::watch`, `serve`, `/stream/film/<token>`; `fast` next to `url` in the answer of `/api/items/{id}/source`): one line as long as that carries the
+  film (`needed`: size / length * 2.5), else 2, 4, 8, each fetching 2 MB ahead (at most 32 MB in memory). Anything odd (a list, no ranges, refused): 307 to the link itself, so the
+  player does it as before. A TV gets the link. m3u8 isn't done here: the player reads those itself, one piece at a time.
+- While you watch, downloads go on over one line (`lines::watching`).
+- Setting `lines` (0 = automatic) in Settings, Downloads; the row says "11 MB/s over 16 lines"; the player's Video info "a direct link, over 8 lines".
+- Checks: `tests/lines_e2e.py target/debug/lumen [part]` (about 7 minutes: a limit a line, a full connection, turned away with 403/429/503, breaking off, moving, pausing, two at
+  once, watching, lists), `tests/ui/more_lines.py` (needs /tmp/big/long.mkv of 7 minutes at 9 Mbit/s).
+- Building the app here takes 6 GB now: make a swap file of 4 GB first, or it's killed.
+

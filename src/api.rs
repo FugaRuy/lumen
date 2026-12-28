@@ -179,6 +179,7 @@ pub fn router(app: App) -> Router {
         .route("/api/scan/test", post(scan_test))
         .route("/torrent/{hash}/{idx}", get(torrent_stream))
         .route("/stream/yt/{token}", get(yt_proxy))
+        .route("/stream/film/{token}", get(film))
         .route("/stream/{id}", get(stream_media))
         .route("/subs/{id}/{key}", get(subs_vtt))
         .route("/subs/live/{sid}/{key}", get(subs_live))
@@ -435,6 +436,8 @@ async fn yt_proxy(State(app): State<App>, Path(token): Path<String>, headers: ax
     crate::yt::proxy_serve(&app, &token, range.as_deref()).await
 }
 
+async fn film(State(app): State<App>, Path(token): Path<String>, headers: axum::http::HeaderMap) -> Response { crate::lines::serve(&app, &token, headers.get(header::RANGE).and_then(|v| v.to_str().ok())).await }
+
 async fn ytm_home(State(app): State<App>, q: Q) -> R { Ok(Json(crate::yt::music_home(&app, qs(&q, "next")).await?)) }
 async fn ytm_browse(State(app): State<App>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>) -> R {
     Ok(Json(match (q.get("next"), q.contains_key("part")) {
@@ -523,7 +526,8 @@ async fn native_source(State(app): State<App>, Path(id): Path<i64>, body: Option
         // A link from an add-on: played as it is, with what its site wants to be told.
         if it.status == "done" { app.db.clear_file(id); }
         still_there(&app, &it.url, &d).await?;
-        extra = json!({ "headers": d["headers"] });
+        // ("fast": the same through Lumen, over more lines when one is too slow. Not for a TV: that asks for the link.)
+        extra = json!({ "headers": d["headers"], "fast": crate::lines::watch(&app, &it.url, &d["headers"], id) });
         it.url.clone()
     } else if watched_only(&it) && it.url.starts_with("http") && yt_id.is_none() {
         // (from a backup: the link stayed behind on purpose, it can hold a key. The player looks for a new one)

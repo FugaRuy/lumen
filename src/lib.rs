@@ -17,6 +17,7 @@ pub mod fetch;
 pub mod card;
 pub mod jobs;
 pub mod kindle;
+pub mod lines;
 pub mod links;
 pub mod lists;
 pub mod media;

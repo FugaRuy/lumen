@@ -856,7 +856,8 @@ fn open_as(ui: slint::Weak<AppWindow>, id: i64, from: Option<f64>, why: &str) {
         *HEALTH.lock() = None;
         *NOW.lock() = Some(now.clone());
         { let mut c = CHECK.lock(); c.dark_ticks = 0; c.shot = None; } // keeps `verified` once a picture has shown
-        let url = s("url");
+        // (a film from a direct link: through Lumen, which takes more lines when one is too slow)
+        let url = Some(s("fast")).filter(|u| !u.is_empty()).unwrap_or_else(|| s("url"));
         // Let the picture surface draw once first (see video::DRAWS).
         for _ in 0..40 {
             if crate::video::DRAWS.load(Relaxed) > draws_before { break; }
@@ -1486,7 +1487,7 @@ fn info(m: &Mpv) -> Vec<Track> {
     rows.push(("Comes from", match &now {
         Some(x) if x.torrent.is_some() => crate::ENGINE.get().and_then(|e| lumen::torrent::waiting_for(&e.app, x.torrent.as_deref().unwrap_or(""))).map(|t| t.0).unwrap_or_else(|| "people who share it".into()),
         Some(x) if x.youtube => format!("YouTube, {}p", x.size),
-        _ => "this phone or a direct link".into(),
+        _ => match lumen::lines::used(&s("path")) { 0 => "this phone or a direct link".into(), 1 => "a direct link, over 1 line".into(), n => format!("a direct link, over {n} lines") },
     }));
     rows.into_iter().map(|(t, d)| Track { kind: "info".into(), title: t.into(), detail: d.into(), ..Default::default() }).collect()
 }

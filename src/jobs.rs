@@ -28,6 +28,8 @@ pub struct Job {
     pub out: String,
     /// How big it is altogether (0 = not known).
     pub size: u64,
+    /// Over how many lines it's coming in.
+    pub lines: u32,
 }
 
 /// Set by the phone app: the network in use is mobile data (or another connection that counts data).
@@ -738,6 +740,10 @@ async fn run_download(app: &App, job: &Job, cancel: oneshot::Receiver<()>) -> Re
         }
         if !s.rate_limit.trim().is_empty() {
             a.extend(["-r".to_string(), s.rate_limit.trim().to_string()]);
+        } else {
+            // A film that comes as a list of small pieces (m3u8): several at the same time, as with a file (lines.rs).
+            let n = match crate::lines::chosen(app) { 0 => 8, n => n };
+            if n > 1 { a.extend(["--concurrent-fragments".to_string(), n.to_string()]); }
         }
         for (k, v) in direct["headers"].as_object().into_iter().flatten() { if let Some(v) = v.as_str() { a.extend(["--add-header".to_string(), format!("{k}:{v}")]); } }
         if small { a.extend(["--extractor-args".to_string(), "youtube:player_client=android".to_string()]); }

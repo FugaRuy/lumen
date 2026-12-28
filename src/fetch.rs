@@ -2,7 +2,8 @@
 //! it uses the same links as the player. yt-dlp needs 15 to 20 seconds on a phone before anything comes in (starting
 //! Python, then asking YouTube everything again): it only does what this can't (`run` gives None, or fails).
 //!
-//! The file comes in pieces, a few at a time. What's there stays when you pause, when the connection goes or when Lumen
+//! The file comes in pieces over several lines at the same time; for a link that is a file more are added while that makes it
+//! faster (lines.rs). What's there stays when you pause, when the connection goes or when Lumen
 //! closes. ffmpeg then puts picture, sound, chapters and tags together without encoding (a song becomes an MP3 if you want).
 use crate::{db::{Item, Preset, Settings}, jobs::Job, media, tools::{cmd, safe_name}, yt, App};
 use anyhow::{anyhow, bail, Result};
@@ -10,14 +11,17 @@ use futures::StreamExt;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
+use crate::lines::{self, Grow, Line};
 use std::path::{Path, PathBuf};
 use std::sync::{atomic::{AtomicU64, AtomicU8, Ordering::Relaxed}, Arc};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
 const PIECE: u64 = 4 << 20;
-/// How many pieces at the same time.
+/// How many lines it starts with. (YouTube: always; it gives a piece as fast as it can.)
 const AT_ONCE: usize = 4;
+/// How many pieces a line takes in one go, at most: asking again for every 4 MB takes time as well.
+const IN_ONE_GO: usize = 16;
 
 /// What the quality you chose means.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,17 +42,39 @@ fn wish(p: &Preset) -> Option<Wish> {
 
 /// Where a file comes from. YouTube's links can stop working halfway (another network): then a new one to the same file is
 /// asked for, once for all the pieces that wait for it.
-struct Src { app: App, link: Mutex<(String, String)>, of: Option<(String, bool, bool)>, headers: Vec<(String, String)>, gate: tokio::sync::Mutex<()>, renewed: AtomicU8 }
+struct Src { app: App, link: Mutex<(String, String)>, of: Option<(String, bool, bool)>, headers: Vec<(String, String)>, moved: Mutex<Option<(String, Vec<(String, String)>)>>, gate: tokio::sync::Mutex<()>, renewed: AtomicU8 }
+
+/// Why a line gets nothing.
+enum No { Refused(u16), Broke(String), Final(String) }
 
 impl Src {
     fn new(app: &App, url: &str, ua: &str, of: Option<(String, bool, bool)>, headers: Vec<(String, String)>) -> Arc<Src> {
-        Arc::new(Src { app: app.clone(), link: Mutex::new((url.into(), ua.into())), of, headers, gate: Default::default(), renewed: AtomicU8::new(0) })
+        Arc::new(Src { app: app.clone(), link: Mutex::new((url.into(), ua.into())), of, headers, moved: Mutex::new(None), gate: Default::default(), renewed: AtomicU8::new(0) })
     }
     fn ask(&self, url: &str, ua: &str) -> reqwest::RequestBuilder {
         let mut r = crate::again::AsItIs::as_it_is(self.app.http.get(url).timeout(Duration::from_secs(6 * 3600)));
         if !ua.is_empty() { r = r.header("User-Agent", ua); }
         for (k, v) in &self.headers { r = r.header(k, v); }
         r
+    }
+    fn host(&self) -> String { let u = self.moved.lock().as_ref().map(|m| m.0.clone()).unwrap_or_else(|| self.link.lock().0.clone()); reqwest::Url::parse(&u).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default() }
+    /// Asks once, where the link leads to (that's remembered: not every piece goes past the first server again).
+    async fn once(&self, from: u64, to: u64) -> std::result::Result<reqwest::Response, No> {
+        loop {
+            let moved = self.moved.lock().clone();
+            let (url, headers) = moved.clone().unwrap_or_else(|| (self.link.lock().0.clone(), self.headers.clone()));
+            let mut r = crate::again::AsItIs::as_it_is(self.app.http.get(&url).timeout(Duration::from_secs(6 * 3600))).header("Range", format!("bytes={from}-{to}"));
+            for (k, v) in &headers { r = r.header(k, v); }
+            let r = match tokio::time::timeout(Duration::from_secs(20), r.send()).await { Ok(Ok(r)) => r, Ok(Err(e)) => return Err(No::Broke(e.without_url().to_string())), Err(_) => return Err(No::Broke("no answer".into())) };
+            let code = r.status().as_u16();
+            if code == 206 || (r.status().is_success() && from == 0) {
+                if moved.is_none() && r.url().as_str() != url { *self.moved.lock() = Some((r.url().to_string(), lines::after_moving(&url, r.url(), &headers))); }
+                return Ok(r);
+            }
+            // The place it led to has run out: the link itself may know another.
+            if let Some(m) = moved.filter(|_| lines::final_no(code)) { let mut now = self.moved.lock(); if now.as_ref().is_some_and(|n| n.0 == m.0) { *now = None; } continue; }
+            return Err(if r.status().is_success() { No::Final("it can't be fetched in pieces".into()) } else if lines::turned_away(code) { No::Refused(code) } else { No::Broke(format!("the other side answered {code}")) });
+        }
     }
     async fn get(&self, from: u64, to: u64) -> std::result::Result<reqwest::Response, String> {
         let mut tries = 0u32;
@@ -130,6 +156,43 @@ fn room_to_join(d: &Path, to: &Path, parts: &[Part]) -> Result<()> {
     Ok(())
 }
 
+/// Pieces that belong together: `at..to` of file `n`. `at` is the one that's coming in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Run { n: usize, at: usize, to: usize }
+/// Who gets what. Every line takes a run of pieces; when nothing's left, half of what the busiest one still has to do.
+#[derive(Default)]
+struct Board { free: VecDeque<Run>, busy: Vec<Option<Run>> }
+impl Board {
+    fn lines(&self) -> usize { self.busy.iter().flatten().count() }
+    fn done(&self) -> bool { self.free.is_empty() && self.lines() == 0 }
+    fn take(&mut self, me: usize, most: usize) -> Option<Run> {
+        let r = if let Some(f) = self.free.front_mut() {
+            let r = Run { to: f.to.min(f.at + most.max(1)), ..*f };
+            f.at = r.to;
+            if f.at >= f.to { self.free.pop_front(); }
+            r
+        } else {
+            let v = self.busy.iter_mut().flatten().max_by_key(|r| r.to - r.at).filter(|r| r.to - r.at > 1)?;
+            let left = v.to - v.at - 1; // (the one that's coming in stays)
+            let r = Run { n: v.n, at: v.to - left.div_ceil(2), to: v.to };
+            v.to = r.at;
+            r
+        };
+        self.busy[me] = Some(r);
+        Some(r)
+    }
+    /// Its piece is in. The next one of its run, if it may go on.
+    fn next(&mut self, me: usize, go_on: bool) -> Option<usize> {
+        let r = self.busy[me].as_mut()?;
+        r.at += 1;
+        if r.at < r.to && go_on { return Some(r.at); }
+        self.stop(me);
+        None
+    }
+    /// This line stops: what's left of its run is for another.
+    fn stop(&mut self, me: usize) { if let Some(r) = self.busy[me].take() { if r.at < r.to { self.free.push_front(r); } } }
+}
+
 /// Gets all of them, side by side. Can be dropped (paused, cancelled) at any moment.
 async fn get_all(app: &App, jid: u64, parts: &[Part]) -> Result<()> {
     let total: u64 = parts.iter().map(|p| p.len).sum();
@@ -138,7 +201,7 @@ async fn get_all(app: &App, jid: u64, parts: &[Part]) -> Result<()> {
     if let Some(p) = parts.first() { if fs4::available_space(p.path.parent().unwrap_or(Path::new("."))).is_ok_and(|free| free < missing(parts) + (30 << 20)) { bail!(FULL); } }
     let noted = Noted { parts, have: parts.iter().map(|p| Mutex::new(p.have())).collect() };
     let have = &noted.have;
-    let mut todo = VecDeque::new();
+    let mut board = Board::default();
     let mut there = 0;
     for (n, p) in parts.iter().enumerate() {
         let h = have[n].lock();
@@ -147,54 +210,124 @@ async fn get_all(app: &App, jid: u64, parts: &[Part]) -> Result<()> {
             f.set_len(p.len).map_err(room)?;
             p.write_note(&h);
         }
-        for (i, x) in h.iter().enumerate() { there += x; if *x < p.size(i) { todo.push_back((n, i)); } }
+        for (i, x) in h.iter().enumerate() {
+            there += x;
+            if *x >= p.size(i) { continue; }
+            // (one that's half there starts a run: the ones behind it have to be empty)
+            match board.free.back_mut() { Some(r) if r.n == n && r.to == i && *x == 0 => r.to += 1, _ => board.free.push_back(Run { n, at: i, to: i + 1 }) }
+        }
     }
-    let (todo, got) = (Mutex::new(todo), AtomicU64::new(there));
+    // YouTube: four lines, piece by piece. A file: as many as help, or as many as you chose.
+    let youtube = parts.iter().any(|p| p.src.of.is_some());
+    let host = parts.first().map(|p| p.src.host()).unwrap_or_default();
+    let grow = match lines::chosen(app) { _ if youtube => Grow::fixed(AT_ONCE), 0 => Grow::new(lines::start_with(&host, AT_ONCE, f64::MAX), lines::MOST), n => Grow::fixed(n) };
+    let most = if youtube { AT_ONCE } else { lines::MOST };
+    board.busy = vec![None; most];
+    let (board, grow, got) = (Mutex::new(board), Mutex::new(grow), AtomicU64::new(there));
+    let last = Mutex::new(crate::clock::Since::now()); // when something came in
+    let run = AtomicU64::new(1); // how many pieces in one go
     let brake = Brake { rate: rate(&app.settings().rate_limit), free: Mutex::new(Instant::now()) };
-    let work = |me: usize| {
-        let (todo, got, brake) = (&todo, &got, &brake);
+    // A film or video you're watching goes first.
+    let allowed = || allowed_now(&grow.lock());
+    // One line, for one run of pieces.
+    let fetch = |me: usize, r: Run| {
+        let (board, got, brake, last, allowed) = (&board, &got, &brake, &last, &allowed);
         async move {
+            let p = &parts[r.n];
+            let (mut i, mut pos) = (r.at, r.at as u64 * PIECE + have[r.n].lock()[r.at]);
+            let mut f = tokio::fs::OpenOptions::new().write(true).open(&p.path).await.map_err(|e| No::Final(room(e).to_string()))?;
+            f.seek(std::io::SeekFrom::Start(pos)).await.map_err(|e| No::Final(room(e).to_string()))?;
+            let mut empty = 0;
             loop {
-                // The video you're watching goes first.
-                if me > 0 && yt::device::watching() { if todo.lock().is_empty() { return Ok(()); } tokio::time::sleep(Duration::from_millis(500)).await; continue; }
-                let Some((n, i)) = todo.lock().pop_front() else { return Ok::<(), anyhow::Error>(()) };
-                let p = &parts[n];
-                let (from, end) = (i as u64 * PIECE, i as u64 * PIECE + p.size(i));
-                let (mut pos, mut empty) = (from + have[n].lock()[i], 0);
-                let mut f = tokio::fs::OpenOptions::new().write(true).open(&p.path).await?;
-                f.seek(std::io::SeekFrom::Start(pos)).await?;
+                let end = { let b = board.lock(); let Some(r) = b.busy[me] else { return Ok(()) }; (r.to as u64 * PIECE).min(p.len) };
+                let mut a = if youtube { p.src.get(pos, end - 1).await.map_err(No::Final)? } else { p.src.once(pos, end - 1).await? };
+                let before = pos;
                 while pos < end {
-                    let mut r = p.src.get(pos, end - 1).await.map_err(|e| anyhow!("{e}"))?;
-                    let before = pos;
-                    while pos < end {
-                        let Ok(Ok(Some(b))) = tokio::time::timeout(Duration::from_secs(20), r.chunk()).await else { break };
-                        let b = &b[..b.len().min((end - pos) as usize)];
-                        f.write_all(b).await.map_err(room)?;
-                        pos += b.len() as u64;
-                        have[n].lock()[i] = pos - from;
-                        got.fetch_add(b.len() as u64, Relaxed);
-                        brake.took(b.len()).await;
+                    let Ok(Ok(Some(b))) = tokio::time::timeout(Duration::from_secs(20), a.chunk()).await else { break };
+                    let mut b = &b[..b.len().min((end - pos) as usize)];
+                    *last.lock() = crate::clock::Since::now();
+                    while !b.is_empty() {
+                        let stop = i as u64 * PIECE + p.size(i);
+                        let now = &b[..b.len().min((stop - pos) as usize)];
+                        f.write_all(now).await.map_err(|e| No::Final(room(e).to_string()))?;
+                        pos += now.len() as u64;
+                        have[r.n].lock()[i] = pos - i as u64 * PIECE;
+                        got.fetch_add(now.len() as u64, Relaxed);
+                        brake.took(now.len()).await;
+                        b = &b[now.len()..];
+                        if pos < stop { continue; }
+                        f.flush().await.map_err(|e| No::Final(room(e).to_string()))?;
+                        p.write_note(&have[r.n].lock());
+                        let mut b = board.lock();
+                        let go_on = b.lines() <= allowed();
+                        let Some(next) = b.next(me, go_on) else { return Ok(()) };
+                        i = next;
                     }
-                    // Something came in: the connection is slow or shaky, not gone.
-                    if pos > before { empty = 0; } else { empty += 1; tokio::time::sleep(Duration::from_secs(1)).await; }
-                    if empty > 5 { bail!("the connection keeps breaking off"); }
                 }
-                f.flush().await.map_err(room)?;
-                p.write_note(&have[n].lock());
+                // Something came in: the connection is slow or shaky, not gone.
+                if pos > before { empty = 0; } else { empty += 1; }
+                if empty > 0 { if youtube && empty <= 5 { tokio::time::sleep(Duration::from_secs(1)).await; } else { return Err(No::Broke("the connection keeps breaking off".into())); } }
+            }
+        }
+    };
+    let work = |me: usize| {
+        let (board, grow, last, run, host, fetch, allowed) = (&board, &grow, &last, &run, &host, &fetch, &allowed);
+        async move {
+            let mut tries = 0u32;
+            loop {
+                let r = {
+                    let mut b = board.lock();
+                    if b.done() { return Ok::<(), anyhow::Error>(()); }
+                    let first = b.lines() == 0;
+                    if b.lines() < allowed() { Line::open(host, first).and_then(|l| b.take(me, if youtube { 1 } else { run.load(Relaxed) as usize }).map(|r| (l, r))) } else { None }
+                };
+                let Some((line, r)) = r else { tokio::time::sleep(Duration::from_millis(250)).await; continue };
+                let no = match fetch(me, r).await { Ok(()) => { tries = 0; continue; } Err(no) => no };
+                drop(line);
+                let others = { let mut b = board.lock(); b.stop(me); b.lines() };
+                let others = if last.lock().elapsed() < Duration::from_secs(12) { others } else { 0 };
+                tries += 1;
+                match no {
+                    No::Final(e) => bail!("{e}"),
+                    // Others do get something: then this one was too many. They do its part.
+                    // (once can be a line of before that the server is still counting)
+                    No::Refused(_) if others > 0 => { if tries > 1 { let mut g = grow.lock(); g.refused(others); lines::helped(host, &g); } tokio::time::sleep(Duration::from_secs(2)).await; }
+                    No::Refused(code) if lines::final_no(code) => bail!("it was refused ({code})"),
+                    No::Broke(_) if others > 0 && tries >= 3 => { grow.lock().refused(others); tries = 0; }
+                    No::Refused(code) => { if last.lock().elapsed() > Duration::from_secs(50) { bail!("the other side answered {code}"); } grow.lock().refused(1); tokio::time::sleep(Duration::from_millis((400u64 << tries.min(5)).min(8000))).await; }
+                    No::Broke(e) => { if others == 0 && last.lock().elapsed() > Duration::from_secs(50) { bail!("{e}"); } tokio::time::sleep(Duration::from_millis((400u64 << tries.min(5)).min(8000))).await; }
+                }
             }
         }
     };
     let show = async {
         // The speed over the last few seconds.
         let mut seen: VecDeque<(Instant, u64)> = VecDeque::new();
+        let mut second = (Instant::now(), there);
         loop {
             let g = got.load(Relaxed);
             seen.push_back((Instant::now(), g));
             while seen.len() > 2 && seen[0].0.elapsed() > Duration::from_secs(4) { seen.pop_front(); }
             let per = (g - seen[0].1) as f64 / seen[0].0.elapsed().as_secs_f64().max(0.2);
+            // Every second: would more lines help? (Not judged while a film has the right of way, or at the very end.)
+            let busy = board.lock().lines();
+            if second.0.elapsed() >= Duration::from_secs(1) {
+                let speed = (g - second.1) as f64 / second.0.elapsed().as_secs_f64();
+                second = (Instant::now(), g);
+                let mut w = grow.lock();
+                if busy == w.now() && allowed_now(&w) == busy {
+                    let was = w.now();
+                    let is = w.tick(speed);
+                    lines::helped(&host, &w);
+                    if is != was { eprintln!("download {jid}: {} lines ({:.1} MB/s with {was})", w.now(), speed / 1e6); }
+                }
+                // So much in one go that a line is busy with it for about ten seconds.
+                run.store(((speed / busy.max(1) as f64 * 10.0 / PIECE as f64) as u64).clamp(1, IN_ONE_GO as u64), Relaxed);
+            }
             app.jobs.update(jid, |j| if j.status == "running" {
                 j.stage = "downloading".into();
                 j.size = total;
+                j.lines = busy as u32;
                 j.progress = (g as f64 * 100.0 / total.max(1) as f64) as f32;
                 (j.speed, j.eta) = if per < 1.0 { Default::default() } else {
                     (crate::measure::speed(per), crate::measure::time(total.saturating_sub(g) as f64 / per))
@@ -203,10 +336,12 @@ async fn get_all(app: &App, jid: u64, parts: &[Part]) -> Result<()> {
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
     };
-    let all = futures::future::try_join_all((0..AT_ONCE).map(work));
+    let all = futures::future::try_join_all((0..most).map(work));
     tokio::select! { r = all => { r?; } _ = show => {} }
     Ok(())
 }
+/// How many lines there may be right now: one while you watch something.
+fn allowed_now(g: &Grow) -> usize { if yt::device::watching() || lines::watching() { 1 } else { g.now() } }
 
 fn room(e: std::io::Error) -> anyhow::Error {
     if e.kind() == std::io::ErrorKind::StorageFull || e.raw_os_error() == Some(28) { anyhow!(FULL) } else { e.into() }
@@ -397,7 +532,15 @@ pub fn is_final(e: &str) -> bool { e == FULL || e == NO_LINK || e.ends_with("isn
 async fn plain(app: &App, job: &Job, item: &Item, w: Wish, to: Place<'_>, direct: &Value) -> Result<Option<PathBuf>> {
     let headers: Vec<(String, String)> = direct["headers"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
     let src = Src::new(app, &item.url, "", None, headers);
-    let r = tokio::time::timeout(Duration::from_secs(12), src.ask(&item.url, "").header("Range", "bytes=0-0").send()).await.map_err(|_| anyhow!("no answer"))??;
+    let mut tries = 0;
+    let r = loop {
+        let r = tokio::time::timeout(Duration::from_secs(12), src.ask(&item.url, "").header("Range", "bytes=0-0").send()).await.map_err(|_| anyhow!("no answer"))??;
+        // Too many at once for this server: in a moment there's a place.
+        if !matches!(r.status().as_u16(), 420 | 429 | 503 | 509) || tries == 5 { break r; }
+        tries += 1;
+        tokio::time::sleep(Duration::from_millis((250u64 << tries).min(5000))).await;
+    };
+    if r.url().as_str() != item.url { if let Ok(u) = reqwest::Url::parse(r.url().as_str()) { *src.moved.lock() = Some((u.to_string(), lines::after_moving(&item.url, &u, &src.headers))); } }
     if item.meta_id.is_some() && matches!(r.status().as_u16(), 401 | 403 | 404 | 410) { bail!(GONE); }
     if r.status() != reqwest::StatusCode::PARTIAL_CONTENT { return Ok(None); } // (it can't give pieces, or it's a page)
     let h = |k: &str| r.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
@@ -603,6 +746,32 @@ fn cut_vtt(text: &str, cuts: &[(f64, f64)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn who_gets_what() {
+        // 40 pieces, 4 lines, at most 5 in one go; the lines are not as fast as each other. Every piece once, and nobody waits
+        // while another still has two or more to do.
+        let mut b = Board { free: [Run { n: 0, at: 0, to: 33 }, Run { n: 1, at: 2, to: 9 }].into(), busy: vec![None; 4] };
+        let (mut got, mut at) = (vec![], [None; 4]);
+        for turn in 0..2000 {
+            for me in 0..4 {
+                if turn % (me * me + 1) != 0 { continue; }
+                match at[me] {
+                    None => at[me] = b.take(me, 5).map(|r| (r.n, r.at)),
+                    Some((n, i)) => { got.push((n, i)); at[me] = b.next(me, turn != 40).map(|i| (n, i)); }
+                }
+            }
+            if turn == 30 { b.stop(2); at[2] = None; } // (broke off: its piece is for another)
+            if b.done() { break; }
+        }
+        assert!(b.done());
+        got.sort(); let mut all: Vec<(usize, usize)> = (0..33).map(|i| (0, i)).chain((2..9).map(|i| (1, i))).collect(); all.sort();
+        assert_eq!(got, all);
+        // the last run is shared, down to single pieces
+        let mut b = Board { free: [Run { n: 0, at: 0, to: 8 }].into(), busy: vec![None; 4] };
+        assert_eq!(b.take(0, 16), Some(Run { n: 0, at: 0, to: 8 })); assert_eq!(b.take(1, 16), Some(Run { n: 0, at: 4, to: 8 })); assert_eq!(b.take(2, 16), Some(Run { n: 0, at: 6, to: 8 }));
+        assert_eq!(b.take(3, 16), Some(Run { n: 0, at: 2, to: 4 }));
+        let mut b = Board { free: Default::default(), busy: vec![Some(Run { n: 0, at: 7, to: 8 }), None] }; assert_eq!(b.take(1, 16), None);
+    }
 
     #[test]
     fn what_you_chose() {

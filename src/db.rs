@@ -68,6 +68,8 @@ pub struct Settings {
     pub embed_meta: bool,
     pub concurrency: u32,
     pub rate_limit: String,
+    /// How many lines to one server for a download or a film (0 = as many as helps).
+    pub lines: u32,
     pub cache_on_play: bool,
     /// Downloads (torrents too) wait while the device is on mobile data. Playing isn't affected.
     pub wifi_only: bool,
@@ -207,6 +209,7 @@ impl Default for Settings {
             embed_meta: true,
             concurrency: 2,
             rate_limit: String::new(),
+            lines: 0,
             cache_on_play: false,
             wifi_only: false,
             check_hours: 6,

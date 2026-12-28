@@ -88,6 +88,7 @@ const AMOUNTS: &[(&str, &[f64])] = &[
     ("watched_at", &[60.0, 70.0, 80.0, 90.0, 95.0]),
     ("max_size_gb", &[0.0, 2.0, 5.0, 10.0, 20.0, 40.0, 80.0]),
     ("concurrency", &[1.0, 2.0, 3.0, 4.0, 6.0, 8.0]),
+    ("lines", &[0.0, 1.0, 2.0, 4.0, 8.0, 12.0, 16.0]),
     ("manga_update_hours", &[0.0, 1.0, 3.0, 6.0, 12.0, 24.0, 72.0, 168.0]),
     ("manga_ahead", &[0.0, 1.0, 2.0, 3.0, 5.0, 10.0]),
     ("check_hours", &[1.0, 3.0, 6.0, 12.0, 24.0]),
@@ -99,6 +100,7 @@ fn amount_words(key: &str, x: f64) -> String {
     let hours = |h: f64| match h as i64 { 1 => "Every hour".into(), 24 => "Every day".into(), 168 => "Every week".into(), h if h % 24 == 0 => format!("Every {} days", h / 24), h => format!("Every {h} hours") };
     match key {
         "watched_at" => format!("{x}%"),
+        "lines" => match x as i64 { 0 => "Automatic".into(), 1 => "1 line".into(), n => format!("{n} lines") },
         "max_size_gb" => if x <= 0.0 { "No limit".into() } else { format!("{x} GB") },
         "manga_update_hours" => if x <= 0.0 { "Only when I ask".into() } else { hours(x) },
         "check_hours" => hours(x),
@@ -181,7 +183,7 @@ const ALSO: &[(&str, &str)] = &[
     ("casting", "chromecast airplay tv screen mirror"), ("output_button", "bluetooth"), ("small_window", "picture in picture pip popup background"), ("yt_small", "picture in picture pip mini player background"),
     ("sponsorblock", "ads advertisements"), ("yt-account", "login log in sign in google password"), ("skip_parts", "opening outro credits recap"), ("black_bars", "zoom fill crop letterbox"),
     ("sub_lang_1", "subtitles captions cc"), ("sub_lang_2", "subtitles captions cc"), ("auto_subs", "captions cc opensubtitles"), ("subtitles", "captions cc"), ("decoding", "hardware lag stutter battery hot"), ("ahead", "buffer cache"), ("cache_on_play", "cache offline"),
-    ("watched_at", "seen finished"), ("concurrency", "parallel simultaneous"), ("night_only", "schedule time charger"), ("delete_watched_days", "clean storage space free"), ("streamed_days", "clean storage space free torrent cache streamed"), ("spare_battery", "power charger energy"), ("delete_read_days", "clean storage space free manga"),
+    ("watched_at", "seen finished"), ("concurrency", "parallel simultaneous"), ("lines", "faster speed slow connections threads segments download manager idm multi buffering"), ("night_only", "schedule time charger"), ("delete_watched_days", "clean storage space free"), ("streamed_days", "clean storage space free torrent cache streamed"), ("spare_battery", "power charger energy"), ("delete_read_days", "clean storage space free manga"),
     ("killswitch", "kill switch ip address hide"), ("seed_mode", "seed seeding upload ratio"), ("ul_limit_kb", "seed upload"), ("music_format", "mp3 flac opus audio quality"), ("music_goes_on", "autoplay radio similar"),
     ("yt_autoplay", "next video"), ("calm_titles", "clickbait thumbnails"), ("remember_searches", "history"), ("backup-now", "export save"), ("backup-restore", "import"), ("manga-mihon", "tachiyomi import"), ("podcasts-out", "export"),
     ("notify_closed", "background"), ("notify_done", "ready complete message background"), ("page:track-trakt", "scrobble history"), ("page:track-anilist", "scrobble anime list"), ("page:track-mal", "scrobble anime list"),
@@ -339,6 +341,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             v.push(switch("wifi_only", "Only on Wi-Fi", "Downloads wait while you're on mobile data. Watching and listening still work. New episodes and chapters that Lumen gets by itself always wait for Wi-Fi.", b("wifi_only")));
             v.push(switch("spare_battery", "Not when the battery is low", "Below 15 % downloads wait until your phone charges. What you're watching goes on.", b("spare_battery")));
             v.push(amount("concurrency", "Downloads at once", "One song or chapter may go next to them", n("concurrency")));
+            v.push(amount("lines", "Lines to one server", "For movies and files with a direct link, also while you watch. Many servers limit the speed of every line, so more lines are faster. Automatic adds them while it helps, up to 16.", n("lines")));
             v.push(header("Movies and shows"));
             v.push(switch("night_only", "Only at night", &if b("night_only") { format!("From {} until {}, on Wi-Fi, also when Lumen is closed. Leave the phone on its charger. Songs, books and chapters don't wait.", hour(n("night_from")), hour(n("night_to"))) } else { "Big downloads wait for the night and for Wi-Fi".to_string() }, b("night_only")));
             if b("night_only") {
