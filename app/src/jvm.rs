@@ -456,6 +456,21 @@ pub fn wake_at(hour: i32) { sys_text("wakeAt", &hour.to_string()); }
 pub fn refresh_rate() -> u32 { sys_string("refresh").and_then(|s| s.parse().ok()).unwrap_or(if cfg!(target_os = "android") { 0 } else { 60 }) }
 /// "1.15|384": how big the text on the phone is, and how wide its short side in dp (size.rs).
 pub fn text_size() -> String { sys_string("textSize").or_else(|| std::env::var("LUMEN_TEXT").ok()).unwrap_or_default() }
+/// The music apps on this phone, a line each: its name for Android, a tab, its name. (Preview: the file LUMEN_APPS.)
+pub fn music_apps() -> String { if !cfg!(target_os = "android") { return std::env::var("LUMEN_APPS").ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default(); } sys_string("musicApps").unwrap_or_default() }
+/// Opens an app. False: it isn't there (any more).
+pub fn open_app(id: &str) -> bool {
+    if !cfg!(target_os = "android") {
+        let there = music_apps().lines().any(|l| l.split('\t').next() == Some(id));
+        if there { eprintln!("opens {id}"); }
+        return there;
+    }
+    with_activity(|env, act| {
+        let cls = sys_class(env, act)?;
+        let t = env.new_string(id)?;
+        env.call_static_method(&cls, "openApp", "(Landroid/app/Activity;Ljava/lang/String;)F", &[JValue::Object(act), JValue::Object(&t)])?.f()
+    }).unwrap_or(0.0) > 0.0
+}
 /// What kind of phone, for a report.
 pub fn phone() -> String { sys_string("phone").unwrap_or_else(|| "Preview on a computer".into()) }
 /// Shows notifications for new things (JSON from the engine's news::take). Desktop preview: added to the file LUMEN_NEWS.

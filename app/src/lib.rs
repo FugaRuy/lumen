@@ -48,6 +48,7 @@ pub mod net;
 pub mod night;
 pub mod report;
 pub mod welcome;
+mod outside;
 pub mod own;
 mod past;
 mod places;
@@ -185,6 +186,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     reader::wire(&ui);
     songedit::wire(&ui);
     pick::wire(&ui);
+    outside::wire(&ui);
     { let w = ui.as_weak(); ui.global::<DetailState>().on_open_story(move |i| { if let Some(ui) = w.upgrade() { story::open(&ui, i.max(0) as usize); } }); }
     { let w = ui.as_weak(); ui.global::<Tops>().on_pick(move |k| { if let Some(ui) = w.upgrade() { pick::open(&ui, k); } }); }
     youtube::wire(&ui);
@@ -209,7 +211,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
                 tokio::spawn(async move { loop { tokio::time::sleep(std::time::Duration::from_secs(300)).await; if let Some(s) = lumen::safe::said() { toast(w.clone(), s); } } });
                 if reopened { toast(weak.clone(), "Something went wrong, so Lumen opened again. Sorry about that.".into()); }
                 let w = weak.clone();
-                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { music::refresh(&ui); settings::apply_look(&ui); cast::apply(&ui); if settings::local()["output_button"] == false { jvm::media_plain(true); } space::start(&ui); past::load(&ui); net::show(&ui); welcome::start(&ui); music::restore(&ui); again::start(&ui); player::set_decoding(settings::local()["decoding"].as_str().unwrap_or("")); backup::auto(); own::refresh(ui.as_weak(), true); news::start(&ui); if ui.get_tab() == TAB_MUSIC { account::maybe_ask(&ui, "music"); } } });
+                let _ = slint::invoke_from_event_loop(move || { if let Some(ui) = w.upgrade() { outside::start(&ui); music::refresh(&ui); settings::apply_look(&ui); cast::apply(&ui); if settings::local()["output_button"] == false { jvm::media_plain(true); } space::start(&ui); past::load(&ui); net::show(&ui); welcome::start(&ui); music::restore(&ui); again::start(&ui); player::set_decoding(settings::local()["decoding"].as_str().unwrap_or("")); backup::auto(); own::refresh(ui.as_weak(), true); news::start(&ui); if ui.get_tab() == TAB_MUSIC { account::maybe_ask(&ui, "music"); } } });
                 watch::refresh(weak.clone())
             }
             Err(e) => toast(weak, format!("Lumen couldn't start: {e:#}")),
@@ -236,7 +238,7 @@ fn wire(ui: &AppWindow) {
         if ui.get_tab() == TAB_SETTINGS && ui.global::<SettingsState>().get_deep() { ui.global::<SettingsState>().invoke_back(); return true; }
         if music::tab_back(&ui) { return true; }
         if ui.get_tab() == TAB_READ && read::stop_choosing_manga(&ui) { return true; }
-        if ui.get_tab() != 0 { ui.set_tab(0); return true; }
+        if ui.get_tab() != outside::home() { ui.set_tab(outside::home()); return true; }
         false
     });
     // Back from a text box (the keyboard had the focus)

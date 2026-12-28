@@ -1,9 +1,32 @@
 pluginManagement {
     repositories { google(); mavenCentral(); gradlePluginPortal() }
 }
+plugins { id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0' }
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-    repositories { google(); mavenCentral() }
+    repositories {
+        // (one library of Limusic under another name: music/prepare.sh)
+        exclusiveContent {
+            forRepository { maven { name = 'quickjs'; url = uri('music/build/quickjs') } }
+            filter { includeModule('io.github.dokar3', 'quickjs-kt-android') }
+        }
+        google()
+        mavenCentral()
+        // Only for what Limusic takes from there.
+        maven { url = uri('https://jitpack.io'); content { includeGroupAndSubgroups('com.github') } }
+        maven { url = uri('https://raw.githubusercontent.com/bravepipeproject/maven-repo/master/repository') }
+    }
+    // Limusic's own list of versions. Everything in this folder is built with its versions of the Android and Kotlin plugins.
+    versionCatalogs { libs { from(files('limusic/gradle/libs.versions.toml')) } }
 }
-rootProject.name = "Lumen"
-include ':app', ':sources', ':testsource'
+enableFeaturePreview('TYPESAFE_PROJECT_ACCESSORS')
+rootProject.name = 'Lumen'
+include ':app', ':sources', ':testsource', ':music', ':ffmpegkit'
+
+// Limusic's parts, by the names and places they have there (limusic/settings.gradle.kts).
+def limusic = [
+    composeApp: 'composeApp', 'crashlytics-empty': 'crashlytics-empty', 'cast-empty': 'cast-empty', lastfm: 'lastfm', listenbrainz: 'listenbrainz',
+    common: 'core/common', data: 'core/data', domain: 'core/domain', media3: 'core/media/media3', 'media3-ui': 'core/media/media3-ui',
+    ktorExt: 'core/service/ktorExt', autoEqService: 'core/service/autoEqService', lyricsService: 'core/service/lyricsService',
+    kotlinYtmusicScraper: 'core/service/kotlinYtmusicScraper', discord: 'core/service/discord', listenTogether: 'core/service/listenTogether']
+limusic.each { name, place -> include ":$name"; project(":$name").projectDir = file("limusic/$place") }

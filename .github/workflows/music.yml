@@ -1,0 +1,62 @@
+# Only the Android side with Limusic in it, without the Rust part: does it build, and does Limusic start in Lumen? (about 25 minutes)
+name: Music
+
+on:
+  push:
+    branches: [limusic]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: music
+  cancel-in-progress: true
+
+jobs:
+  music:
+    name: Limusic in Lumen
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Make room
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /usr/share/swift "$AGENT_TOOLSDIRECTORY/CodeQL" || true
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.8.1"
+          cache-read-only: false
+      - name: Limusic, from its own repository
+        run: bash android/music/prepare.sh
+      - name: Build
+        run: |
+          mkdir -p ~/.android dist
+          keytool -genkeypair -keystore ~/.android/debug.keystore -storetype PKCS12 -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
+          gradle -p android --no-daemon --stacktrace :app:assembleRelease 2>&1 | tee build.log | grep -vE "^w: |^warning:" | tail -150; test "${PIPESTATUS[0]}" = 0
+          ls -la android/app/build/outputs/apk/release
+          cp android/app/build/outputs/apk/release/app-universal-release.apk dist/Lumen.apk
+          unzip -l dist/Lumen.apk | sort -k1 -n -r | head -60
+          grep "In :music" build.log | head -1
+      - name: Enable the emulator's fast mode (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test
+        timeout-minutes: 25
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL: 5
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash android/music/test.sh dist/Lumen.apk

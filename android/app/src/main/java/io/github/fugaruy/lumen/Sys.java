@@ -260,6 +260,29 @@ public final class Sys {
         });
     }
 
+    /** The other music apps on the phone, a line each: package, tab, name. (Only those that say they are one: AndroidManifest, queries.) */
+    public static String musicApps(Activity a) {
+        PackageManager p = a.getPackageManager();
+        java.util.LinkedHashMap<String, String> l = new java.util.LinkedHashMap<>();
+        java.util.List<android.content.pm.ResolveInfo> all = new java.util.ArrayList<>(p.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC), 0));
+        all.addAll(p.queryIntentServices(new Intent("android.media.browse.MediaBrowserService"), 0));
+        for (android.content.pm.ResolveInfo r : all) {
+            android.content.pm.ComponentInfo c = r.activityInfo != null ? r.activityInfo : r.serviceInfo;
+            if (c == null || c.packageName.equals(a.getPackageName()) || l.containsKey(c.packageName) || p.getLaunchIntentForPackage(c.packageName) == null) continue;
+            l.put(c.packageName, String.valueOf(c.applicationInfo.loadLabel(p)).replaceAll("\\s+", " "));
+        }
+        StringBuilder s = new StringBuilder();
+        for (java.util.Map.Entry<String, String> e : l.entrySet()) s.append(e.getKey()).append('\t').append(e.getValue()).append('\n');
+        return s.toString();
+    }
+    /** Opens another app, as from the home screen. 0: it isn't there. */
+    public static float openApp(Activity a, String id) {
+        // (Limusic is in Lumen itself: android/music)
+        Intent i = id.equals("limusic") ? new Intent().setClassName(a, "com.simohypers.limusic.MainActivity") : a.getPackageManager().getLaunchIntentForPackage(id);
+        if (i == null) return 0f;
+        try { a.startActivity(i); return 1f; } catch (android.content.ActivityNotFoundException | SecurityException e) { return 0f; }
+    }
+
     // ---------------- files the user chooses, and files saved for them ----------------
 
     static final int PICK = 41;

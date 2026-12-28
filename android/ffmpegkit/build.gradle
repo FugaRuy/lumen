@@ -1,0 +1,8 @@
+// The part of ffmpeg-kit that Limusic uses, done by the ffmpeg that's in Lumen already (GPL-3.0, see android/music/README.md).
+apply plugin: 'com.android.library'
+android {
+    namespace 'com.arthenica.ffmpegkit'
+    compileSdk 37
+    defaultConfig { minSdk 26 }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}

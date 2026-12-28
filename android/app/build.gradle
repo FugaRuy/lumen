@@ -1,3 +1,7 @@
+import com.android.build.api.artifact.SingleArtifact
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.OutputFile
+
 apply plugin: 'com.android.application'
 
 android {
@@ -38,14 +42,51 @@ android {
         }
     }
     // The engine and its tools are programs, not libraries: they must be unpacked to run.
-    packaging { jniLibs { useLegacyPackaging true } }
+    packaging {
+        jniLibs { useLegacyPackaging true; pickFirsts += ['**/libc++_shared.so'] }
+        // (as in Limusic's own app: notes and licences several libraries have under the same name, and a dictionary it gets when it needs it)
+        resources { excludes += ['META-INF/versions/9/OSGI-INF/MANIFEST.MF', 'META-INF/*.md', 'META-INF/DEPENDENCIES', 'META-INF/INDEX.LIST', 'com/atilika/kuromoji/ipadic/*.bin'] }
+    }
     compileOptions {
+        coreLibraryDesugaringEnabled true // (Limusic is built with it)
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
 }
 
+/** Everything that isn't Lumen's own runs in a process of its own, ":music": Limusic and what it brings along (WorkManager, its
+ *  player, its widget, ...). So none of it starts with Lumen, and when it stops working Lumen goes on. */
+abstract class MusicApart extends DefaultTask {
+    @InputFile abstract RegularFileProperty getFrom()
+    @OutputFile abstract RegularFileProperty getTo()
+    @TaskAction void run() {
+        def f = javax.xml.parsers.DocumentBuilderFactory.newInstance(); f.namespaceAware = true
+        def doc = f.newDocumentBuilder().parse(from.get().asFile)
+        def ns = 'http://schemas.android.com/apk/res/android', apart = []
+        for (kind in ['activity', 'activity-alias', 'service', 'receiver', 'provider']) {
+            def l = doc.getElementsByTagName(kind)
+            for (int i = 0; i < l.length; i++) {
+                def name = l.item(i).getAttributeNS(ns, 'name')
+                if (name.startsWith('io.github.fugaruy.lumen.') || name.startsWith('android.app.')) continue
+                l.item(i).setAttributeNS(ns, 'android:process', ':music'); apart << name
+            }
+        }
+        if (!apart.any { it.endsWith('.limusic.MainActivity') }) throw new GradleException("Limusic isn't in the manifest")
+        println "In :music: ${apart.join(', ')}"
+        to.get().asFile.withOutputStream { javax.xml.transform.TransformerFactory.newInstance().newTransformer().transform(new javax.xml.transform.dom.DOMSource(doc), new javax.xml.transform.stream.StreamResult(it)) }
+    }
+}
+androidComponents {
+    onVariants(selector().all()) { v ->
+        def t = tasks.register("musicApart${v.name.capitalize()}", MusicApart)
+        v.artifacts.use(t).wiredWithFiles({ it.from }, { it.to }).toTransform(SingleArtifact.MERGED_MANIFEST.INSTANCE)
+    }
+}
+
 dependencies {
-    // What runs the sources made for Mihon. Everything else in Lumen is Rust.
+    coreLibraryDesugaring libs.desugaring
+    // The Music button opens Limusic (music/README.md). It runs on its own; Lumen only starts it.
+    implementation project(':music')
+    // What runs the sources made for Mihon. Everything else of Lumen itself is Rust.
     implementation project(':sources')
 }

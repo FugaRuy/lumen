@@ -1,0 +1,43 @@
+// What Limusic's own app module (limusic/androidApp) does, as a part of Lumen. The code and pictures are read from there.
+plugins {
+    alias(libs.plugins.android.library)
+    alias(libs.plugins.compose.compiler)
+}
+def version = libs.versions.version.name.get()
+android {
+    namespace = 'com.simohypers.limusic'
+    compileSdk = 37
+    defaultConfig {
+        minSdk = 26
+        // (what an app has by itself and a part of one hasn't)
+        buildConfigField 'String', 'APPLICATION_ID', '"io.github.fugaruy.lumenapp"'
+        buildConfigField 'String', 'VERSION_NAME', "\"$version\""
+        buildConfigField 'int', 'VERSION_CODE', '1'
+    }
+    buildFeatures { compose = true; buildConfig = true; viewBinding = true }
+    compileOptions {
+        coreLibraryDesugaringEnabled = true
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+    }
+    sourceSets.main {
+        manifest.srcFile 'src/main/AndroidManifest.xml'
+        java.directories.add('../limusic/androidApp/src/main/java')
+        kotlin.directories.add('../limusic/androidApp/src/main/java')
+        res.directories.add('../limusic/androidApp/src/main/res')
+    }
+    lint { abortOnError = false; checkReleaseBuilds = false }
+}
+dependencies {
+    coreLibraryDesugaring libs.desugaring
+    implementation libs.activity.compose
+    implementation libs.customactivityoncrash
+    implementation libs.legacy.support.v4
+    implementation libs.coroutines.android
+    implementation libs.glance.appwidget
+    implementation libs.compose.material3
+    implementation projects.composeApp
+    implementation projects.data
+    implementation projects.ktorExt
+    implementation projects.crashlyticsEmpty
+}

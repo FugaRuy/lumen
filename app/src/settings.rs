@@ -180,7 +180,7 @@ thread_local! {
 const ALSO: &[(&str, &str)] = &[
     ("oled", "dark mode night theme amoled"), ("tab_colours", "theme colors"), ("cover_colours", "theme colors"), ("size", "font letters bigger smaller zoom"),
     ("wifi_only", "4g 5g cellular roaming"), ("mobile_quality", "4g 5g cellular resolution data saver"), ("pref_quality", "resolution hd 4k uhd"), ("dl_limit_kb", "bandwidth"), ("rate_limit", "bandwidth"),
-    ("casting", "chromecast airplay tv screen mirror"), ("output_button", "bluetooth"), ("small_window", "picture in picture pip popup background"), ("yt_small", "picture in picture pip mini player background"),
+    ("casting", "chromecast airplay tv screen mirror"), ("output_button", "bluetooth"), ("music_app", "other app player default replace open"), ("small_window", "picture in picture pip popup background"), ("yt_small", "picture in picture pip mini player background"),
     ("sponsorblock", "ads advertisements"), ("yt-account", "login log in sign in google password"), ("skip_parts", "opening outro credits recap"), ("black_bars", "zoom fill crop letterbox"),
     ("sub_lang_1", "subtitles captions cc"), ("sub_lang_2", "subtitles captions cc"), ("auto_subs", "captions cc opensubtitles"), ("subtitles", "captions cc"), ("decoding", "hardware lag stutter battery hot"), ("ahead", "buffer cache"), ("cache_on_play", "cache offline"),
     ("watched_at", "seen finished"), ("concurrency", "parallel simultaneous"), ("lines", "faster speed slow connections threads segments download manager idm multi buffering"), ("night_only", "schedule time charger"), ("delete_watched_days", "clean storage space free"), ("streamed_days", "clean storage space free torrent cache streamed"), ("spare_battery", "power charger energy"), ("delete_read_days", "clean storage space free manga"),
@@ -371,6 +371,15 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             "YouTube"
         }
         "music" => {
+            let apps = crate::outside::apps();
+            let out = crate::outside::chosen().map(|a| a.1);
+            if apps.is_empty() && out.is_none() { v.push(info("The Music button", "Opens Lumen's own music. With another music app on your phone you can choose that one here.")); }
+            else {
+                let mut l = vec![crate::outside::OWN.to_string()]; l.extend(apps.into_iter().map(|a| a.1));
+                let now = out.unwrap_or(crate::outside::OWN.into());
+                if !l.contains(&now) { l.push(now.clone()); }
+                v.push(choice_row("music_app", "The Music button opens", "Another music app on your phone, if you like that one more. Lumen's own music stays: hold the button for it.", &now, &l));
+            }
             let opts = labels(MUSIC);
             v.push(choice("music_format", "Song format", "For downloaded songs", label(MUSIC, &st("music_format")), &opts.iter().map(String::as_str).collect::<Vec<_>>()));
             v.push(header("While it plays"));
@@ -640,6 +649,7 @@ pub fn wire(ui: &AppWindow) {
             reload(w.clone());
             return;
         }
+        if k == "music_app" { crate::outside::choose(&ui, &val); reload(w.clone()); return; }
         if k.starts_with("manga-") && !matches!(k.as_str(), "manga-done") { crate::manga::set_text(&ui, &k, val); return; }
         change(&ui, move |s| {
             match k.as_str() {

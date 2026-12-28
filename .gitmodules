@@ -1,0 +1,3 @@
+[submodule "android/limusic"]
+	path = android/limusic
+	url = https://github.com/SimoHypers/limusic-android

@@ -1,0 +1,45 @@
+//! The Music button can open another music app on the phone (Settings, Music). That app stays what it is: nothing of it is in
+//! Lumen, and Lumen's own music stays too. Holding the button goes there.
+use crate::{AppWindow, MusicOut};
+use serde_json::json;
+use slint::ComponentHandle;
+
+/// The music apps on this phone: (what Android calls it, its name).
+pub fn apps() -> Vec<(String, String)> {
+    let mut l: Vec<(String, String)> = crate::jvm::music_apps().lines().filter_map(|l| l.split_once('\t')).map(|(p, n)| (p.trim().to_string(), n.trim().to_string())).filter(|a| !a.0.is_empty() && !a.1.is_empty()).collect();
+    l.sort_by_key(|a| a.1.to_lowercase());
+    l.dedup_by(|a, b| a.0 == b.0);
+    // (two with the same name: with what tells them apart)
+    let names: Vec<String> = l.iter().map(|a| a.1.clone()).collect();
+    for a in &mut l { if a.1 == OWN || names.iter().filter(|n| **n == a.1).count() > 1 { a.1 = format!("{} ({})", a.1, a.0); } }
+    l
+}
+pub const OWN: &str = "Lumen";
+/// The app that was chosen: (what Android calls it, its name).
+pub fn chosen() -> Option<(String, String)> { let v = &crate::settings::local()["music_app"]; Some((v["id"].as_str().filter(|s| !s.is_empty())?.to_string(), v["name"].as_str().unwrap_or("That app").to_string())) }
+/// The tab Lumen opens with, and where Back ends: not Music when that's somewhere else.
+pub fn home() -> i32 { if chosen().is_some() { crate::TAB_YOUTUBE } else { crate::TAB_MUSIC } }
+/// From Settings, by its name.
+pub fn choose(ui: &AppWindow, name: &str) {
+    let app = apps().into_iter().find(|a| a.1 == name).filter(|_| name != OWN);
+    crate::settings::keep("music_app", app.as_ref().map(|a| json!({ "id": a.0, "name": a.1 })).unwrap_or(json!(null)));
+    apply(ui);
+    crate::toast(ui.as_weak(), match app { Some(a) => format!("Music opens {}. Hold the button for Lumen's own music", a.1), None => "Music is Lumen's own again".into() });
+}
+fn apply(ui: &AppWindow) { ui.global::<MusicOut>().set_on(chosen().is_some()); }
+pub fn start(ui: &AppWindow) {
+    apply(ui);
+    if chosen().is_some() && ui.get_tab() == crate::TAB_MUSIC { ui.set_tab(home()); }
+}
+pub fn wire(ui: &AppWindow) {
+    let w = ui.as_weak();
+    ui.global::<MusicOut>().on_open(move || {
+        let (Some(ui), Some((id, name))) = (w.upgrade(), chosen()) else { return };
+        if crate::jvm::open_app(&id) { return; }
+        // It was removed from the phone.
+        crate::settings::keep("music_app", json!(null));
+        apply(&ui);
+        crate::go(&ui, crate::TAB_MUSIC);
+        crate::toast(ui.as_weak(), format!("{name} isn't on your phone any more, so Music is Lumen's own again"));
+    });
+}

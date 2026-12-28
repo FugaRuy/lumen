@@ -23,10 +23,18 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
+    <!-- The other music apps on the phone, to let the Music button open one (Settings, Music). Android shows Lumen no others. -->
+    <queries>
+        <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.APP_MUSIC" /></intent>
+        <intent><action android:name="android.media.browse.MediaBrowserService" /></intent>
+    </queries>
+
     <!-- OpenGL ES 3 for the screens (Slint) and the video picture (mpv). -->
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
 
+    <!-- (android:name: only does something in the process ":music", android/music) -->
     <application
+        android:name="com.simohypers.limusic.LimusicApplication"
         android:label="Lumen"
         android:icon="@mipmap/ic_lumen"
         android:roundIcon="@mipmap/ic_lumen"
