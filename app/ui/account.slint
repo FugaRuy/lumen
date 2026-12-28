@@ -23,6 +23,8 @@ export global AccountState {
     in-out property <Acc> youtube;       // who's used now (id "" = nobody)
     in-out property <Acc> music;
     in-out property <bool> busy;         // signing in
+    in-out property <string> ran-out;    // where YouTube signed you out: "youtube" | "music" | "both"
+    in-out property <string> ran-out-name;
     in-out property <string> leaving;    // sign out of this one?
     callback show(string);
     callback sign-in(string);
@@ -110,7 +112,7 @@ export component AccountSheet inherits Rectangle {
                     IconButton { icon: Icons.logout; y: 12px; clicked => { AccountState.leaving = a.id; } }
                 }
             }
-            if AccountState.accounts.length > 0: Line { icon: Icons.person; text: "No account"; ink: Theme.on-surface-variant; chosen: AccountState.open == "music" ? AccountState.music.id == "" : AccountState.youtube.id == ""; clicked => { AccountState.choose(""); } }
+            if AccountState.accounts.length > 0: Line { icon: Icons.person; text: "No account"; ink: Theme.on-surface-variant; chosen: (AccountState.open == "music" ? AccountState.music.id == "" : AccountState.youtube.id == "") && AccountState.ran-out != "both" && AccountState.ran-out != AccountState.open; clicked => { AccountState.choose(""); } }
             Line { icon: Icons.add; text: AccountState.accounts.length > 0 ? "Add another account" : "Sign in"; ink: Theme.primary; clicked => { AccountState.sign-in(AccountState.open); } }
             if AccountState.accounts.length > 0: Rectangle {
                 height: 64px;
@@ -151,19 +153,21 @@ export component SignInQuestion inherits Rectangle {
             padding: 24px;
             padding-bottom: 16px;
             spacing: 16px;
-            Label { text: "Sign in to YouTube"; font-family: Theme.display; font-weight: Type.bold; font-size: Type.headline-small; wrap: word-wrap; }
+            property <bool> out: AccountState.ran-out != "";
+            Label { text: out ? "YouTube signed you out" : "Sign in to YouTube"; font-family: Theme.display; font-weight: Type.bold; font-size: Type.headline-small; wrap: word-wrap; }
             Label {
-                text: "YouTube often refuses to play when it doesn't know who's watching. One sign-in counts for both YouTube and Music, and brings your own feed and music.";
+                text: out ? "That happens now and then, for example after you changed your password. Until you sign in again" + (AccountState.ran-out-name != "" ? " as " + AccountState.ran-out-name : "") + ", you don't see your own feed, subscriptions and playlists."
+                    : "YouTube often refuses to play when it doesn't know who's watching. One sign-in counts for both YouTube and Music, and brings your own feed and music.";
                 font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap;
             }
-            Label {
+            if !out: Label {
                 text: "You sign in on Google's own page; Lumen doesn't read your password. YouTube doesn't officially support other apps, so a second account is the careful choice.";
                 font-size: Type.body-medium; color: Theme.on-surface-variant; wrap: word-wrap;
             }
-            FilledButton { text: "Sign in"; big: true; icon: Icons.account-circle; clicked => { AccountState.sign-in(AccountState.ask); } }
+            FilledButton { text: out ? "Sign in again" : "Sign in"; big: true; icon: Icons.account-circle; clicked => { AccountState.sign-in(AccountState.ask); } }
             HorizontalLayout {
-                alignment: space-between;
-                TextButton { text: "Don't ask again"; ink: Theme.on-surface-variant; clicked => { AccountState.never(); } }
+                alignment: out ? end : space-between;
+                if !out: TextButton { text: "Don't ask again"; ink: Theme.on-surface-variant; clicked => { AccountState.never(); } }
                 TextButton { text: "Not now"; clicked => { AccountState.later(); } }
             }
         }

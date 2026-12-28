@@ -116,14 +116,35 @@ pub async fn add(app: &App, cookies: &str, what: &str) -> Result<Value> {
     let t = |k: &str| who[k].as_str().unwrap_or("").to_string();
     (acc.name, acc.detail, acc.photo) = (t("name"), t("detail"), t("photo"));
     if acc.name.is_empty() { acc.name = "YouTube account".into(); }
-    // The same channel again replaces what was there.
-    let same = |x: &Account| !acc.detail.is_empty() && x.detail == acc.detail && x.name == acc.name;
-    let id = load(app).list.iter().find(|x| same(x)).map(|x| x.id.clone())
-        .unwrap_or_else(|| format!("{:x}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()));
-    acc.id = id.clone();
-    let out = json!({ "id": id, "name": acc.name });
-    change(app, |a| { a.list.retain(|x| x.id != id); a.list.push(acc); })?;
-    choose(app, what, &id)?;
+    let (id, back) = put(app, acc)?;
+    // Signed in again where it had run out: it goes on where it was used, and doesn't push away who's there now.
+    if !back { choose(app, what, &id)?; } else { crate::yt::other_account(); }
+    let name = load(app).list.iter().find(|x| x.id == id).map(|x| x.name.clone()).unwrap_or_default();
+    Ok(json!({ "id": id, "name": name }))
+}
+/// Keeps an account. The same channel again replaces what was there (in its place); true when that had run out and is in use.
+fn put(app: &App, mut acc: Account) -> Result<(String, bool)> {
+    let mut out = (String::new(), false);
+    change(app, |a| {
+        // (YouTube didn't say who it is: then it's the one that had to sign in again, if there's just one)
+        let gone: Vec<usize> = (0..a.list.len()).filter(|i| a.list[*i].ended).collect();
+        let at = a.list.iter().position(|x| !acc.detail.is_empty() && x.detail == acc.detail && x.name == acc.name)
+            .or_else(|| (acc.detail.is_empty() && gone.len() == 1).then(|| gone[0]));
+        match at {
+            Some(i) => {
+                let old = a.list[i].clone();
+                acc.id = old.id.clone();
+                if acc.detail.is_empty() { (acc.name, acc.detail, acc.photo) = (old.name, old.detail, old.photo); }
+                out = (acc.id.clone(), old.ended && (a.youtube == old.id || a.music == old.id));
+                a.list[i] = acc;
+            }
+            None => {
+                acc.id = format!("{:x}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis());
+                out.0 = acc.id.clone();
+                a.list.push(acc);
+            }
+        }
+    })?;
     Ok(out)
 }
 fn between(s: &str, start: &str) -> Option<String> {
@@ -165,8 +186,14 @@ pub fn keep(app: &App, id: &str, answer: &reqwest::header::HeaderMap) {
     if changed { let _ = save(app, &a); }
 }
 
-/// YouTube says this one isn't signed in (any more).
-pub fn ended(app: &App, id: &str) { let _ = change(app, |a| if let Some(x) = a.list.iter_mut().find(|x| x.id == id) { x.ended = true; }); }
+/// YouTube says this one isn't signed in (any more). The screens hear it, so they can say so instead of just showing less.
+pub fn ended(app: &App, id: &str) {
+    let mut news = false;
+    let _ = change(app, |a| if let Some(x) = a.list.iter_mut().find(|x| x.id == id) { news = !x.ended; x.ended = true; });
+    if news { if let Some(tell) = TELL.get() { tell(); } }
+}
+static TELL: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+pub fn when_ended(f: impl Fn() + Send + Sync + 'static) { let _ = TELL.set(Box::new(f)); }
 
 /// The same cookies as a file for yt-dlp (downloads), only on this device.
 pub fn for_ytdlp(app: &crate::Inner) -> Option<PathBuf> {
@@ -214,9 +241,20 @@ mod tests {
         keep(&app, "a", &m);
         let jar = current(&app, false).unwrap().jar();
         assert!(jar.contains("SIDCC=new") && jar.contains("LOGIN_INFO=AFm:x==") && !jar.contains("YSC"));
-        // Not accepted any more, and signed out.
+        // Not accepted any more: signed in again it's used where it was, at the same place, and the other one stays.
         ended(&app, "b");
         assert!(current(&app, true).is_none());
+        let again = |detail: &str| Account { detail: detail.into(), name: if detail.is_empty() { "YouTube account".into() } else { "Name b".into() }, cookies: parse(JAR), index: "0".into(), ..Default::default() };
+        assert_eq!(put(&app, again("@b")).unwrap(), ("b".into(), true));
+        assert_eq!((current(&app, false).unwrap().id, current(&app, true).unwrap().id), ("a".into(), "b".into()));
+        ended(&app, "b");
+        assert_eq!(put(&app, again("")).unwrap(), ("b".into(), true), "YouTube didn't say who it is");
+        assert_eq!((current(&app, true).unwrap().name, load(&app).list.len()), ("Name b".into(), 2));
+        assert_eq!(put(&app, again("@b")).unwrap(), ("b".into(), false), "it hadn't run out");
+        let new = put(&app, again("@c")).unwrap();
+        assert!(!new.1 && load(&app).list.len() == 3);
+        sign_out(&app, &new.0).unwrap();
+        // Signed out.
         sign_out(&app, "a").unwrap();
         assert!(current(&app, false).is_none() && !std::fs::read_to_string(file(&app)).unwrap().contains("Name a"));
     }

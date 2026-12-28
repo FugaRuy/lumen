@@ -83,7 +83,17 @@ class H(http.server.BaseHTTPRequestHandler):
             who='Ruy Test' if 'LOGIN_INFO=one' in (s.headers.get('cookie') or '') else 'Second Person'
             return s.out(json.dumps({"x":{"activeAccountHeaderRenderer":{"accountName":{"simpleText":who},"channelHandle":{"simpleText":"@"+who.lower().replace(' ','')},"accountPhoto":{"thumbnails":[{"url":B+"/pic/me"+who[0]}]}}}}).encode())
         if ep=='visitor_id': return s.out(json.dumps({"responseContext":{"visitorData":"VISITOR%d"%(time.time()%1000)}}).encode())
-        if ep=='browse': return s.out(json.dumps(covers.browse(q,'LOGIN_INFO=' in (s.headers.get('cookie') or ''))).encode())
+        if ep.endswith('resolve_url'): return s.out(json.dumps({'endpoint':{'browseEndpoint':{'browseId':'UCharbour'}}} if 'nobody' not in q['url'] else {}).encode())
+        if ep=='browse':
+            out=False; jar=s.headers.get('cookie') or ''
+            # /tmp/ytm/out: "one 3" = the next three questions of account "one" get "you aren't signed in"
+            try:
+                w,k=open('/tmp/ytm/out').read().split()
+                if f'LOGIN_INFO={w}' in jar and int(k)>0: out=True; open('/tmp/ytm/out','w').write(f'{w} {int(k)-1}')
+            except Exception: pass
+            a=covers.browse(q,'LOGIN_INFO=' in jar and not out)
+            if out and isinstance(a,dict): a.setdefault('responseContext',{})['mainAppWebResponseContext']={'loggedOut':True}
+            return s.out(json.dumps(a).encode())
         if ep!='player': return s.out(b'{}')
         id=q['videoId']; c=q['context']['client']['clientName']
         open('/tmp/ytm/log','a').write(f'{time.time()%1000:.2f} {id} {c}\n'); asked.setdefault((id,c),time.time())

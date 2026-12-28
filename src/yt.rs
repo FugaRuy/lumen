@@ -156,6 +156,9 @@ async fn call_q(app: &App, music: bool, endpoint: &str, query: &str, mut body: V
     let (host, client, ver, cid) = if music { ("music.youtube.com", "WEB_REMIX", REMIX_VERSION, "67") } else { ("www.youtube.com", "WEB", WEB_VERSION, "1") };
     body["context"] = context(client, ver, json!({}));
     let origin = format!("https://{host}");
+    let (asked, mut twice) = (body.clone(), false);
+    loop {
+    let mut body = asked.clone();
     let r = app.http.post(format!("{}/youtubei/v1/{endpoint}?prettyPrint=false{query}", api_base(&origin)))
         .header("User-Agent", UA)
         .header("Origin", &origin)
@@ -175,11 +178,14 @@ async fn call_q(app: &App, music: bool, endpoint: &str, query: &str, mut body: V
     if let Some(id) = &account { ytaccount::keep(app, id, resp.headers()); }
     let v: Value = resp.json().await.context("YouTube sent something unexpected")?;
     match &account {
+        // (once can be a hiccup, while it renews its cookies: only when it says so twice)
+        Some(_) if v["responseContext"]["mainAppWebResponseContext"]["loggedOut"] == true && !twice => { twice = true; tokio::time::sleep(Duration::from_millis(700)).await; continue; }
         Some(id) if v["responseContext"]["mainAppWebResponseContext"]["loggedOut"] == true => ytaccount::ended(app, id),
         Some(_) => {}
         None => keep_visitor(app, &v),
     }
-    Ok(v)
+    return Ok(v);
+    }
 }
 
 // ------------------------------------------------------------------ reading YouTube's answers

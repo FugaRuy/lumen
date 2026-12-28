@@ -392,8 +392,10 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
         "accounts" => {
             v.push(header("YouTube"));
             let yt = engine().map(|e| lumen::ytaccount::list(&e.app)).unwrap_or_default();
-            let names: Vec<&str> = yt["accounts"].as_array().into_iter().flatten().filter_map(|a| a["name"].as_str()).collect();
-            v.push(action("yt-account", "YouTube and Music", &if names.is_empty() { "Not signed in".to_string() } else { format!("Signed in: {}", names.join(", ")) }, if names.is_empty() { "Sign in" } else { "Manage" }, false));
+            let names = |ended: bool| yt["accounts"].as_array().into_iter().flatten().filter(|a| (a["ended"] == true) == ended).filter_map(|a| a["name"].as_str()).collect::<Vec<_>>().join(", ");
+            let (names, gone) = (names(false), names(true));
+            let who = [(!names.is_empty()).then(|| format!("Signed in: {names}")), (!gone.is_empty()).then(|| format!("Signed out by YouTube: {gone}"))].into_iter().flatten().collect::<Vec<_>>().join(". ");
+            v.push(action("yt-account", "YouTube and Music", if who.is_empty() { "Not signed in" } else { &who }, if who.is_empty() { "Sign in" } else { "Manage" }, false));
             v.push(header("Your watch and read lists"));
             for t in track.as_array().into_iter().flatten() {
                 let (id, user, err) = (t["id"].as_str().unwrap_or(""), t["user"].as_str().unwrap_or(""), t["error"].as_str().unwrap_or(""));

@@ -20,6 +20,19 @@ thread_local! {
 pub fn wire(ui: &AppWindow) {
     let s = ui.global::<AccountState>();
     let w = ui.as_weak();
+    lumen::ytaccount::when_ended(move || {
+        let w = w.clone();
+        // (what's on the screen first, then the question)
+        let _ = slint::invoke_from_event_loop(move || slint::Timer::single_shot(Duration::from_millis(900), move || {
+            let Some(ui) = w.upgrade() else { return };
+            refresh(&ui);
+            if ui.get_tab() == crate::TAB_SETTINGS { crate::settings::reload(ui.as_weak()); }
+            let of = match ui.get_tab() { crate::TAB_MUSIC => "music", crate::TAB_YOUTUBE => "youtube", _ => return };
+            if ui.global::<crate::PlayerState>().get_open() || ui.global::<crate::NowState>().get_full() || crate::space::inside() { return; }
+            maybe_ask(&ui, of);
+        }));
+    });
+    let w = ui.as_weak();
     s.on_show(move |of| { if let Some(ui) = w.upgrade() { refresh(&ui); open(&ui, &of); } });
     let w = ui.as_weak();
     s.on_sign_in(move |of| { if let Some(ui) = w.upgrade() { sign_in(&ui, &of); } });
@@ -27,7 +40,7 @@ pub fn wire(ui: &AppWindow) {
     s.on_later(move || {
         ASKED.with(|a| a.set(true));
         // (every time you open Lumen would be a nuisance; when YouTube refuses something, ask_now still asks)
-        crate::settings::keep("yt_ask_after", json!(lumen::db::now() + 7 * 86400));
+        if ui_ended(&w) { crate::settings::keep("yt_again_after", json!(lumen::db::now() + 86400)); } else { crate::settings::keep("yt_ask_after", json!(lumen::db::now() + 7 * 86400)); }
         if let Some(ui) = w.upgrade() { ui.global::<AccountState>().set_ask("".into()); }
     });
     let w = ui.as_weak();
@@ -73,10 +86,10 @@ pub fn refresh(ui: &AppWindow) {
     let acc = |a: &Value| {
         let t = |k: &str| a[k].as_str().unwrap_or("").to_string();
         let id = t("id");
-        let used = match (id == yt, id == mu) { (true, true) => "YouTube and Music", (true, _) => "YouTube", (_, true) => "Music", _ => "not used now" };
+        let used = match (id == yt, id == mu) { (true, true) => "YouTube, Music", (true, _) => "YouTube", (_, true) => "Music", _ => "not used now" };
         let photo = PHOTOS.with(|p| p.borrow().get(&id).cloned());
         Acc {
-            detail: if a["ended"] == true { "Signed out by YouTube. Tap to sign in again".into() } else { [t("detail"), used.into()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ").into() },
+            detail: if a["ended"] == true { "Signed out. Tap to sign in again".into() } else { [t("detail"), used.into()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ").into() },
             letter: t("name").chars().next().unwrap_or('?').to_uppercase().to_string().into(),
             name: t("name").into(), chosen: id == here && a["ended"] != true, ended: a["ended"] == true,
             has_photo: photo.is_some(), photo: photo.unwrap_or_default(), id: id.into(),
@@ -86,6 +99,10 @@ pub fn refresh(ui: &AppWindow) {
     let who = |id: &str| list.iter().find(|a| !id.is_empty() && a["id"] == id && a["ended"] != true).map(acc).unwrap_or_default();
     s.set_youtube(who(yt));
     s.set_music(who(mu));
+    // Who was used here and has to sign in again.
+    let gone = |id: &str| list.iter().find(|a| !id.is_empty() && a["id"] == id && a["ended"] == true);
+    s.set_ran_out(match (gone(yt), gone(mu)) { (Some(_), Some(_)) => "both", (Some(_), _) => "youtube", (_, Some(_)) => "music", _ => "" }.into());
+    s.set_ran_out_name(gone(if s.get_open() == "music" || s.get_ask() == "music" { mu } else { yt }).or(gone(yt)).or(gone(mu)).and_then(|a| a["name"].as_str()).unwrap_or("").into());
     s.set_same(yt == mu && crate::settings::local()["yt_apart"] != true);
     s.set_accounts(ModelRc::new(VecModel::from(list.iter().map(acc).collect::<Vec<_>>())));
     for a in &list {
@@ -118,11 +135,14 @@ pub fn maybe_ask(ui: &AppWindow, of: &str) {
     if crate::space::inside() || crate::net::off() { return; }
     let s = ui.global::<AccountState>();
     let me = if of == "music" { s.get_music() } else { s.get_youtube() };
-    if !me.id.is_empty() || ASKED.with(|a| a.get()) || WAITING.with(|w| w.borrow().is_some()) || crate::settings::local()["yt_no_ask"] == true { return; }
-    if crate::jvm::came_back() || crate::settings::local()["yt_ask_after"].as_i64().is_some_and(|t| lumen::db::now() < t) { return; }
+    // Signed out by YouTube, while it was used here: that's told, also to somebody who never wants to be asked.
+    let (out, l) = (s.get_ran_out() == "both" || s.get_ran_out() == of, crate::settings::local());
+    let wait = |k: &str| l[k].as_i64().is_some_and(|t| lumen::db::now() < t);
+    if !me.id.is_empty() || ASKED.with(|a| a.get()) || WAITING.with(|w| w.borrow().is_some()) || crate::jvm::came_back() { return; }
+    if if out { wait("yt_again_after") } else { l["yt_no_ask"] == true || wait("yt_ask_after") } { return; }
     if crate::jvm::test_switch("debug.lumen.ask").as_deref() == Some("no") { return; }
     // Someone who chose "No account" on purpose isn't asked.
-    if slint::Model::row_count(&s.get_accounts()) > 0 && !slint::Model::iter(&s.get_accounts()).any(|a| a.ended) { return; }
+    if slint::Model::row_count(&s.get_accounts()) > 0 && !out { return; }
     s.set_ask(of.into());
 }
 fn warm(of: &str) {
@@ -162,6 +182,9 @@ fn poll(w: slint::Weak<AppWindow>) {
                 ui.global::<AccountState>().set_busy(false);
                 match r {
                     Ok(v) => {
+                        // (an earlier "Not now" says nothing about this one)
+                        ASKED.with(|a| a.set(false));
+                        crate::settings::keep("yt_again_after", json!(0));
                         let now = engine().map(|e| lumen::ytaccount::list(&e.app)).unwrap_or_default();
                         if now["same"] != true { crate::settings::keep("yt_apart", json!(true)); }
                         crate::toast(ui.as_weak(), format!("Signed in as {}", v["name"].as_str().unwrap_or("you"))); changed(&ui);
@@ -181,3 +204,4 @@ fn changed(ui: &AppWindow) {
     crate::youtube::reselect(ui);
     crate::music::new_account(ui);
 }
+fn ui_ended(w: &slint::Weak<AppWindow>) -> bool { w.upgrade().is_some_and(|ui| !ui.global::<AccountState>().get_ran_out().is_empty()) }
