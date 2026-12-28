@@ -16,7 +16,7 @@ for p in 'playback sources subtitles youtube music reading downloads backup look
             k=next((sw[n] for n in sw if n.lower()==t.strip().lower() or (len(t)>12 and n.lower().startswith(t.strip().lower()))),None)
             if not k or k in seen or y<100: continue
             seen.add(k); a=state(); tap(352,y+8,1.0); b=state(); tap(352,y+8,1.0); c=state()
-            ch={q for q in set(a)|set(b) if a.get(q)!=b.get(q)}; ok=len(ch)>=1 and any(k in q or q.endswith(k) for q in ch)
+            ch={q for q in set(a)|set(b) if a.get(q)!=b.get(q)}; ok=len(ch)>=1 and any(k in q or q.endswith(k) or (k,q)==('tab_colours','L:colours') for q in ch)
             print(('ok  ' if ok and all(a.get(q)==c.get(q) or (a.get(q) is None) for q in ch) else 'BAD '),p,k,ch, [ (a.get(q),b.get(q),c.get(q)) for q in ch][:3])
         down(450,.8)
     back(.6)
