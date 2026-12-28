@@ -147,7 +147,7 @@ pub fn plan(p: &Profile, info: &Value, sidecars: usize, hw: Option<&str>) -> Vec
     let max_h: i64 = if p.id == "phone-small" { 720 } else { 1080 };
     let codec = info["video"]["codec"].as_str().unwrap_or("");
     let bits = info["video"]["bits"].as_i64().unwrap_or(8);
-    let h = info["video"]["height"].as_i64().unwrap_or(0);
+    let h = { let v = |k: &str| info["video"][k].as_i64().unwrap_or(0); if v("width") > 0 { v("width").min(v("height")) } else { v("height") } }; // (its short side)
     if has_video { a.extend(s(&["-map", "0:v:0"])); }
     // Every audio track, so dubbed and original both come along.
     if audio_n > 0 { a.extend(s(&["-map", "0:a"])); }
@@ -158,7 +158,7 @@ pub fn plan(p: &Profile, info: &Value, sidecars: usize, hw: Option<&str>) -> Vec
         if codec == "h264" && bits <= 8 && h <= max_h {
             a.extend(s(&["-c:v", "copy"]));
         } else {
-            let scale = format!("scale=-2:'min({max_h},ih)'");
+            let scale = crate::media::smaller(info, max_h);
             match hw {
                 Some("h264_nvenc") => a.extend(s(&["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", if max_h == 720 { "27" } else { "23" }, "-b:v", "0"])),
                 Some("h264_qsv") => a.extend(s(&["-c:v", "h264_qsv", "-global_quality", if max_h == 720 { "27" } else { "23" }])),

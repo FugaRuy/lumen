@@ -6,8 +6,29 @@ use std::cell::Cell;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Default)]
-struct At { from: f64, to: f64, dur: f64, back: f64, id: i64, high: i64 }
-thread_local! { static AT: Cell<At> = const { Cell::new(At { from: 0.0, to: 0.0, dur: 0.0, back: 0.0, id: 0, high: 0 }) }; }
+struct At { from: f64, to: f64, dur: f64, back: f64, id: i64, high: i64, quiet: bool }
+thread_local! { static AT: Cell<At> = const { Cell::new(At { from: 0.0, to: 0.0, dur: 0.0, back: 0.0, id: 0, high: 0, quiet: false }) }; }
+
+thread_local! { static HEARD: std::cell::RefCell<serde_json::Value> = const { std::cell::RefCell::new(serde_json::Value::Null) }; }
+
+/// The sound and the subtitles that are on, as the engine wants to know them (src/clips.rs `Want`). Subtitles that are pictures
+/// can't come along.
+fn heard(m: &crate::mpv::Mpv) -> serde_json::Value {
+    let list: serde_json::Value = m.get_string("track-list").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    of_tracks(&list, m.get_string("sub-visibility").as_deref() != Some("no"), m.get_f64("sub-delay").unwrap_or(0.0))
+}
+fn of_tracks(list: &serde_json::Value, shown: bool, delay: f64) -> serde_json::Value {
+    let of = |kind: &str| list.as_array().into_iter().flatten().filter(|t| t["type"] == kind).collect::<Vec<_>>();
+    let place = |l: &[&serde_json::Value]| l.iter().filter(|t| t["external"] != true).position(|t| t["selected"] == true);
+    let (sounds, subs) = (of("audio"), of("sub"));
+    let sub = match subs.iter().find(|t| t["selected"] == true && t["main-selection"].as_i64().unwrap_or(0) == 0).filter(|_| shown) {
+        Some(t) if ["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"].iter().any(|c| t["codec"] == *c) => serde_json::Value::Null,
+        Some(t) if t["external"] == true => serde_json::json!({ "file": t["external-filename"] }),
+        Some(t) => serde_json::json!({ "n": subs.iter().filter(|x| x["external"] != true).position(|x| x["id"] == t["id"]) }),
+        None => serde_json::Value::Null,
+    };
+    serde_json::json!({ "sound": place(&sounds).unwrap_or(0), "sub": sub, "delay": delay })
+}
 
 const GIF: f64 = 60.0;
 
@@ -50,7 +71,7 @@ fn show(ui: &AppWindow, fit: bool) {
     cs.set_from_text(at(a.from).into());
     cs.set_to_text(at(a.to).into());
     cs.set_long(seconds(a.to - a.from).into());
-    let (h, can) = hint(&cs.get_kind(), cs.get_mb(), a.to - a.from, a.high);
+    let (h, can) = if a.quiet && cs.get_kind() == "mp3" { ("This video has no sound.".into(), false) } else { hint(&cs.get_kind(), cs.get_mb(), a.to - a.from, a.high) };
     cs.set_hint(h.into());
     cs.set_can(can);
 }
@@ -64,9 +85,13 @@ pub fn open(ui: &AppWindow) {
     if dur < 2.0 { crate::toast(ui.as_weak(), "This can't be clipped: it has no fixed length".into()); return; }
     // The last seconds are what made you think of it: some before, some after.
     let from = (pos - 5.0).clamp(0.0, dur - 1.0);
-    let a = At { from, to: (from + 15.0).min(dur), dur, back: pos, id, high: m.get_f64("height").unwrap_or(0.0) as i64 };
+    let a = At { from, to: (from + 15.0).min(dur), dur, back: pos, id, high: m.get_f64("height").unwrap_or(0.0) as i64, quiet: m.get_string("current-tracks/audio/id").is_none() };
     AT.set(a);
     let cs = ui.global::<ClipState>();
+    let on = heard(&m);
+    cs.set_subs(!on["sub"].is_null());
+    cs.set_with_subs(true);
+    HEARD.set(on);
     let w = window(a.from, a.to, dur);
     cs.set_w0(w.0 as f32);
     cs.set_w1(w.1 as f32);
@@ -138,7 +163,9 @@ pub fn wire(ui: &AppWindow) {
     cs.on_make(move || {
         let Some(ui) = w.upgrade() else { return };
         let (cs, a) = (ui.global::<ClipState>(), AT.get());
-        let b = serde_json::json!({ "id": a.id, "from": a.from, "to": a.to, "title": ui.global::<PlayerState>().get_title().as_str(), "kind": cs.get_kind().as_str(), "mb": if cs.get_kind() == "mp4" { cs.get_mb() } else { 0 } });
+        let on = HEARD.take();
+        let sub = if cs.get_subs() && cs.get_with_subs() { on["sub"].clone() } else { serde_json::Value::Null };
+        let b = serde_json::json!({ "sound": on["sound"], "sub": sub, "delay": on["delay"], "id": a.id, "from": a.from, "to": a.to, "title": ui.global::<PlayerState>().get_title().as_str(), "kind": cs.get_kind().as_str(), "mb": if cs.get_kind() == "mp4" { cs.get_mb() } else { 0 } });
         shut(&ui, true);
         start(ui.as_weak(), b, match cs.get_kind().as_str() { "gif" => "GIF", "mp3" => "sound", _ => "clip" });
     });
@@ -174,6 +201,18 @@ pub fn share(ui: &AppWindow, out: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_you_had_on() {
+        let l = serde_json::json!([{"id":1,"type":"video","selected":true},{"id":1,"type":"audio"},{"id":2,"type":"audio","selected":true},{"id":1,"type":"sub","codec":"ass"},{"id":2,"type":"sub","codec":"subrip","selected":true},
+            {"id":3,"type":"sub","external":true,"external-filename":"/x/a.srt","codec":"subrip"}]);
+        assert_eq!(of_tracks(&l, true, 0.5), serde_json::json!({ "sound": 1, "sub": { "n": 1 }, "delay": 0.5 }));
+        assert!(of_tracks(&l, false, 0.0)["sub"].is_null());
+        let mut l = l;
+        l[4]["selected"] = false.into(); l[5]["selected"] = true.into();
+        assert_eq!(of_tracks(&l, true, 0.0)["sub"], serde_json::json!({ "file": "/x/a.srt" }));
+        l[5]["codec"] = "hdmv_pgs_subtitle".into();
+        assert!(of_tracks(&l, true, 0.0)["sub"].is_null());
+    }
     #[test]
     fn strip() {
         let w = window(100.0, 115.0, 3600.0);

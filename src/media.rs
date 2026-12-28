@@ -71,6 +71,8 @@ pub fn summarize(raw: &Value) -> Value {
         match st["codec_type"].as_str() {
             Some("video") if video.is_null() && st["disposition"]["attached_pic"].as_i64() != Some(1) => {
                 video = json!({ "codec": codec, "width": st["width"], "height": st["height"],
+                                // (made for a screen that gets much brighter: on any other its colours are grey)
+                                "hdr": matches!(st["color_transfer"].as_str(), Some("smpte2084" | "arib-std-b67")),
                                 "bits": st["bits_per_raw_sample"].as_str().and_then(|b| b.parse::<i64>().ok()).unwrap_or(if st["pix_fmt"].as_str().unwrap_or("").contains("10") { 10 } else { 8 }) });
             }
             Some("audio") => audio.push(json!({
@@ -92,6 +94,14 @@ pub fn summarize(raw: &Value) -> Value {
         // Cover art inside a music file (a picture "stream").
         "cover": streams.iter().any(|st| st["codec_type"] == "video" && st["disposition"]["attached_pic"].as_i64() == Some(1)),
     })
+}
+
+/// Makes the picture at most `short` lines on its short side (a tall video of 1080 by 1920 is "1080p" too), in even numbers, and
+/// gives HDR ordinary colours.
+pub fn smaller(info: &Value, short: i64) -> String {
+    let (w, h) = (info["video"]["width"].as_i64().unwrap_or(0), info["video"]["height"].as_i64().unwrap_or(0));
+    let size = if w > 0 && w < h { format!("scale='trunc(min({short},iw)/2)*2':-2") } else { format!("scale=-2:'trunc(min({short},ih)/2)*2'") };
+    if info["video"]["hdr"] == true { format!("{size},zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p") } else { size }
 }
 
 pub fn is_english(lang: &str, title: &str) -> bool {

@@ -4609,6 +4609,7 @@ dependencies = [
  "tower",
  "tower-http",
  "tray-icon",
+ "ttf-parser",
  "unicode-normalization",
  "unrar",
  "wry",

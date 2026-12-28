@@ -15,6 +15,9 @@ export global ClipState {
     in-out property <string> long;
     in-out property <string> kind: "mp4";
     in-out property <int> mb;
+    /// There are subtitles on now; and they come along in the picture.
+    in-out property <bool> subs;
+    in-out property <bool> with-subs: true;
     in-out property <string> hint;
     in-out property <bool> can: true;
     /// What the panel takes from the picture.
@@ -108,6 +111,8 @@ export component ClipPanel inherits Rectangle {
                 height: 44px;
                 Label { text: "Make a clip"; font-family: Theme.display; font-size: 20px; font-weight: Type.bold; vertical-alignment: center; }
                 Label { text: "  " + ClipState.long; font-size: Type.body-medium; color: Theme.on-surface-variant; vertical-alignment: center; horizontal-stretch: 1; }
+                // (sideways there's no room for it at the bottom)
+                if root.beside: VerticalLayout { alignment: center; FilledButton { height: 36px; text: "Make it"; icon: Icons.content-cut; opacity: ClipState.can ? 1 : 0.4; clicked => { if ClipState.can { ClipState.make(); } } } }
                 IconButton { icon: Icons.close; clicked => { ClipState.shut(); } }
             }
             Strip { position: root.position; }
@@ -126,8 +131,13 @@ export component ClipPanel inherits Rectangle {
                 spacing: 8px;
                 for m in [0, 10, 25, 50]: Choice { text: m == 0 ? "Any size" : m + " MB"; on: ClipState.mb == m; clicked => { ClipState.choose("mp4", m); } }
             }
+            if ClipState.subs && ClipState.kind != "mp3": HorizontalLayout {
+                spacing: 8px;
+                Choice { text: "With subtitles"; on: ClipState.with-subs; clicked => { ClipState.with-subs = true; } }
+                Choice { text: "Without"; on: !ClipState.with-subs; clicked => { ClipState.with-subs = false; } }
+            }
             Label { text: ClipState.hint; font-size: Type.body-medium; color: ClipState.can ? Theme.on-surface-variant : Theme.error; wrap: word-wrap; }
-            FilledButton { height: 48px; text: "Make it"; icon: Icons.content-cut; opacity: ClipState.can ? 1 : 0.4; clicked => { if ClipState.can { ClipState.make(); } } }
+            if !root.beside: FilledButton { height: 48px; text: "Make it"; icon: Icons.content-cut; opacity: ClipState.can ? 1 : 0.4; clicked => { if ClipState.can { ClipState.make(); } } }
         }
     }
 }
