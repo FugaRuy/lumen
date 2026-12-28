@@ -368,7 +368,7 @@ fn taken(m: &std::fs::Metadata) -> u64 {
     m.len()
 }
 
-fn dir_size(p: &Path) -> u64 {
+pub(crate) fn dir_size(p: &Path) -> u64 {
     let Ok(rd) = std::fs::read_dir(p) else { return 0 };
     rd.flatten().map(|e| match e.file_type() {
         Ok(t) if t.is_dir() => dir_size(&e.path()),
@@ -458,6 +458,7 @@ pub fn report(app: &App) -> Value {
         "yours": { "size": yours.0, "count": yours.1 },
         "helpers": { "ears": dir_size(&crate::ears::folder(app)), "eyes": dir_size(&crate::eyes::folder(app)) + dir_size(&app.data.join("pages-en")) },
         // (what's in the library is counted there)
+        "unfinished": crate::fetch::unfinished_bytes(app),
         "torrents": { "path": tdir, "size": dir_size(&tdir).saturating_sub(in_torrents) },
         "exports": { "path": exports, "size": dir_size(&exports) },
         "caches": caches, "biggest": list, "shows": here(app, None).into_iter().take(20).collect::<Vec<_>>(),
@@ -493,14 +494,18 @@ pub fn owned(app: &App, it: &Item) -> bool {
 
 /// Delete a folder's contents, skipping files that are in use (Windows won't delete an open file,
 /// e.g. an export still being written). Returns (bytes freed, files skipped).
-fn remove_tree(p: &Path) -> (u64, usize) {
+fn remove_tree(p: &Path) -> (u64, usize) { remove_older(p, std::time::Duration::ZERO) }
+/// The same, but what was written less than `than` ago stays: something may be busy with it. (On a phone an open file can be
+/// deleted, and whoever was writing it finds nothing in the end.)
+fn remove_older(p: &Path, than: std::time::Duration) -> (u64, usize) {
     let (mut freed, mut skipped) = (0u64, 0usize);
     let Ok(rd) = std::fs::read_dir(p) else { return (0, 0) };
     for e in rd.flatten() {
         let path = e.path();
         match e.file_type() {
-            Ok(t) if t.is_dir() => { let (f, s) = remove_tree(&path); freed += f; skipped += s; }
+            Ok(t) if t.is_dir() => { let (f, s) = remove_older(&path, than); freed += f; skipped += s; }
             _ if written(&path) => {}
+            _ if !than.is_zero() && e.metadata().ok().and_then(|m| m.modified().ok()).is_some_and(|t| t.elapsed().is_ok_and(|t| t < than)) => skipped += 1,
             _ => {
                 let size = e.metadata().map(|m| m.len()).unwrap_or(0);
                 if std::fs::remove_file(&path).is_ok() { freed += size; } else { skipped += 1; }
@@ -535,10 +540,13 @@ pub fn cleanup(app: &App, what: &str) -> Result<(usize, u64)> {
         "eyes" => { bytes = dir_size(&crate::eyes::folder(app)) + dir_size(&app.data.join("pages-en")); crate::eyes::delete(app); n = 1; }
         "exports" | "manga" | "pics" | "subs" | "tmp" | "converted" => {
             let d = match what { "exports" => root(app), "manga" => app.data.join("mcache"), w => app.data.join(w) };
-            let (freed, skipped) = remove_tree(&d);
+            if what == "exports" && app.jobs.snapshot().iter().any(|j| j.kind == "export" && j.finished == 0) { bail!("An export is still busy. Try again when it's done"); }
+            // (a backup, a source being installed, a playlist being read: they use the temporary folder too)
+            let (freed, skipped) = if what == "tmp" { remove_older(&d, std::time::Duration::from_secs(900)) } else { remove_tree(&d) };
+            if what == "tmp" { let _ = std::fs::create_dir_all(&d); }
             bytes = freed;
             n = 1;
-            if skipped > 0 && freed == 0 { bail!("Those files are in use right now (an export still running?). Try again in a moment"); }
+            if skipped > 0 && freed == 0 && what != "tmp" { bail!("Those files are in use right now (an export still running?). Try again in a moment"); }
             if skipped > 0 { eprintln!("clean-up {what}: {skipped} file(s) in use were left"); }
         }
         _ => bail!("Unknown clean-up"),

@@ -217,6 +217,16 @@ pub const FULL: &str = "There's no room left for this one. Settings → Storage 
 
 pub fn desk(app: &App, item: i64) -> PathBuf { app.data.join("getting").join(item.to_string()) }
 
+/// What's here of downloads that aren't finished: stopped, failed, or still busy.
+pub fn unfinished_bytes(app: &App) -> u64 {
+    std::fs::read_dir(app.data.join("getting")).into_iter().flatten().flatten().map(|d| {
+        let next_to = std::fs::read_dir(d.path()).into_iter().flatten().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+            .filter_map(|e| serde_json::from_slice::<Value>(&std::fs::read(e.path()).ok()?).ok()?["file"].as_str().map(PathBuf::from))
+            .map(|f| if f.is_dir() { crate::export::dir_size(&f) } else { f.metadata().map(|m| m.len()).unwrap_or(0) }).sum::<u64>();
+        crate::export::dir_size(&d.path()) + next_to
+    }).sum()
+}
+
 /// Cancelled or done: what came in goes away.
 pub fn clean(app: &App, item: i64) {
     let d = desk(app, item);

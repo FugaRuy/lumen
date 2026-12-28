@@ -43,6 +43,8 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ss.on_look(move |label, name| {
         let Some(ui) = w.upgrade() else { return };
+        // (going on with them, or throwing them away, is there)
+        if label == "unfinished" { ui.global::<StorageState>().set_open(false); crate::downloads::show(&ui); return; }
         HERE.with(|h| *h.borrow_mut() = (label.to_string(), vec![], Default::default(), vec![]));
         let ss = ui.global::<StorageState>();
         ss.set_here(ModelRc::default());
@@ -178,7 +180,7 @@ fn caches_of(s: &Value) -> u64 { s["caches"].as_array().into_iter().flatten().fi
 /// Everything of Lumen's on the phone, as Storage and Downloads both say it.
 pub fn all_of(s: &Value) -> u64 {
     let n = |v: &Value| v.as_u64().unwrap_or(0);
-    n(&s["library"]) + n(&s["torrents"]["size"]) + caches_of(s) + n(&s["exports"]["size"]) + n(&s["helpers"]["ears"]) + n(&s["helpers"]["eyes"])
+    n(&s["library"]) + n(&s["unfinished"]) + n(&s["torrents"]["size"]) + caches_of(s) + n(&s["exports"]["size"]) + n(&s["helpers"]["ears"]) + n(&s["helpers"]["eyes"])
 }
 
 fn apply(ss: &StorageState, s: &Value, ic: &crate::Icons) {
@@ -215,6 +217,8 @@ fn apply(ss: &StorageState, s: &Value, ic: &crate::Icons) {
     more(caches, "Temporary", "made again", ic.get_storage_fill());
     more(ex, "Exports", "copies", ic.get_folder_fill());
     more(helpers, "Translating", "into English", ic.get_subtitles_fill());
+    let half = s["unfinished"].as_u64().unwrap_or(0);
+    if half > 1_000_000 { kinds.push((half, StoreRow { icon: ic.get_download(), ..row("unfinished", "Unfinished", format!("{}\nsee Downloads", size(half)), "") })); }
     kinds.sort_by_key(|k| std::cmp::Reverse(k.0));
     ss.set_kinds(rows(kinds.into_iter().map(|k| k.1).collect()));
 
