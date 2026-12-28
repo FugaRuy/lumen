@@ -318,6 +318,8 @@ pub fn restore(app: &App) {
     }
 }
 
+/// Writes it down now (otherwise that's within two seconds).
+pub fn write_history(app: &App) { app.db.set_kv("job_history", &app.jobs.history_json()); }
 /// Keeps the saved history in step with the list (checked every couple of seconds).
 pub async fn save_loop(app: App) {
     let mut last = String::new();
@@ -903,7 +905,9 @@ pub async fn check_source(app: &App, source_id: i64, how: crate::news::How) -> R
         r?.into_iter().map(|e| { let ts = e.idx; (e, ts) }).collect()
     } else {
         app.db.touch_source(source_id);
-        match feed(app, &src.url, &app.db.kv(&mark).unwrap_or_default()).await? {
+        // (only for the same address, and when its episodes are really here: a number can come back for another feed)
+        let had = app.db.kv(&mark).filter(|_| src.total > 0).and_then(|m| m.strip_prefix(&format!("{}\n", src.url)).map(String::from)).unwrap_or_default();
+        match feed(app, &src.url, &had).await? {
             Feed::Same => return Ok(0),
             Feed::Is(_, mut feed, now) => {
                 seen = Some(now);
@@ -935,7 +939,7 @@ pub async fn check_source(app: &App, source_id: i64, how: crate::news::How) -> R
         let preset = if !src.preset.is_empty() { src.preset.clone() } else if audio { "audio".into() } else { String::new() };
         enqueue_by_itself(app, id, &preset); // (you're told about the new episode)
     }
-    if let Some(m) = seen { app.db.set_kv(&mark, &m); }
+    if let Some(m) = seen { app.db.set_kv(&mark, &format!("{}\n{m}", src.url)); }
     Ok(n)
 }
 

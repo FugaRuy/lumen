@@ -217,6 +217,8 @@ fn moved(ui: &AppWindow) {
         sp::forget(&engine.app, &sources);
         for s in &sources { if let Err(e) = engine.call("DELETE", &format!("/api/sources/{s}?files=true"), None).await { crate::toast(w.clone(), format!("It's there now, but couldn't be removed here: {e}")); return; } }
         for f in yours { let _ = std::fs::remove_file(f); } // (they were copied whole; this finishes the move)
+        let e2 = engine.clone();
+        let _ = tokio::task::spawn_blocking(move || sp::sweep(&e2.app)).await;
         crate::toast(w.clone(), if inside() { format!("“{name}” is in the normal Lumen now") } else { format!("“{name}” is in your private space now") });
         let _ = w.upgrade_in_event_loop(|ui| { crate::watch::refresh(ui.as_weak()); crate::show_tab(&ui, ui.get_tab()); });
     });

@@ -42,7 +42,8 @@ pub fn open(ui: &AppWindow) {
     let r = ui.global::<ReportState>();
     if r.get_open() { return; }
     match ui.window().take_snapshot() { Ok(p) => { r.set_picture(slint::Image::from_rgba8(p)); r.set_has_picture(true); } Err(e) => { eprintln!("report: {e}"); r.set_has_picture(false); } }
-    r.set_with_picture(true);
+    // (from the private space only when you say so yourself)
+    r.set_with_picture(!crate::space::inside());
     r.set_words("".into());
     r.set_about("Along with it goes a note: Lumen's version, your kind of phone, a few settings and Lumen's last messages. No sign-ins or passwords, and links and titles are cut out. You choose where it goes; a copy stays in Downloads → Lumen → Reports.".into());
     ui.invoke_focus_keys();

@@ -334,6 +334,8 @@ pub fn carry(app: &App, sources: &[i64]) -> Result<Vec<PathBuf>> {
         Err(e) => { drop(tx); for f in files { let _ = if f.is_dir() { std::fs::remove_dir_all(f) } else { std::fs::remove_file(f) }; } Err(anyhow!("Couldn't move it, so nothing changed: {e}")) }
     }
 }
+/// The last thing of moving something: what was removed isn't in the left-over space of the database either.
+pub fn sweep(app: &App) { crate::jobs::write_history(app); let c = app.db.conn(); let _ = c.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE)").map_err(|e| eprintln!("sweep: {e}")); }
 /// What else says you had these here: the follows, "What's new", finished downloads. (Before they're removed.)
 pub fn forget(app: &App, sources: &[i64]) {
     let mut bases = std::collections::HashSet::new();

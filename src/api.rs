@@ -263,6 +263,7 @@ async fn save_settings(State(app): State<App>, Extension(Local(local)): Extensio
         s.media_dir = cur.media_dir.clone();
     }
     std::fs::create_dir_all(&s.media_dir).map_err(|e| anyhow::anyhow!("Can't use that download folder: {e}"))?;
+    crate::undo::root(&s.media_dir);
     if s.presets.is_empty() {
         s.presets = Settings::default().presets;
     }

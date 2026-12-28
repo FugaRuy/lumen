@@ -106,7 +106,21 @@ pub fn delete(p: &Path) -> bool {
     drop(o);
     remove(p)
 }
-fn remove(p: &Path) -> bool { if p.is_dir() { std::fs::remove_dir_all(p).is_ok() } else { std::fs::remove_file(p).is_ok() || !p.exists() } }
+fn remove(p: &Path) -> bool {
+    let ok = if p.is_dir() { std::fs::remove_dir_all(p).is_ok() } else { std::fs::remove_file(p).is_ok() || !p.exists() };
+    // The folder of a title that has nothing in it any more goes too: its name was still there for anyone to see. (Only inside
+    // Lumen's own folder, never the first ones in it, "Music" or "Movies"; and only when it's really empty.)
+    let root = ROOT.read().clone();
+    let mut d = p.parent();
+    while let Some(x) = d.filter(|x| ok && !root.as_os_str().is_empty() && x.strip_prefix(&root).is_ok_and(|r| r.components().count() >= 2)) {
+        if std::fs::remove_dir(x).is_err() { break; }
+        d = x.parent();
+    }
+    ok
+}
+/// Lumen's own folder for downloads.
+static ROOT: parking_lot::RwLock<PathBuf> = parking_lot::RwLock::new(PathBuf::new());
+pub fn root(dir: &str) { *ROOT.write() = PathBuf::from(dir); }
 
 fn forget(app: &App, id: u64) {
     let step = { let mut l = STEPS.lock(); l.iter().position(|s| s.id == id).map(|i| l.remove(i)) };
@@ -121,6 +135,7 @@ fn write_journal(app: &App) {
 
 /// At the start: empties what was left in the bin.
 pub fn init(app: &App) {
+    root(&app.settings().media_dir);
     let Some(l) = std::fs::read(journal(app)).ok().and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()) else { return };
     for f in l { let p = PathBuf::from(f); if p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(".bin-")) { remove(&p); } }
     let _ = std::fs::remove_file(journal(app));
