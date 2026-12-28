@@ -38,7 +38,8 @@ jobs:
         run: |
           mkdir -p ~/.android dist
           keytool -genkeypair -keystore ~/.android/debug.keystore -storetype PKCS12 -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
-          gradle -p android --no-daemon --stacktrace :app:assembleRelease 2>&1 | tee build.log | grep -vE "^w: |^warning:" | tail -150; test "${PIPESTATUS[0]}" = 0
+          gradle -p android --no-daemon --stacktrace :app:assembleRelease 2>&1 | tee build.log | grep -vE "^w: |^warning:|^\s+at |^> Task" | tail -80; R=${PIPESTATUS[0]}
+          [ "$R" = 0 ] || { echo "---- WHY"; grep -nE -A4 "^e: |rror:|What went wrong|Duplicate class|files found with path" build.log | cut -c1-600 | head -150; exit 1; }
           ls -la android/app/build/outputs/apk/release
           cp android/app/build/outputs/apk/release/app-universal-release.apk dist/Lumen.apk
           unzip -l dist/Lumen.apk | sort -k1 -n -r | head -60
