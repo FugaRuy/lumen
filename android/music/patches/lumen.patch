@@ -14,40 +14,6 @@ index a3f9f3b4..27b6a9de 100644
          // First, so the rest of startup reaches the App log too (Settings → Developer option).
          Logger.enableFileLogging(File(filesDir, "logs").path)
          // One log spans updates, so each launch says which version wrote what follows.
-diff --git a/androidApp/src/main/java/com/simohypers/limusic/MainActivity.kt b/androidApp/src/main/java/com/simohypers/limusic/MainActivity.kt
-index a1a10215..4026ab66 100644
---- a/androidApp/src/main/java/com/simohypers/limusic/MainActivity.kt
-+++ b/androidApp/src/main/java/com/simohypers/limusic/MainActivity.kt
-@@ -50,7 +50,6 @@ import com.simohypers.limusic.logger.Logger
- import com.simohypers.limusic.media3.di.setServiceActivitySession
- import com.simohypers.limusic.di.viewModelModule
- import com.simohypers.limusic.service.test.notification.NotifyWork
--import com.simohypers.limusic.service.update.UpdateCheckWorker
- import com.simohypers.limusic.utils.ComposeResUtils
- import com.simohypers.limusic.viewModel.SharedViewModel
- import kotlinx.coroutines.runBlocking
-@@ -227,7 +226,7 @@ class MainActivity : AppCompatActivity() {
-             ExistingPeriodicWorkPolicy.UPDATE,
-             request,
-         )
--        UpdateCheckWorker.schedule(this)
-+        // (updates come with Lumen)
-         viewModel.getLocation()
- 
-         setContent {
-diff --git a/composeApp/src/commonMain/kotlin/com/simohypers/limusic/updater/Updater.kt b/composeApp/src/commonMain/kotlin/com/simohypers/limusic/updater/Updater.kt
-index e8d3add0..c0b4f15b 100644
---- a/composeApp/src/commonMain/kotlin/com/simohypers/limusic/updater/Updater.kt
-+++ b/composeApp/src/commonMain/kotlin/com/simohypers/limusic/updater/Updater.kt
-@@ -121,6 +121,8 @@ object Updater {
- 
-     /** The newest release above this build that has an APK for this phone, or null. */
-     suspend fun findUpdate(): AvailableUpdate? {
-+        // (in Lumen: updates come with Lumen, and this one couldn't be installed over it)
-+        if (identity.applicationId != "com.limusic.android") return null
-         val current = VersionManager.getVersionName()
-         // Beta takes the highest of every release, prereleases included. Turned off on an RC, it
-         // keeps that RC until a release passes it, as on desktop.
 diff --git a/core/service/kotlinYtmusicScraper/src/androidMain/kotlin/com/simohypers/limusic/kotlinytmusicscraper/extractor/Extractor.android.kt b/core/service/kotlinYtmusicScraper/src/androidMain/kotlin/com/simohypers/limusic/kotlinytmusicscraper/extractor/Extractor.android.kt
 index 250080b8..ebbe64b3 100644
 --- a/core/service/kotlinYtmusicScraper/src/androidMain/kotlin/com/simohypers/limusic/kotlinytmusicscraper/extractor/Extractor.android.kt

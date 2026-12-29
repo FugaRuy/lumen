@@ -42,7 +42,6 @@ jobs:
           [ "$R" = 0 ] || { echo "---- WHY"; grep -nE -A4 "^e: |rror:|What went wrong|Duplicate class|files found with path" build.log | cut -c1-600 | head -150; exit 1; }
           ls -la android/app/build/outputs/apk/release
           cp android/app/build/outputs/apk/release/app-universal-release.apk dist/Lumen.apk
-          echo "---- NEWER THAN ASKED"; gradle -p android --no-daemon -q :app:dependencies --configuration releaseRuntimeClasspath | grep -oE "[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[0-9][^ ]* -> [^ ]+" | sort -u | grep -vE "^androidx.(compose|lifecycle|core|annotation|collection)" | head -150
           unzip -l dist/Lumen.apk | sort -k1 -n -r | head -60
           grep "In :music" build.log | head -1
       - name: Enable the emulator's fast mode (KVM)
