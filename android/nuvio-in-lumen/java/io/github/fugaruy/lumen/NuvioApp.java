@@ -62,7 +62,7 @@ public class NuvioApp extends Application {
             @Override public void onActivityDestroyed(Activity a) { }
         });
     }
-    private int theme(Resources r) { return r.getIdentifier("Theme.Nuvio.Splash", "style", getPackageName()); }
+    private int theme(Resources r) { int t = NuvioRoom.find(r, "Theme.Nuvio.Splash", "style", getPackageName()); try { r.getResourceName(t); return t; } catch (Resources.NotFoundException e) { return 0; } }
 
     @Override public void onCreate() {
         // Numbers of its own for its work: Android counts them for the whole app, and Limusic has work too.

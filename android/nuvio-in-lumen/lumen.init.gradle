@@ -4,6 +4,7 @@ import org.objectweb.asm.*
 //   - its name for Android is Lumen's, its pictures and texts have numbers of their own (0x7e…, Lumen's are 0x7f…), so both can be in one app;
 //   - its files, settings and databases are kept apart from Lumen's (NuvioRoom);
 //   - the little pictures in its notifications go along as pictures: Android would look for their number in Lumen;
+//   - it doesn't look for a new version of itself: that comes with Lumen;
 //   - the work it does in the background has a service of its own (work.py), Limusic has the same library.
 initscript { repositories { mavenCentral() }; dependencies { classpath 'org.ow2.asm:asm:9.9' } }
 
@@ -22,7 +23,7 @@ allprojects { p ->
             a.packaging.jniLibs.useLegacyPackaging = false
             a.splits.abi.reset(); a.splits.abi.include('arm64-v8a', 'x86_64')
             a.sourceSets.getByName('main').java.srcDir(new File(here, 'java'))
-            a.buildTypes.getByName('release') { b -> b.proguardFiles(new File(here, 'keep.pro')); b.ndk.debugSymbolLevel = 'NONE' }
+            a.buildTypes.getByName('release') { b -> b.proguardFiles(new File(here, 'keep.pro')); b.ndk.debugSymbolLevel = 'NONE'; b.signingConfig = null }
             a.lint.checkReleaseBuilds = false
         }
         p.dependencies.add('implementation', 'androidx.work:work-runtime-ktx:' + System.getenv('NUVIO_WORK_KTX'))
@@ -40,6 +41,13 @@ allprojects { p ->
                 from.accept(new ClassVisitor(Opcodes.ASM9, to) {
                     void visit(int v, int a, String n, String s, String sup, String[] i) { super.visit(v, a, n, s, app ? APP : sup, i) }
                     MethodVisitor visitMethod(int a, String n, String d, String s, String[] e) {
+                        // Its update would be another app next to Lumen. The Nuvio in here is renewed with Lumen, so it says it can't do that by itself.
+                        if (n == 'isSupported' && d == '()Z' && from.className.endsWith('/updater/AppUpdaterPlatform')) {
+                            def no = super.visitMethod(a, n, d, s, e)
+                            no.visitCode(); no.visitInsn(Opcodes.ICONST_0); no.visitInsn(Opcodes.IRETURN); no.visitMaxs(1, 1); no.visitEnd()
+                            touched = true; done['update']++
+                            return null
+                        }
                         if (part && n == 'attachBaseContext') throw new GradleException("${from.className} has an attachBaseContext now")
                         return new MethodVisitor(Opcodes.ASM9, super.visitMethod(a, n, d, s, e)) {
                             void visitMethodInsn(int op, String o, String m, String md, boolean itf) {
@@ -48,6 +56,7 @@ allprojects { p ->
                                 if (m == 'getLaunchIntentForPackage' && o == 'android/content/pm/PackageManager') instead = ['launch', '(Landroid/content/pm/PackageManager;Ljava/lang/String;)Landroid/content/Intent;']
                                 if (m == 'setSmallIcon' && md == '(I)Landroidx/core/app/NotificationCompat$Builder;') instead = ['icon', '(Landroidx/core/app/NotificationCompat$Builder;I)Landroidx/core/app/NotificationCompat$Builder;']
                                 if (m == 'setSmallIcon' && md == '(I)Landroid/app/Notification$Builder;') instead = ['icon', '(Landroid/app/Notification$Builder;I)Landroid/app/Notification$Builder;']
+                                if (m == 'getIdentifier' && o == 'android/content/res/Resources') instead = ['find', '(Landroid/content/res/Resources;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I']
                                 if (m == 'createWithResource' && o == 'android/graphics/drawable/Icon' && md.startsWith(CONTEXT[0..-2] + 'I)')) instead = ['icon', md]
                                 if (instead == null) super.visitMethodInsn(op, o, m, md, itf)
                                 else { super.visitMethodInsn(Opcodes.INVOKESTATIC, ROOM, instead[0], instead[1], false); touched = true; done[m]++ }
@@ -72,7 +81,7 @@ allprojects { p ->
             }
             println "NUVIO ${p.path} ${t.name}: a room of its own $done"
             // A newer Nuvio that's made differently has to be looked at first.
-            def want = p.path == ':composeApp' ? [app: 1, part: 4, setSmallIcon: 3, getLaunchIntentForPackage: 1, createWithResource: 1] : [:]
+            def want = p.path == ':composeApp' ? [app: 1, part: 4, setSmallIcon: 3, getLaunchIntentForPackage: 1, createWithResource: 1, getIdentifier: 1, update: 1] : [:]
             if (new HashMap(done) != want) throw new GradleException("${p.path}: expected $want, found $done")
         }
     }

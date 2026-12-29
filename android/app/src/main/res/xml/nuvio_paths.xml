@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- (as in Nuvio's own file_paths.xml; the folders are those of its room) -->
+<paths>
+    <cache-path name="nuvio_updates" path="updates/" />
+    <cache-path name="nuvio_subtitles" path="subtitles/" />
+    <files-path name="nuvio_downloads" path="downloads/" />
+</paths>

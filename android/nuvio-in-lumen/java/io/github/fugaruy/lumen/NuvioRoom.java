@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Resources;
 import android.database.DatabaseErrorHandler;
 import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Bitmap;
@@ -52,6 +53,21 @@ public class NuvioRoom extends ContextWrapper {
     public static Notification.Builder icon(Notification.Builder b, int id) { return b.setSmallIcon(Icon.createWithBitmap(picture(NuvioApp.one, id))); }
     /** In place of Icon.createWithResource. */
     public static Icon icon(Context c, int id) { return (id >>> 24) == 1 ? Icon.createWithResource(c, id) : Icon.createWithBitmap(picture(c, id)); }
+
+    private static Resources only;
+    /** In place of Resources.getIdentifier: a name can be in Lumen too (every app has an "ic_launcher"), so it's looked up in Nuvio's own file. */
+    public static int find(Resources r, String name, String kind, String app) {
+        try {
+            if (only == null) {
+                String f = System.getProperty("lumen.nuvio.apk");
+                PackageManager p = NuvioApp.one.getPackageManager();
+                ApplicationInfo i = p.getPackageArchiveInfo(f, 0).applicationInfo;
+                i.sourceDir = f; i.publicSourceDir = f;
+                only = p.getResourcesForApplication(i);
+            }
+            return only.getIdentifier(name, kind, app);
+        } catch (Exception e) { android.util.Log.w("Lumen", "Nuvio: " + name + ": " + e); return r.getIdentifier(name, kind, app); }
+    }
 
     private static File made(File f) { f.mkdirs(); return f; }
     private File room() { return made(new File(getBaseContext().getDataDir(), "nuvio")); }

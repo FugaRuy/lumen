@@ -176,6 +176,35 @@
             </intent-filter>
         </activity>
 
+        <!-- Nuvio, a complete app from its own file (Nuvio.java, android/nuvio-in-lumen). What stands here is what its own manifest has; the names are in its
+             file, so nothing in Lumen's own code has them. In a process (":nuvio", from MusicApart in build.gradle) and a task of its own. -->
+        <activity android:name="com.nuvio.app.MainActivity" android:exported="false" android:label="Nuvio" android:theme="@style/NuvioOpens" android:taskAffinity="io.github.fugaruy.lumen.nuvio" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" android:supportsPictureInPicture="true" android:enableOnBackInvokedCallback="false" />
+        <!-- (its settings can choose another icon for the home screen; there's none here, but it looks for all of them) -->
+        <activity android:name="com.nuvio.app.launcher.AppIconDefault" android:exported="true" android:enabled="true" android:label="Nuvio" android:theme="@style/NuvioOpens" android:taskAffinity="io.github.fugaruy.lumen.nuvio" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" android:supportsPictureInPicture="true" android:enableOnBackInvokedCallback="false" />
+        <activity android:name="com.nuvio.app.launcher.AppIconArcticBlue" android:exported="false" android:enabled="false" android:label="Nuvio" android:theme="@style/NuvioOpens" android:taskAffinity="io.github.fugaruy.lumen.nuvio" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" android:supportsPictureInPicture="true" android:enableOnBackInvokedCallback="false" />
+        <activity android:name="com.nuvio.app.launcher.AppIconEmerald" android:exported="false" android:enabled="false" android:label="Nuvio" android:theme="@style/NuvioOpens" android:taskAffinity="io.github.fugaruy.lumen.nuvio" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" android:supportsPictureInPicture="true" android:enableOnBackInvokedCallback="false" />
+        <activity android:name="com.nuvio.app.launcher.AppIconRoseGold" android:exported="false" android:enabled="false" android:label="Nuvio" android:theme="@style/NuvioOpens" android:taskAffinity="io.github.fugaruy.lumen.nuvio" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" android:supportsPictureInPicture="true" android:enableOnBackInvokedCallback="false" />
+        <activity android:name="com.nuvio.app.launcher.AppIconCopper" android:exported="false" android:enabled="false" android:label="Nuvio" android:theme="@style/NuvioOpens" android:taskAffinity="io.github.fugaruy.lumen.nuvio" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" android:supportsPictureInPicture="true" android:enableOnBackInvokedCallback="false" />
+        <activity android:name="com.nuvio.app.launcher.AppIconGraphite" android:exported="false" android:enabled="false" android:label="Nuvio" android:theme="@style/NuvioOpens" android:taskAffinity="io.github.fugaruy.lumen.nuvio" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" android:supportsPictureInPicture="true" android:enableOnBackInvokedCallback="false" />
+        <activity android:name="com.nuvio.app.launcher.AppIconGold" android:exported="false" android:enabled="false" android:label="Nuvio" android:theme="@style/NuvioOpens" android:taskAffinity="io.github.fugaruy.lumen.nuvio" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" android:supportsPictureInPicture="true" android:enableOnBackInvokedCallback="false" />
+        <activity android:name="com.nuvio.app.LinkActivity" android:exported="true" android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity="" android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="nuvio" />
+            </intent-filter>
+        </activity>
+        <service android:name="com.nuvio.app.features.player.PlayerNowPlayingService" android:exported="false" android:foregroundServiceType="mediaPlayback" android:stopWithTask="false" />
+        <receiver android:name="com.nuvio.app.features.player.PlayerNowPlayingActionReceiver" android:exported="false" />
+        <receiver android:name="com.nuvio.app.features.downloads.DownloadsNotificationActionReceiver" android:exported="false" />
+        <service android:name="com.nuvio.app.features.downloads.DownloadsTransferJobService" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name="io.github.fugaruy.lumen.NuvioJobs" android:process=":nuvio" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name="io.github.fugaruy.lumen.NuvioWork" android:process=":nuvio" android:exported="false" android:foregroundServiceType="dataSync" />
+        <provider android:name="io.github.fugaruy.lumen.NuvioFiles" android:process=":nuvio" android:authorities="${applicationId}.fileprovider" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/nuvio_paths" />
+        </provider>
+
         <service
             android:name=".KeepAlive"
             android:exported="false"
