@@ -176,7 +176,7 @@ timeout 60 adb shell am start -W -a android.intent.action.VIEW -d "limusic://wat
 [ "$(playing)" = 1 ] && ok "a song plays in Limusic" || warn "no song plays in Limusic"
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 3
 timeout 30 adb shell input touchscreen swipe $((W / 10)) $NAVY $((W / 10)) $NAVY 900 ; sleep 3 ; shot 3-hold-music
-tap $((W / 2)) $((H - 216 * DPI / 160)) ; sleep 14 ; shot 3-aeri   # (the second of four rows of 64 dp, from the bottom)
+tap $((W / 2)) $((H - 180 * DPI / 160)) ; sleep 14 ; shot 3-aeri   # (four rows of 64 dp at the bottom: the second)
 case "$(top)" in *ytmrs.MainActivity*) ok "holding Music opens Aeri" ;; *) fail "holding Music doesn't open Aeri: $(top)" ;; esac
 timeout 30 adb shell pidof $PKG:aeri >/dev/null && ok "Aeri runs in a process of its own" || fail "Aeri has no process of its own"
 timeout 60 adb shell am start -W -a android.intent.action.VIEW -d "https://music.youtube.com/watch?v=dQw4w9WgXcQ" -n $PKG/io.github.grapedjuice.ytmrs.MainActivity >/dev/null ; sleep 25 ; shot 3-aeri-song

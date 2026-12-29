@@ -839,13 +839,28 @@ real one: the Music button starts Limusic's own `MainActivity`. This is the seco
 - **Where it is**: `android/limusic` is its own repository (submodule, fixed commit, GPL-3.0). `android/music` builds its app module as a library inside Lumen's (`README.md` there says
   what is different, `prepare.sh` puts it in before Gradle runs). Every workflow that builds the Android side needs `submodules: true`, JDK 21, Gradle 9.8.1 and `prepare.sh`.
 - **Apart**: everything that isn't Lumen's own gets `android:process=":music"` in the merged manifest (`MusicApart` in `android/app/build.gradle`). A crash there leaves Lumen alone.
-- **Changes in its code, and no more than these** (`patches/lumen.patch`): it only starts in `:music`; XML with xmlutil 1.0 (Mihon's sources need that, ktor wants 0.91); no
+- **Changes in its code, and no more than these** (`patches/lumen.patch`): XML with xmlutil 1.0 (Mihon's sources need that, ktor wants 0.91); no
   `WebPoTokenMinter` (the hidden web view that redoes YouTube's bot check until it's accepted: stays out, he was told why, and that the complete app can be installed next to
   Lumen and chosen for the button). Songs play without it, over the next client (VISIONOS). Its own update check is as it was: it offers the separate app.
 - **Two libraries with one name**: its quickjs-kt has a `libquickjs.so`, and so do Mihon's sources: `rename-quickjs.py` makes it `libquickjx.so`. ffmpeg-kit is replaced by
   `android/ffmpegkit`, which runs Lumen's ffmpeg.
 - **R8 is on now** (`android/app/proguard-rules.pro`): as in Limusic's own release, or its lists would be slow. Everything Lumen's Rust side and Mihon's sources call by name is kept whole.
   A new library for sources has to be added there too. No renaming, so crash messages stay readable.
-- **The button** (`app/src/outside.rs`): Limusic, another music app, or Lumen's own (setting `music_app`: `{"id","name"}`, `own`). Holding it is always Lumen's own. Lumen starts on YouTube then.
+- **The button** (`app/src/outside.rs`): Limusic, Aeri, another music app, or Lumen's own (setting `music_app`: `{"id","name"}`, `own`). Holding it shows them all. Lumen starts on YouTube then.
 - **Backup**: Lumen's doesn't have Limusic's library (its files hold its sign-in). The texts send him to Limusic's own: Settings, Data, Backup / Auto backup (Downloads → Limusic).
 - Checks: `android/music/test.sh` (quick build: push to the branch `limusic`, workflow Music, 25 minutes), the start of `android/emulator-test.sh`, `tests/ui/music_button.py`.
+
+## 29 Dec: Aeri next to Limusic (version after 123)
+"Add this one too": [Aeri](https://github.com/grapedjuice/aeri-mobile) v0.0.2, GPL-3.0, the same way as Limusic. `android/aeri` is the submodule, `android/aeri-in-lumen` builds it
+(its `README.md` says how and what's different).
+- **Start**: `Parts.java` (AppComponentFactory, Android 9 and newer) gives each process its own Application: Limusic in `:music`, Aeri in `:aeri`, a plain one for Lumen. That made the
+  change to Limusic's Application unnecessary. On Android 8 the two aren't offered (`Sys.musicApps`).
+- **Room**: `room.gradle` changes Aeri's compiled classes (ASM, after compiling), `Room.java` / `RoomApp.java` answer for its folders, settings and databases. An Application's base has
+  to stay the real one (Android casts it when a receiver runs), so `RoomApp` passes everything on.
+- **One change in its code**: its lyrics service isn't asked; its maker pays for it and allows only Aeri's own releases. Better Lyrics, BiniLyrics, QQ Music and KuGou come through that.
+- **One name, two libraries**: `colours.py` (com.materialkolor 6 for Aeri next to 5 for Limusic), `libaeriqjs.so` (yt-dlp has a `libqjs.so`). Compose and Material 3 have Limusic's
+  versions: Limusic breaks with newer ones (its libs.versions.toml says so).
+- **Headset**: the player library's own receiver throws when there are two players in one app; `HeadsetButtons.java` starts the one you opened last.
+- R8 stops the build when a class is missing after a new version of either: that's how the colours were found. It doesn't see missing *methods*: look at the test phone's pictures.
+- The two apps in one task: Back goes from Aeri or Limusic to Lumen. Notification ids, job ids and channels are shared by everything in one app (1001 is Aeri's player and also Limusic's
+  "download finished": the last one shows).
