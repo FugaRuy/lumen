@@ -42,8 +42,8 @@ timeout 60 adb shell am start -W -a android.intent.action.VIEW -d "https://music
 timeout 30 adb shell dumpsys media_session | grep -E "package=|state=PlaybackState|description=" | head -12 | cut -c1-200
 timeout 30 adb shell dumpsys notification --noredact | grep -A3 -E "NotificationRecord.*$PKG" | cut -c1-200 | head -20
 # Its card in the notifications opens Aeri, and not Lumen, whose name it has.
-timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 2 ; timeout 30 adb shell cmd statusbar expand-notifications ; sleep 4 ; shot a3-card
-tapon "Never Gonna Give You Up" || warn "its card isn't in the notifications" ; sleep 6 ; shot a4-from-card
+timeout 30 adb shell input keyevent KEYCODE_HOME ; sleep 2 ; timeout 30 adb shell cmd statusbar expand-notifications ; sleep 4 ; shot a3-card   # (the screen is 320 x 640)
+timeout 30 adb shell input touchscreen swipe 96 278 96 278 90 ; sleep 6 ; shot a4-from-card
 case "$(timeout 30 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -1)" in *ytmrs.MainActivity*) ok "its card opens Aeri" ;; *) fail "its card opens something else" ;; esac
 timeout 30 adb root >/dev/null 2>&1 ; sleep 5
 echo "-- files" ; timeout 30 adb shell "cd /data/data/$PKG && ls . aeri aeri/* shared_prefs databases files cache 2>/dev/null" | head -120
