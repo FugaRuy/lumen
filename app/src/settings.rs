@@ -379,6 +379,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
                 let now = out.unwrap_or(crate::outside::OWN.into());
                 if !l.contains(&now) { l.push(now.clone()); }
                 v.push(choice_row("music_app", "The Music button opens", "Limusic is in Lumen, with its own settings and its own sign-in. Lumen's own music stays: hold the button for it. Other music apps on your phone can be chosen too.", &now, &l));
+                if crate::outside::limusic() { v.push(info(crate::outside::KEEP.0, crate::outside::KEEP.1)); v.push(info(crate::outside::MAKER.0, crate::outside::MAKER.1)); v.push(header("Lumen's own music")); }
             }
             let opts = labels(MUSIC);
             v.push(choice("music_format", "Song format", "For downloaded songs", label(MUSIC, &st("music_format")), &opts.iter().map(String::as_str).collect::<Vec<_>>()));
@@ -465,6 +466,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             if engine().is_some_and(|e| lumen::news::write_opml(&e.app).is_some()) { v.push(action("podcasts-out", "Podcasts for another app", "A file with the podcasts you follow (OPML). Other podcast apps read it", "Save", false)); }
             v.push(header("What's in it"));
             v.push(info("Library, progress, history, playlists, sources and settings", "And covers you chose yourself. Not what you downloaded: that can be downloaded again. You sign in to YouTube, Trakt, AniList and MyAnimeList again."));
+            if crate::outside::limusic() { v.push(info(crate::outside::KEEP.0, crate::outside::KEEP.1)); }
             let (n, bytes, left) = extra["books"].as_array().map(|a| (a[0].as_u64().unwrap_or(0), a[1].as_u64().unwrap_or(0), a[2].as_u64().unwrap_or(0))).unwrap_or_default();
             if n > 0 { v.push(info("Books and comics you added yourself", &format!("{n} {}, {}{}", if n == 1 { "file" } else { "files" }, lumen::measure::size(bytes), match left { 0 => String::new(), 1 => ". 1 bigger one doesn't fit: keep that yourself".into(), l => format!(". {l} bigger ones don't fit: keep those yourself") }))); }
             v.push(info("Keep the file to yourself", "It shows what you watch and read, and add-on links can hold private keys."));

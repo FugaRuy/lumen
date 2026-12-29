@@ -162,8 +162,20 @@ sleep 10
 # The bottom bar: Music, YouTube, Watch, Read, Settings.
 tap $((W * 5 / 10)) $NAVY ; sleep 3
 shot 2-watch-library
-tap $((W / 10)) $NAVY ; sleep 2
-shot 3-music-tab
+# Music is Limusic, a program of its own in Lumen (android/music). Holding the button goes to Lumen's own music.
+music() { timeout 30 adb shell input touchscreen swipe $((W / 10)) $NAVY $((W / 10)) $NAVY 900 ; }
+top() { timeout 30 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -1 ; }
+tap $((W / 10)) $NAVY ; sleep 14 ; shot 3-limusic
+case "$(top)" in *limusic.MainActivity*) ok "the Music button opens Limusic" ;; *) fail "the Music button doesn't open Limusic: $(top)" ;; esac
+timeout 30 adb shell pidof $PKG:music >/dev/null && ok "Limusic runs in a process of its own" || fail "Limusic has no process of its own"
+timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 3 ; shot 3-back-from-limusic
+case "$(top)" in *LumenActivity*) ok "Back goes from Limusic to Lumen" ;; *) fail "Back from Limusic ends at: $(top)" ;; esac
+# A song in Limusic, then a video in Lumen: one of the two makes a sound. (YouTube refuses GitHub's machines at times.)
+playing() { timeout 30 adb shell dumpsys media_session | grep -E "state=PlaybackState" | grep -cE "state=(PLAYING|3)" ; }
+timeout 60 adb shell am start -W -a android.intent.action.VIEW -d "limusic://watch?v=dQw4w9WgXcQ" $PKG >/dev/null ; sleep 25 ; shot 3-limusic-song
+[ "$(playing)" = 1 ] && ok "a song plays in Limusic" || warn "no song plays in Limusic"
+timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 3
+music ; sleep 3 ; shot 3-music-tab
 tap $((W * 5 / 10)) $NAVY ; sleep 2
 
 # Open the downloaded video in the native player.
@@ -177,6 +189,8 @@ print(next((i['id'] for i in l if 'clip' in json.dumps(i)), ''))" 2>/dev/null)
 echo "the test video is item '$CID'"
 play "$CID" ; sleep 4
 shot 4-player
+timeout 30 adb shell dumpsys media_session | grep -E "state=PlaybackState" | cut -c1-110
+timeout 30 adb shell dumpsys audio | grep -A8 -i "focus stack" | cut -c1-220 | head -10
 tap $((W / 2)) $((H / 3)) ; sleep 1
 shot 5-player-controls
 timeout 30 adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" | head -3
@@ -188,7 +202,7 @@ timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while using
 # Every tab and the main screens.
 timeout 60 adb shell am start -W -n $MAIN >/dev/null
 sleep 3
-tap $((W / 10)) $NAVY ; sleep 6
+music ; sleep 6
 shot 7-music
 tap $((W * 7 / 10)) $NAVY ; sleep 3
 shot 8-read-manga
@@ -258,14 +272,14 @@ timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 3
 timeout 30 adb logcat -d -s Lumen:* | grep -iE "no small picture|video:" | tail -3
 tap $((W - $(DP 34) + $(DP 0))) $((NAVY - $(DP 66) + $(DP 0))) ; sleep 2 ; shot 13d-small-closed
 # Music → Home (YouTube Music)
-tap $((W / 10)) $NAVY ; sleep 8
+music ; sleep 8
 shot 14-music-home
 # With an artist to go by: a mix, artists, moods; then the other parts of Music (their names are under the title).
 curl -s -m 30 -X POST $B/api/ytm/taste -H 'content-type: application/json' -d '{"what":"like","value":"Daft Punk"}' >/dev/null
 curl -s -m 30 -X POST $B/api/ytm/taste -H 'content-type: application/json' -d '{"what":"like","value":"Rihanna"}' >/dev/null
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 2
-tap $((W * 9 / 10)) $NAVY ; sleep 2 ; tap $((W / 10)) $NAVY ; sleep 14
+tap $((W * 9 / 10)) $NAVY ; sleep 2 ; music ; sleep 14
 shot 29-music-mix
 # What Android was told about the song: its name, and buttons.
 MS=$(timeout 30 adb shell dumpsys media_session 2>/dev/null | grep -A40 "package=$PKG" | grep -E "state=PlaybackState|description=" | head -2 | cut -c1-200) ; echo "media session: $MS"
@@ -452,7 +466,7 @@ settings playback ; sleep 3 ; timeout 30 adb shell input swipe $((W / 2)) $((H *
 
 # The window is closed (Back on Watch) while the app keeps running for downloads, then opened again: same process.
 timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 2
-tap $((W / 10)) $NAVY ; sleep 2
+music ; sleep 2
 P1=$(timeout 30 adb shell pidof $PKG | tr -d '\r')
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 8
 P2=$(timeout 30 adb shell pidof $PKG | tr -d '\r')
@@ -562,12 +576,12 @@ timeout 30 adb shell wm size 886x1920 ; timeout 30 adb shell wm density 369 ; sl
 timeout 30 adb shell am force-stop $PKG ; timeout 30 adb logcat -c
 timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 14
 W=886 ; H=1920 ; DPI=369 ; NAVY=$(( H - $(DP 36) ))
-tap $((W / 10)) $NAVY ; sleep 6
+music ; sleep 6
 shot 30-s24-music
 tap $(DP 56) $(DP 308) ; sleep 14
 shot 31-s24-playing
 # Back closes the question to sign in (YouTube refuses GitHub's machines). When it isn't there, Back leaves the app: open it again.
-again() { timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1 ; timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 3 ; }
+again() { timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1 ; timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 3 ; music ; sleep 3 ; }
 again
 tap $(DP 150) $((H - $(DP 98))) ; sleep 4
 shot 32-s24-player

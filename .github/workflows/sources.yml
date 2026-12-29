@@ -20,13 +20,17 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true # (Limusic: android/music)
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "9.9.4"
+          gradle-version: "9.8.1" # (as Limusic is built)
+      - name: Limusic, from its own repository
+        run: bash android/music/prepare.sh
       - name: Build
         run: |
           mkdir -p ~/.android dist

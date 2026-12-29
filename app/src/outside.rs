@@ -13,6 +13,8 @@ pub fn apps() -> Vec<(String, String)> {
     // (two with the same name: with what tells them apart)
     let names: Vec<String> = l.iter().map(|a| a.1.clone()).collect();
     for a in &mut l { if a.1 == OWN || names.iter().filter(|n| **n == a.1).count() > 1 { a.1 = format!("{} ({})", a.1, a.0); } }
+    // (and the one its maker gives out, next to the one in Lumen)
+    if built_in() { for a in l.iter_mut().filter(|a| a.1 == BUILT_IN.1) { a.1 = format!("{} (its own app)", BUILT_IN.1); } }
     if built_in() { l.insert(0, (BUILT_IN.0.into(), BUILT_IN.1.into())); }
     l
 }
@@ -20,6 +22,11 @@ const BUILT_IN: (&str, &str) = ("limusic", "Limusic");
 /// Is it in this Lumen? (Preview: when the file LUMEN_APPS says so.)
 fn built_in() -> bool { cfg!(target_os = "android") || crate::jvm::music_apps().lines().any(|l| l.split('\t').next() == Some(BUILT_IN.0)) }
 pub const OWN: &str = "Lumen";
+/// How to keep what's in it: Lumen's backup hasn't got it (it holds its sign-in too, and those never go in ours).
+pub const KEEP: (&str, &str) = ("Limusic keeps its own backup", "Lumen's backup doesn't have your library in Limusic. Before you uninstall, in Limusic: Settings, Data, Backup. Auto backup is there too: it saves in Downloads → Limusic.");
+pub const MAKER: (&str, &str) = ("Limusic is made by SimoHypers", "Free software (GPL-3.0): github.com/SimoHypers/limusic-android. What's different inside Lumen: github.com/FugaRuy/lumen, android/music.");
+/// The Music button opens the Limusic that's in Lumen.
+pub fn limusic() -> bool { chosen().is_some_and(|a| a.0 == BUILT_IN.0) }
 /// The app that was chosen: (what Android calls it, its name).
 pub fn chosen() -> Option<(String, String)> {
     let v = &crate::settings::local()["music_app"];
