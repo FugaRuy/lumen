@@ -21,6 +21,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
+import java.lang.reflect.Method;
 import java.util.Arrays;
 
 /** What Nuvio's Application is made from in Lumen (lumen.init.gradle): one that finds its things in Nuvio's room, and its pictures and texts in Nuvio's own
@@ -67,14 +68,17 @@ public class NuvioApp extends Application {
     @Override public void onCreate() {
         // Numbers of its own for its work: Android counts them for the whole app, and Limusic has work too.
         try { WorkManager.initialize(this, new Configuration.Builder().setJobSchedulerJobIdRange(1_500_000_000, 1_600_000_000).build()); } catch (IllegalStateException e) { Log.i("Lumen", "Nuvio's work: " + e); }
-        for (String n : System.getProperty("lumen.nuvio.start", "").split(",")) if (!n.isEmpty()) start(n);
+        Bundle parts = new Bundle();
+        for (String n : System.getProperty("lumen.nuvio.start", "").split(",")) if (!n.isEmpty()) start(n, parts);
+        // androidx.startup takes the names of its parts from the manifest, and some only want to be started that way: so it's given them as that would.
+        try { Method m = AppInitializer.class.getDeclaredMethod("discoverAndInitialize", Bundle.class); m.setAccessible(true); m.invoke(AppInitializer.getInstance(this), parts); } catch (Exception e) { Log.e("Lumen", "Nuvio's parts: ", e); }
         super.onCreate();
     }
     /** What stands in its manifest as something to start with the app: a content provider, or a part for androidx.startup. */
-    @SuppressWarnings("unchecked") private void start(String name) {
+    private void start(String name, Bundle parts) {
         try {
             Class<?> c = Class.forName(name, true, getClass().getClassLoader());
-            if (Initializer.class.isAssignableFrom(c)) { AppInitializer.getInstance(this).initializeComponent((Class<? extends Initializer<Object>>) c); return; }
+            if (Initializer.class.isAssignableFrom(c)) { parts.putString(name, getString(androidx.startup.R.string.androidx_startup)); return; }
             android.content.ContentProvider p = (android.content.ContentProvider) c.getDeclaredConstructor().newInstance();
             android.content.pm.ProviderInfo i = new android.content.pm.ProviderInfo();
             i.applicationInfo = getApplicationInfo(); i.packageName = getPackageName(); i.name = name; i.authority = getPackageName() + ".nuvio." + c.getSimpleName();
