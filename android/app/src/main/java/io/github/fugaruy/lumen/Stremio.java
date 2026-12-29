@@ -236,13 +236,13 @@ public class Stremio extends Activity {
             String what = o.getJSONArray("args").getString(0);
             JSONObject a = o.getJSONArray("args").optJSONObject(1);
             switch (what) {
-                case "app-ready": if (link != null) { tell("link", link); link = null; } return true;
+                case "app-ready": knows = true; if (link != null) { go(link); link = null; } return true;
                 case "win-set-visibility": if (a != null) fullscreen(a.optBoolean("fullscreen"), true); return true;
                 case "win-set-pip": if (a != null && a.optBoolean("enabled")) shrink(); return true;
                 case "open-external": browser(Uri.parse(o.getJSONArray("args").optString(1))); return true;
                 case "media.metadata": if (a != null) { title = a.optString("title"); who = a.optString("artist"); card(); } return true;
                 case "media.status": return true; // (the player itself says so)
-                case "quit": finish(); return true;
+                case "quit": out(); return true;
                 default: return false;
             }
         } catch (Exception e) { return false; }
@@ -291,7 +291,7 @@ public class Stremio extends Activity {
     private boolean elsewhere(Uri u) {
         String s = u.getScheme() == null ? "" : u.getScheme();
         if (site().equals(s + "://" + u.getAuthority())) return false;
-        if (s.equals("stremio") || s.equals("magnet")) { tell("link", u.toString()); return true; }
+        if (s.equals("stremio") || s.equals("magnet")) { go(u.toString()); return true; }
         browser(u);
         return true;
     }
@@ -301,7 +301,15 @@ public class Stremio extends Activity {
         try { startActivity(new Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception e) { Log.w("Lumen", "stremio: no app for that link"); }
     }
     private static String given(Intent i) { String d = i == null ? null : i.getDataString(); return d != null && (d.startsWith("stremio:") || d.startsWith("magnet:")) ? d : null; }
-    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); String l = given(i); if (l != null && ready) tell("link", l); }
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); String l = given(i); if (l != null && ready) { if (knows) go(l); else link = l; } }
+    private boolean knows;
+    /** A place in Stremio (stremio:///detail/…), an add-on's page (stremio://its.site/manifest.json), or a torrent. The first two as the site's own address:
+     *  an older web viewer reads stremio:// differently than the site expects. */
+    private void go(String l) {
+        if (l.startsWith("stremio:///")) web.loadUrl(site() + "/#" + l.substring("stremio://".length()));
+        else if (l.startsWith("stremio://")) web.loadUrl(site() + "/#/addons?addon=" + Uri.encode("https://" + l.substring("stremio://".length())));
+        else tell("link", l);
+    }
 
     @Override protected void onActivityResult(int code, int result, Intent d) {
         super.onActivityResult(code, result, d);
@@ -310,7 +318,9 @@ public class Stremio extends Activity {
         choosing = null;
     }
 
-    private void back() { if (web != null && web.canGoBack() && trouble == null) web.goBack(); else finish(); }
+    private void back() { if (web != null && web.canGoBack() && trouble == null) web.goBack(); else out(); }
+    /** To Lumen, also when you came here some other way. */
+    private void out() { startActivity(new Intent(this, LumenActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); finish(); }
     @SuppressWarnings("deprecation") @Override public void onBackPressed() { back(); }
 
     // ---------------- sound, the card, the small window ----------------
@@ -394,7 +404,7 @@ public class Stremio extends Activity {
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER); r.setPadding(0, dp(24), 0, 0);
         if (again != null) r.addView(pill("Try again", 0xff7b5bf5, () -> { clear(); again.run(); }));
-        r.addView(pill("Back to Lumen", 0x33ffffff, this::finish));
+        r.addView(pill("Back to Lumen", 0x33ffffff, this::out));
         l.addView(r);
         trouble = l;
         if (web != null) web.setVisibility(View.INVISIBLE);
