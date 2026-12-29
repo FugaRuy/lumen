@@ -50,13 +50,21 @@ stremio_test() {
 # What stands on the screen, and pressing something by its words (for apps that are made of Android's own parts).
 screen() { for n in 1 2 3; do timeout 30 adb shell "uiautomator dump /data/local/tmp/ui.xml" 2>&1 | grep -q "dumped" && break ; sleep 2 ; done ; timeout 20 adb shell cat /data/local/tmp/ui.xml > /tmp/ui.xml 2>/dev/null
   python3 -I -c 'import re,html; print("on the screen:", " | ".join(html.unescape(a or b) for a,b in re.findall(r"<node [^>]*?text=\"([^\"]*)\"[^>]*?content-desc=\"([^\"]*)\"", open("/tmp/ui.xml",errors="replace").read()) if a or b)[:700])' ; }
-press() { P=$(python3 -I - "$1" <<'P'
+find_words() { python3 -I - "$1" <<'P'
 import re, sys, html
 for m in re.finditer(r"<node [^>]*>", open("/tmp/ui.xml", errors="replace").read()):
     g = lambda k: html.unescape((re.search(k + r'="([^"]*)"', m[0]) or [0, ""])[1])
     if re.fullmatch(sys.argv[1], g("text") or g("content-desc"), re.I): b = [int(x) for x in re.findall(r"\d+", g("bounds"))]; print((b[0] + b[2]) // 2, (b[1] + b[3]) // 2); break
 P
-) ; [ -n "$P" ] && { echo "presses $1 at $P" ; tap $P ; } || { echo "not on the screen: $1" ; return 1 ; } ; }
+}
+# (further down too, when it isn't there)
+press() {
+  for n in 1 2 3; do
+    P=$(find_words "$1") ; [ -n "$P" ] && { echo "presses $1 at $P" ; tap $P ; return 0 ; }
+    [ $n = 3 ] || { timeout 30 adb shell input touchscreen swipe $((W / 2)) $((H * 70 / 100)) $((W / 2)) $((H * 30 / 100)) 400 ; sleep 2 ; screen >/dev/null ; }
+  done
+  echo "not on the screen: $1" ; return 1
+}
 
 # An add-on with one film, served from the folder /tmp/www. $1: its address on the phone.
 addon() {
@@ -81,7 +89,7 @@ nuvio_test() {
   # (one profile to begin with)
   press "Profile 1|Profile|Me|Guest" ; sleep 6 ; shot in-nuvio-3 ; screen
   press "Settings|Profile" ; sleep 4 ; shot in-nuvio-4 ; screen
-  press "Settings" ; sleep 4 ; screen ; press "Content.*Discovery|Content" ; sleep 3 ; shot in-nuvio-5 ; screen
+  press "Content & Discovery" ; sleep 3 ; shot in-nuvio-5 ; screen
   press "Addons" ; sleep 4 ; shot in-nuvio-6 ; screen
   press "Addon URL|.*manifest.*|https://.*|Enter.*URL.*" ; sleep 2 ; timeout 30 adb shell input text "$1/addon/manifest.json" ; sleep 2 ; shot in-nuvio-7 ; screen
   press "Install Addon|Install|Add" ; sleep 6 ; shot in-nuvio-8 ; screen
