@@ -990,22 +990,25 @@ fn mime_for(path: &str) -> &'static str {
 
 /// Stream a file straight out of a torrent while it downloads (pieces are fetched in playback order).
 async fn torrent_stream(State(app): State<App>, Path((hash, idx)): Path<(String, usize)>, req: Request) -> Response {
+    torrent_part(&app, &hash, idx, req.headers().get(header::RANGE).and_then(|v| v.to_str().ok())).await
+}
+pub(crate) async fn torrent_part(app: &App, hash: &str, idx: usize, range: Option<&str>) -> Response {
     use tokio::io::{AsyncReadExt, AsyncSeekExt};
     if app.torrents.blocked.load(std::sync::atomic::Ordering::Relaxed) {
         return (StatusCode::FORBIDDEN, "Kill switch: VPN not connected").into_response();
     }
-    let Some(sess) = torrent::current(&app) else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
-    let Ok(id) = <librqbit::dht::Id20 as std::str::FromStr>::from_str(&hash) else { return StatusCode::BAD_REQUEST.into_response() };
+    let Some(sess) = torrent::current(app) else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+    let Ok(id) = <librqbit::dht::Id20 as std::str::FromStr>::from_str(hash) else { return StatusCode::BAD_REQUEST.into_response() };
     let Some(h) = sess.get(librqbit::api::TorrentIdOrHash::Hash(id)) else { return StatusCode::NOT_FOUND.into_response() };
     let name = h.with_metadata(|m| m.file_infos.get(idx).map(|f| f.relative_filename.to_string_lossy().to_string())).ok().flatten().unwrap_or_default();
     // Being watched: it keeps loading even while downloads wait for Wi-Fi.
-    let watching = torrent::watch(&app, &hash).await;
+    let watching = torrent::watch(app, hash).await;
     let mut stream = match h.clone().stream(idx).await {
         Ok(s) => s,
         Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
     };
     let len = stream.len();
-    let (start, end) = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok())
+    let (start, end) = range
         .and_then(|r| r.strip_prefix("bytes="))
         .and_then(|r| {
             let (a, b) = r.split_once('-')?;

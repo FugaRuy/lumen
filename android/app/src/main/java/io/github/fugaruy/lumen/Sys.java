@@ -275,10 +275,10 @@ public final class Sys {
         for (java.util.Map.Entry<String, String> e : l.entrySet()) s.append(e.getKey()).append('\t').append(e.getValue()).append('\t').append(music.contains(e.getKey()) ? "music" : "").append('\n');
         return s.toString();
     }
-    /** Which of these (a line each) are there. Limusic and Aeri are in Lumen itself (android/music, android/aeri-in-lumen), from Android 9 on. */
+    /** Which of these (a line each) are there. Stremio (Stremio.java), and Limusic and Aeri from Android 9 on, are in Lumen itself (android/music, android/aeri-in-lumen). */
     public static String present(Activity a, String ids) {
         StringBuilder s = new StringBuilder();
-        for (String id : ids.split("\n")) if (id.equals("limusic") || id.equals("aeri") ? Build.VERSION.SDK_INT >= 28 : a.getPackageManager().getLaunchIntentForPackage(id) != null) s.append(id).append('\n');
+        for (String id : ids.split("\n")) if (id.equals("stremio") || (id.equals("limusic") || id.equals("aeri") ? Build.VERSION.SDK_INT >= 28 : a.getPackageManager().getLaunchIntentForPackage(id) != null)) s.append(id).append('\n');
         return s.toString();
     }
     /** An app's icon as a PNG file; "" when it has none. */
@@ -295,9 +295,9 @@ public final class Sys {
     }
     /** Opens another app, as from the home screen. 0: it isn't there. */
     public static float openApp(Activity a, String id) {
-        String here = id.equals("limusic") ? "com.simohypers.limusic.MainActivity" : id.equals("aeri") ? Room.MAIN : null;
-        if (here != null) HeadsetButtons.opened(a, id);
-        Intent i = here != null ? new Intent().setClassName(a, here) : a.getPackageManager().getLaunchIntentForPackage(id);
+        String here = id.equals("limusic") ? "com.simohypers.limusic.MainActivity" : id.equals("aeri") ? Room.MAIN : id.equals("stremio") ? Stremio.class.getName() : null;
+        if (here != null && !id.equals("stremio")) HeadsetButtons.opened(a, id);
+        Intent i = here != null ? new Intent().setClassName(a, here).addFlags(id.equals("stremio") ? Intent.FLAG_ACTIVITY_NEW_TASK : 0) : a.getPackageManager().getLaunchIntentForPackage(id);
         if (i == null) return 0f;
         try { a.startActivity(i); return 1f; } catch (android.content.ActivityNotFoundException | SecurityException e) { return 0f; }
     }

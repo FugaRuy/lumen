@@ -475,6 +475,8 @@ pub fn present(ids: &[String]) -> Vec<String> {
 /// An app's icon, as a file. (Preview: the fourth part of its line in LUMEN_APPS.)
 pub fn app_icon(id: &str) -> Option<std::path::PathBuf> {
     if !cfg!(target_os = "android") { return phone_apps().lines().find(|l| l.split('\t').next() == Some(id)).and_then(|l| l.split('\t').nth(3)).filter(|p| !p.is_empty()).map(Into::into); }
+    // (Stremio in Lumen: the picture its site gives for the home screen, once it was open; stremio.rs)
+    if id == "stremio" { return crate::stremio::icon().or_else(|| app_icon("com.stremio.one")); }
     sys_ask("appIcon", id).filter(|p| !p.is_empty()).map(Into::into)
 }
 /// Opens an app. False: it isn't there (any more).

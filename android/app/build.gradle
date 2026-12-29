@@ -91,6 +91,8 @@ dependencies {
     implementation project(':music')
     implementation project(':aeri') // (aeri-in-lumen/README.md)
     implementation libs.core.ktx
+    // Talking with Stremio's site (Stremio.java)
+    implementation libs.androidx.webkit
     // What runs the sources made for Mihon. Everything else of Lumen itself is Rust.
     implementation project(':sources')
 }

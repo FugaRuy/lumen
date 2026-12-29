@@ -59,6 +59,7 @@ pub mod pick;
 pub mod story;
 pub mod songedit;
 pub mod reader;
+pub mod stremio;
 pub mod video;
 pub mod watch;
 pub mod youtube;

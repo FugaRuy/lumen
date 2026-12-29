@@ -18,11 +18,13 @@ const GROUPS: [Group; 3] = [
         ("limusic", "Limusic", true, Place::Inside), ("aeri", "Aeri", true, Place::Inside), ("own-music", "Lumen's own", true, Place::Own(crate::TAB_MUSIC)),
         ("own-youtube", "YouTube", false, Place::Own(crate::TAB_YOUTUBE))] },
     Group { hub: crate::HUB_WATCH, key: "watch", name: "Watch", known: &[
-        ("own-watch", "Movies and shows", false, Place::Own(crate::TAB_WATCH)), ("com.stremio.one", "Stremio", false, Place::Phone), ("com.nuvio.app", "Nuvio", false, Place::Phone)] },
+        ("own-watch", "Movies and shows", false, Place::Own(crate::TAB_WATCH)), ("stremio", "Stremio", false, Place::Inside), (STREMIO_APP, "Stremio", false, Place::Phone), ("com.nuvio.app", "Nuvio", false, Place::Phone)] },
     Group { hub: crate::HUB_READ, key: "read", name: "Read", known: &[("own-read", "Manga and books", false, Place::Own(crate::TAB_READ))] },
 ];
+/// Stremio's own app. Only offered when it's on the phone: Stremio is in Lumen as well (stremio.rs).
+const STREMIO_APP: &str = "com.stremio.one";
 /// Where to get the ones Lumen knows, when they aren't on the phone.
-const GET: [(&str, &str); 2] = [("com.stremio.one", "https://play.google.com/store/apps/details?id=com.stremio.one"), ("com.nuvio.app", "https://play.google.com/store/apps/details?id=com.nuvio.app")];
+const GET: [(&str, &str); 1] = [("com.nuvio.app", "https://play.google.com/store/apps/details?id=com.nuvio.app")];
 
 /// How to keep what's in them: Lumen's backup hasn't got it (it holds their sign-ins too, and those never go in ours).
 pub const KEEP: (&str, &str) = ("Limusic and Aeri keep their own backups", "Lumen's backup doesn't have your library in those two. Before you uninstall: in Limusic, Settings, Data, Backup. In Aeri, Settings, Backup, Save a backup.");
@@ -31,13 +33,14 @@ pub const MAKER: (&str, &str) = ("Made by others", "Limusic by SimoHypers and Ae
 /// Limusic and Aeri are in this Lumen. (Not in the preview, and not on Android 8.)
 pub fn have() -> bool {
     static HAVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let look = || !crate::jvm::present(&["limusic".into()]).is_empty();
+    let look = || there("limusic");
     if cfg!(target_os = "android") { *HAVE.get_or_init(look) } else { look() }
 }
+fn there(id: &str) -> bool { !crate::jvm::present(&[id.to_string()]).is_empty() }
 
 /// Everything that can be in a tab: what Lumen knows, and what you added from your phone.
 fn all(g: &Group) -> Vec<App> {
-    let mut l: Vec<App> = g.known.iter().filter(|k| k.3 != Place::Inside || have()).map(|k| App { id: k.0.into(), name: k.1.into(), music: k.2, place: k.3 }).collect();
+    let mut l: Vec<App> = g.known.iter().filter(|k| match k.0 { "stremio" => cfg!(target_os = "android") || there("stremio"), STREMIO_APP => there(STREMIO_APP), _ => k.3 != Place::Inside || have() }).map(|k| App { id: k.0.into(), name: k.1.into(), music: k.2, place: k.3 }).collect();
     for a in crate::settings::local()["hub_more"][g.key].as_array().into_iter().flatten() {
         let (id, name) = (a["id"].as_str().unwrap_or(""), a["name"].as_str().unwrap_or(""));
         if !id.is_empty() && !l.iter().any(|x| x.id == id) { l.push(App { id: id.into(), name: name.into(), music: a["music"] == true && g.hub == crate::HUB_YOUTUBE, place: Place::Phone }); }
@@ -51,8 +54,11 @@ fn all(g: &Group) -> Vec<App> {
 fn ticked(g: &Group) -> Vec<App> {
     let l = all(g);
     let on = crate::settings::local()["hub"][g.key].clone();
-    let Some(on) = on.as_array() else { return l };
-    let some: Vec<App> = l.iter().filter(|a| on.iter().any(|o| o.as_str() == Some(&a.id))).cloned().collect();
+    // (Stremio's own app only when you ask for it: the one in Lumen is there)
+    let Some(on) = on.as_array() else { return l.into_iter().filter(|a| a.id != STREMIO_APP).collect() };
+    // Version 125 had only that one. Not on the phone (any more): then it's the one in Lumen.
+    let gone = !l.iter().any(|a| a.id == STREMIO_APP);
+    let some: Vec<App> = l.iter().filter(|a| on.iter().any(|o| o.as_str() == Some(&a.id) || gone && a.id == "stremio" && o.as_str() == Some(STREMIO_APP))).cloned().collect();
     if some.is_empty() { l.into_iter().filter(|a| matches!(a.place, Place::Own(_))).collect() } else { some }
 }
 /// Which of the ones for YouTube Music opens when you tap the panel itself: the one you had last.
@@ -104,7 +110,7 @@ fn held(ui: &AppWindow, i: usize) {
     let l = ticked(&GROUPS[i]);
     let mut rows: Vec<crate::MenuRow> = l.iter().map(|a| {
         let icon = match (a.place, a.music) { (_, true) => ic.get_music_note_fill(), (Place::Own(crate::TAB_READ), _) => ic.get_menu_book_fill(), (Place::Own(crate::TAB_YOUTUBE), _) => ic.get_smart_display_fill(), (Place::Own(_), _) => ic.get_movie_fill(), _ => ic.get_open_in_new() };
-        row2(&a.id, icon, &a.name, match (a.place, a.music) { (Place::Phone, _) => "On your phone", (_, true) => "YouTube Music", _ => "Lumen" })
+        row2(&a.id, icon, &a.name, match (a.place, a.music) { (Place::Phone, _) => "On your phone", (_, true) => "YouTube Music", (Place::Inside, _) => "Inside Lumen", _ => "Lumen" })
     }).collect();
     rows.push(row("choose", ic.get_tune(), "Choose the apps in this tab"));
     crate::menu::open(ui, GROUPS[i].name, "", rows, move |ui, k| match k {
@@ -234,11 +240,11 @@ fn fill(ui: &AppWindow) {
         let w = ui.as_weak();
         if kind == "app" {
             crate::rt().spawn_blocking(move || {
-                let there = !crate::jvm::present(std::slice::from_ref(&id)).is_empty();
+                let (there, inside) = (there(&id), id == "stremio");
                 let icon = there.then(|| crate::jvm::app_icon(&id)).flatten().and_then(|p| std::fs::read(p).ok()).and_then(|b| images::prepare(&b, 288, 288, Slot::Square));
                 let colours = icon.as_ref().and_then(|p| crate::look::cover(p.pixels()));
                 let _ = w.upgrade_in_event_loop(move |ui| change(&ui, gen, i, |d| {
-                    d.line = if there { "On your phone" } else { "Not on your phone yet. Tap to get it" }.into();
+                    d.line = if inside { "Your add-ons, account and library" } else if there { "On your phone" } else { "Not on your phone yet. Tap to get it" }.into();
                     if let Some(p) = colours { paint(d, p); }
                     if let Some(p) = icon { d.a = p.to_image(); d.n = 1; } else { d.n = 0; }
                 }));
@@ -273,7 +279,7 @@ pub fn rows() -> Vec<SetRow> {
         v.push(header(g.name));
         let on = ticked(g);
         for a in all(g) {
-            let sub = match a.place { Place::Own(crate::TAB_MUSIC) => "Your songs and playlists in Lumen", Place::Own(crate::TAB_YOUTUBE) => "In Lumen, without ads", Place::Own(crate::TAB_WATCH) => "Lumen's own, with your add-ons and downloads", Place::Own(_) => "Lumen's own reader", Place::Inside => "YouTube Music, inside Lumen", Place::Phone => "The app on your phone" };
+            let sub = match a.place { Place::Own(crate::TAB_MUSIC) => "Your songs and playlists in Lumen", Place::Own(crate::TAB_YOUTUBE) => "In Lumen, without ads", Place::Own(crate::TAB_WATCH) => "Lumen's own, with your add-ons and downloads", Place::Own(_) => "Lumen's own reader", Place::Inside if a.id == "stremio" => "Its web version, inside Lumen, with Lumen's player", Place::Inside => "YouTube Music, inside Lumen", Place::Phone => "The app on your phone" };
             let name = if a.id == "own-music" { "Lumen's own music" } else { a.name.as_str() };
             v.push(switch(&format!("hub:{}:{}", g.key, a.id), name, sub, on.iter().any(|o| o.id == a.id)));
         }

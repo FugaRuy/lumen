@@ -1,0 +1,167 @@
+# A quick look (about 35 minutes) at one part of the app on a test phone, without everything build.yml checks: the same app, for the
+# test phone's processor only. The test is android/quick-test.sh. Push to the branch "quick".
+name: Quick
+
+on:
+  push:
+    branches: [quick]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quick
+  cancel-in-progress: true
+
+jobs:
+  android: # (this name: then it can use what build.yml kept from the last time)
+    name: One part on a test phone
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ANDROID_ABIS: x86_64
+    steps:
+      - name: Make room (the engine builds and the emulator need a lot of disk)
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /usr/share/swift "$AGENT_TOOLSDIRECTORY/CodeQL" || true
+          df -h / | tail -1
+      - uses: actions/checkout@v4
+        with:
+          submodules: true # (Limusic and Aeri)
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+          save-if: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.8.1" # (as Limusic is built)
+
+      - name: Limusic and Aeri, from their own repositories
+        run: bash android/music/prepare.sh && bash android/aeri-in-lumen/prepare.sh
+
+      - name: mpv for Android (libmpv-android 1.0.0 from Maven Central, checked)
+        run: |
+          set -e
+          base=https://repo1.maven.org/maven2/dev/jdtech/mpv/libmpv/1.0.0/libmpv-1.0.0.aar
+          curl -fsSL -o "$RUNNER_TEMP/libmpv.aar" "$base"
+          want=$(curl -fsSL "$base.sha256" | tr -d ' \n')
+          got=$(sha256sum "$RUNNER_TEMP/libmpv.aar" | cut -d' ' -f1)
+          echo "libmpv.aar sha256 $got (Maven: $want)"
+          [ "$got" = "$want" ] || { echo "checksum mismatch"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/mpv" && unzip -q -o "$RUNNER_TEMP/libmpv.aar" 'jni/*' -d "$RUNNER_TEMP/mpv"
+          ls -la "$RUNNER_TEMP"/mpv/jni/*/
+          for abi in $ANDROID_ABIS; do
+            mkdir -p android/app/src/main/jniLibs/$abi
+            # libplayer.so is the AAR's Java glue; Lumen talks to libmpv directly from Rust.
+            for f in "$RUNNER_TEMP"/mpv/jni/$abi/*.so; do [ "$(basename $f)" = libplayer.so ] || cp "$f" android/app/src/main/jniLibs/$abi/; done
+          done
+          echo "MPV_LIBS=$RUNNER_TEMP/mpv/jni" >> "$GITHUB_ENV"
+
+      - name: Build the app (Rust + Slint, with the engine inside) for phones (arm64 + x86_64 for the emulator)
+        run: |
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo install cargo-ndk --locked --version 3.5.4
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          # Slint compiles its small Android helper with the SDK's android.jar.
+          export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          # C++ parts (RAR reader) linked in, so the app library is self-contained.
+          export CXXSTDLIB=c++_static
+          # The RAR reader asks for libpthread; on Android threads are part of libc, so an empty stand-in does.
+          stub="$RUNNER_TEMP/android-stub"; mkdir -p "$stub"
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" rcs "$stub/libpthread.a"
+          # …and its C++ needs Android's C++ library linked in at the end (libc++ plus its runtime, libc++abi).
+          flags="-L $stub -C link-arg=-lc++_static -C link-arg=-lc++abi"
+          # …and libmpv (the video player) from the step above.
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="$flags -L $MPV_LIBS/arm64-v8a" CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="$flags -L $MPV_LIBS/x86_64"
+          # Scrolling: lists follow the finger from its first movement, one picture for every beat of the screen, icons made
+          # once (small changes to Slint, made here; patches/slint.py says why). First a thumb that swipes, in a test.
+          rustc --edition 2024 --test patches/android/fingers.rs -o "$RUNNER_TEMP/fingers" && "$RUNNER_TEMP/fingers"
+          python3 patches/slint.py "$RUNNER_TEMP/slint" > "$RUNNER_TEMP/slint.toml"; cat "$RUNNER_TEMP/slint.toml"
+          sudo apt-get update -q >/dev/null && sudo apt-get install -y -q libfontconfig-dev >/dev/null
+          (cd patches/touch-test && CARGO_TARGET_DIR="$RUNNER_TEMP/touch-test" cargo run -q --config "$RUNNER_TEMP/slint.toml")
+          rm -rf "$RUNNER_TEMP/touch-test"
+          mkdir -p .cargo && cat "$RUNNER_TEMP/slint.toml" >> .cargo/config.toml
+          for abi in $ANDROID_ABIS; do
+            cargo ndk -t "$abi" --platform 26 -o android/app/src/main/jniLibs build --release -p lumen-app --lib
+          done
+          ls -la android/app/src/main/jniLibs/*/
+          # The library is copied out; the build folders aren't needed any more.
+          rm -rf target/aarch64-linux-android/release/build target/x86_64-linux-android/release/build target/*/release/deps target/release
+          df -h / | tail -1
+
+      - name: Phone tools (Python, yt-dlp, gallery-dl, ffmpeg, QuickJS — pinned and checked)
+        run: ABIS="$ANDROID_ABIS" bash android/fetch-tools.sh
+
+      - name: Build the app
+        env:
+          KEYSTORE_B64: ""
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/lumen.jks"
+            export LUMEN_KEYSTORE="$RUNNER_TEMP/lumen.jks" LUMEN_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD"
+          else
+            echo "::warning::No signing key saved in the repository's secrets: this build uses a temporary key, so the next build with a saved key won't install over it."
+            keytool -genkeypair -keystore "$RUNNER_TEMP/tmp.jks" -storetype PKCS12 -alias lumen -keyalg RSA -keysize 2048 -validity 3650 -storepass temporary -keypass temporary -dname "CN=Lumen temporary"
+            export LUMEN_KEYSTORE="$RUNNER_TEMP/tmp.jks" LUMEN_KEYSTORE_PASSWORD=temporary
+          fi
+          # Every build its own number. (Counting commits always gave 1 here: only the newest is fetched. Phones then took every
+          # Lumen for the same one, and went on showing the picture they had kept of an older icon.)
+          export LUMEN_VERSION_CODE=$(( 1000 + GITHUB_RUN_NUMBER ))
+          export LUMEN_VERSION_NAME="$GITHUB_RUN_NUMBER"
+          # The made-up manga source for the test on the emulator has a key of its own, like the ones from other people.
+          mkdir -p ~/.android dist
+          keytool -genkeypair -keystore ~/.android/debug.keystore -storetype PKCS12 -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -storepass android -keypass android -dname "CN=Test"
+          gradle -p android --no-daemon :app:assembleRelease :testsource:assembleRelease
+          cp android/app/build/outputs/apk/release/app-universal-release.apk dist/Lumen.apk
+          B=$("$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2" dump badging dist/Lumen.apk | head -1); echo "$B"
+          case "$B" in *"versionCode='$LUMEN_VERSION_CODE'"*) ;; *) echo "::error::The APK doesn't have this build's number"; exit 1 ;; esac
+          cp android/app/build/outputs/apk/release/app-universal-release.apk "$RUNNER_TEMP/Lumen-test.apk"
+          cp android/testsource/build/outputs/apk/release/testsource-release.apk "$RUNNER_TEMP/testsource.apk"
+          echo "TEST_SOURCE=$RUNNER_TEMP/testsource.apk" >> "$GITHUB_ENV"
+          echo "TEST_SOURCE_KEY=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android 2>/dev/null | sed -n 's/^.*SHA256: //p' | head -1 | tr -d ': ' | tr A-F a-f)" >> "$GITHUB_ENV"
+          ls -la dist
+
+      - name: Enable the emulator's fast mode (KVM)
+        timeout-minutes: 16
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          # The package server sometimes hangs (20+ minutes on 23 Dec): give up and try again.
+          for n in 1 2 3; do
+            command -v ffmpeg >/dev/null && command -v aria2c >/dev/null && break
+            sudo timeout -k 10 150 apt-get install -y -qq ffmpeg aria2 >/dev/null || { sudo dpkg --configure -a || true; sudo timeout -k 10 90 apt-get update -qq || true; }
+          done
+          # Still nothing (24 Dec): ffmpeg from Python's package server. Without aria2 the torrent part of the test is left out.
+          if ! command -v ffmpeg >/dev/null; then
+            timeout 120 python3 -m pip install -q --break-system-packages imageio-ffmpeg
+            sudo ln -sf "$(python3 -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" /usr/local/bin/ffmpeg
+          fi
+          command -v ffmpeg
+
+      - name: Test
+        timeout-minutes: 25
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL: 5
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis # (with a newer web page viewer than the bare one)
+          disable-animations: true
+          disk-size: 3000M
+          ram-size: 3072M
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash android/quick-test.sh "$RUNNER_TEMP/Lumen-test.apk"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quick
+          path: dist/shots/
+          retention-days: 3

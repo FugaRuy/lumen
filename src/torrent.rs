@@ -160,7 +160,8 @@ pub async fn start(app: App) {
                 download_bps: NonZeroU32::new(s.dl_limit_kb.saturating_mul(1024)),
             },
             watch_only: app.db.torrents().into_iter().filter(|t| !t.watch_only.is_empty())
-                .filter_map(|t| Some((parse_hash(&t.hash).ok()?, t.watch_only.iter().map(|f| *f as usize).collect()))).collect(),
+                .filter_map(|t| Some((parse_hash(&t.hash).ok()?, t.watch_only.iter().map(|f| *f as usize).collect())))
+                .chain(borrowed(&app).into_iter().filter_map(|(h, b)| Some((parse_hash(&h).ok()?, b.files.into_iter().collect())))).collect(),
             blocklist_url: Some(s.blocklist_url.trim().to_string()).filter(|b| !b.is_empty()),
             peer_limit: if s.peer_limit > 0 { Some(s.peer_limit as usize) } else if ultra { Some(400) } else if fast { Some(200) } else { None },
             ipv4_only: v4 || vpn_ip.is_some(),
@@ -179,6 +180,7 @@ pub async fn start(app: App) {
             *app.torrents.session.write() = Some(sess);
             *app.torrents.start_error.lock() = None;
             app.torrents.blocked.store(false, Ordering::Relaxed);
+            rest_borrowed(&app, true).await;
             println!("  Torrent engine ready{}", if vpn_ip.is_some() { " (pinned to VPN)" } else { "" });
         }
         Err(e) => {
@@ -571,7 +573,7 @@ pub fn clean_name(name: &str) -> String {
 fn season_in(s: &str) -> Option<i64> { crate::re!(r"(?i)(?:^|[^a-z0-9])(?:season[ ._-]?|s)(\d{1,2})(?:[^\da-z]|$)").captures(s).and_then(|c| c[1].parse().ok()) }
 
 /// Season and episode of a video in a torrent; the season can be in its folder's name or in that of the whole thing.
-fn numbered(path: &str, torrent: &str) -> (Option<i64>, Option<i64>) {
+pub(crate) fn numbered(path: &str, torrent: &str) -> (Option<i64>, Option<i64>) {
     let (s, e) = crate::media::episode_of(&Path::new(path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
     if s.is_some() || e.is_none() { return (s, e); }
     (Path::new(path).parent().and_then(|p| season_in(&p.to_string_lossy())).or_else(|| season_in(torrent)), e)
@@ -737,6 +739,90 @@ pub async fn add(app: &App, hash: &str, wanted: Vec<usize>, watch: bool) -> Resu
     app.torrents.pending.lock().remove(hash);
     protect::log(app, "info", &format!("Added torrent: {name} ({} file(s))", chosen.len()));
     Ok(json!({ "source": src, "first": first, "paused_by_killswitch": blocked }))
+}
+
+// ---- Torrents Stremio plays (stremio.rs). They're in the engine, and nowhere in Lumen: not in the library, not in the downloads.
+// Of each, only what's being watched is fetched, as with everything you watch here.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
+struct Borrowed { folder: String, files: Vec<usize>, at: i64 }
+fn borrowed(app: &App) -> std::collections::BTreeMap<String, Borrowed> { app.db.kv("stremio_torrents").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default() }
+fn keep_borrowed(app: &App, b: &std::collections::BTreeMap<String, Borrowed>) { app.db.set_kv("stremio_torrents", &serde_json::to_string(b).unwrap_or_default()); }
+fn in_library(app: &App, hash: &str) -> bool { app.db.torrents().iter().any(|t| t.hash == hash) }
+
+/// Its name and files (number, path, size), once somebody told.
+pub fn borrowed_files(app: &App, hash: &str) -> Option<(String, Vec<(usize, String, u64)>)> {
+    if let Some(l) = app.torrents.pending.lock().get(hash) { return Some((l.name.clone(), l.files.clone())); }
+    handle(app, hash).ok()?.with_metadata(|m| (m.info.name().map(|n| n.to_string()).unwrap_or_else(|| hash.to_string()), file_list(&m.info).into_iter().enumerate().filter(|(_, f)| !f.2).map(|(i, f)| (i, f.0, f.1)).collect())).ok()
+}
+pub fn borrowed_stats(app: &App, hash: &str) -> Value { handle(app, hash).ok().and_then(|h| serde_json::to_value(h.stats()).ok()).unwrap_or(Value::Null) }
+/// This file can be played after this.
+pub async fn borrow(app: &App, hash: &str, idx: usize) -> Result<()> {
+    if let Some(m) = kill_switch_blocks(app) { bail!(m); }
+    let turn = turn(hash);
+    let _one = turn.lock().await;
+    let sess = session(app)?;
+    let mut all = borrowed(app);
+    let s = app.settings();
+    if s.block_risky && borrowed_files(app, hash).and_then(|(_, f)| f.into_iter().find(|f| f.0 == idx)).is_some_and(|f| protect::classify(&f.1, &s.risky_ext).0 == "risky") { bail!("That's a program, not a video. Lumen doesn't open it"); }
+    if let Ok(h) = handle(app, hash) {
+        let have = h.only_files();
+        if have.as_ref().is_some_and(|f| !f.contains(&idx)) {
+            tokio::time::timeout(Duration::from_secs(900), h.wait_until_initialized()).await.map_err(|_| anyhow!("It's still checking the files that are there. Try again in a while"))?.map_err(|e| anyhow!(in_words(&format!("{e:#}"))))?;
+            // (one you have in Lumen as well: what's a download there stays one)
+            let mut only: std::collections::HashSet<usize> = app.db.torrents().iter().find(|t| t.hash == hash).map(|t| t.watch_only.iter().map(|f| *f as usize).collect()).unwrap_or_else(|| have.iter().flatten().copied().collect());
+            only.insert(idx);
+            h.set_watch_only(only);
+            sess.update_only_files(&h, &have.into_iter().flatten().chain([idx]).collect()).await?;
+        }
+        if !in_library(app, hash) { let b = all.entry(hash.to_string()).or_default(); if !b.files.contains(&idx) { b.files.push(idx); } b.at = crate::db::now(); keep_borrowed(app, &all); }
+        if h.is_paused() && !matches!(h.stats().state, TorrentStatsState::Initializing { .. }) { let _ = sess.unpause(&h).await; }
+        return Ok(());
+    }
+    let Looked { bytes, name, files, peers, .. } = app.torrents.pending.lock().get(hash).cloned().ok_or_else(|| anyhow!("That was looked up too long ago. Open it once more"))?;
+    if !files.iter().any(|f| f.0 == idx) { bail!("There's no such file in it"); }
+    let folder = torrent_dir(app).join("Stremio").join(format!("{} [{}]", safe_name(&name), &hash[..hash.len().min(6)]));
+    // (written down first: if Lumen is closed halfway, it's still known whose it is)
+    all.insert(hash.to_string(), Borrowed { folder: folder.to_string_lossy().to_string(), files: vec![idx], at: crate::db::now() });
+    keep_borrowed(app, &all);
+    let opts = AddTorrentOptions {
+        force_tracker_interval: match s.stream_profile.as_str() { "ultra" => Some(Duration::from_secs(60)), "fast" => Some(Duration::from_secs(120)), _ => None },
+        only_files: Some(vec![idx]), watch_only: [idx].into_iter().collect(), output_folder: Some(folder.to_string_lossy().to_string()), overwrite: true,
+        initial_peers: Some(peers).filter(|p| !p.is_empty()), ..Default::default()
+    };
+    sess.add_torrent(AddTorrent::TorrentFileBytes(bytes), Some(opts)).await.map_err(|e| anyhow!(in_words(&format!("{e:#}"))))?;
+    app.torrents.watched.lock().entry(hash.to_string()).or_insert((0, std::time::Instant::now())).1 = std::time::Instant::now();
+    Ok(())
+}
+/// The ones nobody's watching stop talking to others. `all`: Stremio was closed.
+pub async fn rest_borrowed(app: &App, all: bool) {
+    let Some(sess) = current(app) else { return };
+    for hash in borrowed(app).into_keys() {
+        if !all && is_watched(app, &hash) || in_library(app, &hash) { continue; }
+        if let Ok(h) = handle(app, &hash) { if !h.is_paused() { let _ = sess.pause(&h).await; } }
+    }
+}
+pub async fn end_borrowed(app: &App, hash: &str) {
+    let mut all = borrowed(app);
+    let Some(b) = all.remove(hash) else { return };
+    if !in_library(app, hash) {
+        if let (Ok(sess), Ok(id)) = (session(app), parse_hash(hash)) { let _ = sess.delete(TorrentIdOrHash::Hash(id), true).await; }
+        if Path::new(&b.folder).parent().is_some_and(|p| p.ends_with("Stremio")) { let _ = std::fs::remove_dir_all(&b.folder); }
+    }
+    keep_borrowed(app, &all);
+}
+/// No more of what you watched than you wanted to keep, the oldest first. Everything when the phone is nearly full.
+pub async fn tidy_borrowed(app: &App, most: Option<u64>) {
+    fn size(d: &Path) -> u64 { std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| if e.path().is_dir() { size(&e.path()) } else { taken(&e.path()) }).sum() }
+    let mut l: Vec<(i64, String, u64)> = borrowed(app).into_iter().map(|(h, b)| (b.at, h, size(Path::new(&b.folder)))).collect();
+    l.sort();
+    let mut total: u64 = l.iter().map(|x| x.2).sum();
+    let free = || torrent_dir(app).ancestors().find(|p| p.exists()).and_then(|p| fs4::available_space(p).ok()).unwrap_or(u64::MAX);
+    for (_, hash, n) in l {
+        if most.is_none_or(|m| total <= m) && free() > TIGHT { break; }
+        if is_watched(app, &hash) { continue; }
+        end_borrowed(app, &hash).await;
+        total -= n;
+    }
 }
 
 /// Two things from one torrent asked for at the same moment (episodes of a season): one after the other, or the second one

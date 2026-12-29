@@ -55,6 +55,7 @@ pub mod signin;
 pub mod skip;
 pub mod songs;
 pub mod story;
+pub mod stremio;
 pub mod subs;
 pub mod taste;
 pub mod torrent;
