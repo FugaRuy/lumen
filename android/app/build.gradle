@@ -43,7 +43,7 @@ android {
         }
     }
     // Nuvio, as its own build made it (nuvio-in-lumen/build.sh)
-    sourceSets.main { jniLibs.srcDir '../nuvio-in-lumen/build/jniLibs'; assets.srcDir '../nuvio-in-lumen/build/assets' }
+    sourceSets.main { jniLibs.srcDir '../nuvio-in-lumen/build/out/jniLibs'; assets.srcDir '../nuvio-in-lumen/build/out/assets' }
     // The engine and its tools are programs, not libraries: they must be unpacked to run.
     packaging {
         jniLibs { useLegacyPackaging true; pickFirsts += ['**/libc++_shared.so'] }

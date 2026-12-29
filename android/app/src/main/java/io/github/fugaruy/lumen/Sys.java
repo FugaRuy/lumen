@@ -300,6 +300,7 @@ public final class Sys {
         if (id.equals("limusic") || id.equals("aeri")) HeadsetButtons.opened(a, id);
         Intent i = here != null ? new Intent().setClassName(a, here).addFlags(id.equals("stremio") || id.equals("nuvio") ? Intent.FLAG_ACTIVITY_NEW_TASK : 0) : a.getPackageManager().getLaunchIntentForPackage(id);
         if (i == null) return 0f;
+        if (id.equals("nuvio")) i.setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER); // (as from a home screen: one that's open comes back as it was)
         try { a.startActivity(i); return 1f; } catch (android.content.ActivityNotFoundException | SecurityException e) { return 0f; }
     }
 

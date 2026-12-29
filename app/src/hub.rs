@@ -28,7 +28,7 @@ const NUVIO_APP: &str = "com.nuvio.app";
 
 /// How to keep what's in them: Lumen's backup hasn't got it (it holds their sign-ins too, and those never go in ours).
 pub const KEEP: (&str, &str) = ("Limusic and Aeri keep their own backups", "Lumen's backup doesn't have your library in those two. Before you uninstall: in Limusic, Settings, Data, Backup. In Aeri, Settings, Backup, Save a backup.");
-pub const MAKER: (&str, &str) = ("Made by others", "Limusic by SimoHypers and Aeri by grapedjuice, on github.com. Free software (GPL-3.0). What's different inside Lumen: github.com/FugaRuy/lumen, in the folder android.");
+pub const MAKER: (&str, &str) = ("Made by others", "Limusic by SimoHypers, Aeri by grapedjuice and Nuvio by NuvioMedia, on github.com. Free software (GPL-3.0). What's different inside Lumen: github.com/FugaRuy/lumen, in the folder android. Stremio is its own website, web.stremio.com.");
 
 /// Limusic and Aeri are in this Lumen. (Not in the preview, and not on Android 8.)
 pub fn have() -> bool {

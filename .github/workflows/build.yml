@@ -354,10 +354,13 @@ jobs:
             --title "Latest build" `
             --notes "Built automatically from commit $env:GITHUB_SHA. Download Lumen.exe below."
 
+  nuvio:
+    uses: ./.github/workflows/nuvio.yml
+
   android:
     name: Lumen.apk (Android)
     runs-on: ubuntu-latest
-    needs: test
+    needs: [test, nuvio]
     env:
       ANDROID_ABIS: arm64-v8a x86_64
     steps:
@@ -367,7 +370,7 @@ jobs:
           df -h / | tail -1
       - uses: actions/checkout@v4
         with:
-          submodules: true # (Limusic and Aeri)
+          submodules: true # (Limusic, Aeri and Nuvio)
       - uses: Swatinem/rust-cache@v2
         with:
           key: android
@@ -381,6 +384,11 @@ jobs:
 
       - name: Limusic and Aeri, from their own repositories
         run: bash android/music/prepare.sh && bash android/aeri-in-lumen/prepare.sh
+      - name: Nuvio, from its own repository (built in nuvio.yml)
+        uses: actions/download-artifact@v4
+        with:
+          name: nuvio
+          path: android/nuvio-in-lumen/build/out
 
       - name: mpv for Android (libmpv-android 1.0.0 from Maven Central, checked)
         run: |

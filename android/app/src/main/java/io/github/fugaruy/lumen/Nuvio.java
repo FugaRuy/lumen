@@ -25,7 +25,7 @@ final class Nuvio {
         File base = new File(i.sourceDir), all = new File(i.dataDir, "code_cache/nuvio"), to = new File(new File(all, Long.toHexString(base.lastModified()) + "-" + Integer.toHexString(i.sourceDir.hashCode())), "nuvio.apk");
         if (to.exists()) return to;
         to.getParentFile().mkdirs();
-        // (Lumen gets it ready ahead of time, and Nuvio itself could ask at the same moment)
+        // (asked for by Lumen, for its icon, and by Nuvio's own process: that can be at the same moment)
         try (RandomAccessFile l = new RandomAccessFile(new File(all, "lock"), "rw")) {
             java.nio.channels.FileLock lock = l.getChannel().lock();
             try {
@@ -47,9 +47,6 @@ final class Nuvio {
         }
         return to;
     }
-    /** Ahead of time, so opening it doesn't take longer the first time. */
-    static void prepare(Context c) { if (!can()) return; ApplicationInfo i = c.getApplicationInfo(); new Thread(() -> { try { apk(i); } catch (Throwable e) { Log.w("Lumen", "Nuvio couldn't be made ready: " + e); } }, "nuvio").start(); }
-
     /** Its own picture, from its file. (Null while that isn't ready.) */
     static android.graphics.drawable.Drawable icon(Context c) {
         try {
