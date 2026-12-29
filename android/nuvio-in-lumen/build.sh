@@ -19,6 +19,8 @@ R=androidApp/build/outputs/apk/full/release ; ls -la $R/
 for abi in arm64-v8a x86_64; do
   L="$OUT/jniLibs/$abi" ; mkdir -p "$L" "$TMP/$abi"
   unzip -q -o $R/*$abi*.apk "lib/$abi/*" -d "$TMP/$abi" ; mv "$TMP/$abi/lib/$abi/libnuvio_usenet.so" "$L/"
+  # (its own build takes the names for finding faults out of them, if the tool for that is there; on GitHub it's another version of it)
+  "${ANDROID_NDK_LATEST_HOME:?}"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded "$TMP/$abi/lib/$abi"/*.so
   (cd "$TMP/$abi" && ls -la lib/$abi && zip -q -0 -r "$TMP/$abi.zip" lib) ; "$B/zipalign" -f -P 16 4 "$TMP/$abi.zip" "$L/libnuvio_libs.so"
 done
 cp $R/*arm64-v8a*.apk "$TMP/a.apk" ; zip -q -d "$TMP/a.apk" 'lib/*' ; "$B/zipalign" -f 4 "$TMP/a.apk" "$OUT/assets/nuvio.apk"
