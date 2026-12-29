@@ -27,6 +27,7 @@ allprojects { p ->
         }
         p.dependencies.add('implementation', 'androidx.work:work-runtime-ktx:' + System.getenv('NUVIO_WORK_KTX'))
         p.dependencies.add('implementation', 'androidx.startup:startup-runtime:1.2.0')
+        p.dependencies.add('implementation', 'androidx.lifecycle:lifecycle-service:2.6.2') // (what NuvioWork is made from)
     }
     // Its compiled classes get their own room.
     p.tasks.matching { it.name ==~ /compile.*(AndroidMain|ReleaseKotlin|KotlinAndroid)/ && it.class.name.contains('KotlinCompile') }.configureEach { t ->
@@ -46,6 +47,7 @@ allprojects { p ->
                                 def instead = null
                                 if (m == 'getLaunchIntentForPackage' && o == 'android/content/pm/PackageManager') instead = ['launch', '(Landroid/content/pm/PackageManager;Ljava/lang/String;)Landroid/content/Intent;']
                                 if (m == 'setSmallIcon' && md == '(I)Landroidx/core/app/NotificationCompat$Builder;') instead = ['icon', '(Landroidx/core/app/NotificationCompat$Builder;I)Landroidx/core/app/NotificationCompat$Builder;']
+                                if (m == 'setSmallIcon' && md == '(I)Landroid/app/Notification$Builder;') instead = ['icon', '(Landroid/app/Notification$Builder;I)Landroid/app/Notification$Builder;']
                                 if (m == 'createWithResource' && o == 'android/graphics/drawable/Icon' && md.startsWith(CONTEXT[0..-2] + 'I)')) instead = ['icon', md]
                                 if (instead == null) super.visitMethodInsn(op, o, m, md, itf)
                                 else { super.visitMethodInsn(Opcodes.INVOKESTATIC, ROOM, instead[0], instead[1], false); touched = true; done[m]++ }
@@ -69,6 +71,9 @@ allprojects { p ->
                 if (touched) f.bytes = to.toByteArray()
             }
             println "NUVIO ${p.path} ${t.name}: a room of its own $done"
+            // A newer Nuvio that's made differently has to be looked at first.
+            def want = p.path == ':composeApp' ? [app: 1, part: 4, setSmallIcon: 3, getLaunchIntentForPackage: 1, createWithResource: 1] : [:]
+            if (new HashMap(done) != want) throw new GradleException("${p.path}: expected $want, found $done")
         }
     }
 }

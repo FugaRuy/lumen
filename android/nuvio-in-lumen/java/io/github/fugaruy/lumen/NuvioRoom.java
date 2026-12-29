@@ -1,5 +1,6 @@
 package io.github.fugaruy.lumen;
 
+import android.app.Notification;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
@@ -48,6 +49,7 @@ public class NuvioRoom extends ContextWrapper {
     }
     /** In place of NotificationCompat.Builder.setSmallIcon. */
     public static NotificationCompat.Builder icon(NotificationCompat.Builder b, int id) { return b.setSmallIcon(IconCompat.createWithBitmap(picture(NuvioApp.one, id))); }
+    public static Notification.Builder icon(Notification.Builder b, int id) { return b.setSmallIcon(Icon.createWithBitmap(picture(NuvioApp.one, id))); }
     /** In place of Icon.createWithResource. */
     public static Icon icon(Context c, int id) { return (id >>> 24) == 1 ? Icon.createWithResource(c, id) : Icon.createWithBitmap(picture(c, id)); }
 
