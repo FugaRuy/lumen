@@ -17,7 +17,10 @@ dependencyResolutionManagement {
         maven { url = uri('https://raw.githubusercontent.com/bravepipeproject/maven-repo/master/repository') }
     }
     // Limusic's own list of versions. Everything in this folder is built with its versions of the Android and Kotlin plugins.
-    versionCatalogs { libs { from(files('limusic/gradle/libs.versions.toml')) } }
+    versionCatalogs {
+        libs { from(files('limusic/gradle/libs.versions.toml')) }
+        aeri { from(files('aeri/gradle/libs.versions.toml')) } // (its libraries)
+    }
 }
 enableFeaturePreview('TYPESAFE_PROJECT_ACCESSORS')
 rootProject.name = 'Lumen'
@@ -30,3 +33,7 @@ def limusic = [
     ktorExt: 'core/service/ktorExt', autoEqService: 'core/service/autoEqService', lyricsService: 'core/service/lyricsService',
     kotlinYtmusicScraper: 'core/service/kotlinYtmusicScraper', discord: 'core/service/discord', listenTogether: 'core/service/listenTogether']
 limusic.each { name, place -> include ":$name"; project(":$name").projectDir = file("limusic/$place") }
+
+// Aeri's parts, with build files of their own (aeri-in-lumen/README.md): one build has one list of plugins.
+include ':aeri'; project(':aeri').projectDir = file('aeri-in-lumen')
+for (name in ['innertube', 'jam', 'link', 'cast', 'solver', 'player']) { include ":aeri:$name"; project(":aeri:$name").projectDir = file("aeri-in-lumen/$name") }

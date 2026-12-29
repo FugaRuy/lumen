@@ -1,0 +1,60 @@
+import org.objectweb.asm.*
+
+// Aeri was made to be an app by itself. Inside Lumen it shares Lumen's name and folders with everything else in here. So its compiled classes get a
+// room of their own (app/src/main/java/io/github/fugaruy/lumen/Room.java), without a change to its code:
+//   - its files, settings and databases are kept apart from Lumen's and Limusic's;
+//   - "open the app" (its notifications, after restoring a backup) opens Aeri, and not Lumen;
+//   - its small JavaScript library has another file name: yt-dlp has one of the same name.
+buildscript { repositories { mavenCentral() }; dependencies { classpath 'org.ow2.asm:asm:9.9' } }
+
+def want = project.ext.expected
+def ROOM = 'io/github/fugaruy/lumen/Room', APP = 'io/github/fugaruy/lumen/RoomApp', CONTEXT = '(Landroid/content/Context;)'
+def PARTS = ['androidx/activity/ComponentActivity', 'android/app/Service', 'android/app/job/JobService', 'android/service/quicksettings/TileService',
+             'androidx/media3/session/MediaLibraryService', 'androidx/media3/exoplayer/offline/DownloadService']
+
+tasks.matching { it.name ==~ /compile(Release|Debug)Kotlin/ }.configureEach { t ->
+    t.doLast {
+        def done = [:].withDefault { 0 }
+        t.outputs.files.files.findAll { it.directory }.each { dir -> dir.eachFileRecurse(groovy.io.FileType.FILES) { f ->
+            if (!f.name.endsWith('.class')) return
+            def from = new ClassReader(f.bytes), was = from.superName, app = was == 'android/app/Application', part = was in PARTS, touched = app || part
+            def to = new ClassWriter(0)
+            from.accept(new ClassVisitor(Opcodes.ASM9, to) {
+                void visit(int v, int a, String n, String s, String sup, String[] i) { super.visit(v, a, n, s, app ? APP : sup, i) }
+                MethodVisitor visitMethod(int a, String n, String d, String s, String[] e) {
+                    if (part && n == 'attachBaseContext') throw new GradleException("${from.className} has an attachBaseContext now")
+                    return new MethodVisitor(Opcodes.ASM9, super.visitMethod(a, n, d, s, e)) {
+                        void visitMethodInsn(int op, String o, String m, String md, boolean itf) {
+                            if (app && op == Opcodes.INVOKESPECIAL && o == was) super.visitMethodInsn(op, APP, m, md, itf)
+                            else if (m == 'getLaunchIntentForPackage' && o == 'android/content/pm/PackageManager') {
+                                super.visitMethodInsn(Opcodes.INVOKESTATIC, ROOM, 'launch', '(Landroid/content/pm/PackageManager;Ljava/lang/String;)Landroid/content/Intent;', false)
+                                touched = true; done['launch']++
+                            } else super.visitMethodInsn(op, o, m, md, itf)
+                        }
+                        void visitLdcInsn(Object x) {
+                            if (x == 'qjs' && from.className.endsWith('/solver/QuickJs')) { x = 'aeriqjs'; touched = true; done['library']++ }
+                            super.visitLdcInsn(x)
+                        }
+                    }
+                }
+                void visitEnd() {
+                    if (part) {
+                        def m = super.visitMethod(Opcodes.ACC_PROTECTED, 'attachBaseContext', CONTEXT + 'V', null, null)
+                        m.visitCode()
+                        m.visitVarInsn(Opcodes.ALOAD, 0); m.visitVarInsn(Opcodes.ALOAD, 1)
+                        m.visitMethodInsn(Opcodes.INVOKESTATIC, ROOM, 'of', CONTEXT + 'Landroid/content/Context;', false)
+                        m.visitMethodInsn(Opcodes.INVOKESPECIAL, was, 'attachBaseContext', CONTEXT + 'V', false)
+                        m.visitInsn(Opcodes.RETURN); m.visitMaxs(2, 2); m.visitEnd()
+                    }
+                    super.visitEnd()
+                }
+            }, 0)
+            if (app) done['app']++
+            if (part) done['part']++
+            if (touched) f.bytes = to.toByteArray()
+        } }
+        println "${project.path}: a room of its own $done"
+        // A newer Aeri that is made differently has to be looked at first.
+        if (new HashMap(done) != want) throw new GradleException("${project.path}: expected $want, found $done")
+    }
+}

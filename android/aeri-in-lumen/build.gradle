@@ -1,0 +1,41 @@
+// What Aeri's own app module (aeri/app) does, as a part of Lumen. The code and pictures are read from there.
+plugins {
+    alias(libs.plugins.android.library)
+    alias(libs.plugins.compose.compiler)
+}
+def version = (file('../aeri/app/build.gradle.kts').text =~ /val appVersion = "([^"]+)"/)[0][1]
+android {
+    namespace = 'io.github.grapedjuice.ytmrs'
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
+    defaultConfig {
+        minSdk = 26
+        buildConfigField 'String', 'VERSION_NAME', "\"$version\""
+        // (Last.fm and its maker's lyrics service need keys of Aeri's own)
+        for (k in ['LASTFM_MASKED', 'LASTFM_PAD', 'LYRICS_KEY_MASKED', 'LYRICS_KEY_PAD']) buildConfigField 'String', k, '""'
+        buildConfigField 'boolean', 'RELEASE_WORKFLOW', 'false'
+    }
+    buildFeatures { compose = true; buildConfig = true }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    sourceSets.main {
+        root = '../aeri/app/src/main'
+        manifest.srcFile 'src/main/AndroidManifest.xml'
+        assets.directories.add('build/assets') // (its licences: prepare.sh)
+    }
+    lint { abortOnError = false; checkReleaseBuilds = false }
+}
+dependencies {
+    implementation project(':aeri:player')
+    implementation project(':aeri:innertube')
+    implementation aeri.androidx.core.ktx
+    implementation aeri.androidx.activity.compose
+    // Both apps draw with the same Compose: Limusic's versions, it only works with those.
+    implementation libs.compose.ui
+    implementation libs.foundation
+    implementation libs.compose.material3.lib
+    implementation aeri.material.color.utilities
+    implementation aeri.coil.compose
+    implementation aeri.coil.network.okhttp
+    implementation aeri.backdrop
+}
+ext.expected = [app: 1, part: 5]
+apply from: 'room.gradle'

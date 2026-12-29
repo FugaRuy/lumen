@@ -1,0 +1,23 @@
+// aeri/solver, as in its own build.gradle.kts
+plugins { alias(libs.plugins.android.library) }
+android {
+    namespace = 'io.github.grapedjuice.ytmrs.solver'
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
+    ndkVersion = '27.3.13750724'
+    defaultConfig {
+        minSdk = 26
+        consumerProguardFiles '../../aeri/solver/consumer-rules.pro'
+        ndk { abiFilters.addAll(['arm64-v8a', 'x86_64']) }
+    }
+    externalNativeBuild { ndkBuild { path = file('Android.mk') } }
+    buildFeatures { buildConfig = true }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    sourceSets.main { root = '../../aeri/solver/src/main'; manifest.srcFile '../empty.xml' }
+    lint { abortOnError = false; checkReleaseBuilds = false }
+}
+dependencies {
+    api project(':aeri:innertube')
+    implementation aeri.kotlinx.coroutines.core
+}
+ext.expected = [library: 1]
+apply from: '../room.gradle'

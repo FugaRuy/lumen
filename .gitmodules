@@ -1,3 +1,6 @@
 [submodule "android/limusic"]
 	path = android/limusic
 	url = https://github.com/SimoHypers/limusic-android
+[submodule "android/aeri"]
+	path = android/aeri
+	url = https://github.com/grapedjuice/aeri-mobile.git

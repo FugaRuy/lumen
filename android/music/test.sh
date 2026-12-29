@@ -30,4 +30,22 @@ timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 3 ; shot m4-back
 timeout 30 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -3
 timeout 60 adb shell am start -W -a android.intent.action.VIEW -d "limusic://watch?v=dQw4w9WgXcQ" $PKG ; sleep 25 ; shot m5-song ; words
 timeout 30 adb shell dumpsys media_session | grep -E "package=|state=|metadata" | head -12
+
+# Aeri, the same way. It has its things to itself: none of its files between Lumen's or Limusic's.
+timeout 30 adb shell input keyevent KEYCODE_HOME ; timeout 30 adb logcat -c
+timeout 60 adb shell am start -W -n $PKG/io.github.grapedjuice.ytmrs.MainActivity
+sleep 25 ; shot a1-first ; words
+timeout 30 adb shell pidof $PKG:aeri >/dev/null && ok "Aeri runs in a process of its own" || fail "Aeri isn't running"
+timeout 30 adb logcat -d -b crash | tail -60
+timeout 30 adb logcat -d | grep -E "AndroidRuntime|FATAL|NoSuch|NoClassDef|AbstractMethod|Aeri|ytmrs|UnsatisfiedLink" | grep -vE "Zygote|chatty|ModernMedia|SliceData" | tail -40 | cut -c1-300
+timeout 60 adb shell am start -W -a android.intent.action.VIEW -d "https://music.youtube.com/watch?v=dQw4w9WgXcQ" -n $PKG/io.github.grapedjuice.ytmrs.MainActivity ; sleep 30 ; shot a2-song ; words
+timeout 30 adb shell dumpsys media_session | grep -E "package=|state=PlaybackState|description=" | head -12 | cut -c1-200
+timeout 30 adb shell dumpsys notification --noredact | grep -A3 -E "NotificationRecord.*$PKG" | cut -c1-200 | head -20
+timeout 30 adb root >/dev/null 2>&1 ; sleep 5
+echo "-- files" ; timeout 30 adb shell "cd /data/data/$PKG && ls . aeri aeri/* shared_prefs databases files cache 2>/dev/null" | head -120
+timeout 30 adb shell pidof $PKG >/dev/null && warn "Lumen's own process runs as well"
+# Play on a headset with nothing running: no crash with two players in one app.
+timeout 30 adb shell am force-stop $PKG ; timeout 30 adb logcat -c ; timeout 30 adb shell input keyevent KEYCODE_MEDIA_PLAY ; sleep 6
+timeout 30 adb shell am broadcast -a android.intent.action.MEDIA_BUTTON -n $PKG/io.github.fugaruy.lumen.HeadsetButtons | tail -1
+timeout 30 adb logcat -d -b crash | tail -20
 [ $BAD = 0 ] && echo "ALL GOOD" ; exit $BAD

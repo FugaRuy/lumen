@@ -4,6 +4,10 @@
 # Lumen's own: its Rust side calls this by name.
 -keep class io.github.fugaruy.** { *; }
 
+# Limusic and Aeri: Parts.java starts them by their names.
+-keep class com.simohypers.limusic.LimusicApplication { *; }
+-keep class io.github.grapedjuice.ytmrs.YtmApp { *; }
+
 # What Mihon's sources use without bringing it along (the same list as in sources/build.gradle; Mihon keeps these too).
 -keep class eu.kanade.** { *; }
 -keep class tachiyomi.** { *; }

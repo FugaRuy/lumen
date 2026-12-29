@@ -1,0 +1,13 @@
+diff --git a/innertube/src/main/kotlin/io/github/grapedjuice/ytmrs/innertube/LyricsStream.kt b/innertube/src/main/kotlin/io/github/grapedjuice/ytmrs/innertube/LyricsStream.kt
+index 7d2386c..fe16f56 100644
+--- a/innertube/src/main/kotlin/io/github/grapedjuice/ytmrs/innertube/LyricsStream.kt
++++ b/innertube/src/main/kotlin/io/github/grapedjuice/ytmrs/innertube/LyricsStream.kt
+@@ -178,6 +178,8 @@ class LyricsProxy(
+ 
+     /** The song's lyrics; nothing, and not clean, when the proxy cannot answer. Throws when it refuses the request. */
+     suspend fun fetch(q: LyricsQuery): Got {
++        // (Lumen: this service is for Aeri's own releases, its maker says, so it's only asked with a key of his)
++        if (access == null) return Got(emptyList(), true)
+         val none = Got(emptyList(), false)
+         if (keyRefused || clock() < quietUntil) return none
+         val form = FormBody.Builder().apply { for ((k, v) in LyricsStream.form(q)) add(k, v) }.build()

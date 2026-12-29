@@ -1,0 +1,29 @@
+// aeri/player, as in its own build.gradle.kts
+plugins { alias(libs.plugins.android.library) }
+android {
+    namespace = 'io.github.grapedjuice.ytmrs.player'
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
+    defaultConfig { minSdk = 26 }
+    buildFeatures { buildConfig = true }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    sourceSets.main { root = '../../aeri/player/src/main'; manifest.srcFile '../empty.xml' }
+    lint { abortOnError = false; checkReleaseBuilds = false }
+}
+dependencies {
+    api project(':aeri:innertube')
+    api project(':aeri:jam')
+    api project(':aeri:link')
+    api project(':aeri:cast')
+    implementation project(':aeri:solver')
+    api aeri.media3.session
+    implementation aeri.media3.exoplayer
+    implementation aeri.media3.datasource.okhttp
+    implementation aeri.media3.exoplayer.dash
+    implementation aeri.media3.exoplayer.hls
+    implementation aeri.okhttp
+    implementation aeri.androidx.core.ktx
+    implementation aeri.kotlinx.coroutines.core
+    constraints { api aeri.guava }
+}
+ext.expected = [part: 6, launch: 7]
+apply from: '../room.gradle'

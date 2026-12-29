@@ -272,13 +272,15 @@ public final class Sys {
             l.put(c.packageName, String.valueOf(c.applicationInfo.loadLabel(p)).replaceAll("\\s+", " "));
         }
         StringBuilder s = new StringBuilder();
+        if (Build.VERSION.SDK_INT >= 28) s.append("limusic\tLimusic\naeri\tAeri\n"); // (those two are in Lumen itself: android/music, android/aeri-in-lumen)
         for (java.util.Map.Entry<String, String> e : l.entrySet()) s.append(e.getKey()).append('\t').append(e.getValue()).append('\n');
         return s.toString();
     }
     /** Opens another app, as from the home screen. 0: it isn't there. */
     public static float openApp(Activity a, String id) {
-        // (Limusic is in Lumen itself: android/music)
-        Intent i = id.equals("limusic") ? new Intent().setClassName(a, "com.simohypers.limusic.MainActivity") : a.getPackageManager().getLaunchIntentForPackage(id);
+        String here = id.equals("limusic") ? "com.simohypers.limusic.MainActivity" : id.equals("aeri") ? Room.MAIN : null;
+        if (here != null) HeadsetButtons.opened(a, id);
+        Intent i = here != null ? new Intent().setClassName(a, here) : a.getPackageManager().getLaunchIntentForPackage(id);
         if (i == null) return 0f;
         try { a.startActivity(i); return 1f; } catch (android.content.ActivityNotFoundException | SecurityException e) { return 0f; }
     }

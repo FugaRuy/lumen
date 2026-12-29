@@ -367,7 +367,7 @@ jobs:
           df -h / | tail -1
       - uses: actions/checkout@v4
         with:
-          submodules: true # (Limusic: android/music)
+          submodules: true # (Limusic and Aeri)
       - uses: Swatinem/rust-cache@v2
         with:
           key: android
@@ -379,8 +379,8 @@ jobs:
         with:
           gradle-version: "9.8.1" # (as Limusic is built)
 
-      - name: Limusic, from its own repository
-        run: bash android/music/prepare.sh
+      - name: Limusic and Aeri, from their own repositories
+        run: bash android/music/prepare.sh && bash android/aeri-in-lumen/prepare.sh
 
       - name: mpv for Android (libmpv-android 1.0.0 from Maven Central, checked)
         run: |

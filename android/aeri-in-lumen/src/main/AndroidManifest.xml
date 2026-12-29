@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Aeri inside Lumen. What it needs of its own manifests (../aeri/app and ../aeri/player), without what would make it an app next to Lumen:
+     no icon of its own on the home screen, no YouTube and share links (those are Lumen's). app/build.gradle puts all of this in a process of
+     its own, ":aeri". -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Recognizing the song around the phone: asked for the first time you use that. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Its weekly backup and daily look for new songs stay set up when the phone restarts. Nothing starts at boot. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Aeri on a computer in the same network, and speakers. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+
+    <queries>
+        <package android:name="com.google.android.projection.gearhead" />
+        <package android:name="com.google.android.googlequicksearchbox" />
+        <package android:name="com.google.android.carassistant" />
+    </queries>
+
+    <application>
+        <!-- (in Lumen's own window: Back brings you back to Lumen) -->
+        <activity
+            android:name="io.github.grapedjuice.ytmrs.MainActivity"
+            android:exported="true"
+            android:label="Aeri"
+            android:theme="@style/Theme.Aeri"
+            android:enableOnBackInvokedCallback="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize"
+            tools:ignore="LockedOrientationActivity,DiscouragedApi">
+            <!-- A jam link. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="aeri" />
+                <data android:host="jam" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="aerimusic.app" android:pathPrefix="/jam" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name="io.github.grapedjuice.ytmrs.SignInActivity"
+            android:exported="false"
+            android:label="Aeri"
+            android:theme="@style/Theme.Aeri"
+            android:enableOnBackInvokedCallback="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name="io.github.grapedjuice.ytmrs.LyricsActivity"
+            android:exported="false"
+            android:label="Aeri"
+            android:theme="@style/Theme.Aeri"
+            android:enableOnBackInvokedCallback="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:screenOrientation="sensorLandscape"
+            tools:ignore="DiscouragedApi" />
+        <provider
+            android:name="io.github.grapedjuice.ytmrs.CoverProvider"
+            android:authorities="${applicationId}.covers"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
+
+        <receiver android:name="io.github.grapedjuice.ytmrs.widget.StripWidget" android:exported="false" android:label="@string/widget_strip">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_strip" />
+        </receiver>
+        <receiver android:name="io.github.grapedjuice.ytmrs.widget.CardWidget" android:exported="false" android:label="@string/widget_card">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_card" />
+        </receiver>
+        <receiver android:name="io.github.grapedjuice.ytmrs.widget.WidgetCommands" android:exported="false" />
+        <service
+            android:name="io.github.grapedjuice.ytmrs.widget.PlayTile"
+            android:exported="true"
+            android:icon="@drawable/ic_playback"
+            android:label="Aeri"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
+        <service
+            android:name="io.github.grapedjuice.ytmrs.widget.RecognizeTile"
+            android:exported="true"
+            android:icon="@drawable/ic_recognize"
+            android:label="@string/recognize"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+
+        <!-- ../aeri/player. (Its receiver for headset buttons: app/src/main/java/.../HeadsetButtons.java) -->
+        <service android:name="io.github.grapedjuice.ytmrs.player.PlaybackService" android:exported="true" android:label="Aeri" android:foregroundServiceType="mediaPlayback" tools:ignore="ExportedService">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
+                <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+        <service android:name="io.github.grapedjuice.ytmrs.player.DownloadsService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <receiver android:name="io.github.grapedjuice.ytmrs.player.CancelDownloads" android:exported="false" />
+        <service android:name="io.github.grapedjuice.ytmrs.player.UploadsService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <receiver android:name="io.github.grapedjuice.ytmrs.player.CancelUploads" android:exported="false" />
+        <service android:name="io.github.grapedjuice.ytmrs.player.UpdateJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name="io.github.grapedjuice.ytmrs.player.BackupJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name="io.github.grapedjuice.ytmrs.player.releases.ReleaseJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver android:name="io.github.grapedjuice.ytmrs.player.UpdateResult" android:exported="false" />
+    </application>
+</manifest>

@@ -55,8 +55,8 @@ android {
     }
 }
 
-/** Everything that isn't Lumen's own runs in a process of its own, ":music": Limusic and what it brings along (WorkManager, its
- *  player, its widget, ...). So none of it starts with Lumen, and when it stops working Lumen goes on. */
+/** Everything that isn't Lumen's own runs in a process of its own: Aeri in ":aeri", Limusic and what it brings along (WorkManager, its
+ *  player, its widget, ...) in ":music". So none of it starts with Lumen, and when one stops working the rest goes on. */
 abstract class MusicApart extends DefaultTask {
     @InputFile abstract RegularFileProperty getFrom()
     @OutputFile abstract RegularFileProperty getTo()
@@ -69,11 +69,12 @@ abstract class MusicApart extends DefaultTask {
             for (int i = 0; i < l.length; i++) {
                 def name = l.item(i).getAttributeNS(ns, 'name')
                 if (name.startsWith('io.github.fugaruy.lumen.') || name.startsWith('android.app.')) continue
-                l.item(i).setAttributeNS(ns, 'android:process', ':music'); apart << name
+                def place = name.startsWith('io.github.grapedjuice.') ? ':aeri' : ':music'
+                l.item(i).setAttributeNS(ns, 'android:process', place); apart << "$place $name"
             }
         }
-        if (!apart.any { it.endsWith('.limusic.MainActivity') }) throw new GradleException("Limusic isn't in the manifest")
-        println "In :music: ${apart.join(', ')}"
+        for (a in [':music com.simohypers.limusic.MainActivity', ':aeri io.github.grapedjuice.ytmrs.MainActivity']) if (!apart.contains(a)) throw new GradleException("Not in the manifest: $a")
+        println "Apart: ${apart.sort().join(', ')}"
         to.get().asFile.withOutputStream { javax.xml.transform.TransformerFactory.newInstance().newTransformer().transform(new javax.xml.transform.dom.DOMSource(doc), new javax.xml.transform.stream.StreamResult(it)) }
     }
 }
@@ -88,6 +89,8 @@ dependencies {
     coreLibraryDesugaring libs.desugaring
     // The Music button opens Limusic (music/README.md). It runs on its own; Lumen only starts it.
     implementation project(':music')
+    implementation project(':aeri') // (aeri-in-lumen/README.md)
+    implementation libs.core.ktx
     // What runs the sources made for Mihon. Everything else of Lumen itself is Rust.
     implementation project(':sources')
 }
