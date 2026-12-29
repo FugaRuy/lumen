@@ -1,0 +1,74 @@
+import org.objectweb.asm.*
+
+// Nuvio is built by its own build, as it is (build.sh). This is told to Gradle along with it, and changes no file of Nuvio's:
+//   - its name for Android is Lumen's, its pictures and texts have numbers of their own (0x7e…, Lumen's are 0x7f…), so both can be in one app;
+//   - its files, settings and databases are kept apart from Lumen's (NuvioRoom);
+//   - the little pictures in its notifications go along as pictures: Android would look for their number in Lumen;
+//   - the work it does in the background has a service of its own (work.py), Limusic has the same library.
+initscript { repositories { mavenCentral() }; dependencies { classpath 'org.ow2.asm:asm:9.9' } }
+
+def here = new File(System.getenv('NUVIO_IN_LUMEN'))
+def ROOM = 'io/github/fugaruy/lumen/NuvioRoom', APP = 'io/github/fugaruy/lumen/NuvioApp', CONTEXT = '(Landroid/content/Context;)'
+def PARTS = ['androidx/appcompat/app/AppCompatActivity', 'androidx/activity/ComponentActivity', 'android/app/Activity', 'android/app/Service', 'android/app/job/JobService', 'androidx/media3/session/MediaSessionService']
+
+settingsEvaluated { s -> s.dependencyResolutionManagement.repositories.maven { it.url = new File(here, 'build/maven').toURI(); it.content { c -> c.includeGroup('androidx.work') } } }
+
+allprojects { p ->
+    p.configurations.configureEach { c -> c.resolutionStrategy.eachDependency { d -> if (d.requested.group == 'androidx.work' && d.requested.name == 'work-runtime') d.useVersion(System.getenv('NUVIO_WORK') ?: d.requested.version) } }
+    p.plugins.withId('com.android.application') {
+        p.extensions.getByName('androidComponents').finalizeDsl { a ->
+            a.defaultConfig.applicationId = 'io.github.fugaruy.lumenapp'
+            a.androidResources.additionalParameters.addAll(['--package-id', '0x7e', '--allow-reserved-package-id'])
+            a.packaging.jniLibs.useLegacyPackaging = false
+            a.splits.abi.reset(); a.splits.abi.include('arm64-v8a', 'x86_64')
+            a.sourceSets.getByName('main').java.srcDir(new File(here, 'java'))
+            a.buildTypes.getByName('release') { b -> b.proguardFiles(new File(here, 'keep.pro')); b.ndk.debugSymbolLevel = 'NONE' }
+            a.lint.checkReleaseBuilds = false
+        }
+        p.dependencies.add('implementation', 'androidx.work:work-runtime-ktx:' + System.getenv('NUVIO_WORK_KTX'))
+        p.dependencies.add('implementation', 'androidx.startup:startup-runtime:1.2.0')
+    }
+    // Its compiled classes get their own room.
+    p.tasks.matching { it.name ==~ /compile.*(AndroidMain|ReleaseKotlin|KotlinAndroid)/ && it.class.name.contains('KotlinCompile') }.configureEach { t ->
+        t.doLast {
+            def done = [:].withDefault { 0 }
+            t.destinationDirectory.get().asFile.eachFileRecurse(groovy.io.FileType.FILES) { f ->
+                if (!f.name.endsWith('.class')) return
+                def from = new ClassReader(f.bytes), was = from.superName, app = was == 'android/app/Application', part = was in PARTS, touched = app || part
+                def to = new ClassWriter(0)
+                from.accept(new ClassVisitor(Opcodes.ASM9, to) {
+                    void visit(int v, int a, String n, String s, String sup, String[] i) { super.visit(v, a, n, s, app ? APP : sup, i) }
+                    MethodVisitor visitMethod(int a, String n, String d, String s, String[] e) {
+                        if (part && n == 'attachBaseContext') throw new GradleException("${from.className} has an attachBaseContext now")
+                        return new MethodVisitor(Opcodes.ASM9, super.visitMethod(a, n, d, s, e)) {
+                            void visitMethodInsn(int op, String o, String m, String md, boolean itf) {
+                                if (app && op == Opcodes.INVOKESPECIAL && o == was) { super.visitMethodInsn(op, APP, m, md, itf); return }
+                                def instead = null
+                                if (m == 'getLaunchIntentForPackage' && o == 'android/content/pm/PackageManager') instead = ['launch', '(Landroid/content/pm/PackageManager;Ljava/lang/String;)Landroid/content/Intent;']
+                                if (m == 'setSmallIcon' && md == '(I)Landroidx/core/app/NotificationCompat$Builder;') instead = ['icon', '(Landroidx/core/app/NotificationCompat$Builder;I)Landroidx/core/app/NotificationCompat$Builder;']
+                                if (m == 'createWithResource' && o == 'android/graphics/drawable/Icon' && md.startsWith(CONTEXT[0..-2] + 'I)')) instead = ['icon', md]
+                                if (instead == null) super.visitMethodInsn(op, o, m, md, itf)
+                                else { super.visitMethodInsn(Opcodes.INVOKESTATIC, ROOM, instead[0], instead[1], false); touched = true; done[m]++ }
+                            }
+                        }
+                    }
+                    void visitEnd() {
+                        if (part) {
+                            def m = super.visitMethod(Opcodes.ACC_PROTECTED, 'attachBaseContext', CONTEXT + 'V', null, null)
+                            m.visitCode()
+                            m.visitVarInsn(Opcodes.ALOAD, 0); m.visitVarInsn(Opcodes.ALOAD, 1)
+                            m.visitMethodInsn(Opcodes.INVOKESTATIC, ROOM, 'of', CONTEXT + 'Landroid/content/Context;', false)
+                            m.visitMethodInsn(Opcodes.INVOKESPECIAL, was, 'attachBaseContext', CONTEXT + 'V', false)
+                            m.visitInsn(Opcodes.RETURN); m.visitMaxs(2, 2); m.visitEnd()
+                        }
+                        super.visitEnd()
+                    }
+                }, 0)
+                if (app) done['app']++
+                if (part) { done['part']++; println "   ${from.className}" }
+                if (touched) f.bytes = to.toByteArray()
+            }
+            println "NUVIO ${p.path} ${t.name}: a room of its own $done"
+        }
+    }
+}
