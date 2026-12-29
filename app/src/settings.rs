@@ -180,7 +180,7 @@ thread_local! {
 const ALSO: &[(&str, &str)] = &[
     ("oled", "dark mode night theme amoled"), ("tab_colours", "theme colors"), ("cover_colours", "theme colors"), ("size", "font letters bigger smaller zoom"),
     ("wifi_only", "4g 5g cellular roaming"), ("mobile_quality", "4g 5g cellular resolution data saver"), ("pref_quality", "resolution hd 4k uhd"), ("dl_limit_kb", "bandwidth"), ("rate_limit", "bandwidth"),
-    ("casting", "chromecast airplay tv screen mirror"), ("output_button", "bluetooth"), ("music_app", "other app player default replace open"), ("small_window", "picture in picture pip popup background"), ("yt_small", "picture in picture pip mini player background"),
+    ("casting", "chromecast airplay tv screen mirror"), ("output_button", "bluetooth"), ("page:apps", "tabs stremio nuvio limusic aeri other app default replace open choose bottom bar"), ("small_window", "picture in picture pip popup background"), ("yt_small", "picture in picture pip mini player background"),
     ("sponsorblock", "ads advertisements"), ("yt-account", "login log in sign in google password"), ("skip_parts", "opening outro credits recap"), ("black_bars", "zoom fill crop letterbox"),
     ("sub_lang_1", "subtitles captions cc"), ("sub_lang_2", "subtitles captions cc"), ("auto_subs", "captions cc opensubtitles"), ("subtitles", "captions cc"), ("decoding", "hardware lag stutter battery hot"), ("ahead", "buffer cache"), ("cache_on_play", "cache offline"),
     ("watched_at", "seen finished"), ("concurrency", "parallel simultaneous"), ("lines", "faster speed slow connections threads segments download manager idm multi buffering"), ("night_only", "schedule time charger"), ("delete_watched_days", "clean storage space free"), ("streamed_days", "clean storage space free torrent cache streamed"), ("spare_battery", "power charger energy"), ("delete_read_days", "clean storage space free manga"),
@@ -250,6 +250,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             if let Some(u) = crate::welcome::newer() { v.push(SetRow { icon: ic.get_new_releases_fill(), ..r("page:update", "big", "A new Lumen is ready", &u) }); }
             v.push(SetRow { icon: ic.get_add(), ..r("connect", "big", "Add a source", "Paste any link: add-ons, manga stores, book catalogs, sites, feeds") });
             if let Some(e) = engine() { v.push(page("tester", ic.get_monitor_heart_fill(), "My sources", &crate::tester::short(&e.app))); }
+            v.push(page("apps", ic.get_apps(), "Apps in the tabs", &crate::hub::short()));
             v.push(tiles("Movies and shows", vec![
                 page("playback", ic.get_play_arrow_fill(), "Playback", &format!("Autoplay {}, loads {} ahead", on("autoplay_next"), l["ahead"].as_str().unwrap_or(crate::player::AHEAD[1].0).replace("minutes", "min").replace("minute", "min"))),
                 page("sources", ic.get_hd_fill(), "Quality", &format!("{}, dual audio {}", label(QUALITY, &quality), on("prefer_dual"))),
@@ -371,16 +372,6 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             "YouTube"
         }
         "music" => {
-            let apps = crate::outside::apps();
-            let out = crate::outside::chosen().map(|a| a.1);
-            if apps.is_empty() && out.is_none() { v.push(info("The Music button", "Opens Lumen's own music. With another music app on your phone you can choose that one here.")); }
-            else {
-                let mut l = vec![crate::outside::OWN.to_string()]; l.extend(apps.into_iter().map(|a| a.1));
-                let now = out.unwrap_or(crate::outside::OWN.into());
-                if !l.contains(&now) { l.push(now.clone()); }
-                v.push(choice_row("music_app", "The Music button opens", "Limusic and Aeri are in Lumen, each with its own library and sign-in. Hold the button to see them all. Other music apps on your phone can be chosen too.", &now, &l));
-                if crate::outside::have() { v.push(info(crate::outside::KEEP.0, crate::outside::KEEP.1)); v.push(info(crate::outside::MAKER.0, crate::outside::MAKER.1)); v.push(header("Lumen's own music")); }
-            }
             let opts = labels(MUSIC);
             v.push(choice("music_format", "Song format", "For downloaded songs", label(MUSIC, &st("music_format")), &opts.iter().map(String::as_str).collect::<Vec<_>>()));
             v.push(header("While it plays"));
@@ -453,6 +444,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
         "news" => { crate::news::list(ic, &mut v); "What's new" }
         "update" => { crate::welcome::update_rows(&mut v); "New version" }
         "private" => { crate::space::rows(&mut v); "Private space" }
+        "apps" => { v.extend(crate::hub::rows()); "Apps in the tabs" }
         "backup" if crate::space::inside() => { v.push(info("This space goes along by itself", "In the backup you make in the normal Lumen, locked with your code. Files you downloaded don't.")); "Backup" }
         "backup" => {
             v.push(action("backup-now", "Back up now", &format!("Saved in Downloads → Lumen on this phone{}", l["last_backup"].as_i64().map(|t| format!(". Last one: {}", lumen::clock::day(t))).unwrap_or_default()), "Back up", false));
@@ -466,7 +458,7 @@ fn build(at: &str, s: &Value, addons: &Value, track: &Value, info_v: &Value, ext
             if engine().is_some_and(|e| lumen::news::write_opml(&e.app).is_some()) { v.push(action("podcasts-out", "Podcasts for another app", "A file with the podcasts you follow (OPML). Other podcast apps read it", "Save", false)); }
             v.push(header("What's in it"));
             v.push(info("Library, progress, history, playlists, sources and settings", "And covers you chose yourself. Not what you downloaded: that can be downloaded again. You sign in to YouTube, Trakt, AniList and MyAnimeList again."));
-            if crate::outside::have() { v.push(info(crate::outside::KEEP.0, crate::outside::KEEP.1)); }
+            if crate::hub::have() { v.push(info(crate::hub::KEEP.0, crate::hub::KEEP.1)); }
             let (n, bytes, left) = extra["books"].as_array().map(|a| (a[0].as_u64().unwrap_or(0), a[1].as_u64().unwrap_or(0), a[2].as_u64().unwrap_or(0))).unwrap_or_default();
             if n > 0 { v.push(info("Books and comics you added yourself", &format!("{n} {}, {}{}", if n == 1 { "file" } else { "files" }, lumen::measure::size(bytes), match left { 0 => String::new(), 1 => ". 1 bigger one doesn't fit: keep that yourself".into(), l => format!(". {l} bigger ones don't fit: keep those yourself") }))); }
             v.push(info("Keep the file to yourself", "It shows what you watch and read, and add-on links can hold private keys."));
@@ -564,6 +556,7 @@ pub fn wire(ui: &AppWindow) {
         }
         ui.global::<SettingsState>().set_open(false);
         ui.invoke_focus_keys();
+        crate::hub::settled(&ui);
         if ui.get_tab() == crate::TAB_SETTINGS { show(&ui); } // the tab underneath showed that page too
     });
     let w = ui.as_weak();
@@ -590,6 +583,7 @@ pub fn wire(ui: &AppWindow) {
             load(&ui);
             return;
         }
+        if k.starts_with("hub:") { crate::hub::tick(&ui, &k, on); reload(ui.as_weak()); return; }
         if k.starts_with("manga-") { crate::manga::set_switch(&ui, &k, on); return; }
         if k.starts_with("xpref:") { crate::stores::set_pref(&ui, &k, json!(on)); return; }
         if let Some(i) = k.strip_prefix("xmany:").and_then(|i| i.parse().ok()) { crate::stores::many_set(&ui, i, on); return; }
@@ -651,7 +645,6 @@ pub fn wire(ui: &AppWindow) {
             reload(w.clone());
             return;
         }
-        if k == "music_app" { crate::outside::choose(&ui, &val); reload(w.clone()); return; }
         if k.starts_with("manga-") && !matches!(k.as_str(), "manga-done") { crate::manga::set_text(&ui, &k, val); return; }
         change(&ui, move |s| {
             match k.as_str() {
@@ -733,6 +726,7 @@ pub fn wire(ui: &AppWindow) {
             }
             "problem-copy" => { if let Some(p) = problem() { crate::jvm::set_clipboard(&p); crate::toast(w, "Copied. Paste it in the chat with Claude.".into()); } }
             "yt-account" => crate::account::manage(&ui),
+            k if k.starts_with("hub-add:") => crate::hub::add(&ui, k),
             "yt-test" => {
                 ui.global::<SettingsState>().set_busy(true);
                 crate::rt().spawn(async move {

@@ -159,14 +159,20 @@ tap() { timeout 30 adb shell input touchscreen swipe $1 $2 $1 $2 90; }
 timeout 30 adb shell am force-stop $PKG
 timeout 60 adb shell am start -W -n $MAIN >/dev/null || fail "restart"
 sleep 10
-# The bottom bar: Music, YouTube, Watch, Read, Settings.
-tap $((W * 5 / 10)) $NAVY ; sleep 3
+# The bottom bar: YouTube, Watch, Read, Settings. What each opens is chosen on panels (app/src/hub.rs). To one of Lumen's own parts:
+# 0 music, 1 YouTube, 2 movies and shows, 3 reading, 4 settings.
+part() { timeout 60 adb shell "am start -W -n $MAIN -a news --es news '{\"to\":\"tab\",\"n\":$1}'" >/dev/null ; }
+bar() { tap $((W * (2 * $1 - 1) / 8)) $NAVY ; }
+shot 2-start
+bar 2 ; sleep 4 ; shot 2-watch-panels
+part 2 ; sleep 3
 shot 2-watch-library
-# Music is Limusic, a program of its own in Lumen (android/music). Holding the button shows Aeri (android/aeri-in-lumen) and Lumen's own music too.
+# YouTube Music and YouTube share a tab. Music is Limusic, a program of its own in Lumen (android/music); Aeri (android/aeri-in-lumen) is another.
 music() { timeout 60 adb shell "am start -W -n $MAIN -a news --es news '{\"to\":\"own-music\"}'" >/dev/null ; }
 top() { timeout 30 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -1 ; }
-tap $((W / 10)) $NAVY ; sleep 14 ; shot 3-limusic
-case "$(top)" in *limusic.MainActivity*) ok "the Music button opens Limusic" ;; *) fail "the Music button doesn't open Limusic: $(top)" ;; esac
+bar 1 ; sleep 4 ; shot 3-youtube-panels
+tap $((W / 4)) $((H / 4)) ; sleep 14 ; shot 3-limusic
+case "$(top)" in *limusic.MainActivity*) ok "the panel for YouTube Music opens Limusic" ;; *) fail "the panel for YouTube Music doesn't open Limusic: $(top)" ;; esac
 timeout 30 adb shell pidof $PKG:music >/dev/null && ok "Limusic runs in a process of its own" || fail "Limusic has no process of its own"
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 3 ; shot 3-back-from-limusic
 case "$(top)" in *LumenActivity*) ok "Back goes from Limusic to Lumen" ;; *) fail "Back from Limusic ends at: $(top)" ;; esac
@@ -175,16 +181,16 @@ playing() { timeout 30 adb shell dumpsys media_session | grep -E "state=Playback
 timeout 60 adb shell am start -W -a android.intent.action.VIEW -d "limusic://watch?v=dQw4w9WgXcQ" $PKG >/dev/null ; sleep 25 ; shot 3-limusic-song
 [ "$(playing)" = 1 ] && ok "a song plays in Limusic" || warn "no song plays in Limusic"
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 3
-timeout 30 adb shell input touchscreen swipe $((W / 10)) $NAVY $((W / 10)) $NAVY 900 ; sleep 3 ; shot 3-hold-music
-tap $((W / 2)) $((H - 180 * DPI / 160)) ; sleep 14 ; shot 3-aeri   # (four rows of 64 dp at the bottom: the second)
-case "$(top)" in *ytmrs.MainActivity*) ok "holding Music opens Aeri" ;; *) fail "holding Music doesn't open Aeri: $(top)" ;; esac
+timeout 30 adb shell input touchscreen swipe $((W / 8)) $NAVY $((W / 8)) $NAVY 900 ; sleep 3 ; shot 3-hold-youtube
+tap $((W / 2)) $((H - 244 * DPI / 160)) ; sleep 14 ; shot 3-aeri   # (at the bottom: four rows of 64 dp and one of 56; the second)
+case "$(top)" in *ytmrs.MainActivity*) ok "holding YouTube opens Aeri" ;; *) fail "holding YouTube doesn't open Aeri: $(top)" ;; esac
 timeout 30 adb shell pidof $PKG:aeri >/dev/null && ok "Aeri runs in a process of its own" || fail "Aeri has no process of its own"
 timeout 60 adb shell am start -W -a android.intent.action.VIEW -d "https://music.youtube.com/watch?v=dQw4w9WgXcQ" -n $PKG/io.github.grapedjuice.ytmrs.MainActivity >/dev/null ; sleep 25 ; shot 3-aeri-song
 [ "$(playing)" = 1 ] && ok "a song plays in Aeri, and only there" || warn "no song plays in Aeri (or one in Limusic as well)"
 for i in 1 2 3; do case "$(top)" in *LumenActivity*) break ;; esac ; timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 3 ; done
 case "$(top)" in *LumenActivity*) ok "Back goes from Aeri to Lumen" ;; *) fail "Back from Aeri ends at: $(top)" ;; esac
 music ; sleep 3 ; shot 3-music-tab
-tap $((W * 5 / 10)) $NAVY ; sleep 2
+part 2 ; sleep 2
 
 # Open the downloaded video in the native player.
 DP() { echo $(( $1 * DPI / 160 )); }
@@ -212,13 +218,13 @@ timeout 60 adb shell am start -W -n $MAIN >/dev/null
 sleep 3
 music ; sleep 6
 shot 7-music
-tap $((W * 7 / 10)) $NAVY ; sleep 3
+bar 3 ; sleep 3   # (only Lumen's own reader is in this tab: straight away)
 shot 8-read-manga
 # Downloads: the button at the top right of every tab
 tap $((W - $(DP 28))) $(DP 52) ; sleep 3
 shot 9-downloads
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
-tap $((W * 9 / 10)) $NAVY ; sleep 3
+bar 4 ; sleep 3
 shot 10-settings
 # Your own files: a video in Movies/Mine is found and added from where it is.
 timeout 30 adb shell mkdir -p /sdcard/Movies/Mine; ffmpeg -loglevel error -y -f lavfi -i testsrc=size=1280x720:rate=24 -f lavfi -i sine -t 100 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac /tmp/holiday.mp4 || fail "make the holiday video"
@@ -267,7 +273,7 @@ timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 1
 timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed while going through the tabs"
 
 # YouTube: the home feed, then the first video on its watch page (straight from YouTube, no yt-dlp).
-tap $((W * 3 / 10)) $NAVY ; sleep 10
+part 1 ; sleep 10
 shot 12-youtube-home
 tap $((W / 2)) $(DP 200) ; sleep 10
 shot 13-youtube-watch
@@ -287,7 +293,7 @@ curl -s -m 30 -X POST $B/api/ytm/taste -H 'content-type: application/json' -d '{
 curl -s -m 30 -X POST $B/api/ytm/taste -H 'content-type: application/json' -d '{"what":"like","value":"Rihanna"}' >/dev/null
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 2
-tap $((W * 9 / 10)) $NAVY ; sleep 2 ; music ; sleep 14
+bar 4 ; sleep 2 ; music ; sleep 14
 shot 29-music-mix
 # What Android was told about the song: its name, and buttons.
 MS=$(timeout 30 adb shell dumpsys media_session 2>/dev/null | grep -A40 "package=$PKG" | grep -E "state=PlaybackState|description=" | head -2 | cut -c1-200) ; echo "media session: $MS"
@@ -337,7 +343,7 @@ if command -v aria2c >/dev/null; then
   MPVLOG=/sdcard/Android/media/$PKG/mpv.log; timeout 30 adb shell setprop debug.lumen.mpvlog $MPVLOG
   timeout 30 adb shell am force-stop $PKG ; timeout 30 adb logcat -c
   timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 10
-  tap $((W * 5 / 10)) $NAVY ; sleep 3
+  part 2 ; sleep 3
   play "$I" ; sleep 12
   shot 18-movie
   picture 18-movie || fail "no picture in a 10-bit HEVC movie"
@@ -512,7 +518,7 @@ shot 17-whats-new
 # pretend that, so it's done here at the end.)
 if [ -s /tmp/hash ] && command -v aria2c >/dev/null; then
   timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
-  tap $((W * 5 / 10)) $NAVY ; sleep 3
+  part 2 ; sleep 3
   play "$I" ; sleep 12
   shot 22-movie-again
   if moving "before the headphones go"; then
@@ -598,7 +604,10 @@ YP=$(DP 118)
 tap $(DP 130) $YP ; sleep 4 ; shot 33-s24-songs
 tap $(DP 232) $YP ; sleep 6 ; shot 34-s24-playlists
 tap $(DP 336) $YP ; sleep 12 ; shot 35-s24-albums
-for t in 3:youtube 5:watch 7:read 9:settings; do tap $((W * ${t%%:*} / 10)) $NAVY ; sleep 9 ; shot 36-s24-${t#*:} ; done
+for t in 1:youtube 2:watch 3:read 4:settings; do part ${t%%:*} ; sleep 9 ; shot 36-s24-${t#*:} ; done
+for t in 1:youtube 2:watch; do bar ${t%%:*} ; sleep 6 ; shot 37-s24-panels-${t#*:} ; done
+settings apps ; sleep 3 ; shot 38-s24-apps
+timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 2
 timeout 30 adb shell "pidof $PKG" >/dev/null || fail "the app closed on the big screen"
 
 # Sources made for Mihon: a store by its link, a made-up source from it, browsing, reading, saving. And a PDF.

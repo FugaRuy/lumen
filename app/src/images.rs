@@ -25,6 +25,8 @@ impl std::ops::Deref for Rgba {
 impl Pixels {
     /// (not on the UI thread: this does copy)
     pub fn new(w: u32, h: u32, rgba: &[u8]) -> Self { Pixels { w, h, rgba: Rgba(slint::SharedPixelBuffer::clone_from_slice(rgba, w, h)) } }
+    /// Its colours, four bytes for each point.
+    pub fn pixels(&self) -> &[u8] { &self.rgba }
     pub fn to_image(&self) -> slint::Image { slint::Image::from_rgba8(self.rgba.0.clone()) }
     /// Cut out as a circle, for the label of a record.
     pub fn round(&self) -> Pixels {

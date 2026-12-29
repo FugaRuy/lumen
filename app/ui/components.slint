@@ -474,16 +474,8 @@ export struct NavDest {
 }
 
 /// One tab in the bar or the rail: pill 56×32, 24 dp icon, Label Medium.
-/// The Music button opens Limusic, Aeri or another music app of yours (app/src/outside.rs). Holding it shows them all, with Lumen's own music.
-export global MusicOut {
-    in-out property <bool> on;
-    in-out property <bool> more;    // (there's something to choose from)
-    callback open();
-    callback all();
-}
 component NavItem inherits Rectangle {
-    in property <bool> out;      // (a tap opens another app, holding it shows all there are)
-    callback kept();
+    callback kept();             // (holding it: straight to any of the apps in this tab)
     in property <NavDest> item;
     in property <TabInk> ink;
     in property <bool> active;
@@ -526,7 +518,7 @@ component NavItem inherits Rectangle {
     property <bool> held;
     // Held: the private space, when it isn't in Settings (or is).
     Timer { interval: 550ms; running: nta.pressed && !root.held && root.last && SpaceState.exists; triggered => { root.held = true; SpaceState.enter(); } }
-    Timer { interval: 550ms; running: nta.pressed && !root.held && root.out; triggered => { root.held = true; Touch.felt(); root.kept(); } }
+    Timer { interval: 550ms; running: nta.pressed && !root.held && !root.last; triggered => { root.held = true; Touch.felt(); root.kept(); } }
     nta := TouchArea {
         pointer-event(e) => { if e.kind == PointerEventKind.down { root.held = false; } }
         clicked => { if !root.held { root.picked(); } }
@@ -537,18 +529,19 @@ component NavItem inherits Rectangle {
 export component NavBar inherits Rectangle {
     in property <[NavDest]> items;
     in property <[TabInk]> inks;
-    in-out property <int> current;
+    in property <int> current;
     in property <length> bottom-inset;
-    callback reselected(int);
+    callback picked(int);
+    callback kept(int);
     height: (Room.short ? 46px : 64px) + bottom-inset;
     background: Theme.surface-container;
     HorizontalLayout {
         padding-bottom: root.bottom-inset;
         for item[i] in root.items: NavItem {
             horizontal-stretch: 1;
-            item: item; ink: root.inks[i]; active: root.current == i; last: i == 4; out: i == 0 && MusicOut.more;
-            kept => { MusicOut.all(); }
-            picked => { if i == 0 && MusicOut.on { MusicOut.open(); } else if root.current == i { root.reselected(i); } else { root.current = i; } }
+            item: item; ink: root.inks[i]; active: root.current == i; last: i == root.items.length - 1;
+            kept => { root.kept(i); }
+            picked => { root.picked(i); }
         }
     }
 }
@@ -556,11 +549,12 @@ export component NavBar inherits Rectangle {
 export component NavRail inherits Rectangle {
     in property <[NavDest]> items;
     in property <[TabInk]> inks;
-    in-out property <int> current;
+    in property <int> current;
     in property <length> left-inset;
     in property <length> top-inset;
     in property <length> bottom-inset;
-    callback reselected(int);
+    callback picked(int);
+    callback kept(int);
     width: (Room.squat ? 60px : 80px) + left-inset;
     background: Theme.surface-container;
     VerticalLayout {
@@ -569,9 +563,9 @@ export component NavRail inherits Rectangle {
         padding-bottom: root.bottom-inset;
         for item[i] in root.items: NavItem {
             vertical-stretch: 1;
-            item: item; ink: root.inks[i]; active: root.current == i; last: i == 4; out: i == 0 && MusicOut.more;
-            kept => { MusicOut.all(); }
-            picked => { if i == 0 && MusicOut.on { MusicOut.open(); } else if root.current == i { root.reselected(i); } else { root.current = i; } }
+            item: item; ink: root.inks[i]; active: root.current == i; last: i == root.items.length - 1;
+            kept => { root.kept(i); }
+            picked => { root.picked(i); }
         }
     }
 }

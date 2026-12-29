@@ -1,5 +1,6 @@
 // Lumen — the Android app's window: four tabs over a Material 3 navigation bar, edge to edge.
-import { Boxes, MusicOut } from "components.slint";
+import { Boxes } from "components.slint";
+import { HubTab, HubState, Door, Part } from "hub.slint";
 import { AlsoIn, Room, SpaceState, Dialog, AppKeys, Art, Glow, TabInk, Hero, HeroCard, Tops, Places, Scroller, Pull, Past, Net, NetLine, TextButton, Touch } from "components.slint";
 import { MenuState, MenuRow, MenuSheet } from "menu.slint";
 import { TrackState, TrackSvc, TrackHit, TrackSheet } from "track.slint";
@@ -33,7 +34,7 @@ import { MusicTab, MusicState, MusicPage, MusicPageScreen, Tile, MShelf, ListSta
 
 import { CastState, CastBar } from "cast.slint";
 import { PlayPanel } from "playpanel.slint";
-export { MusicOut, ExploreState, AlsoIn, TrackState, TrackSvc, TrackHit, Boxes, CastState, SpaceState, ClipState, StoryCard, PickState, PickCard, SongEdit, ReportState, WelcomeState, BackRow, MenuState, MenuRow, Touch, TestState, TestRow, TestStep, Tops, Places, Past, Net, ConnectState, StoreState, StoreItem, FilterState, FilterRow, CatalogState, CatRow, Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, PanelState, Piece, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block, Spot, TocRow, HitRow, Meaning, YtState, YtPage, YtWatch, Vid, Comment, AppKeys, Icons }
+export { HubState, Door, Part, ExploreState, AlsoIn, TrackState, TrackSvc, TrackHit, Boxes, CastState, SpaceState, ClipState, StoryCard, PickState, PickCard, SongEdit, ReportState, WelcomeState, BackRow, MenuState, MenuRow, Touch, TestState, TestRow, TestStep, Tops, Places, Past, Net, ConnectState, StoreState, StoreItem, FilterState, FilterRow, CatalogState, CatRow, Art, TabInk, HeroCard, AccountState, Acc, ExportState, ExportKind, Theme, Card, Shelf, PlayerState, PanelState, Piece, Track, DetailState, Episode, SrcItem, SearchState, GridState, DownloadsState, Job, StorageState, StoreRow, AddState, Pick, SettingsState, SetRow, MusicPage, Tile, MusicState, MShelf, ListState, NowState, MusicSearchState, SongMenu, Song, ReadState, PageState, BrowseState, BookSearchState, FindState, Row, ReaderState, PageImg, Block, Spot, TocRow, HitRow, Meaning, YtState, YtPage, YtWatch, Vid, Comment, AppKeys, Icons }
 
 component WatchTab inherits Rectangle {
     in property <[Shelf]> shelves;
@@ -130,7 +131,12 @@ export component AppWindow inherits Window {
     property <bool> tv-bar: CastState.on && !CastState.sound;
     property <bool> bar: root.tv-bar || PlayerState.small || (NowState.has && !NowState.full);
 
-    in-out property <int> tab: 0;
+    // 0 music · 1 YouTube · 2 watch · 3 read · 4 settings · 5, 6, 7: the panels of YouTube, Watch and Read (app/src/hub.rs)
+    in-out property <int> tab: 5;
+    property <int> at: root.tab == 4 ? 3 : root.tab == 3 || root.tab == 7 ? 2 : root.tab == 2 || root.tab == 6 ? 1 : 0;
+    /// A button of the bar was tapped, or held.
+    callback button(int);
+    callback button-held(int);
     in property <[Shelf]> watch-shelves;
     in property <bool> watch-loading: true;
     in property <[Shelf]> watch-popular;
@@ -159,6 +165,7 @@ export component AppWindow inherits Window {
     callback tab-changed(int);
     /// The colours of the tabs in the bottom bar, and what is on top of them (src/look.rs gives it its colours).
     in property <[TabInk]> tab-inks;
+    property <[TabInk]> bar-inks: [root.tab-inks[1], root.tab-inks[2], root.tab-inks[3], root.tab-inks[4]];
     out property <string> place: PlayerState.open && PlayerState.page ? "video" : NowState.full ? (NowState.kind != "" ? "listen" : "song") : ReaderState.open || PageState.open ? "book" : DetailState.open ? "title" : ListState.open ? "list" : MusicPage.open ? "page" : "";
     callback look-changed();
     changed place => { root.look-changed(); }
@@ -212,9 +219,8 @@ export component AppWindow inherits Window {
     changed squat => { Room.squat = root.squat; }
     init => { Room.low = root.sideways; Room.short = root.short; Room.squat = root.squat; }
     property <length> mini: root.tv-bar ? 68px : Room.mini;
-    // (the order Ruy asked for; app/src/lib.rs has the numbers)
+    // (YouTube Music and YouTube together, then Watch: the order Ruy asked for; what each opens is in app/src/hub.rs)
     property <[NavDest]> tabs: [
-        { label: "Music", icon: Icons.music-note, icon-active: Icons.music-note-fill },
         { label: "YouTube", icon: Icons.smart-display, icon-active: Icons.smart-display-fill },
         { label: "Watch", icon: Icons.movie, icon-active: Icons.movie-fill },
         { label: "Read", icon: Icons.menu-book, icon-active: Icons.menu-book-fill },
@@ -234,18 +240,19 @@ export component AppWindow inherits Window {
     if !PlayerState.open: Glow { visible: !root.covered; }
     if !PlayerState.open: Rectangle { visible: !root.covered; HorizontalLayout {
         if root.sideways: NavRail {
-            current <=> root.tab;
+            current: root.at;
             left-inset: root.safe-area-insets.left; top-inset: root.top; bottom-inset: root.bottom;
-            inks: root.tab-inks;
+            inks: root.bar-inks;
             items: root.tabs;
-            reselected(i) => { root.tab-reselected(i); }
+            picked(i) => { root.button(i); }
+            kept(i) => { root.button-held(i); }
         }
         VerticalLayout {
         padding-right: root.sideways ? root.safe-area-insets.right : 0px;
         padding-bottom: root.sideways ? root.bottom : 0px;
         Pull {
             vertical-stretch: 1;
-            enabled: root.tab != 4;
+            enabled: root.tab < 4;
             rest: root.top + 72px;
             refresh => { root.pulled(root.tab); }
             if root.tab == 2: WatchTab {
@@ -267,6 +274,7 @@ export component AppWindow inherits Window {
                 news-list => { root.news-list(); }
                 search => { root.search(); }
             }
+            if root.tab > 4: HubTab { top-inset: root.top; }
             if root.tab == 1: YouTubeTab { top-inset: root.top; }
             if root.tab == 0: MusicTab { top-inset: root.top; }
             if root.tab == 3: ReadTab { top-inset: root.top; }
@@ -277,10 +285,11 @@ export component AppWindow inherits Window {
         if root.tv-bar: CastBar { }
         NetLine { }
         if !root.sideways: NavBar {
-            current <=> root.tab;
+            current: root.at;
             bottom-inset: root.bottom;
-            inks: root.tab-inks;
-            reselected(i) => { root.tab-reselected(i); }
+            inks: root.bar-inks;
+            picked(i) => { root.button(i); }
+            kept(i) => { root.button-held(i); }
             items: root.tabs;
         }
         }

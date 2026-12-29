@@ -115,7 +115,7 @@ pub fn newer() -> Option<String> {
 pub fn update_rows(v: &mut Vec<SetRow>) {
     let n = NEWER.with(|n| n.borrow().clone());
     v.push(action("update-get", "Back up and download it", "Saves a backup in Downloads → Lumen, then opens the download in your browser", "Start", false));
-    if crate::outside::have() { v.push(info(crate::outside::KEEP.0, crate::outside::KEEP.1)); }
+    if crate::hub::have() { v.push(info(crate::hub::KEEP.0, crate::hub::KEEP.1)); }
     v.push(header("Then"));
     v.push(info("1. Uninstall this Lumen", "Android asks for that, because every version has a key of its own"));
     v.push(info("2. Open the file you downloaded", n["file"].as_str().unwrap_or("Lumen.apk")));

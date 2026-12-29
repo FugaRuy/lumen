@@ -1,0 +1,256 @@
+// What a tab opens when there's more than one thing in it: panels as big as the screen allows, one for each (app/src/hub.rs).
+// Each has the colour of what's behind it and something of yours on it. They move when they come and when you press them; after
+// that they stand still, so they cost no battery.
+import { Theme, Type } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Art, Label, Room, StateLayer, Touch } from "components.slint";
+
+export struct Part { id: string, name: string, on: bool }
+export struct Door {
+    id: string, name: string, line: string,
+    kind: string,                 // what's drawn on it: record · frames · posters · books · app
+    one: color, two: color, ink: color, on-ink: color,
+    a: image, b: image, c: image, n: int, done: float,
+    parts: [Part],
+}
+export global HubState {
+    in-out property <[Door]> doors;
+    in-out property <int> turn;         // (one more: they come in)
+    in-out property <bool> still;       // your phone doesn't want things to move
+    in-out property <int> opening: -1;
+    callback open(string);
+    callback part(string);
+    callback choose();
+}
+
+/// A picture with round corners, or its place while there's none.
+component Sheet inherits Rectangle {
+    in property <image> image;
+    in property <bool> has;
+    in property <image> icon;
+    in property <color> paper;
+    in property <color> ink;
+    border-radius: 12px;
+    background: root.paper;
+    clip: true;
+    if !root.has: Image { source: root.icon; width: min(parent.width, parent.height) * 0.34; height: self.width; colorize: root.ink.with-alpha(0.6); }
+    if root.has: Image { source: root.image; width: 100%; height: 100%; image-fit: cover; }
+}
+/// One of a few pictures, turned, with a soft edge under it.
+component Turned inherits Rectangle {
+    in property <angle> turned;
+    in property <Door> door;
+    in property <int> nth;
+    in property <image> icon;
+    in property <color> paper;
+    // (a component's outermost element can't be turned, so what's in it is)
+    Rectangle {
+        transform-rotation: root.turned;
+        Rectangle { x: 3px; y: 5px; width: parent.width; height: parent.height; border-radius: 12px; background: #0000003a; }
+        Sheet { x: 0; y: 0; width: parent.width; height: parent.height; paper: root.paper; ink: root.door.ink; icon: root.icon; has: root.door.n > root.nth; image: root.nth == 0 ? root.door.a : root.nth == 1 ? root.door.b : root.door.c; }
+        @children
+    }
+}
+
+/// A sleeve, and its record that comes out of it.
+component Record inherits Rectangle {
+    in property <Door> door;
+    in property <float> out;            // 0..1
+    in property <bool> pressed;
+    property <length> s: root.height * 0.78;
+    property <float> turn: root.out * 300 + (root.pressed ? 90 : 0);
+    animate turn { duration: HubState.still ? 0ms : 700ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    Rectangle {
+        x: root.width - root.s * 1.46 + root.s * 0.52 * root.out; y: (parent.height - self.height) / 2; width: root.s * 0.96; height: self.width;
+        Image { source: Art.disc; width: 100%; height: 100%; }
+        Rectangle { width: parent.width * 0.38; height: self.width; border-radius: self.width / 2; background: root.door.ink; transform-rotation: root.turn * 1deg;
+            Rectangle { x: parent.width * 0.22; y: parent.height * 0.27; width: parent.width * 0.56; height: 2px; border-radius: 1px; background: root.door.on-ink.with-alpha(0.7); }
+            Rectangle { x: parent.width * 0.3; y: parent.height * 0.7; width: parent.width * 0.4; height: 2px; border-radius: 1px; background: root.door.on-ink.with-alpha(0.45); } }
+        Image { source: Art.sheen; width: 100%; height: 100%; }
+        Rectangle { width: parent.width * 0.04; height: self.width; border-radius: self.width / 2; background: root.door.two; }
+    }
+    Turned { x: root.width - root.s * 1.62; y: (parent.height - root.s) / 2; width: root.s; height: root.s; turned: -4deg; door: root.door; nth: 0; icon: Icons.music-note-fill; paper: root.door.two.mix(root.door.ink, 0.86); }
+}
+/// Two videos, the last one in front with how far you are.
+component Frames inherits Rectangle {
+    in property <Door> door;
+    in property <float> out;
+    in property <bool> pressed;
+    property <length> w: min(root.width * 0.92, root.height * 1.14);
+    property <length> h: root.w * 9 / 16;
+    Turned { x: root.width - root.w * 0.94 + (1 - root.out) * 90px; y: root.height * 0.5 - root.h * 0.80; width: root.w * 0.86; height: root.h * 0.86; turned: 7deg * root.out; door: root.door; nth: 1; icon: Icons.smart-display-fill; paper: root.door.two.mix(root.door.ink, 0.86); }
+    front := Turned {
+        x: root.width - root.w * 1.02 - (1 - root.out) * 60px; y: root.height * 0.5 - root.h * 0.34; width: root.w; height: root.h; turned: -4deg * root.out; door: root.door; nth: 0; icon: Icons.smart-display-fill; paper: root.door.two.mix(root.door.ink, 0.86);
+        Rectangle { width: root.pressed ? 60px : 52px; height: self.width; border-radius: self.width / 2; background: root.door.ink; animate width { duration: 160ms; easing: ease-out; }
+            Image { source: Icons.play-arrow-fill; width: 30px; height: 30px; colorize: root.door.on-ink; } }
+        if root.door.done > 0: Rectangle { x: 12px; y: parent.height - 14px; width: parent.width - 24px; height: 4px; border-radius: 2px; background: #ffffff55;
+            Rectangle { x: 0; width: parent.width * root.door.done * root.out; height: 4px; border-radius: 2px; background: root.door.ink; } }
+    }
+}
+/// Three posters or covers in a hand, like cards.
+component Hand inherits Rectangle {
+    in property <Door> door;
+    in property <float> out;
+    in property <bool> pressed;
+    in property <image> icon;
+    property <length> h: root.height * 0.86;
+    property <length> w: root.h * 2 / 3;
+    property <float> wide: root.pressed ? 1.18 : 1;
+    animate wide { duration: 220ms; easing: ease-out; }
+    property <length> mid: root.width - root.w * 1.48;
+    Turned { x: root.mid - root.w * 0.46 * root.out * root.wide; y: root.height * 0.10; width: root.w * 0.9; height: root.h * 0.9; turned: -13deg * root.out * root.wide; door: root.door; nth: 2; icon: root.icon; paper: root.door.two.mix(root.door.ink, 0.86); }
+    Turned { x: root.mid + root.w * 0.52 * root.out * root.wide; y: root.height * 0.10; width: root.w * 0.9; height: root.h * 0.9; turned: 13deg * root.out * root.wide; door: root.door; nth: 1; icon: root.icon; paper: root.door.two.mix(root.door.ink, 0.86); }
+    Turned { x: root.mid; y: root.height * 0.04; width: root.w; height: root.h; turned: 0deg; door: root.door; nth: 0; icon: root.icon; paper: root.door.two.mix(root.door.ink, 0.86); }
+}
+/// Another app: its own icon, and a ring that goes out from it.
+component Emblem inherits Rectangle {
+    in property <Door> door;
+    in property <float> out;
+    in property <bool> pressed;
+    property <length> s: min(root.height * 0.62, root.width * 0.3, 132px);
+    for k in 3: Rectangle {
+        width: root.s * (1 + (k + 1) * 0.36 * root.out + (root.pressed ? 0.08 * (k + 1) : 0)); height: self.width;
+        animate width { duration: 260ms; easing: ease-out; }
+        x: root.width - root.s * 0.78 - self.width / 2; y: (parent.height - self.height) / 2;
+        border-radius: self.width * 0.3; border-width: 2px; border-color: root.door.ink.with-alpha(0.34 - k * 0.10); background: root.door.ink.with-alpha(k == 0 ? 0.12 : 0.03);
+    }
+    Rectangle {
+        x: root.width - root.s * 1.28; y: (parent.height - self.height) / 2; width: root.s; height: root.s;
+        if root.door.n > 0: Image { source: root.door.a; width: 100%; height: 100%; image-fit: contain; }
+        if root.door.n == 0: Rectangle { border-radius: self.width * 0.28; background: root.door.ink; Image { source: Icons.open-in-new; width: 42%; height: 42%; colorize: root.door.on-ink; } }
+    }
+}
+
+component Panel inherits Rectangle {
+    in property <Door> door;
+    in property <int> nth;
+    in property <int> count;
+    in property <bool> across;          // next to each other: the phone on its side
+    in property <length> slant;
+    in property <length> above;         // the status bar, on the first one
+    in property <length> below;         // what the next one covers
+    in property <float> out;
+    in property <length> big;
+    // What's on it comes in from the side; the panel itself stays, or you'd see behind it.
+    property <length> shift: (1 - root.out) * (mod(root.nth, 2) == 0 ? -90px : 90px);
+    clip: true;
+    // The panel itself, with a slanted edge towards the one before it.
+    Path {
+        width: 100%; height: 100%;
+        viewbox-width: root.width / 1px; viewbox-height: root.height / 1px;
+        fill: @linear-gradient(150deg, root.door.one 0%, root.door.two 100%);
+        MoveTo { x: root.across && root.nth > 0 ? root.slant / 1px : 0; y: !root.across && root.nth > 0 ? root.slant / 1px : 0; }
+        LineTo { x: root.width / 1px; y: 0; }
+        LineTo { x: root.width / 1px; y: root.height / 1px; }
+        LineTo { x: 0; y: root.height / 1px; }
+        Close { }
+    }
+    property <length> room: root.height - root.above - (root.across ? 0px : root.below);
+    property <length> words-h: words.preferred-height;
+    art := Rectangle {
+        x: -root.shift; width: root.width - (root.across ? root.below : 0px) - 8px; opacity: min(1, root.out * 1.8);
+        // (under the slanted edge, so nothing sticks out into the panel above)
+        property <length> from: root.nth > 0 && !root.across ? (root.door.kind == "app" ? root.slant * 0.4 : root.slant * 0.8) : 4px;
+        y: root.above + self.from;
+        height: max(40px, min(root.room * 0.74, root.room - self.from - root.words-h - (root.door.parts.length > 0 ? 22px : 12px)));
+        visible: self.height > 56px;
+        if root.door.kind == "record": Record { width: parent.width; height: parent.height; door: root.door; out: root.out; pressed: ta.pressed; }
+        if root.door.kind == "frames": Frames { width: parent.width; height: parent.height; door: root.door; out: root.out; pressed: ta.pressed; }
+        if root.door.kind == "posters": Hand { width: parent.width; height: parent.height; door: root.door; out: root.out; pressed: ta.pressed; icon: Icons.movie-fill; }
+        if root.door.kind == "books": Hand { width: parent.width; height: parent.height; door: root.door; out: root.out; pressed: ta.pressed; icon: Icons.menu-book-fill; }
+        if root.door.kind == "app": Emblem { width: parent.width; height: parent.height; door: root.door; out: root.out; pressed: ta.pressed; }
+    }
+    // (so the name can be read, whatever picture is behind it)
+    if root.door.kind != "app": Rectangle { x: 0; width: 100%; height: root.words-h + 54px; y: root.height - (root.across ? 0px : root.below) - self.height + 24px; background: @linear-gradient(180deg, root.door.two.with-alpha(0) 0%, root.door.two.with-alpha(0.94) 62%); }
+    StateLayer { pressed: ta.pressed; tint: root.door.ink; }
+    ta := TouchArea { clicked => { if HubState.opening < 0 { HubState.opening = root.nth; } } accessible-role: button; accessible-label: root.door.name; }
+    words := VerticalLayout {
+        property <length> from: (root.across && root.nth > 0 ? root.slant * 0.4 : 0px) + 24px;
+        x: self.from + root.shift; opacity: min(1, root.out * 1.8);
+        width: root.width - self.from - 8px - (root.across ? root.below : 0px);
+        height: self.preferred-height;
+        y: root.height - (root.across ? 16px : root.below > 0px && root.door.parts.length > 0 ? root.below + 18px : root.below + 10px) - self.height;
+        spacing: 2px;
+        Label { text: root.door.name; font-family: Theme.display; font-weight: Type.bold; font-size: root.big; color: root.door.ink; overflow: elide; }
+        if root.door.line != "": Label { text: root.door.line; font-size: Type.body-medium; color: root.door.ink.with-alpha(0.86); overflow: elide; }
+        if root.door.parts.length > 0: Flickable {
+            height: 52px; content-width: pl.preferred-width; content-height: self.height;
+            pl := HorizontalLayout {
+                padding-top: 8px; spacing: 8px; alignment: start;
+                for p in root.door.parts: Rectangle {
+                    height: 44px; width: pn.preferred-width + 36px; border-radius: 22px;
+                    background: p.on ? root.door.ink : root.door.ink.with-alpha(0.16);
+                    StateLayer { border-radius: 22px; pressed: pt.pressed; tint: p.on ? root.door.on-ink : root.door.ink; }
+                    pn := Label { text: p.name; font-size: 15px; font-weight: Type.bold; color: p.on ? root.door.on-ink : root.door.ink; }
+                    pt := TouchArea { clicked => { if HubState.opening < 0 { HubState.part(p.id); HubState.opening = root.nth; } } accessible-role: button; accessible-label: p.name; }
+                }
+            }
+        }
+    }
+}
+
+export component HubTab inherits Rectangle {
+    in property <length> top-inset;
+    property <int> n: max(1, HubState.doors.length);
+    property <bool> across: Room.low;
+    property <length> slant: root.across ? 34px : 30px;
+    // More than fit: you can scroll. (Small windows, or a lot of apps.)
+    property <length> least: 148px;
+    property <length> tall: root.across ? root.height : max(root.height, root.top-inset + root.n * root.least);
+    property <length> long: root.across ? max(root.width, root.n * 210px) : root.width;
+    property <length> each: root.across ? root.long / root.n : (root.tall - root.top-inset) / root.n;
+    property <float> out;
+    property <bool> at-once;
+    property <int> came: -1;
+    animate out { duration: HubState.still || root.at-once ? 0ms : 900ms; easing: cubic-bezier(0.16, 0.9, 0.2, 1); }
+    // (from the panels of one tab to those of another it's the same HubTab: back to the start first)
+    function come() { root.at-once = true; root.out = 0; root.at-once = false; root.came = HubState.turn; root.out = 1; }
+    clip: true;
+    background: Theme.surface;
+    init => { HubState.opening = -1; }
+    Timer { interval: 30ms; running: root.came != HubState.turn && HubState.doors.length > 0; triggered => { root.come(); } }
+    fl := Flickable {
+        width: 100%; height: 100%;
+        content-width: root.long; content-height: root.tall;
+        interactive: root.tall > root.height + 1px || root.long > root.width + 1px;
+        for d[i] in HubState.doors: Panel {
+            door: d; nth: i; count: root.n; across: root.across; slant: root.slant;
+            out: root.came == HubState.turn ? root.out : 0;     // (or they'd be there for a moment before they come in)
+            above: root.across || i == 0 ? root.top-inset : 0px;
+            below: i == root.n - 1 ? 0px : root.slant;
+            big: root.across ? max(18px, min(28px, (root.each - 44px) / 7.4)) : root.each < 180px ? 26px : root.n > 2 ? 36px : 42px;
+            property <length> at: root.across ? i * root.each : (i == 0 ? 0px : root.top-inset + i * root.each);
+            x: root.across ? self.at : 0px;
+            y: root.across ? 0px : self.at;
+            width: root.across ? root.each + self.below : root.width;
+            height: root.across ? root.height : (i == 0 ? root.top-inset : 0px) + root.each + self.below;
+        }
+        // Which apps are in this tab. (Left, because the pictures are on the right.)
+        Rectangle {
+            x: 12px; y: root.top-inset + 4px; width: 48px; height: 48px;
+            Rectangle { width: 40px; height: 40px; border-radius: 20px; background: #00000040; StateLayer { border-radius: 20px; pressed: ct.pressed; tint: #ffffff; } }
+            Image { source: Icons.tune; width: 22px; height: 22px; colorize: #ffffff; }
+            ct := TouchArea { clicked => { HubState.choose(); } accessible-role: button; accessible-label: "Choose the apps in this tab"; }
+        }
+    }
+    // The one you tapped becomes the whole screen, and then it's open.
+    if HubState.opening >= 0: Rectangle {
+        property <Door> d: HubState.doors[HubState.opening];
+        property <length> from: root.across ? 0px : HubState.opening == 0 ? 0px : root.top-inset + HubState.opening * root.each + fl.content-y;
+        property <float> t;
+        animate t { duration: HubState.still ? 0ms : 240ms; easing: cubic-bezier(0.3, 0, 0.1, 1); }
+        init => { self.t = 1; }
+        x: root.across ? (HubState.opening * root.each + fl.content-x) * (1 - self.t) : 0px;
+        y: self.from * (1 - self.t);
+        width: root.across ? root.each + (root.width - root.each) * self.t : root.width;
+        height: root.across ? root.height : root.each + (root.height - root.each) * self.t;
+        background: @linear-gradient(150deg, self.d.one 0%, self.d.two 100%);
+        opacity: min(1, self.t * 1.6);
+        TouchArea { }
+        Label { text: parent.d.name; font-family: Theme.display; font-weight: Type.bold; font-size: 36px; color: parent.d.ink; opacity: parent.t; horizontal-alignment: center; width: parent.width - 32px; overflow: elide; }
+        Timer { interval: HubState.still ? 20ms : 250ms; running: parent.t > 0 && !gone.on; triggered => { gone.on = true; HubState.open(parent.d.id); } }
+        gone := Rectangle { property <bool> on; }
+        // (back from another app: the panels again)
+        Timer { interval: 1100ms; running: gone.on; triggered => { HubState.opening = -1; } }
+    }
+}

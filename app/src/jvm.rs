@@ -456,12 +456,31 @@ pub fn wake_at(hour: i32) { sys_text("wakeAt", &hour.to_string()); }
 pub fn refresh_rate() -> u32 { sys_string("refresh").and_then(|s| s.parse().ok()).unwrap_or(if cfg!(target_os = "android") { 0 } else { 60 }) }
 /// "1.15|384": how big the text on the phone is, and how wide its short side in dp (size.rs).
 pub fn text_size() -> String { sys_string("textSize").or_else(|| std::env::var("LUMEN_TEXT").ok()).unwrap_or_default() }
-/// The music apps on this phone, a line each: its name for Android, a tab, its name. (Preview: the file LUMEN_APPS.)
-pub fn music_apps() -> String { if !cfg!(target_os = "android") { return std::env::var("LUMEN_APPS").ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default(); } sys_string("musicApps").unwrap_or_default() }
+/// The apps on this phone, a line each: its name for Android, a tab, its name, a tab, "music" when it plays music. (Preview: the file LUMEN_APPS.)
+pub fn phone_apps() -> String { if !cfg!(target_os = "android") { return std::env::var("LUMEN_APPS").ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default(); } sys_string("phoneApps").unwrap_or_default() }
+fn sys_ask(name: &str, with: &str) -> Option<String> {
+    with_activity(|env, act| {
+        let cls = sys_class(env, act)?;
+        let t = env.new_string(with)?;
+        let o = env.call_static_method(&cls, name, "(Landroid/app/Activity;Ljava/lang/String;)Ljava/lang/String;", &[JValue::Object(act), JValue::Object(&t)])?.l()?;
+        let s: String = env.get_string(&jni::objects::JString::from(o))?.into();
+        Ok(s)
+    }).ok()
+}
+/// Which of these apps are there.
+pub fn present(ids: &[String]) -> Vec<String> {
+    if !cfg!(target_os = "android") { let l = phone_apps(); return ids.iter().filter(|i| l.lines().any(|l| l.split('\t').next() == Some(i.as_str()))).cloned().collect(); }
+    sys_ask("present", &ids.join("\n")).unwrap_or_default().lines().map(String::from).collect()
+}
+/// An app's icon, as a file. (Preview: the fourth part of its line in LUMEN_APPS.)
+pub fn app_icon(id: &str) -> Option<std::path::PathBuf> {
+    if !cfg!(target_os = "android") { return phone_apps().lines().find(|l| l.split('\t').next() == Some(id)).and_then(|l| l.split('\t').nth(3)).filter(|p| !p.is_empty()).map(Into::into); }
+    sys_ask("appIcon", id).filter(|p| !p.is_empty()).map(Into::into)
+}
 /// Opens an app. False: it isn't there (any more).
 pub fn open_app(id: &str) -> bool {
     if !cfg!(target_os = "android") {
-        let there = music_apps().lines().any(|l| l.split('\t').next() == Some(id));
+        let there = phone_apps().lines().any(|l| l.split('\t').next() == Some(id));
         if there { eprintln!("opens {id}"); }
         return there;
     }

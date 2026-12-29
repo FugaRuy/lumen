@@ -260,21 +260,38 @@ public final class Sys {
         });
     }
 
-    /** The other music apps on the phone, a line each: package, tab, name. (Only those that say they are one: AndroidManifest, queries.) */
-    public static String musicApps(Activity a) {
+    /** The apps on this phone that open from the home screen, a line each: its name for Android, a tab, its name, a tab, "music" when it plays music. */
+    public static String phoneApps(Activity a) {
         PackageManager p = a.getPackageManager();
+        java.util.HashSet<String> music = new java.util.HashSet<>();
+        for (android.content.pm.ResolveInfo r : p.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC), 0)) music.add(r.activityInfo.packageName);
+        for (android.content.pm.ResolveInfo r : p.queryIntentServices(new Intent("android.media.browse.MediaBrowserService"), 0)) music.add(r.serviceInfo.packageName);
         java.util.LinkedHashMap<String, String> l = new java.util.LinkedHashMap<>();
-        java.util.List<android.content.pm.ResolveInfo> all = new java.util.ArrayList<>(p.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC), 0));
-        all.addAll(p.queryIntentServices(new Intent("android.media.browse.MediaBrowserService"), 0));
-        for (android.content.pm.ResolveInfo r : all) {
-            android.content.pm.ComponentInfo c = r.activityInfo != null ? r.activityInfo : r.serviceInfo;
-            if (c == null || c.packageName.equals(a.getPackageName()) || l.containsKey(c.packageName) || p.getLaunchIntentForPackage(c.packageName) == null) continue;
-            l.put(c.packageName, String.valueOf(c.applicationInfo.loadLabel(p)).replaceAll("\\s+", " "));
+        for (android.content.pm.ResolveInfo r : p.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
+            String n = r.activityInfo.packageName;
+            if (!n.equals(a.getPackageName()) && !l.containsKey(n)) l.put(n, String.valueOf(r.activityInfo.applicationInfo.loadLabel(p)).replaceAll("\\s+", " ").trim());
         }
         StringBuilder s = new StringBuilder();
-        if (Build.VERSION.SDK_INT >= 28) s.append("limusic\tLimusic\naeri\tAeri\n"); // (those two are in Lumen itself: android/music, android/aeri-in-lumen)
-        for (java.util.Map.Entry<String, String> e : l.entrySet()) s.append(e.getKey()).append('\t').append(e.getValue()).append('\n');
+        for (java.util.Map.Entry<String, String> e : l.entrySet()) s.append(e.getKey()).append('\t').append(e.getValue()).append('\t').append(music.contains(e.getKey()) ? "music" : "").append('\n');
         return s.toString();
+    }
+    /** Which of these (a line each) are there. Limusic and Aeri are in Lumen itself (android/music, android/aeri-in-lumen), from Android 9 on. */
+    public static String present(Activity a, String ids) {
+        StringBuilder s = new StringBuilder();
+        for (String id : ids.split("\n")) if (id.equals("limusic") || id.equals("aeri") ? Build.VERSION.SDK_INT >= 28 : a.getPackageManager().getLaunchIntentForPackage(id) != null) s.append(id).append('\n');
+        return s.toString();
+    }
+    /** An app's icon as a PNG file; "" when it has none. */
+    public static String appIcon(Activity a, String id) {
+        try {
+            android.graphics.drawable.Drawable d = a.getPackageManager().getApplicationIcon(id);
+            int n = 288;
+            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888);
+            d.setBounds(0, 0, n, n); d.draw(new android.graphics.Canvas(b));
+            java.io.File f = new java.io.File(a.getCacheDir(), "icon-" + id + ".png");
+            try (java.io.FileOutputStream o = new java.io.FileOutputStream(f)) { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, o); }
+            return f.getPath();
+        } catch (PackageManager.NameNotFoundException | java.io.IOException | RuntimeException e) { return ""; }
     }
     /** Opens another app, as from the home screen. 0: it isn't there. */
     public static float openApp(Activity a, String id) {

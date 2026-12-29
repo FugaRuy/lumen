@@ -835,7 +835,7 @@ He asked for what download managers do: several lines to a server that limits th
 
 ## 29 Dec: Limusic inside Lumen (version after 121)
 He asked for [Limusic](https://github.com/SimoHypers/limusic-android) in place of Lumen's music, inside the app, not rewritten and not edited ("DONT EDIT ANYHTHING"). So it's the
-real one: the Music button starts Limusic's own `MainActivity`. This is the second exception to "100 % Rust" (the first: what runs .apk sources), on his word.
+real one: the button starts Limusic's own `MainActivity`. This is the second exception to "100 % Rust" (the first: what runs .apk sources), on his word.
 - **Where it is**: `android/limusic` is its own repository (submodule, fixed commit, GPL-3.0). `android/music` builds its app module as a library inside Lumen's (`README.md` there says
   what is different, `prepare.sh` puts it in before Gradle runs). Every workflow that builds the Android side needs `submodules: true`, JDK 21, Gradle 9.8.1 and `prepare.sh`.
 - **Apart**: everything that isn't Lumen's own gets `android:process=":music"` in the merged manifest (`MusicApart` in `android/app/build.gradle`). A crash there leaves Lumen alone.
@@ -846,15 +846,15 @@ real one: the Music button starts Limusic's own `MainActivity`. This is the seco
   `android/ffmpegkit`, which runs Lumen's ffmpeg.
 - **R8 is on now** (`android/app/proguard-rules.pro`): as in Limusic's own release, or its lists would be slow. Everything Lumen's Rust side and Mihon's sources call by name is kept whole.
   A new library for sources has to be added there too. No renaming, so crash messages stay readable.
-- **The button** (`app/src/outside.rs`): Limusic, Aeri, another music app, or Lumen's own (setting `music_app`: `{"id","name"}`, `own`). Holding it shows them all. Lumen starts on YouTube then.
+- **What opens them**: the panels of the YouTube tab (`app/src/hub.rs`, see "29 Dec, evening").
 - **Backup**: Lumen's doesn't have Limusic's library (its files hold its sign-in). The texts send him to Limusic's own: Settings, Data, Backup / Auto backup (Downloads → Limusic).
-- Checks: `android/music/test.sh` (quick build: push to the branch `limusic`, workflow Music, 25 minutes), the start of `android/emulator-test.sh`, `tests/ui/music_button.py`.
+- Checks: `android/music/test.sh` (quick build: push to the branch `limusic`, workflow Music, 25 minutes), the start of `android/emulator-test.sh`, `tests/ui/hub.py`.
 
 ## 29 Dec: Aeri next to Limusic (version after 123)
 "Add this one too": [Aeri](https://github.com/grapedjuice/aeri-mobile) v0.0.2, GPL-3.0, the same way as Limusic. `android/aeri` is the submodule, `android/aeri-in-lumen` builds it
 (its `README.md` says how and what's different).
 - **Start**: `Parts.java` (AppComponentFactory, Android 9 and newer) gives each process its own Application: Limusic in `:music`, Aeri in `:aeri`, a plain one for Lumen. That made the
-  change to Limusic's Application unnecessary. On Android 8 the two aren't offered (`Sys.musicApps`).
+  change to Limusic's Application unnecessary. On Android 8 the two aren't offered (`Sys.present`).
 - **Room**: `room.gradle` changes Aeri's compiled classes (ASM, after compiling), `Room.java` / `RoomApp.java` answer for its folders, settings and databases. An Application's base has
   to stay the real one (Android casts it when a receiver runs), so `RoomApp` passes everything on.
 - **One change in its code**: its lyrics service isn't asked; its maker pays for it and allows only Aeri's own releases. Better Lyrics, BiniLyrics, QQ Music and KuGou come through that.
@@ -864,3 +864,15 @@ real one: the Music button starts Limusic's own `MainActivity`. This is the seco
 - R8 stops the build when a class is missing after a new version of either: that's how the colours were found. It doesn't see missing *methods*: look at the test phone's pictures.
 - The two apps in one task: Back goes from Aeri or Limusic to Lumen. Notification ids, job ids and channels are shared by everything in one app (1001 is Aeri's player and also Limusic's
   "download finished": the last one shows).
+
+## 29 Dec, evening: apps in the tabs (version after 124)
+His idea: "every aspect of the app has something and you can select more than one", YouTube and YouTube Music in one tab "with a fancy ui", Stremio and Nuvio to watch.
+- **The bar has four buttons**: YouTube, Watch, Read, Settings. The numbers of the tabs inside stayed (0 music, 1 YouTube, 2 watch, 3 read, 4 settings); 5, 6 and 7 are the panels of YouTube,
+  Watch and Read (`lib.rs`). `app/src/hub.rs` has all of it: which apps there are (`GROUPS`), which are ticked, what a button does (`press`, `held`), Back (`back`), the page in Settings (`rows`).
+- **One ticked**: the button opens it at once. **More**: panels (`app/ui/hub.slint`), next to each other when the phone is on its side. The ones for YouTube Music share a panel, with a pill
+  each; the panel itself opens the one you had last (`music_pick`). In one of Lumen's own parts the button first goes to the top, then to the panels. Back: own part, its panels, YouTube, out.
+- **Settings kept** (app-settings.json): `hub` {"youtube": [ids], "watch": [], "read": []}; `hub_more` the apps he added from the phone, for each tab; `music_pick`. The old `music_app` is read once.
+- **On the panels**: the cover of the last song, the last videos with how far he is, posters, books, and "Go on: ...". Another app: its own icon and its colours (`Sys.appIcon`). Kept from the last
+  time (`KEPT`), so nothing is empty when he comes back to a tab. They only move when they come in or are touched: at rest nothing is drawn.
+- **Stremio and Nuvio** are the apps on his phone in this version; not there: the panel says so and a tap opens the Play Store page.
+- Checks: `tests/ui/hub.py` (needs `LUMEN_APPS`, a file that stands for the apps on the phone), the start of `android/emulator-test.sh`. `ui.py`: `tab()` goes to a part, `bar()` taps a button.

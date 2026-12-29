@@ -52,7 +52,7 @@ pub fn start(ui: &AppWindow) {
     if ui.global::<crate::WelcomeState>().get_open() { return; }
     let Some(e) = crate::ENGINE.get() else { return };
     let there = |id: i64| e.app.db.source(id).is_some();
-    if let Some(t) = v["tab"].as_i64().filter(|t| (0..5).contains(t)) { ui.set_tab(t as i32); }
+    if let Some(t) = v["tab"].as_i64().filter(|t| (0..8).contains(t)) { ui.set_tab(t as i32); }
     if let Some(s) = v["section"].as_i64().filter(|s| (0..4).contains(s)) { let rs = ui.global::<crate::ReadState>(); if rs.get_section() != s as i32 { rs.set_section(s as i32); crate::read::refresh(ui); } }
     if let (Some(p), Some(id)) = (v["list"][0].as_bool(), v["list"][1].as_i64()) {
         if if p { e.app.db.playlists().iter().any(|l| l["id"].as_i64() == Some(id)) } else { there(id) } { crate::music::open_list(ui, p, id); }

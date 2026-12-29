@@ -134,7 +134,11 @@ pub const TABS: [(&str, f32, f32); 5] = [
 /// Lumen's orange: for people who want one colour everywhere.
 const LUMEN: (f32, f32) = (62.0, 40.0);
 
-pub fn tab(n: usize) -> Palette { let t = TABS[n.min(TABS.len() - 1)]; if one_colour() { Palette::of(LUMEN.0, LUMEN.1, 1.0) } else { Palette::of(t.1, t.2, 1.0) } }
+/// (the panels of a tab have the colour of what's behind them: `lib.rs` has the numbers)
+fn kind(n: usize) -> usize { match n as i32 { crate::HUB_YOUTUBE => crate::TAB_YOUTUBE as usize, crate::HUB_WATCH => crate::TAB_WATCH as usize, crate::HUB_READ => crate::TAB_READ as usize, _ => n.min(TABS.len() - 1) } }
+/// For an app without an icon to take them from: always the same ones for the same name.
+pub fn named(name: &str) -> Palette { let h = match name { "Stremio" => 292, "Nuvio" => 196, _ => 0 }; let h = if h > 0 { h } else { name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 360 }; Palette::of(h as f32, h as f32 + 28.0, 1.0) }
+pub fn tab(n: usize) -> Palette { let t = TABS[kind(n)]; if one_colour() { Palette::of(LUMEN.0, LUMEN.1, 1.0) } else { Palette::of(t.1, t.2, 1.0) } }
 fn one_colour() -> bool { crate::settings::local()["colours"] == "one" }
 fn from_covers() -> bool { crate::settings::local()["cover_colours"] != false }
 

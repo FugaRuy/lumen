@@ -8,9 +8,7 @@ def s(n):
 up('/tmp/mky',wait=15); tap(300,30,.5); back(2.2); back(4)
 sh(f"xdotool search --name '^Lumen$' windowsize {round(w*S)} {round(h*S)} windowmove 0 0"); time.sleep(2)
 side=w>h
-def tb(t,wait=2):
-    i=['music','youtube','watch','read','settings'].index(t)
-    tap(w*(.1+.2*i),h-16-(23 if h<480 else 32),wait) if not side else tap(40,h*(.17+.165*i),wait)
+def tb(t,wait=2): ui.tab(t,wait)
 V={"kind":"video","id":"vid00000001","title":"Garden video 1","channel":"Slow Garden","channel_id":"UCabc","thumb":"","duration":600}
 if part in ('all','tabs'):
     for t in ('music','youtube','watch','read','settings'): tb(t,2.5); s(t)

@@ -23,9 +23,10 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
-    <!-- The other music apps on the phone, to let the Music button open one (Settings, Music). Android shows Lumen no others. -->
+    <!-- The apps on the phone that open from the home screen, to put in a tab (Settings, Apps in the tabs). The list stays on the phone. -->
     <queries>
         <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.APP_MUSIC" /></intent>
+        <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
         <intent><action android:name="android.media.browse.MediaBrowserService" /></intent>
     </queries>
 

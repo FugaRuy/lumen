@@ -19,7 +19,7 @@ fn android_main(app: AndroidApp) {
         match e {
             PollEvent::Main(MainEvent::InputAvailable) => crate::smooth::moving(),
             PollEvent::Main(MainEvent::Stop) => { crate::smooth::went(true); crate::space::left(); crate::again::left(); lighter(); }
-            PollEvent::Main(MainEvent::Start) => { crate::smooth::went(false); crate::space::returned(); crate::again::returned(); crate::in_window(crate::size::apply); }
+            PollEvent::Main(MainEvent::Start) => { crate::smooth::went(false); crate::space::returned(); crate::again::returned(); crate::in_window(|ui| { crate::size::apply(ui); crate::hub::returned(ui); }); }
             PollEvent::Main(MainEvent::ConfigChanged { .. } | MainEvent::GainedFocus) => crate::in_window(crate::size::apply),   // (its text size, in a split screen)
             PollEvent::Main(MainEvent::LowMemory) => lighter(),
             _ => {}

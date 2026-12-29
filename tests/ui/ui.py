@@ -86,8 +86,11 @@ def api(p,b=None,m=None,port=8686):
     r=urllib.request.Request(f'http://127.0.0.1:{port}'+p,method=m or ('GET' if b is None else 'POST'),data=None if b is None else json.dumps(b).encode(),headers={'content-type':'application/json'})
     try: x=urllib.request.urlopen(r,timeout=60).read(); return json.loads(x) if x else None
     except Exception as e: return {'http':str(e),'body':getattr(e,'read',lambda:b'')()[:300]}
-TABS=dict(music=36,youtube=115,watch=196,read=266,settings=342)
-def tab(t,wait=2): tap(TABS[t],767,wait)
+# Lumen's own parts by name, and the buttons of the bar (which open the panels when a tab has more than one app)
+TABS=dict(music=0,youtube=1,watch=2,read=3,settings=4)
+def tab(t,wait=2): go({"to":"tab","n":TABS[t]},wait)
+BAR=dict(youtube=48,watch=144,read=240,settings=336)
+def bar(t,wait=2): tap(BAR[t],780,wait)
 def texts(n): 
     u=[]
     for w in words(n):
