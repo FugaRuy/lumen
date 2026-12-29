@@ -27,6 +27,8 @@ android {
     lint { abortOnError false; checkReleaseBuilds false }
 }
 
+// (Kotlin's own library would come along by itself. A second copy next to the app's, and the source doesn't load.)
+configurations.matching { it.name.endsWith('RuntimeClasspath') }.configureEach { exclude group: 'org.jetbrains.kotlin' }
 dependencies {
     // Nothing is packed in: the app that runs it has all of this.
     compileOnly project(':sources')
