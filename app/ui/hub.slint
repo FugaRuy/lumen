@@ -218,7 +218,7 @@ export component HubTab inherits Rectangle {
             out: root.came == HubState.turn ? root.out : 0;     // (or they'd be there for a moment before they come in)
             above: root.across || i == 0 ? root.top-inset : 0px;
             below: i == root.n - 1 ? 0px : root.slant;
-            big: root.across ? max(18px, min(28px, (root.each - 44px) / 7.4)) : root.each < 180px ? 26px : root.n > 2 ? 36px : 42px;
+            big: root.across ? max(18px, min(28px, (root.each - 44px) / 7.4)) : max(20px, min(root.each < 180px ? 26px : root.n > 2 ? 36px : 42px, (root.width - 36px) / 8.6));
             property <length> at: root.across ? i * root.each : (i == 0 ? 0px : root.top-inset + i * root.each);
             x: root.across ? self.at : 0px;
             y: root.across ? 0px : self.at;

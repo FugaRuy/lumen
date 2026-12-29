@@ -242,6 +242,7 @@ tap $((W - $(DP 55))) $(DP 172) ; sleep 5
 shot 10f-own-added
 if curl -s -m 20 "$B/api/items?limit=50" | grep -q "Movies/Mine/holiday.mp4"; then ok "a video already on the phone was added"; else echo "::warning::the phone's own video wasn't added (see screenshots 10d to 10f)"; timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E | tail -20; fi
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
+bar 4 ; sleep 3
 # A thumb's quick swipe scrolls (one of less than 0.1 s once did nothing at all, on every tab).
 look() { timeout 30 adb exec-out screencap -p > /tmp/look.png; ffmpeg -loglevel error -y -i /tmp/look.png -vf "crop=iw:ih*0.6:0:ih*0.2,scale=120:-1,format=gray" -f rawvideo "$1"; }
 moved() { python3 -c "a,b=(open(f,'rb').read() for f in ('/tmp/look1','/tmp/look2')); d=sum(abs(x-y) for x,y in zip(a,b))/len(a); print(f'moved: {d:.1f}'); raise SystemExit(d<2)"; }
@@ -262,6 +263,7 @@ if timeout 30 adb shell "ls -la /sdcard/Download/Lumen/" | grep "Lumen backup"; 
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 1
 # Add a link (+ in Downloads)
+bar 3 ; sleep 3
 tap $((W - $(DP 28))) $(DP 52) ; sleep 2
 tap $((W - $(DP 28))) $(DP 52) ; sleep 2
 shot 11-add-link

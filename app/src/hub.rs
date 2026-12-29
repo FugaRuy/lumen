@@ -78,11 +78,13 @@ fn start_of(i: usize) -> i32 {
     match l.as_slice() { [App { place: Place::Own(t), .. }] => *t, _ => GROUPS[i].hub }
 }
 /// The tab Lumen opens with, and where Back ends.
-pub fn home() -> i32 { start_of(0) }
+pub fn home() -> i32 { checks().unwrap_or_else(|| start_of(0)) }
+/// For the checks of one part (tests/ui): Lumen opens there, and Back ends there.
+fn checks() -> Option<i32> { if cfg!(target_os = "android") { return None; } std::env::var("LUMEN_HOME").ok()?.parse().ok() }
 /// Back on a tab, when nothing on it is open: from Lumen's own part to the panels it's one of, then home, then out.
 pub fn back(ui: &AppWindow) -> bool {
     let (t, b) = (ui.get_tab(), button(ui.get_tab()));
-    let to = if b < 3 && start_of(b) != t { start_of(b) } else { home() };
+    let to = if b < 3 && start_of(b) != t && checks().is_none() { start_of(b) } else { home() };
     if to == t { return false; }
     crate::go(ui, to);
     true

@@ -12,8 +12,8 @@ def apps(*l): open(APPS,'w').write(''.join('\t'.join(a)+'\n' for a in l))
 for n,c in (('a','#5b3fd6'),('b','#c0392b')): os.makedirs('/tmp/ic',exist_ok=True); subprocess.run(['convert','-size','192x192','xc:none','-fill',c,'-draw','roundrectangle 0,0 191,191 50,50','-fill','white','-draw','circle 96,96 96,50',f'/tmp/ic/{n}.png'])
 LI,AE=('limusic','Limusic'),('aeri','Aeri'); ST=('com.stremio.one','Stremio','','/tmp/ic/a.png'); SI=('stremio','Stremio'); TU=('com.example.tunes','Tunes','music','/tmp/ic/b.png'); RA=('com.example.b','Radio','music',''); BO=('com.example.books','Bookish','','/tmp/ic/b.png'); A2=('app.other','Aeri','music','')
 apps(LI,AE,SI,ST,TU,RA,BO,A2)
-sh("rm -rf /tmp/mky; cp -r /tmp/shb /tmp/mky"); up('/tmp/mky',wait=15,LUMEN_APPS=APPS); back(2.2)
-if not alive(): up('/tmp/mky',wait=15,LUMEN_APPS=APPS)
+sh("rm -rf /tmp/mky; cp -r /tmp/shb /tmp/mky"); up('/tmp/mky',wait=15,LUMEN_APPS=APPS,LUMEN_HOME=''); back(2.2)
+if not alive(): up('/tmp/mky',wait=15,LUMEN_APPS=APPS,LUMEN_HOME='')
 t=s('start'); want('opens with both',has(t,'YouTube Music','Aeri',"own",'Go on'),t[:300])
 tap(100,250,2); want('the big one opens Limusic',opened()==['limusic'],opened()); time.sleep(1.5)
 tt('Aeri',2); want('the pill opens Aeri',opened()[1:]==['aeri'],opened()); time.sleep(1.5); s('pill'); tap(100,250,2.5); want('and it stays chosen',opened()[2:]==['aeri'],opened())
@@ -28,17 +28,17 @@ hold(48,780,1.0,2.5); t=s('held'); want('holding shows them all',has(t,'Limusic'
 go({"to":"settings","page":"apps"},3); t=s('set'); want('the page',has(t,'Apps in the tabs','Tick as many','Limusic','Aeri'),t[:400]); w=find('Limusic'); tap(345,w[2]+8,2); w=find('Aeri'); tap(345,w[2]+8,2); t=s('set2'); back(2); bar('youtube',3); t=s('one-music'); want('only Lumen\'s own left: no pills','Limusic' not in t and 'Aeri' not in t and has(t,'YouTube Music'),t[:300]); tap(100,250,3); t=s('own2'); want('opens it',has(t,'Playlists'),t[:200])
 go({"to":"settings","page":"apps"},3); w=find("Lumen's own music"); tap(345,w[2]+8,2); back(2); bar('youtube',4); t=s('yt-only'); want('only YouTube left: opens it',has(t,'Subscriptions'),t[:300]); hold(48,780,1.0,2); t=s('held1'); want('holding still leads to the choice',has(t,'Choose the apps'),t[:300]); back(2)
 go({"to":"settings","page":"apps"},3); tt('Another app on your phone',3); t=s('list'); want('the list of the phone',has(t,'Bookish','Radio','Tunes'),t[:300]); tt('Tunes',3); t=s('added'); want('added',has(t,'Tunes'),t[:400]); back(2); bar('youtube',3); t=s('tunes'); want('one music app and YouTube',has(t,'Tunes','On your phone','YouTube') and 'YouTube Music' not in t,t[:300]); tap(100,250,2.5); want('opens it',opened()[-1]=='com.example.tunes',opened()[-3:])
-up('/tmp/mky',wait=12,LUMEN_APPS=APPS); t=s('again'); want('the choice is kept','Limusic' not in t,t[:300])
+up('/tmp/mky',wait=12,LUMEN_APPS=APPS,LUMEN_HOME=''); t=s('again'); want('the choice is kept','Limusic' not in t,t[:300])
 # a choice from before, for the Music button
 sh("pkill -x lumen-preview; rm -rf /tmp/mky; cp -r /tmp/shb /tmp/mky"); f='/tmp/mky/app-settings.json'
 try: o=json.load(open(f))
 except Exception: o={}
 o['music_app']={'id':'aeri','name':'Aeri'}; o['hub']={'read':['own-read','com.example.books'],'watch':['com.stremio.one']}; o['hub_more']={'read':[{'id':'com.example.books','name':'Bookish','music':False}],'youtube':[{'id':'app.other','name':'Aeri','music':True}]}; json.dump(o,open(f,'w'))
-up('/tmp/mky',wait=15,LUMEN_APPS=APPS); back(2); 
-if not alive(): up('/tmp/mky',wait=15,LUMEN_APPS=APPS)
+up('/tmp/mky',wait=15,LUMEN_APPS=APPS,LUMEN_HOME=''); back(2); 
+if not alive(): up('/tmp/mky',wait=15,LUMEN_APPS=APPS,LUMEN_HOME='')
 s('old'); n=len(opened()); tap(100,250,2.5); want('Aeri, as before',opened()[n:]==['aeri'],opened()); bar('watch',2.5); want('one app from the phone: opens it',opened()[-1]=='com.stremio.one',opened()); t=s('stay'); want('and Lumen stays where it was',has(t,'YouTube Music'),t[:200]); bar('read',3); t=s('books'); want('two for reading',has(t,'Manga and books','Bookish'),t[:300]); tap(100,600,2.5); want('opens the other',opened()[-1]=='com.example.books',opened())
 apps(LI,AE,ST); tap(100,600,1.6); t=said()+s('gone'); want('gone from the phone: says so',has(t,'any more'),t[:300])
 # version 125 had Stremio's own app only; without it on the phone it's the one in Lumen
 back(2); back(2); apps(LI,AE,SI); bar('watch',2.5); want('Stremio from version 125: the one in Lumen',opened()[-1]=='stremio',opened()[-3:])
-apps(TU); up('/tmp/mky',wait=12,LUMEN_APPS=APPS); t=s('none'); want('without Limusic and Aeri in it',has(t,'YouTube') and 'Limusic' not in t,t[:300])
+apps(TU); up('/tmp/mky',wait=12,LUMEN_APPS=APPS,LUMEN_HOME=''); t=s('none'); want('without Limusic and Aeri in it',has(t,'YouTube') and 'Limusic' not in t,t[:300])
 print('ALL GOOD' if not bad and alive() and not log('panic|broke') else 'NOT GOOD',bad,log('panic|broke')[:3]); subprocess.run(['montage',*P,'-tile','8x','-geometry','300x+3+3','-background','gray','/tmp/s/z.png'])

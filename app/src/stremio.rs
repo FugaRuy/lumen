@@ -89,6 +89,7 @@ impl Shell {
                 match l.first().map(String::as_str) {
                     Some("loadfile") if l.len() > 1 && address(&l[1]) => {
                         // A new video before the last one is really gone: the same, one number on.
+                        eprintln!("stremio: opens a video from {}{}", l[1].split('/').nth(2).unwrap_or("?"), if self.surface.load(Ordering::SeqCst) { "" } else { ", as soon as there's a place for the picture" });
                         let n = self.load.fetch_add(1, Ordering::SeqCst) + 1;
                         self.ready.store(false, Ordering::SeqCst);
                         self.say("mpv-event-video-ready", json!({ "loadId": n, "ready": false }));
@@ -284,6 +285,7 @@ mod window {
             }
             drop(p);
             let _ = m.set("android-surface-size", &format!("{w}x{h}"));
+            eprintln!("stremio: a place for the picture, {w}x{h}");
             s.place(true);
         });
     }

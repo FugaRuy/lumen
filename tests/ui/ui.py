@@ -14,7 +14,8 @@ def mocks():
     if not sh('pgrep -f tests/[c]atmock.py').strip(): subprocess.Popen(['setsid','python3','tests/catmock.py'],cwd='/home/claude/lumen',stdout=open('/tmp/w/cat.log','w'),stderr=subprocess.STDOUT)
     for f in ('podmock','newsmock'):
         if not sh(f'pgrep -f /tmp/w/[{f[0]}]{f[1:]}.py').strip(): subprocess.Popen(['setsid','python3',f'/tmp/w/{f}.py'],stdout=open(f'/tmp/w/{f}.log','w'),stderr=subprocess.STDOUT)
-ENV=dict(LUMEN_PODCAST_API='http://127.0.0.1:9970/search',LUMEN_VPN='/tmp/vpn',LUMEN_YT_FEED='http://127.0.0.1:9971/yt',LUMEN_NEWS='/tmp/news-shown',LUMEN_TAP='/tmp/news-tap',LUMEN_YT_API='http://127.0.0.1:9973',LUMEN_SCREEN='1440',LUMEN_BARS='1',SLINT_SCALE_FACTOR='3.75',LUMEN_DOWNLOADS='/tmp/dl',LUMEN_MEDIA_DIR='/tmp/fmedia')
+# (LUMEN_HOME=0: opens with Lumen's own music, as these checks expect; hub.py looks at how it really opens)
+ENV=dict(LUMEN_HOME='0',LUMEN_PODCAST_API='http://127.0.0.1:9970/search',LUMEN_VPN='/tmp/vpn',LUMEN_YT_FEED='http://127.0.0.1:9971/yt',LUMEN_NEWS='/tmp/news-shown',LUMEN_TAP='/tmp/news-tap',LUMEN_YT_API='http://127.0.0.1:9973',LUMEN_SCREEN='1440',LUMEN_BARS='1',SLINT_SCALE_FACTOR='3.75',LUMEN_DOWNLOADS='/tmp/dl',LUMEN_MEDIA_DIR='/tmp/fmedia')
 def up(data,welcome=False,wait=8,**env):
     ensure(); mocks(); sh('pkill -x lumen-preview'); time.sleep(1)
     try: os.remove('/tmp/news-tap')
