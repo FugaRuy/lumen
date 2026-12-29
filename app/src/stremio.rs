@@ -7,7 +7,7 @@
 //!
 //! A web page gets to say what mpv does here, so only what playing a video needs is passed on: `allowed` and `address`.
 
-use crate::mpv::{Event, Mpv};
+use crate::{canvas::{Canvas, Window}, mpv::{Event, Mpv}};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::sync::{atomic::{AtomicBool, AtomicI64, Ordering}, Arc};
@@ -19,7 +19,7 @@ pub enum Is { Nothing = 0, Playing = 1, Paused = 2 }
 
 type Out = Box<dyn Fn(String) + Send + Sync>;
 type Told = Box<dyn Fn(Is) + Send + Sync>;
-pub struct Shell { mpv: Arc<Mpv>, out: Out, told: Told, is: Mutex<Is>, load: AtomicI64, ready: AtomicBool, closed: AtomicBool, waiting: Mutex<Option<Vec<String>>>, surface: AtomicBool, pip: AtomicBool }
+pub struct Shell { mpv: Arc<Mpv>, out: Out, told: Told, is: Mutex<Is>, load: AtomicI64, ready: AtomicBool, closed: AtomicBool, canvas: Option<Canvas> }
 
 /// Stremio's own computer app, whose messages these are.
 const LIKE: &str = "5.0.0-lumen";
@@ -62,7 +62,8 @@ fn loading(args: &[String], mpv: (u32, u32)) -> Vec<String> {
 impl Shell {
     pub fn new(opts: &[(&str, &str)], out: Out, told: Told) -> anyhow::Result<Arc<Self>> {
         let mpv = Arc::new(Mpv::new(opts)?);
-        let s = Arc::new(Self { mpv, out, told, is: Mutex::new(Is::Nothing), load: AtomicI64::new(0), ready: AtomicBool::new(false), closed: AtomicBool::new(false), waiting: Mutex::new(None), surface: AtomicBool::new(!cfg!(target_os = "android")), pip: AtomicBool::new(false) });
+        let canvas = if opts.contains(&("vo", "libmpv")) { Some(Canvas::new(mpv.clone())?) } else { None };
+        let s = Arc::new(Self { mpv, out, told, is: Mutex::new(Is::Nothing), load: AtomicI64::new(0), ready: AtomicBool::new(false), closed: AtomicBool::new(false), canvas });
         let t = s.clone();
         std::thread::Builder::new().name("stremio".into()).spawn(move || t.events())?;
         Ok(s)
@@ -89,16 +90,16 @@ impl Shell {
                 match l.first().map(String::as_str) {
                     Some("loadfile") if l.len() > 1 && address(&l[1]) => {
                         // A new video before the last one is really gone: the same, one number on.
-                        eprintln!("stremio: opens a video from {}{}", l[1].split('/').nth(2).unwrap_or("?"), if self.surface.load(Ordering::SeqCst) { "" } else { ", as soon as there's a place for the picture" });
+                        eprintln!("stremio: opens a video from {}", l[1].split('/').nth(2).unwrap_or("?"));
                         let n = self.load.fetch_add(1, Ordering::SeqCst) + 1;
                         self.ready.store(false, Ordering::SeqCst);
                         self.say("mpv-event-video-ready", json!({ "loadId": n, "ready": false }));
                         let v = loading(&l, version(&self.mpv.get_string("mpv-version").unwrap_or_default()));
                         self.now(Is::Playing); // (the picture's place is made)
-                        if self.surface.load(Ordering::SeqCst) { self.run(&v); } else { *self.waiting.lock() = Some(v); }
+                        self.run(&v);
                     }
                     Some("loadfile") => self.say("mpv-event-ended", json!({ "reason": "error", "error": { "message": "Lumen can't play this kind of address", "critical": true } })),
-                    Some("stop") => { *self.waiting.lock() = None; self.run(&l[..1]); self.now(Is::Nothing); }
+                    Some("stop") => { self.run(&l[..1]); self.now(Is::Nothing); }
                     Some("sub-add" | "audio-add") if l.len() > 1 && address(&l[1]) => self.run(&l),
                     Some("sub-remove" | "audio-remove" | "seek" | "frame-step" | "frame-back-step") => self.run(&l),
                     _ => {}
@@ -109,10 +110,16 @@ impl Shell {
     }
     fn run(&self, l: &[String]) { self.mpv.command_async(&l.iter().map(String::as_str).collect::<Vec<_>>()); }
 
-    /// The place for the picture is there (Android: a surface), or gone.
-    pub fn place(&self, there: bool) { self.surface.store(there, Ordering::SeqCst); if there { if let Some(v) = self.waiting.lock().take() { self.run(&v); } } }
+    /// There's a place for the picture (Android: a surface), or it has another size.
+    pub fn place(&self, on: Window, w: i32, h: i32) { if let Some(c) = &self.canvas { c.place(on, w, h); } }
+    /// The place goes away. This waits until nothing is drawn there any more: a moment, and never for long.
+    pub fn no_place(&self) {
+        let (done, gone) = std::sync::mpsc::channel();
+        if let Some(c) = &self.canvas { c.gone(done); } else { return; }
+        if gone.recv_timeout(Duration::from_millis(1500)).is_err() { eprintln!("stremio: the picture hasn't let go of its place"); }
+    }
     pub fn pause(&self, on: bool) { let _ = self.mpv.set("pause", if on { "yes" } else { "no" }); }
-    pub fn small(&self, on: bool) { self.pip.store(on, Ordering::Relaxed); self.say("win-pip-changed", json!({ "enabled": on })); }
+    pub fn small(&self, on: bool) { self.say("win-pip-changed", json!({ "enabled": on })); }
     pub fn full(&self, on: bool) { self.say("win-visibility-changed", json!({ "visible": true, "visibility": 1, "isFullscreen": on })); }
     /// A link to an add-on (stremio://…) or a torrent.
     pub fn link(&self, u: &str) { self.say("open-media", json!(u)); }
@@ -168,12 +175,12 @@ pub async fn get_icon(site: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// How the player starts. (`vo` is set when there's a place for the picture.)
+/// How the player starts. (vo=libmpv: canvas.rs draws the picture. On a computer the tests can do without one.)
 fn options() -> Vec<(&'static str, &'static str)> {
     let android = cfg!(target_os = "android");
     vec![
         ("profile", "fast"),
-        ("vo", "null"), ("gpu-context", if android { "android" } else { "auto" }), ("opengl-es", if android { "yes" } else { "auto" }),
+        ("vo", if android || std::env::var("LUMEN_STREMIO_WINDOW").is_ok() { "libmpv" } else { "null" }),
         ("hwdec", if android { crate::player::DECODING[0].0 } else { "auto-copy-safe" }),
         ("ao", if android { crate::player::SOUND[0] } else { "null" }),
         ("idle", "yes"), ("ytdl", "no"), ("osc", "no"), ("osd-level", "0"), ("input-default-bindings", "no"), ("load-scripts", "no"),
@@ -197,6 +204,14 @@ pub fn for_tests(data: std::path::PathBuf) -> anyhow::Result<()> {
     let (a, b) = (said.clone(), said.clone());
     let s = Shell::new(&options(), Box::new(move |t| a.lock().push(t)), Box::new(move |i| b.lock().push(json!({ "window": i as i32 }).to_string())))?;
     println!("ready");
+    // "0x1234 1280 720": a window to draw on. While there's a file "lumen-stremio-window" in the folder for temporary files, it's away.
+    if let Some(v) = std::env::var("LUMEN_STREMIO_WINDOW").ok() {
+        let n: Vec<usize> = v.split(' ').filter_map(|x| x.strip_prefix("0x").map_or_else(|| x.parse().ok(), |x| usize::from_str_radix(x, 16).ok())).collect();
+        if let [id, w, h] = n[..] {
+            let (s, f) = (s.clone(), std::env::temp_dir().join("lumen-stremio-window"));
+            std::thread::spawn(move || { let mut there = false; loop { let want = !f.exists(); if want != there { there = want; let t = Instant::now(); if want { s.place(Window::test(id), w as i32, h as i32); } else { s.no_place(); } println!("the window {} after {:?}", if want { "is there" } else { "is gone" }, t.elapsed()); } std::thread::sleep(Duration::from_millis(50)); } });
+        }
+    }
     for c in std::net::TcpListener::bind("127.0.0.1:11999")?.incoming().flatten() {
         let (s, said) = (s.clone(), said.clone());
         std::thread::spawn(move || {
@@ -221,12 +236,12 @@ pub fn for_tests(data: std::path::PathBuf) -> anyhow::Result<()> {
 mod window {
     use super::*;
     use jni::{objects::{GlobalRef, JClass, JObject, JString, JValue}, sys::{jboolean, jint}, JNIEnv, JavaVM};
-    /// What the window asks, one after another, on a thread of its own: mpv can take a while (a chip that starts, a picture that's let go), and the thread
-    /// of the windows is the whole app's.
-    /// It has the surface mpv draws on too: mpv has only its address, so it has to stay as long as mpv uses it.
-    type Ask = Box<dyn FnOnce(&Shell, &mut Option<GlobalRef>) + Send>;
-    static LINE: Mutex<Option<std::sync::mpsc::Sender<Ask>>> = parking_lot::const_mutex(None);
-    fn with(f: impl FnOnce(&Shell, &mut Option<GlobalRef>) + Send + 'static) { if let Some(l) = LINE.lock().as_ref() { let _ = l.send(Box::new(f)); } }
+    /// What the window asks, one after another, on a thread of its own: mpv can take a while (a chip that starts), and the thread of the windows is the
+    /// whole app's.
+    type Ask = Box<dyn FnOnce(&Shell) + Send>;
+    static ONE: Mutex<Option<(Arc<Shell>, std::sync::mpsc::Sender<Ask>)>> = parking_lot::const_mutex(None);
+    fn with(f: impl FnOnce(&Shell) + Send + 'static) { if let Some((_, l)) = ONE.lock().as_ref() { let _ = l.send(Box::new(f)); } }
+    fn shell() -> Option<Arc<Shell>> { ONE.lock().as_ref().map(|o| o.0.clone()) }
 
     fn call(vm: &JavaVM, class: &GlobalRef, name: &str, sig: &str, f: impl for<'a> FnOnce(&mut JNIEnv<'a>) -> jni::errors::Result<Vec<jni::objects::JValueOwned<'a>>>) {
         let Ok(mut env) = vm.attach_current_thread() else { return };
@@ -254,9 +269,10 @@ mod window {
         match Shell::new(&o, out, told) {
             Ok(s) => {
                 let (to, asked) = std::sync::mpsc::channel::<Ask>();
-                if std::thread::Builder::new().name("stremio asks".into()).spawn(move || { let mut place = None; for f in asked { f(&s, &mut place); } s.close(); }).is_err() { return 0; }
+                let one = s.clone();
+                if std::thread::Builder::new().name("stremio asks".into()).spawn(move || { for f in asked { f(&one); } one.close(); }).is_err() { return 0; }
                 // (one that was still there ends with this)
-                *LINE.lock() = Some(to);
+                *ONE.lock() = Some((s, to));
             }
             Err(e) => { eprintln!("stremio: {e:#}"); return 0; }
         }
@@ -266,49 +282,27 @@ mod window {
         1
     }
     #[no_mangle]
-    pub extern "system" fn Java_io_github_fugaruy_lumen_Stremio_hear<'a>(mut env: JNIEnv<'a>, _c: JClass<'a>, text: JString<'a>) { if let Ok(t) = env.get_string(&text) { let t: String = t.into(); with(move |s, _| s.hear(&t)); } }
+    pub extern "system" fn Java_io_github_fugaruy_lumen_Stremio_hear<'a>(mut env: JNIEnv<'a>, _c: JClass<'a>, text: JString<'a>) { if let Ok(t) = env.get_string(&text) { let t: String = t.into(); with(move |s| s.hear(&t)); } }
     #[no_mangle]
     pub extern "system" fn Java_io_github_fugaruy_lumen_Stremio_tell<'a>(mut env: JNIEnv<'a>, _c: JClass<'a>, what: JString<'a>, more: JString<'a>) {
         let (Ok(w), Ok(m)) = (env.get_string(&what).map(String::from), env.get_string(&more).map(String::from)) else { return };
-        with(move |s, _| match w.as_str() { "pause" => s.pause(true), "play" => s.pause(false), "small" => s.small(m == "1"), "full" => s.full(m == "1"), "link" => s.link(&m), "key" => s.key(&m), _ => {} });
+        with(move |s| match w.as_str() { "pause" => s.pause(true), "play" => s.pause(false), "small" => s.small(m == "1"), "full" => s.full(m == "1"), "link" => s.link(&m), "key" => s.key(&m), _ => {} });
     }
     #[no_mangle]
     pub extern "system" fn Java_io_github_fugaruy_lumen_Stremio_place<'a>(env: JNIEnv<'a>, _c: JClass<'a>, surface: JObject<'a>, w: jint, h: jint) {
-        if surface.is_null() {
-            // Android takes the surface away when this returns, so mpv lets go of it first. (Not for ever: without its surface it lets go by itself.)
-            let (done, gone) = std::sync::mpsc::channel();
-            let t = Instant::now();
-            with(move |s, place| {
-                let m = s.mpv();
-                s.place(false);
-                let _ = m.set("vo", "null"); let _ = m.set("force-window", "no"); let _ = m.set("wid", "0");
-                *place = None;
-                let _ = done.send(());
-            });
-            let late = matches!(gone.recv_timeout(Duration::from_millis(1500)), Err(std::sync::mpsc::RecvTimeoutError::Timeout));
-            eprintln!("stremio: no place for the picture{} after {} ms", if late { ", and it hasn't let go" } else { "" }, t.elapsed().as_millis());
-            return;
-        }
-        let Ok(g) = env.new_global_ref(&surface) else { return };
-        with(move |s, place| {
-            let m = s.mpv();
-            if place.is_none() {
-                let _ = m.set("wid", &(g.as_obj().as_raw() as usize as i64).to_string());
-                *place = Some(g);
-                let _ = m.set("force-window", "yes");
-                let _ = m.set("vo", "gpu");
-            }
-            let _ = m.set("android-surface-size", &format!("{w}x{h}"));
-            eprintln!("stremio: a place for the picture, {w}x{h}");
-            s.place(true);
-        });
+        let Some(s) = shell() else { return };
+        // (Android takes the surface away when this returns)
+        if surface.is_null() { return s.no_place(); }
+        let Some(on) = Window::new(env.get_raw().cast(), surface.as_raw().cast()) else { return };
+        eprintln!("stremio: a place for the picture, {w}x{h}");
+        s.place(on, w, h);
     }
     #[no_mangle]
     pub extern "system" fn Java_io_github_fugaruy_lumen_Stremio_test<'a>(env: JNIEnv<'a>, _c: JClass<'a>) -> jni::sys::jstring { env.new_string(crate::jvm::test_switch("debug.lumen.stremio").unwrap_or_default()).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut()) }
     #[no_mangle]
     pub extern "system" fn Java_io_github_fugaruy_lumen_Stremio_end<'a>(_env: JNIEnv<'a>, _c: JClass<'a>) {
         // (its thread does what was still asked, and then closes the player)
-        *LINE.lock() = None;
+        *ONE.lock() = None;
         lumen::stremio::stop();
     }
 }
