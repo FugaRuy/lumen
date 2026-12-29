@@ -20,7 +20,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-      - run: git submodule update --init --depth 1 android/nuvio ; df -h / | tail -1 ; free -g | head -2
+      - run: |
+          git submodule update --init --depth 1 android/nuvio ; df -h / | tail -1 ; free -g | head -2
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -30,4 +31,5 @@ jobs:
         run: bash android/nuvio-in-lumen/build.sh
       - name: What stands in its manifest
         if: always()
-        run: grep -vE "^ *N: |lineNo|^$" android/nuvio-in-lumen/build/manifest.txt | cut -c1-220 || true
+        run: |
+          grep -vE "^ *N: |lineNo|^$" android/nuvio-in-lumen/build/manifest.txt | cut -c1-220 || true
