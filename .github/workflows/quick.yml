@@ -1,17 +1,17 @@
 # A quick look (about 35 minutes) at one part of the app on a test phone, without everything build.yml checks: the same app, for the
-# test phone's processor only. The test is android/quick-test.sh. Push to the branch "quick".
+# test phone's processor only. The test is android/quick-test.sh. Push to the branch "quick" (or "quick2").
 name: Quick
 
 on:
   push:
-    branches: [quick]
+    branches: [quick, quick2]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: quick
+  group: quick-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

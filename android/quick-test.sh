@@ -2,7 +2,7 @@
 # On the test phone, only what's being worked on: see quick.yml. Which parts: android/quick-parts.
 set -u
 APK=$1; PKG=io.github.fugaruy.lumenapp; MAIN=$PKG/io.github.fugaruy.lumen.LumenActivity; SHOTS=dist/shots; mkdir -p $SHOTS /tmp/www; BAD=0
-ok() { echo "ok   $*"; } ; bad() { echo "::error::$*"; BAD=1; }
+ok() { echo "ok   $*"; } ; bad() { echo "::error::$*"; BAD=1; } ; warn() { echo "::warning::$*"; }
 # (also in the log, small, to be looked at without downloading anything)
 shot() { timeout 40 adb exec-out screencap -p > $SHOTS/$1.png; ffmpeg -loglevel error -y -i $SHOTS/$1.png -vf "scale='if(gt(iw,ih),640,360)':-1" -q:v 6 /tmp/shot.jpg && echo "SHOT-BEGIN $1 $(base64 -w0 /tmp/shot.jpg) SHOT-END"; }
 tap() { timeout 30 adb shell input touchscreen swipe $1 $2 $1 $2 90; }

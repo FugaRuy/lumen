@@ -5,6 +5,15 @@ bright() { ffmpeg -loglevel error -i "$SHOTS/$1.png" -vf "crop=iw*0.4:ih*0.4,sig
 key() { timeout 30 adb shell input keyevent "$1"; }
 back_to_lumen() { for n in 1 2 3 4; do case "$(top)" in *LumenActivity*) break ;; esac ; key KEYCODE_BACK ; sleep 3 ; done ; case "$(top)" in *LumenActivity*) ok "Back goes from $1 to Lumen" ;; *) bad "Back from $1 ends at: $(top)" ;; esac ; }
 
+# Where every thread is, when the player doesn't let go of its picture.
+stuck() {
+  said "stremio: no place" | tail -1 | cut -c1-200
+  said "hasn't let go" >/dev/null || return 0
+  bad "the player doesn't let go of its picture"
+  timeout 30 adb root >/dev/null 2>&1 ; sleep 3 ; timeout 40 adb shell "debuggerd -b \$(pidof $PKG)" > /tmp/threads.txt 2>&1
+  python3 -I -c 'import re,sys; t=re.split(r"\n(?=\")", open("/tmp/threads.txt",errors="replace").read()); [print(x[:2600]) for x in t if re.search(r"mpv|stremio|vo/|vo |MediaCodec|main|fugaruy", x[:9000])]' | cut -c1-200 | head -260
+}
+
 # Stremio (Stremio.java): its real site opens, knows the program around it, and plays a film with Lumen's player. $1: where the film is.
 stremio_test() {
   part 6 ; sleep 4 ; shot in-watch
@@ -15,11 +24,15 @@ stremio_test() {
   timeout 60 adb shell "am start -W -a android.intent.action.VIEW -d 'stremio:///player/$FILM' $PKG" ; sleep 24 ; shot in-stremio-film
   said "stremio: plays" | tail -2 ; said "stremio: plays" >/dev/null && ok "a film plays in Stremio" || bad "no film plays in Stremio"
   b=$(bright in-stremio-film); echo "brightness of the film: ${b:-?}"; [ "${b:-0}" -gt 40 ] && ok "and there's a picture" || bad "no picture"
+  # Home while it plays: a small window. Then back in it, paused, and Home again: no small window, and it's still there after that.
+  key KEYCODE_HOME ; sleep 6 ; shot in-stremio-small
+  timeout 30 adb shell dumpsys activity activities | grep -qE "mode=pinned|mWindowingMode=pinned|windowingMode=pinned" && ok "Home makes a small window of it" || warn "no small window"
+  timeout 60 adb shell am start -W -n $PKG/$CODE.Stremio >/dev/null ; sleep 5
   tap $((H / 2)) $((W / 2)) ; sleep 1 ; shot in-stremio-buttons
   timeout 30 adb shell dumpsys media_session | grep -E "Stremio|state=PlaybackState" | head -4 | cut -c1-160
-  key KEYCODE_HOME ; sleep 5 ; shot in-stremio-small
-  timeout 30 adb shell dumpsys activity activities | grep -iE "mode=pinned|windowingMode=pinned" | head -1 | cut -c1-120
-  timeout 60 adb shell am start -W -n $PKG/$CODE.Stremio >/dev/null ; sleep 5
+  key KEYCODE_HOME ; sleep 6 ; stuck
+  timeout 60 adb shell am start -W -n $PKG/$CODE.Stremio >/dev/null ; sleep 7 ; shot in-stremio-back ; stuck
+  b=$(bright in-stremio-back); echo "brightness after coming back: ${b:-?}"; [ "${b:-0}" -gt 40 ] && ok "the picture is there again" || bad "no picture after coming back"
   key KEYCODE_BACK ; sleep 4 ; shot in-stremio-after-film
   case "$(top)" in *.Stremio*) ok "Back leaves the film, not Stremio" ;; *) bad "Back from the film ends at: $(top)" ;; esac
   back_to_lumen Stremio
