@@ -3,13 +3,13 @@ plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.compose.compiler)
 }
-def version = (file('../aeri/app/build.gradle.kts').text =~ /val appVersion = "([^"]+)"/)[0][1]
+def itsVersion = (file('../aeri/app/build.gradle.kts').text =~ /val appVersion = "([^"]+)"/)[0][1]
 android {
     namespace = 'io.github.grapedjuice.ytmrs'
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
         minSdk = 26
-        buildConfigField 'String', 'VERSION_NAME', "\"$version\""
+        buildConfigField 'String', 'VERSION_NAME', "\"$itsVersion\""
         // (Last.fm and its maker's lyrics service need keys of Aeri's own)
         for (k in ['LASTFM_MASKED', 'LASTFM_PAD', 'LYRICS_KEY_MASKED', 'LYRICS_KEY_PAD']) buildConfigField 'String', k, '""'
         buildConfigField 'boolean', 'RELEASE_WORKFLOW', 'false'

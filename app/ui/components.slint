@@ -474,13 +474,15 @@ export struct NavDest {
 }
 
 /// One tab in the bar or the rail: pill 56×32, 24 dp icon, Label Medium.
-/// The Music button opens another music app of yours (app/src/outside.rs). Holding it: Lumen's own music.
+/// The Music button opens Limusic, Aeri or another music app of yours (app/src/outside.rs). Holding it shows them all, with Lumen's own music.
 export global MusicOut {
     in-out property <bool> on;
+    in-out property <bool> more;    // (there's something to choose from)
     callback open();
+    callback all();
 }
 component NavItem inherits Rectangle {
-    in property <bool> out;      // (a tap opens another app, holding it is this tab)
+    in property <bool> out;      // (a tap opens another app, holding it shows all there are)
     callback kept();
     in property <NavDest> item;
     in property <TabInk> ink;
@@ -544,8 +546,8 @@ export component NavBar inherits Rectangle {
         padding-bottom: root.bottom-inset;
         for item[i] in root.items: NavItem {
             horizontal-stretch: 1;
-            item: item; ink: root.inks[i]; active: root.current == i; last: i == 4; out: i == 0 && MusicOut.on;
-            kept => { if root.current == i { root.reselected(i); } else { root.current = i; } }
+            item: item; ink: root.inks[i]; active: root.current == i; last: i == 4; out: i == 0 && MusicOut.more;
+            kept => { MusicOut.all(); }
             picked => { if i == 0 && MusicOut.on { MusicOut.open(); } else if root.current == i { root.reselected(i); } else { root.current = i; } }
         }
     }
@@ -567,8 +569,8 @@ export component NavRail inherits Rectangle {
         padding-bottom: root.bottom-inset;
         for item[i] in root.items: NavItem {
             vertical-stretch: 1;
-            item: item; ink: root.inks[i]; active: root.current == i; last: i == 4; out: i == 0 && MusicOut.on;
-            kept => { if root.current == i { root.reselected(i); } else { root.current = i; } }
+            item: item; ink: root.inks[i]; active: root.current == i; last: i == 4; out: i == 0 && MusicOut.more;
+            kept => { MusicOut.all(); }
             picked => { if i == 0 && MusicOut.on { MusicOut.open(); } else if root.current == i { root.reselected(i); } else { root.current = i; } }
         }
     }
