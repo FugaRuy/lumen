@@ -24,6 +24,7 @@ pub mod media;
 pub mod music;
 pub mod news;
 pub mod own;
+pub mod others;
 pub mod msrc;
 pub mod manga;
 pub mod ext;

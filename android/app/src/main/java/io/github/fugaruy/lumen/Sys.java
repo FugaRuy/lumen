@@ -612,6 +612,9 @@ public final class Sys {
     public static void restart(Activity a) {
         a.runOnUiThread(() -> {
             Intent i = a.getPackageManager().getLaunchIntentForPackage(a.getPackageName());
+            // (Nuvio too: a backup may put its settings back, and it would write its own over them)
+            java.util.List<android.app.ActivityManager.RunningAppProcessInfo> l = ((android.app.ActivityManager) a.getSystemService(Context.ACTIVITY_SERVICE)).getRunningAppProcesses();
+            if (l != null) for (android.app.ActivityManager.RunningAppProcessInfo p : l) if (p.processName.endsWith(":nuvio")) android.os.Process.killProcess(p.pid);
             if (i != null && i.getComponent() != null) a.startActivity(Intent.makeRestartActivityTask(i.getComponent()));
             Runtime.getRuntime().exit(0);
         });
