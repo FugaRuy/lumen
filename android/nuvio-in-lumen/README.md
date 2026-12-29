@@ -13,7 +13,9 @@
   2. the small pictures in its notifications go along as pictures (Android would look for their number in Lumen);
   3. it doesn't look for a new version of itself: that would be another app next to Lumen. It's renewed with Lumen;
   4. its background work has services of its own (`work.py`), Limusic has the same library.
-- What needs a key that only its maker has isn't in it: a Nuvio account and what that keeps in step between devices, Trakt and Simkl. Lumen has no such keys.
+- What needs a key that only its maker has isn't in it: a Nuvio account and what that keeps in
+  step between devices, Trakt and Simkl, and its crash reports (so none
+  are sent). Lumen has no such keys.
 - Usenet runs as a program of its own (`libnuvio_usenet.so`), as in Nuvio.
 - `manifest.py` compares its manifest with Lumen's: whatever Nuvio has there stands in Lumen's too, or the build stops.
 - All of this folder is GPL-3.0 as well.

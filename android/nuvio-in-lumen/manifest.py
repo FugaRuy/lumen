@@ -14,8 +14,10 @@ for l in open(sys.argv[1]):
         stack[-1][2][m[1]] = m[2]
         if stack[-1][1] == "meta-data" and m[1] == "value" and m[2] == "androidx.startup": start.append(stack[-1][2]["name"])
 providers = [p["name"] for p in kinds.get("provider", [])]
-# (InitializationProvider only goes through that list; files are lent by NuvioFiles; NuvioApp has a WorkManager with numbers of its own)
-own = [p for p in providers if p not in ("androidx.startup.InitializationProvider", "androidx.core.content.FileProvider")] + [s for s in start if s != "androidx.work.WorkManagerInitializer"]
+# (InitializationProvider only goes through that list; files are lent by NuvioFiles; NuvioApp has a WorkManager with numbers of its own. Sentry, its
+# maker's crash reports, needs a key that only its own releases have: Nuvio itself doesn't start that without one. And the list of what
+# Android should compile first is Lumen's own to give.)
+own = [p for p in providers if not p.startswith("io.sentry.") and p not in ("androidx.startup.InitializationProvider", "androidx.core.content.FileProvider")] + [s for s in start if s not in ("androidx.work.WorkManagerInitializer", "androidx.profileinstaller.ProfileInstallerInitializer")]
 open(sys.argv[3], "w").write("\n".join(own) + "\n"); print("To start with it:", *own, sep="\n   ")
 have = {e.get(A + "name") for e in E.parse(sys.argv[2]).getroot().iter() if e.tag in ("activity", "service", "receiver", "provider")}
 missing = [p["name"] for k in ("activity", "service", "receiver") for p in kinds.get(k, []) if p["name"].startswith("com.nuvio.") and p["name"] not in have]
