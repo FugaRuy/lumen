@@ -24,7 +24,7 @@ timeout 30 adb shell pidof $PKG:music >/dev/null && ok "Limusic runs in a proces
 timeout 30 adb shell pidof $PKG >/dev/null && warn "Lumen's own process started as well" || ok "nothing of it runs in Lumen's own process"
 sleep 20 ; shot m2-later ; words
 timeout 30 adb logcat -d -b crash | tail -60
-timeout 30 adb logcat -d | grep -E "AndroidRuntime|FATAL|limusic" | grep -vE "Zygote|chatty" | tail -60 | cut -c1-260
+timeout 30 adb logcat -d | grep -E "AndroidRuntime|FATAL|limusic|NoSuch|NoClassDef|AbstractMethod" | grep -vE "Zygote|chatty|CustomActivityOnCrash" > /tmp/l.txt ; grep -E -A3 "FATAL|Caused by|NoSuch|NoClassDef|AbstractMethod" /tmp/l.txt | head -30 | cut -c1-400 ; echo "--" ; tail -40 /tmp/l.txt | cut -c1-260
 tapon Search ; sleep 6 ; shot m3-search ; words
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 3 ; shot m4-back
 timeout 30 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -3

@@ -19,6 +19,8 @@ subprojects {
         resolutionStrategy {
             // (as in Limusic's own build.gradle.kts, and for its reason)
             force 'com.github.TeamNewPipe:nanojson:c7a6c1c08d16b6d5ecded34758e6415e07be2166'
+            // Both parts read XML with the same library: Mihon's sources need 1.0, ktor asks for 0.91.
+            eachDependency { if (requested.group == 'io.github.pdvrieze.xmlutil') useVersion '1.0.2' }
             dependencySubstitution { substitute module('io.github.maxrave-dev:ffmpeg-kit-audio') using project(':ffmpegkit') }
         }
     }

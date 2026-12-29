@@ -71,3 +71,37 @@ index 250080b8..ebbe64b3 100644
  
      actual fun liveHlsUrl(videoId: String): String? {
          // Ciphers are only ever solved on the device. PipePipe would otherwise send them to
+diff --git a/core/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/simohypers/limusic/kotlinytmusicscraper/Ytmusic.kt b/core/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/simohypers/limusic/kotlinytmusicscraper/Ytmusic.kt
+index 5c4f500e..d976cbf6 100644
+--- a/core/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/simohypers/limusic/kotlinytmusicscraper/Ytmusic.kt
++++ b/core/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/simohypers/limusic/kotlinytmusicscraper/Ytmusic.kt
+@@ -64,7 +64,7 @@ import io.ktor.http.isSuccess
+ import io.ktor.http.userAgent
+ import io.ktor.serialization.kotlinx.json.json
+ import io.ktor.serialization.kotlinx.protobuf.protobuf
+-import io.ktor.serialization.kotlinx.xml.xml
++import io.ktor.serialization.kotlinx.serialization
+ import io.ktor.utils.io.readRemaining
+ import kotlinx.coroutines.flow.MutableSharedFlow
+ import kotlinx.coroutines.CancellationException
+@@ -182,13 +182,13 @@ class Ytmusic {
+                 json(
+                     normalJson,
+                 )
+-                xml(
+-                    format =
+-                        XML {
+-                            xmlDeclMode = XmlDeclMode.Charset
+-                            autoPolymorphic = true
+-                        },
+-                    contentType = ContentType.Text.Xml,
++                // (as Lumen's other part needs xmlutil 1.0, and ktor's own xml() was made for an older one)
++                serialization(
++                    ContentType.Text.Xml,
++                    XML.v1 {
++                        policy { ignoreUnknownChildren(); autoPolymorphic = true }
++                        xmlDeclMode = XmlDeclMode.Charset
++                    },
+                 )
+             }
+ 
