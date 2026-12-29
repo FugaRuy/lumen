@@ -78,7 +78,7 @@ fn all(ui: &AppWindow) {
     l.retain(|a| inside(&a.0) || a.0 == id);
     if l.is_empty() { crate::go(ui, crate::TAB_MUSIC); return; }
     let mut rows: Vec<MenuRow> = l.iter().map(|a| MenuRow { on: a.0 == id, ..row2(&a.0, ic.get_album(), &a.1, if inside(&a.0) { "YouTube Music, inside Lumen" } else { "On your phone" }) }).collect();
-    rows.push(MenuRow { on: id == "own", ..row2("own", ic.get_music_note_fill(), OWN, "Your songs, playlists and downloads in Lumen") });
+    rows.push(MenuRow { on: id == "own", ..row2("own", ic.get_music_note_fill(), OWN, "Your songs and playlists in Lumen") });
     rows.push(row2("set", ic.get_settings(), "What a tap opens", &format!("Now {}", now.as_ref().map(|a| a.1.as_str()).unwrap_or(OWN))));
     crate::menu::open(ui, "Music", "", rows, move |ui, k| match k {
         "own" => crate::go(ui, crate::TAB_MUSIC),

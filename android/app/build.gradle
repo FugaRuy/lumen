@@ -70,7 +70,7 @@ abstract class MusicApart extends DefaultTask {
                 def name = l.item(i).getAttributeNS(ns, 'name')
                 if (name.startsWith('io.github.fugaruy.lumen.') || name.startsWith('android.app.')) continue
                 def place = name.startsWith('io.github.grapedjuice.') ? ':aeri' : ':music'
-                l.item(i).setAttributeNS(ns, 'android:process', place); apart << "$place $name"
+                l.item(i).setAttributeNS(ns, 'android:process', place); apart << "$place $name".toString()
             }
         }
         for (a in [':music com.simohypers.limusic.MainActivity', ':aeri io.github.grapedjuice.ytmrs.MainActivity']) if (!apart.contains(a)) throw new GradleException("Not in the manifest: $a")
