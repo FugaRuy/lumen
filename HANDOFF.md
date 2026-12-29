@@ -882,8 +882,10 @@ His idea: "every aspect of the app has something and you can select more than on
 it that plays the video with mpv (stremio-shell-ng). So here Lumen is that program. **Nothing of the site is changed**, and it isn't in this repository: `web.stremio.com`, opened when he opens it.
 - **`Stremio.java`**: a window and a task of its own, with the site in a web view (a room of its own for what it keeps: `setProfile`; signing in to YouTube empties the other one) over a
   SurfaceView. The site is see-through where the video goes. The site knows its program by `window.chrome.webview` (a script before the page's own; only for its own address).
-- **`app/src/stremio.rs`**: the messages between site and program, answered with mpv (`vo=gpu` on the surface: this isn't Lumen's own player screen). A page may only change what playing needs
-  (`allowed`, `address`). All of it on a thread of its own ("stremio asks"): the window's thread waits for mpv only when the surface goes, and never longer than 1.5 s.
+- **`app/src/stremio.rs`**: the messages between site and program, answered with mpv on a thread of its own ("stremio asks"), so the app never waits for a video chip. A page may only change what
+  playing needs (`allowed`, `address`).
+- **`app/src/canvas.rs`**: draws the film on the surface, on a thread of its own (vo=libmpv, as Lumen's own player, but without Slint). With mpv's own way for a surface (vo=gpu) the decoder is
+  taken down each time the surface goes (another app, the lock), and on the test phone the film then never came back. `tests/picture.py` takes the window away and gives it back.
 - **`src/stremio.rs`**: what Stremio calls its streaming server, on 127.0.0.1:11470 while it's open. The original is closed; this answers the same questions: torrents (with Lumen's engine,
   `borrow…` in torrent.rs: apart from the library, folder Torrents/Stremio, 2 GB kept unless he chooses otherwise in Stremio's settings, the VPN rule holds), videos that need a header,
   subtitles. Only Stremio's own sites get an answer. The Stremio app open at the same time has that address already: then that one answers.

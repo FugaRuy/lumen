@@ -44,6 +44,7 @@ pub mod manga;
 pub mod music;
 pub mod news;
 pub mod mpv;
+pub mod canvas;
 pub mod net;
 pub mod night;
 pub mod report;
