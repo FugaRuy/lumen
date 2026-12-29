@@ -369,8 +369,6 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /usr/share/swift "$AGENT_TOOLSDIRECTORY/CodeQL" || true
           df -h / | tail -1
       - uses: actions/checkout@v4
-        with:
-          submodules: true # (Limusic, Aeri and Nuvio)
       - uses: Swatinem/rust-cache@v2
         with:
           key: android
@@ -383,7 +381,9 @@ jobs:
           gradle-version: "9.8.1" # (as Limusic is built)
 
       - name: Limusic and Aeri, from their own repositories
-        run: bash android/music/prepare.sh && bash android/aeri-in-lumen/prepare.sh
+        run: |
+          git submodule update --init --depth 1 android/limusic android/aeri # (not all of them: Nuvio is there already, and has one without an address)
+          bash android/music/prepare.sh && bash android/aeri-in-lumen/prepare.sh
       - name: Nuvio, from its own repository (built in nuvio.yml)
         uses: actions/download-artifact@v4
         with:
