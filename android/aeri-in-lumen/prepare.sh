@@ -14,4 +14,5 @@ a, b = "/*\nUNICODE LICENSE", "\n*/"
 i = t.index(a) + len(a)
 open(sys.argv[1], "w").write("UNICODE LICENSE" + t[i:t.index(b, i)] + "\n")
 PY
+python3 -I ../aeri-in-lumen/colours.py "$(sed -n 's/^material-color *= *"\(.*\)"/\1/p' gradle/libs.versions.toml)" ../aeri-in-lumen/build/libs/colours.jar
 echo "Aeri $(sed -n 's/^val appVersion = "\(.*\)"/\1/p' app/build.gradle.kts) is ready."

@@ -162,8 +162,8 @@ sleep 10
 # The bottom bar: Music, YouTube, Watch, Read, Settings.
 tap $((W * 5 / 10)) $NAVY ; sleep 3
 shot 2-watch-library
-# Music is Limusic, a program of its own in Lumen (android/music). Holding the button goes to Lumen's own music.
-music() { timeout 30 adb shell input touchscreen swipe $((W / 10)) $NAVY $((W / 10)) $NAVY 900 ; }
+# Music is Limusic, a program of its own in Lumen (android/music). Holding the button shows Aeri (android/aeri-in-lumen) and Lumen's own music too.
+music() { timeout 60 adb shell "am start -W -n $MAIN -a news --es news '{\"to\":\"own-music\"}'" >/dev/null ; }
 top() { timeout 30 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -1 ; }
 tap $((W / 10)) $NAVY ; sleep 14 ; shot 3-limusic
 case "$(top)" in *limusic.MainActivity*) ok "the Music button opens Limusic" ;; *) fail "the Music button doesn't open Limusic: $(top)" ;; esac
@@ -175,6 +175,14 @@ playing() { timeout 30 adb shell dumpsys media_session | grep -E "state=Playback
 timeout 60 adb shell am start -W -a android.intent.action.VIEW -d "limusic://watch?v=dQw4w9WgXcQ" $PKG >/dev/null ; sleep 25 ; shot 3-limusic-song
 [ "$(playing)" = 1 ] && ok "a song plays in Limusic" || warn "no song plays in Limusic"
 timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 3
+timeout 30 adb shell input touchscreen swipe $((W / 10)) $NAVY $((W / 10)) $NAVY 900 ; sleep 3 ; shot 3-hold-music
+tap $((W / 2)) $((H - 216 * DPI / 160)) ; sleep 14 ; shot 3-aeri   # (the second of four rows of 64 dp, from the bottom)
+case "$(top)" in *ytmrs.MainActivity*) ok "holding Music opens Aeri" ;; *) fail "holding Music doesn't open Aeri: $(top)" ;; esac
+timeout 30 adb shell pidof $PKG:aeri >/dev/null && ok "Aeri runs in a process of its own" || fail "Aeri has no process of its own"
+timeout 60 adb shell am start -W -a android.intent.action.VIEW -d "https://music.youtube.com/watch?v=dQw4w9WgXcQ" -n $PKG/io.github.grapedjuice.ytmrs.MainActivity >/dev/null ; sleep 25 ; shot 3-aeri-song
+[ "$(playing)" = 1 ] && ok "a song plays in Aeri, and only there" || warn "no song plays in Aeri (or one in Limusic as well)"
+for i in 1 2 3; do case "$(top)" in *LumenActivity*) break ;; esac ; timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 3 ; done
+case "$(top)" in *LumenActivity*) ok "Back goes from Aeri to Lumen" ;; *) fail "Back from Aeri ends at: $(top)" ;; esac
 music ; sleep 3 ; shot 3-music-tab
 tap $((W * 5 / 10)) $NAVY ; sleep 2
 

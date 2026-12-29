@@ -4,7 +4,8 @@ import org.objectweb.asm.*
 // room of their own (app/src/main/java/io/github/fugaruy/lumen/Room.java), without a change to its code:
 //   - its files, settings and databases are kept apart from Lumen's and Limusic's;
 //   - "open the app" (its notifications, after restoring a backup) opens Aeri, and not Lumen;
-//   - its small JavaScript library has another file name: yt-dlp has one of the same name.
+//   - its small JavaScript library has another file name: yt-dlp has one of the same name;
+//   - its colour library too: Limusic has another version of it (colours.py).
 buildscript { repositories { mavenCentral() }; dependencies { classpath 'org.ow2.asm:asm:9.9' } }
 
 def want = project.ext.expected
@@ -52,6 +53,9 @@ tasks.matching { it.name ==~ /compile(Release|Debug)Kotlin/ }.configureEach { t 
             if (app) done['app']++
             if (part) done['part']++
             if (touched) f.bytes = to.toByteArray()
+            // (as many letters, so the letters can simply be changed)
+            def text = new String(f.bytes, 'ISO-8859-1')
+            if (text.contains('com/materialkolor')) { f.bytes = text.replace('com/materialkolor', 'aer/materialkolor').getBytes('ISO-8859-1'); done['colours']++ }
         } }
         println "${project.path}: a room of its own $done"
         // A newer Aeri that is made differently has to be looked at first.

@@ -32,10 +32,12 @@ dependencies {
     implementation libs.compose.ui
     implementation libs.foundation
     implementation libs.compose.material3.lib
-    implementation aeri.material.color.utilities
+    // (Limusic needs an older version of this one: colours.py)
+    compileOnly aeri.material.color.utilities
+    runtimeOnly files('build/libs/colours.jar')
     implementation aeri.coil.compose
     implementation aeri.coil.network.okhttp
     implementation aeri.backdrop
 }
-ext.expected = [app: 1, part: 5]
+ext.expected = [app: 1, part: 5, colours: 1]
 apply from: 'room.gradle'
