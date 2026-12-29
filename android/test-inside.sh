@@ -3,7 +3,7 @@ CODE=io.github.fugaruy.lumen
 said() { timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E chromium:* | grep -E "$1"; }
 bright() { ffmpeg -loglevel error -i "$SHOTS/$1.png" -vf "crop=iw*0.4:ih*0.4,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-" -f null - 2>/dev/null | sed -n 's/.*YAVG=\([0-9]*\).*/\1/p' | head -1; }
 key() { timeout 30 adb shell input keyevent "$1"; }
-back_to_lumen() { for n in 1 2 3 4; do case "$(top)" in *LumenActivity*) break ;; esac ; key KEYCODE_BACK ; sleep 3 ; done ; case "$(top)" in *LumenActivity*) ok "Back goes from $1 to Lumen" ;; *) bad "Back from $1 ends at: $(top)" ;; esac ; }
+back_to_lumen() { for n in 1 2 3 4 5 6 7 8; do case "$(top)" in *LumenActivity*) break ;; esac ; key KEYCODE_BACK ; sleep 3 ; done ; case "$(top)" in *LumenActivity*) ok "Back goes from $1 to Lumen" ;; *) bad "Back from $1 ends at: $(top)" ;; esac ; }
 
 # Where every thread is, when the player doesn't let go of its picture.
 stuck() {
@@ -47,13 +47,52 @@ stremio_test() {
   back_to_lumen Stremio
 }
 
-# Nuvio (Nuvio.java, nuvio-in-lumen): opens from its own file in a process of its own, with its own texts and pictures.
+# What stands on the screen, and pressing something by its words (for apps that are made of Android's own parts).
+screen() { for n in 1 2 3; do timeout 30 adb shell "uiautomator dump /data/local/tmp/ui.xml" 2>&1 | grep -q "dumped" && break ; sleep 2 ; done ; timeout 20 adb shell cat /data/local/tmp/ui.xml > /tmp/ui.xml 2>/dev/null
+  python3 -I -c 'import re,html; print("on the screen:", " | ".join(html.unescape(a or b) for a,b in re.findall(r"<node [^>]*?text=\"([^\"]*)\"[^>]*?content-desc=\"([^\"]*)\"", open("/tmp/ui.xml",errors="replace").read()) if a or b)[:700])' ; }
+press() { P=$(python3 -I - "$1" <<'P'
+import re, sys, html
+for m in re.finditer(r"<node [^>]*>", open("/tmp/ui.xml", errors="replace").read()):
+    g = lambda k: html.unescape((re.search(k + r'="([^"]*)"', m[0]) or [0, ""])[1])
+    if re.fullmatch(sys.argv[1], g("text") or g("content-desc"), re.I): b = [int(x) for x in re.findall(r"\d+", g("bounds"))]; print((b[0] + b[2]) // 2, (b[1] + b[3]) // 2); break
+P
+) ; [ -n "$P" ] && { echo "presses $1 at $P" ; tap $P ; } || { echo "not on the screen: $1" ; return 1 ; } ; }
+
+# An add-on with one film, served from the folder /tmp/www. $1: its address on the phone.
+addon() {
+  mkdir -p /tmp/www/addon/catalog/movie /tmp/www/addon/meta/movie /tmp/www/addon/stream/movie
+  ffmpeg -loglevel error -y -f lavfi -i color=c=0x3060a0:size=300x450 -frames:v 1 /tmp/www/addon/p.jpg
+  F='"id":"lt1","type":"movie","name":"Quiet Harbour","poster":"'$1'/addon/p.jpg","description":"A test film."'
+  echo '{"id":"lumen.test","version":"1.0.0","name":"Lantern films","description":"For a test","resources":["catalog","meta","stream"],"types":["movie"],"idPrefixes":["lt"],"catalogs":[{"type":"movie","id":"lanterns","name":"Lanterns"}]}' > /tmp/www/addon/manifest.json
+  echo '{"metas":[{'$F'}]}' > /tmp/www/addon/catalog/movie/lanterns.json ; echo '{"meta":{'$F'}}' > /tmp/www/addon/meta/movie/lt1.json
+  echo '{"streams":[{"name":"Lantern","title":"Lantern 720p","url":"'$1'/film.mkv"}]}' > /tmp/www/addon/stream/movie/lt1.json
+}
+
+# Nuvio (Nuvio.java, nuvio-in-lumen): opens from its own file in a process of its own, with its own texts and pictures, and plays a film with its own player.
+# $1: where the add-on is.
 nuvio_test() {
-  part 6 ; sleep 8 ; shot in-watch-nuvio
-  tap $((W / 4)) $((H * 77 / 100)) ; sleep 8 ; shot in-nuvio-early ; sleep 20 ; shot in-nuvio
+  addon "$1"
+  part 6 ; sleep 10 ; shot in-watch-nuvio
+  tap $((W / 4)) $((H * 77 / 100)) ; sleep 6 ; shot in-nuvio-early ; sleep 12 ; shot in-nuvio
   case "$(top)" in *com.nuvio.*) ok "the panel opens Nuvio" ;; *) bad "the panel doesn't open Nuvio: $(top)" ;; esac
   timeout 30 adb shell pidof $PKG:nuvio >/dev/null && ok "Nuvio runs in a process of its own" || bad "Nuvio has no process"
-  said "Nuvio" | tail -12 | cut -c1-240
-  timeout 30 adb shell run-as $PKG ls 2>/dev/null | head -3
+  screen ; press "Continue Without Account" && ok "Nuvio starts: it asks who you are" || bad "Nuvio doesn't come to its first question"
+  sleep 10 ; shot in-nuvio-2 ; screen
+  # (one profile to begin with)
+  press "Profile 1|Profile|Me|Guest" ; sleep 6 ; shot in-nuvio-3 ; screen
+  press "Settings|Profile" ; sleep 4 ; shot in-nuvio-4 ; screen
+  press "Settings" ; sleep 4 ; screen ; press "Content.*Discovery|Content" ; sleep 3 ; shot in-nuvio-5 ; screen
+  press "Addons" ; sleep 4 ; shot in-nuvio-6 ; screen
+  press "Addon URL|.*manifest.*|https://.*|Enter.*URL.*" ; sleep 2 ; timeout 30 adb shell input text "$1/addon/manifest.json" ; sleep 2 ; shot in-nuvio-7 ; screen
+  press "Install Addon|Install|Add" ; sleep 6 ; shot in-nuvio-8 ; screen
+  timeout 30 adb shell am start -W -n $PKG/com.nuvio.app.launcher.AppIconDefault -a android.intent.action.MAIN -c android.intent.category.LAUNCHER >/dev/null ; sleep 2
+  key KEYCODE_BACK ; sleep 2 ; key KEYCODE_BACK ; sleep 2 ; screen ; press "Home" ; sleep 5 ; shot in-nuvio-9 ; screen
+  press "Quiet Harbour" ; sleep 5 ; shot in-nuvio-10 ; screen
+  press "Play|Watch|Watch now" ; sleep 6 ; shot in-nuvio-11 ; screen
+  press "Lantern|.*Lantern 720p.*" ; sleep 14 ; shot in-nuvio-film
+  b=$(bright in-nuvio-film); echo "brightness: ${b:-?}"
+  timeout 30 adb shell dumpsys media_session | grep -E "state=PlaybackState" | head -4 | cut -c1-160
+  timeout 30 adb logcat -d | grep -iE "$PKG:nuvio|nuvio" | grep -E " [EF] " | tail -30 | cut -c1-240
+  timeout 30 adb logcat -d -s AndroidRuntime:E | tail -40 | cut -c1-240
   back_to_lumen Nuvio
 }
