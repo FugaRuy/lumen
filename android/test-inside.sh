@@ -11,12 +11,21 @@ stuck() {
   said "hasn't let go" >/dev/null || return 0
   bad "the player doesn't let go of its picture"
   timeout 30 adb root >/dev/null 2>&1 ; sleep 3 ; timeout 40 adb shell "debuggerd -b \$(pidof $PKG)" > /tmp/threads.txt 2>&1
-  python3 -I -c 'import re,sys; t=re.split(r"\n(?=\")", open("/tmp/threads.txt",errors="replace").read()); [print(x[:2600]) for x in t if re.search(r"mpv|stremio|vo/|vo |MediaCodec|main|fugaruy", x[:9000])]' | cut -c1-200 | head -260
+  python3 -I - <<'P'
+import re
+for x in re.split(r"\n(?=\")", open("/tmp/threads.txt", errors="replace").read()):
+    name = x.split("\n")[0]
+    if not re.search(r"libmpv|MediaCodec|libEGL|BLAST|stremio", x) or re.match(r'"(lua|log|mpv-events|Thread-)', name): continue
+    print(name)
+    for l in x.split("\n")[1:26]: print("   ", re.sub(r" \(BuildId.*", "", re.sub(r"#\d+ pc 0*(\S+)\s+\S*/([^/\s]+)", r"\2+\1", l.strip()))[:170])
+P
+  echo "--- the player's own notes" ; timeout 30 adb shell "tail -n 90 /sdcard/Android/media/$PKG/mpv.log-stremio" | cut -c1-220
 }
 
 # Stremio (Stremio.java): its real site opens, knows the program around it, and plays a film with Lumen's player. $1: where the film is.
 stremio_test() {
-  part 6 ; sleep 4 ; shot in-watch
+  # (the first time, Android sometimes begins the screen again: its colours come after it's started)
+  part 6 ; sleep 10 ; shot in-watch
   tap $((W / 4)) $((H * 45 / 100)) ; sleep 25 ; shot in-stremio
   case "$(top)" in *.Stremio*) ok "the panel opens Stremio" ;; *) bad "the panel doesn't open Stremio: $(top)"; timeout 60 adb shell am start -W -n $PKG/$CODE.Stremio ; sleep 25 ; shot in-stremio-again ;; esac
   said "stremio: hello" >/dev/null && ok "its site knows the program around it" || bad "its site didn't say hello"

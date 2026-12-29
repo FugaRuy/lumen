@@ -874,5 +874,20 @@ His idea: "every aspect of the app has something and you can select more than on
 - **Settings kept** (app-settings.json): `hub` {"youtube": [ids], "watch": [], "read": []}; `hub_more` the apps he added from the phone, for each tab; `music_pick`. The old `music_app` is read once.
 - **On the panels**: the cover of the last song, the last videos with how far he is, posters, books, and "Go on: ...". Another app: its own icon and its colours (`Sys.appIcon`). Kept from the last
   time (`KEPT`), so nothing is empty when he comes back to a tab. They only move when they come in or are touched: at rest nothing is drawn.
-- **Stremio and Nuvio** are the apps on his phone in this version; not there: the panel says so and a tap opens the Play Store page.
+- **Stremio and Nuvio** were the apps on his phone in version 126 (a tap opened their Play Store page when they weren't there). Since then they're inside: below.
 - Checks: `tests/ui/hub.py` (needs `LUMEN_APPS`, a file that stands for the apps on the phone), the start of `android/emulator-test.sh`. `ui.py`: `tab()` goes to a part, `bar()` taps a button.
+
+## 29 Dec, night: Stremio inside Lumen (version after 126)
+"i can also use stremio and nuvio like what you did with the music apps". Stremio's Android app isn't open; its web version is, and its computer apps are that same site with a program around
+it that plays the video with mpv (stremio-shell-ng). So here Lumen is that program. **Nothing of the site is changed**, and it isn't in this repository: `web.stremio.com`, opened when he opens it.
+- **`Stremio.java`**: a window and a task of its own, with the site in a web view (a room of its own for what it keeps: `setProfile`; signing in to YouTube empties the other one) over a
+  SurfaceView. The site is see-through where the video goes. The site knows its program by `window.chrome.webview` (a script before the page's own; only for its own address).
+- **`app/src/stremio.rs`**: the messages between site and program, answered with mpv (`vo=gpu` on the surface: this isn't Lumen's own player screen). A page may only change what playing needs
+  (`allowed`, `address`). All of it on a thread of its own ("stremio asks"): the window's thread waits for mpv only when the surface goes, and never longer than 1.5 s.
+- **`src/stremio.rs`**: what Stremio calls its streaming server, on 127.0.0.1:11470 while it's open. The original is closed; this answers the same questions: torrents (with Lumen's engine,
+  `borrow…` in torrent.rs: apart from the library, folder Torrents/Stremio, 2 GB kept unless he chooses otherwise in Stremio's settings, the VPN rule holds), videos that need a header,
+  subtitles. Only Stremio's own sites get an answer. The Stremio app open at the same time has that address already: then that one answers.
+- **Not in it**: Chromecast from the player (the site asks for a part of Chrome that web views don't have). His add-ons and account are Stremio's own; Lumen doesn't see them.
+- **Links** `stremio://…` from a browser come here, as the site's own addresses. An add-on for Lumen's own Movies and shows is still added in Settings, Add a source.
+- **Checks**: `tests/stremio.py SITE PREVIEW` (the real site, built from github.com/Stremio/stremio-web, with a made-up add-on and torrents, in a browser on a computer); on the test phone
+  `stremio_test` in `android/test-inside.sh`: part of emulator-test.sh, and by itself with a push to the branch `quick` (35 minutes; what's in it: `android/quick-parts`).
