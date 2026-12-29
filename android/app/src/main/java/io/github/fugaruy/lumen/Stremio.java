@@ -102,6 +102,8 @@ public class Stremio extends Activity {
     private String title = "", who = "";
     private String link;
 
+    /** (Not one that was opened before this and is closing.) */
+    private boolean mine() { return ready && one.get() == this; }
     /** The site's address; the phone test has one of its own. */
     private static String site() { String t = test(); return t == null || t.isEmpty() ? SITE : t; }
 
@@ -125,8 +127,8 @@ public class Stremio extends Activity {
         picture.setVisibility(View.GONE);
         picture.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder h) { }
-            @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) { if (ready) place(h.getSurface(), w, hh); }
-            @Override public void surfaceDestroyed(SurfaceHolder h) { if (ready) place(null, 0, 0); }
+            @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) { if (mine()) place(h.getSurface(), w, hh); }
+            @Override public void surfaceDestroyed(SurfaceHolder h) { if (mine()) place(null, 0, 0); }
         });
         all.addView(picture, new FrameLayout.LayoutParams(-1, -1));
         // (the site's own colour, until it's there)
