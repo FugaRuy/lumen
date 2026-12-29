@@ -833,3 +833,19 @@ He asked for what download managers do: several lines to a server that limits th
   once, watching, lists), `tests/ui/more_lines.py` (needs /tmp/big/long.mkv of 7 minutes at 9 Mbit/s).
 - Building the app here takes 6 GB now: make a swap file of 4 GB first, or it's killed.
 
+## 29 Dec: Limusic inside Lumen (version after 121)
+He asked for [Limusic](https://github.com/SimoHypers/limusic-android) in place of Lumen's music, inside the app, not rewritten and not edited ("DONT EDIT ANYHTHING"). So it's the
+real one: the Music button starts Limusic's own `MainActivity`. This is the second exception to "100 % Rust" (the first: what runs .apk sources), on his word.
+- **Where it is**: `android/limusic` is its own repository (submodule, fixed commit, GPL-3.0). `android/music` builds its app module as a library inside Lumen's (`README.md` there says
+  what is different, `prepare.sh` puts it in before Gradle runs). Every workflow that builds the Android side needs `submodules: true`, JDK 21, Gradle 9.8.1 and `prepare.sh`.
+- **Apart**: everything that isn't Lumen's own gets `android:process=":music"` in the merged manifest (`MusicApart` in `android/app/build.gradle`). A crash there leaves Lumen alone.
+- **Changes in its code, and no more than these** (`patches/lumen.patch`): it only starts in `:music`; XML with xmlutil 1.0 (Mihon's sources need that, ktor wants 0.91); no
+  `WebPoTokenMinter` (the hidden web view that redoes YouTube's bot check until it's accepted: stays out, he was told why, and that the complete app can be installed next to
+  Lumen and chosen for the button). Songs play without it, over the next client (VISIONOS). Its own update check is as it was: it offers the separate app.
+- **Two libraries with one name**: its quickjs-kt has a `libquickjs.so`, and so do Mihon's sources: `rename-quickjs.py` makes it `libquickjx.so`. ffmpeg-kit is replaced by
+  `android/ffmpegkit`, which runs Lumen's ffmpeg.
+- **R8 is on now** (`android/app/proguard-rules.pro`): as in Limusic's own release, or its lists would be slow. Everything Lumen's Rust side and Mihon's sources call by name is kept whole.
+  A new library for sources has to be added there too. No renaming, so crash messages stay readable.
+- **The button** (`app/src/outside.rs`): Limusic, another music app, or Lumen's own (setting `music_app`: `{"id","name"}`, `own`). Holding it is always Lumen's own. Lumen starts on YouTube then.
+- **Backup**: Lumen's doesn't have Limusic's library (its files hold its sign-in). The texts send him to Limusic's own: Settings, Data, Backup / Auto backup (Downloads → Limusic).
+- Checks: `android/music/test.sh` (quick build: push to the branch `limusic`, workflow Music, 25 minutes), the start of `android/emulator-test.sh`, `tests/ui/music_button.py`.

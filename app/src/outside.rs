@@ -21,7 +21,7 @@ pub fn apps() -> Vec<(String, String)> {
 const BUILT_IN: (&str, &str) = ("limusic", "Limusic");
 /// Is it in this Lumen? (Preview: when the file LUMEN_APPS says so.)
 fn built_in() -> bool { cfg!(target_os = "android") || crate::jvm::music_apps().lines().any(|l| l.split('\t').next() == Some(BUILT_IN.0)) }
-pub const OWN: &str = "Lumen";
+pub const OWN: &str = "Lumen's own music";
 /// How to keep what's in it: Lumen's backup hasn't got it (it holds its sign-in too, and those never go in ours).
 pub const KEEP: (&str, &str) = ("Limusic keeps its own backup", "Lumen's backup doesn't have your library in Limusic. Before you uninstall, in Limusic: Settings, Data, Backup. Auto backup is there too: it saves in Downloads → Limusic.");
 pub const MAKER: (&str, &str) = ("Limusic is made by SimoHypers", "Free software (GPL-3.0): github.com/SimoHypers/limusic-android. What's different inside Lumen: github.com/FugaRuy/lumen, android/music.");
