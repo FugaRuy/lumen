@@ -14,7 +14,27 @@ use std::ffi::{c_char, c_int, c_void, CStr, CString};
 #[repr(C)] struct RawEvent { event_id: c_int, error: c_int, reply_userdata: u64, data: *mut c_void }
 #[repr(C)] struct RawEndFile { reason: c_int, error: c_int }
 
+// A value of any kind, as mpv hands it over (track lists, what a video is).
+#[repr(C)] union NodeValue { text: *const c_char, flag: c_int, whole: i64, real: f64, list: *const NodeList }
+#[repr(C)] struct Node { v: NodeValue, format: c_int }
+#[repr(C)] struct NodeList { num: c_int, values: *const Node, keys: *const *const c_char }
+#[repr(C)] struct RawProp { name: *const c_char, format: c_int, data: *mut c_void }
+unsafe fn plain(n: &Node) -> serde_json::Value {
+    use serde_json::{json, Value};
+    let list = || { let l = &*n.v.list; (0..l.num.max(0) as usize).map(move |i| (l, i)) };
+    match n.format {
+        1 | 2 => json!(CStr::from_ptr(n.v.text).to_string_lossy()),
+        FORMAT_FLAG => json!(n.v.flag != 0),
+        4 => json!(n.v.whole),
+        FORMAT_DOUBLE => json!(n.v.real),
+        7 => Value::Array(list().map(|(l, i)| plain(&*l.values.add(i))).collect()),
+        8 => Value::Object(list().map(|(l, i)| (CStr::from_ptr(*l.keys.add(i)).to_string_lossy().into_owned(), plain(&*l.values.add(i)))).collect()),
+        _ => Value::Null,
+    }
+}
+
 const FORMAT_FLAG: c_int = 3;
+const FORMAT_NODE: c_int = 6;
 const FORMAT_DOUBLE: c_int = 5;
 const RENDER_API_TYPE: c_int = 1;
 const RENDER_OPENGL_INIT: c_int = 2;
@@ -36,6 +56,7 @@ extern "C" {
     fn mpv_free(data: *mut c_void);
     fn mpv_wait_event(ctx: *mut mpv_handle, timeout: f64) -> *mut RawEvent;
     fn mpv_wakeup(ctx: *mut mpv_handle);
+    fn mpv_observe_property(ctx: *mut mpv_handle, reply: u64, name: *const c_char, format: c_int) -> c_int;
     fn mpv_error_string(error: c_int) -> *const c_char;
     fn mpv_render_context_create(res: *mut *mut mpv_render_context, mpv: *mut mpv_handle, params: *mut RenderParam) -> c_int;
     fn mpv_render_context_set_update_callback(ctx: *mut mpv_render_context, cb: Option<unsafe extern "C" fn(*mut c_void)>, cb_ctx: *mut c_void);
@@ -57,6 +78,9 @@ pub enum Event {
     /// reason: 0 = end of file, 2 = stopped, 4 = error (with mpv's error text)
     EndFile { reason: i32, error: Option<String> },
     PlaybackRestart,
+    StartFile,
+    /// Something you asked to be told about (`observe`) is different now.
+    Changed { name: String, value: serde_json::Value },
     Shutdown,
     Other,
 }
@@ -78,6 +102,8 @@ impl Mpv {
             let r = unsafe { mpv_set_option_string(h, k.as_ptr(), v.as_ptr()) };
             if r < 0 { eprintln!("mpv option {:?}={:?}: {}", k, v, err(r)); }
         }
+        // Its own small programs (statistics, a console, menus) each take a thread and an interpreter, and Lumen shows none of them. (Older ones don't know all.)
+        for k in ["load-stats-overlay", "load-osd-console", "load-console", "load-select", "load-positioning", "load-commands", "load-context-menu", "load-auto-profiles"] { let _ = unsafe { mpv_set_option_string(h, c(k).as_ptr(), c("no").as_ptr()) }; }
         check(unsafe { mpv_initialize(h) })?;
         Ok(m)
     }
@@ -132,7 +158,13 @@ impl Mpv {
         match e.event_id {
             0 => None,
             1 => Some(Event::Shutdown),
+            6 => Some(Event::StartFile),
             8 => Some(Event::FileLoaded),
+            22 => {
+                let p = unsafe { &*(e.data as *const RawProp) };
+                if p.format != FORMAT_NODE || p.data.is_null() { return Some(Event::Other); }
+                Some(Event::Changed { name: unsafe { CStr::from_ptr(p.name) }.to_string_lossy().into_owned(), value: unsafe { plain(&*(p.data as *const Node)) } })
+            }
             21 => Some(Event::PlaybackRestart),
             7 => {
                 let d = unsafe { &*(e.data as *const RawEndFile) };
@@ -142,6 +174,9 @@ impl Mpv {
             _ => Some(Event::Other),
         }
     }
+
+    /// Tells about this property from now on (`Event::Changed`), and at once how it is.
+    pub fn observe(&self, name: &str) { let n = c(name); unsafe { mpv_observe_property(self.h, 0, n.as_ptr(), FORMAT_NODE); } }
 
     /// Makes a waiting `next_event` return (used when closing).
     pub fn wake(&self) { unsafe { mpv_wakeup(self.h) } }

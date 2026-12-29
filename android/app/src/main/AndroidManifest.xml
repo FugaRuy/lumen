@@ -155,6 +155,27 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|touchscreen|uiMode|density|fontScale|fontWeightAdjustment|locale|layoutDirection|colorMode|grammaticalGender"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- Stremio's own web version with Lumen's player under the video (app/src/stremio.rs). In a task of its own: opening Lumen from
+             its icon doesn't close it, and it has a card of its own among the open apps. -->
+        <activity
+            android:name=".Stremio"
+            android:exported="true"
+            android:label="Stremio"
+            android:launchMode="singleTask"
+            android:taskAffinity="io.github.fugaruy.lumen.stremio"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|touchscreen|uiMode|density|fontScale|fontWeightAdjustment|locale|layoutDirection|colorMode|grammaticalGender"
+            android:windowSoftInputMode="adjustResize">
+            <!-- "Install" on an add-on's page -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="stremio" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".KeepAlive"
             android:exported="false"

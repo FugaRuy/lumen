@@ -142,7 +142,7 @@ fn go(ui: &AppWindow, o: &Value, tapped: bool) {
         "storage" if !cfg!(target_os = "android") => crate::storage::open(ui),
         "search" if !cfg!(target_os = "android") => crate::discover::open(ui),
         "own-music" => tab(crate::TAB_MUSIC), // (for tests)
-        "tab" => tab(o["n"].as_i64().unwrap_or(0) as i32),
+        "tab" => crate::go(ui, o["n"].as_i64().unwrap_or(0) as i32), // (as if you tapped it: for tests)
         "add-source" => { tab(crate::TAB_READ); crate::connect::open(ui, ""); }
         "play" => if e.app.db.item(id).is_some() { tab(crate::TAB_WATCH); if e.app.db.item(id).is_some_and(|i| i.section == "music" || crate::music::is_talk(&i)) { crate::open_item(ui, id) } else { crate::player::open(ui.as_weak(), id) } },
         "sign-in" => if o["open"] == true { ui.global::<crate::AccountState>().invoke_sign_in("youtube".into()) } else { crate::account::ask_now(ui, "youtube") },

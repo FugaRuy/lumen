@@ -1071,7 +1071,7 @@ fn events_thread(ui: slint::Weak<AppWindow>, m: Arc<Mpv>) {
                     });
                 }
             }
-            Event::Other => {}
+            Event::Other | Event::StartFile | Event::Changed { .. } => {}
         }
     }).ok();
 }

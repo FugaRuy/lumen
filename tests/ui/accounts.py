@@ -8,7 +8,7 @@ def want(what,ok,got=''): print('ok  ' if ok else 'BAD ',what,'' if ok else str(
 def jar(n): open('/tmp/signin','w').write(f'LOGIN_INFO={n}; SAPISID=sap{n}; __Secure-3PAPISID=t{n}; SIDCC=x')
 def who(): 
     a=json.load(open('/tmp/mky/yt-accounts.json')); n={x['id']:x['name']+('!' if x['ended'] else '') for x in a['list']}; return n.get(a['youtube'],'-'),n.get(a['music'],'-'),len(a['list'])
-up('/tmp/mky',wait=15,LUMEN_SIGNIN='/tmp/signin'); time.sleep(2); t=s('ask'); want('asks to sign in','Sign in to YouTube' in t,t)
+up('/tmp/mky',wait=15,LUMEN_SIGNIN='/tmp/signin',LUMEN_HOME=''); t=s('first'); want('nothing is asked on the panels','Sign in' not in t,t); tap(100,560,4); t=s('ask'); want('asks to sign in','Sign in to YouTube' in t,t)
 jar('one'); tt('Not now',1); go({"to":"sign-in","open":True},4); t=s('in'); want('signed in for both',who()==('Ruy Test','Ruy Test',1),who())
 # once: a hiccup
 open('/tmp/ytm/out','w').write('one 1'); tab('music',2); tab('youtube',4); want('one "not signed in" is a hiccup',who()[0]=='Ruy Test',who())

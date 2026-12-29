@@ -14,7 +14,8 @@ def rest(name,wait=8,secs=3):
     time.sleep(wait if not off else wait+8); m=mark(); time.sleep(secs); k=len(cost(m)); shot('st')
     if k>2: bad.append((name,k)); sh(f'cp /tmp/s/st.png "/tmp/s/still{len(bad)}.png"')
     print(f'{"BAD" if k>2 else "ok "} {name:30s} {k} pictures in {secs} s')
-rest('music home',2)
+for n,x in ((5,'YouTube'),(6,'Watch'),(7,'Read')): go({"to":"tab","n":n},1); rest('panels of '+x,3)
+tab('music',2); rest('music home',2)
 for x,n in ((148,'songs'),(256,'playlists'),(352,'albums')): tap(x,122,1); rest(n,2)
 tap(263,71,1.5); rest('music search',1); typ('night'); key('Return',2); rest('music found'); back(); back()
 tab('youtube',2); rest('youtube home'); 
