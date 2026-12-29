@@ -1,5 +1,6 @@
 # A quick look (about 35 minutes) at one part of the app on a test phone, without everything build.yml checks: the same app, for the
-# test phone's processor only. The test is android/quick-test.sh. Push to the branch "quick" (or "quick2").
+# test phone's processor only. The test is android/quick-test.sh. With the number of an earlier run in android/quick-again, only the test
+# is done again, with that one's app (6 minutes). Push to the branch "quick" (or "quick2").
 name: Quick
 
 on:
@@ -9,17 +10,29 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: quick-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  which:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.r.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: r
+        run: echo "run=$(tr -dc 0-9 < android/quick-again)" >> "$GITHUB_OUTPUT"
+
   nuvio:
+    needs: which
+    if: needs.which.outputs.run == ''
     uses: ./.github/workflows/nuvio.yml
 
   android: # (this name: then it can use what build.yml kept from the last time)
-    name: One part on a test phone
+    name: The app for the test phone
     runs-on: ubuntu-latest
     timeout-minutes: 90
     needs: nuvio
@@ -134,6 +147,31 @@ jobs:
           echo "TEST_SOURCE=$RUNNER_TEMP/testsource.apk" >> "$GITHUB_ENV"
           echo "TEST_SOURCE_KEY=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android 2>/dev/null | sed -n 's/^.*SHA256: //p' | head -1 | tr -d ': ' | tr A-F a-f)" >> "$GITHUB_ENV"
           ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: ${{ runner.temp }}/Lumen-test.apk
+          compression-level: 0
+          retention-days: 3
+
+  phone:
+    name: One part on a test phone (${{ matrix.gpu }})
+    needs: [which, android]
+    if: ${{ !cancelled() && (needs.android.result == 'success' || needs.which.outputs.run != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        gpu: [swiftshader_indirect, swangle_indirect]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+          path: ${{ runner.temp }}
+          run-id: ${{ needs.which.outputs.run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Enable the emulator's fast mode (KVM)
         timeout-minutes: 16
@@ -166,11 +204,11 @@ jobs:
           disk-size: 3000M
           ram-size: 3072M
           emulator-boot-timeout: 900
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -no-snapshot
           script: bash android/quick-test.sh "$RUNNER_TEMP/Lumen-test.apk"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: quick
+          name: quick-${{ matrix.gpu }}
           path: dist/shots/
           retention-days: 3
