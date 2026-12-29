@@ -6,7 +6,7 @@ apply plugin: 'com.android.application'
 
 android {
     namespace 'io.github.fugaruy.lumen'
-    compileSdk 37
+    compileSdk { version = release(37) { minorApiLevel = 2 } } // (as Aeri asks)
 
     defaultConfig {
         // Not the name of the code (above): the phone keeps an app's picture by this name, also after uninstalling, and
