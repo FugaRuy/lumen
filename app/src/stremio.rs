@@ -249,7 +249,8 @@ mod window {
         let told: Told = Box::new(move |i| call(&vm2, &c2, "now", "(I)V", |_| Ok(vec![(i as jint).into()])));
         let mut o = options();
         let log = crate::jvm::test_switch("debug.lumen.mpvlog").unwrap_or_default();
-        if !log.is_empty() { o.push(("log-file", log.as_str())); }
+        let log = format!("{log}-stremio");
+        if log.starts_with('/') { o.push(("log-file", log.as_str())); }
         match Shell::new(&o, out, told) {
             Ok(s) => {
                 let (to, asked) = std::sync::mpsc::channel::<Ask>();

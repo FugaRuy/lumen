@@ -102,6 +102,8 @@ impl Mpv {
             let r = unsafe { mpv_set_option_string(h, k.as_ptr(), v.as_ptr()) };
             if r < 0 { eprintln!("mpv option {:?}={:?}: {}", k, v, err(r)); }
         }
+        // Its own small programs (statistics, a console, menus) each take a thread and an interpreter, and Lumen shows none of them. (Older ones don't know all.)
+        for k in ["load-stats-overlay", "load-osd-console", "load-console", "load-select", "load-positioning", "load-commands", "load-context-menu", "load-auto-profiles"] { let _ = unsafe { mpv_set_option_string(h, c(k).as_ptr(), c("no").as_ptr()) }; }
         check(unsafe { mpv_initialize(h) })?;
         Ok(m)
     }

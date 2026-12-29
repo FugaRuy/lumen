@@ -14,7 +14,7 @@ python3 android/range_server.py 9960 /tmp/www >/tmp/www.log 2>&1 & WEB=$!
 trap 'kill $WEB 2>/dev/null' EXIT
 timeout 300 adb install -r "$APK" || { bad install; exit 1; }
 timeout 30 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null
-timeout 30 adb shell setprop debug.lumen.ask no ; timeout 30 adb shell setprop debug.lumen.open yes
+timeout 30 adb shell setprop debug.lumen.ask no ; timeout 30 adb shell setprop debug.lumen.open yes ; timeout 30 adb shell setprop debug.lumen.mpvlog /sdcard/Android/media/$PKG/mpv.log
 timeout 30 adb shell dumpsys webviewupdate | grep -i "current webview" ; timeout 30 adb logcat -c ; timeout 30 adb logcat -G 8M
 timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 14
 read W H <<<"$(timeout 30 adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /')"; DPI=$(timeout 30 adb shell wm density | tail -1 | sed 's/.*: //' | tr -d '\r')

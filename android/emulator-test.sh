@@ -70,7 +70,7 @@ ffmpeg -loglevel error -y -f lavfi -i testsrc=size=1280x720:rate=24 -f lavfi -i 
 python3 -m http.server 9960 --directory /tmp/www </dev/null >/dev/null 2>&1 &
 WWW=$!
 # Anything left running keeps the emulator step open until it times out — always stop it.
-trap 'kill $WWW 2>/dev/null || true' EXIT
+trap 'kill $WWW ${FILMS:-} 2>/dev/null || true' EXIT
 sleep 1
 python3 - <<'EOF' || fail "download / export on the phone"
 import json, time, urllib.request
@@ -189,6 +189,13 @@ timeout 60 adb shell am start -W -a android.intent.action.VIEW -d "https://music
 [ "$(playing)" = 1 ] && ok "a song plays in Aeri, and only there" || warn "no song plays in Aeri (or one in Limusic as well)"
 for i in 1 2 3; do case "$(top)" in *LumenActivity*) break ;; esac ; timeout 30 adb shell input keyevent KEYCODE_BACK ; sleep 3 ; done
 case "$(top)" in *LumenActivity*) ok "Back goes from Aeri to Lumen" ;; *) fail "Back from Aeri ends at: $(top)" ;; esac
+# The other apps inside: test-inside.sh.
+bad() { fail "$*" ; }
+. android/test-inside.sh
+mkdir -p /tmp/film && ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=1280x720:rate=24:duration=150 -f lavfi -i sine=duration=150 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac /tmp/film/film.mkv
+python3 android/range_server.py 9958 /tmp/film >/dev/null 2>&1 </dev/null & FILMS=$!
+stremio_test http://10.0.2.2:9958/film.mkv
+kill $FILMS 2>/dev/null
 music ; sleep 3 ; shot 3-music-tab
 part 2 ; sleep 2
 
