@@ -68,20 +68,21 @@ press() {
   echo "not on the screen: $1" ; return 1
 }
 
-# An add-on with one film, served from the folder /tmp/www. $1: its address on the phone.
+# An add-on with one film. $1: its address on the phone, $2: the folder that is there, with film.mkv in it.
 addon() {
-  mkdir -p /tmp/www/addon/catalog/movie /tmp/www/addon/meta/movie /tmp/www/addon/stream/movie
-  ffmpeg -loglevel error -y -f lavfi -i color=c=0x3060a0:size=300x450 -frames:v 1 /tmp/www/addon/p.jpg
+  D=$2
+  mkdir -p $D/addon/catalog/movie $D/addon/meta/movie $D/addon/stream/movie
+  ffmpeg -loglevel error -y -f lavfi -i color=c=0x3060a0:size=300x450 -frames:v 1 $D/addon/p.jpg
   F='"id":"lt1","type":"movie","name":"Quiet Harbour","poster":"'$1'/addon/p.jpg","description":"A test film."'
-  echo '{"id":"lumen.test","version":"1.0.0","name":"Lantern films","description":"For a test","resources":["catalog","meta","stream"],"types":["movie"],"idPrefixes":["lt"],"catalogs":[{"type":"movie","id":"lanterns","name":"Lanterns"}]}' > /tmp/www/addon/manifest.json
-  echo '{"metas":[{'$F'}]}' > /tmp/www/addon/catalog/movie/lanterns.json ; echo '{"meta":{'$F'}}' > /tmp/www/addon/meta/movie/lt1.json
-  echo '{"streams":[{"name":"Lantern","title":"Lantern 720p","url":"'$1'/film.mkv"}]}' > /tmp/www/addon/stream/movie/lt1.json
+  echo '{"id":"lumen.test","version":"1.0.0","name":"Lantern films","description":"For a test","resources":["catalog","meta","stream"],"types":["movie"],"idPrefixes":["lt"],"catalogs":[{"type":"movie","id":"lanterns","name":"Lanterns"}]}' > $D/addon/manifest.json
+  echo '{"metas":[{'$F'}]}' > $D/addon/catalog/movie/lanterns.json ; echo '{"meta":{'$F'}}' > $D/addon/meta/movie/lt1.json
+  echo '{"streams":[{"name":"Lantern","title":"Lantern 720p","url":"'$1'/film.mkv"}]}' > $D/addon/stream/movie/lt1.json
 }
 
 # Nuvio (Nuvio.java, nuvio-in-lumen): opens from its own file in a process of its own, with its own texts and pictures, and plays a film with its own player.
-# $1: where the add-on is.
+# $1, $2: as for addon.
 nuvio_test() {
-  addon "$1"
+  addon "$1" "$2"
   part 6 ; sleep 10 ; shot in-watch-nuvio
   tap $((W / 4)) $((H * 77 / 100)) ; sleep 6 ; shot in-nuvio-early ; sleep 12 ; shot in-nuvio
   case "$(top)" in *com.nuvio.*) ok "the panel opens Nuvio" ;; *) bad "the panel doesn't open Nuvio: $(top)" ;; esac
@@ -102,9 +103,17 @@ nuvio_test() {
   press "Quiet Harbour" ; sleep 5 ; shot in-nuvio-10 ; screen
   press "Play|Watch|Watch now" ; sleep 6 ; shot in-nuvio-11 ; screen
   press "Lantern|.*Lantern 720p.*" ; sleep 14 ; shot in-nuvio-film
-  b=$(bright in-nuvio-film); echo "brightness: ${b:-?}"
+  b=$(bright in-nuvio-film); echo "brightness: ${b:-?}"; [ "${b:-0}" -gt 40 ] && ok "a film plays in Nuvio" || bad "no film in Nuvio"
   timeout 30 adb shell dumpsys media_session | grep -E "state=PlaybackState" | head -4 | cut -c1-160
   timeout 30 adb logcat -d | grep -iE "$PKG:nuvio|nuvio" | grep -E " [EF] " | tail -30 | cut -c1-240
   timeout 30 adb logcat -d -s AndroidRuntime:E | tail -40 | cut -c1-240
-  back_to_lumen Nuvio
+  # (its first page asks whether you really want to go)
+  for n in 1 2 3 4 5 6 7 8; do
+    case "$(top)" in *LumenActivity*) break ;; esac
+    key KEYCODE_BACK ; sleep 2 ; screen >/dev/null ; P=$(find_words "Yes") ; [ -n "$P" ] && { shot in-nuvio-leave ; tap $P ; sleep 3 ; }
+  done
+  case "$(top)" in *LumenActivity*) ok "Back goes from Nuvio to Lumen" ;; *) bad "Back from Nuvio ends at: $(top)" ;; esac
+  shot in-nuvio-after ; tap $((W / 4)) $((H * 77 / 100)) ; sleep 10 ; shot in-nuvio-again ; screen
+  [ -n "$(find_words "Quiet Harbour")" ] && ok "open again: everything is still there" || bad "open again: it isn't as it was"
+  back_to_lumen "Nuvio, open again" >/dev/null
 }

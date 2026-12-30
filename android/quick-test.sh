@@ -20,7 +20,7 @@ timeout 60 adb shell am start -W -n $MAIN >/dev/null ; sleep 14
 read W H <<<"$(timeout 30 adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /')"; DPI=$(timeout 30 adb shell wm density | tail -1 | sed 's/.*: //' | tr -d '\r')
 # "Been here before?": Start fresh
 tap $((W / 2)) $((H - 84 * DPI / 160)) ; sleep 4 ; shot 1-after-welcome
-for p in $(cat android/quick-parts); do echo "=== $p"; case $p in stremio) stremio_test http://10.0.2.2:9960/film.mkv ;; nuvio) nuvio_test http://10.0.2.2:9960 ;; esac; done
+for p in $(cat android/quick-parts); do echo "=== $p"; case $p in stremio) stremio_test http://10.0.2.2:9960/film.mkv ;; nuvio) nuvio_test http://10.0.2.2:9960 /tmp/www ;; esac; done
 timeout 30 adb shell pidof $PKG >/dev/null && ok "Lumen is still there" || bad "Lumen closed"
 echo "--- what was said"; timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E chromium:* DEBUG:* | grep -v s_glBind | tail -160 | cut -c1-260
 echo "--- what Android said about Nuvio"; timeout 30 adb logcat -d | grep -iE "nuvio" | grep -vE " (Lumen|AndroidRuntime|DEBUG) *:" | tail -80 | cut -c1-260

@@ -30,6 +30,9 @@ const NUVIO_APP: &str = "com.nuvio.app";
 pub const KEEP: (&str, &str) = ("Limusic and Aeri keep their own backups", "Lumen's backup has Nuvio in it, but not your library in those two. Before you uninstall: in Limusic, Settings, Data, Backup. In Aeri, Settings, Backup, Save a backup.");
 pub const MAKER: (&str, &str) = ("Made by others", "Limusic by SimoHypers, Aeri by grapedjuice and Nuvio by NuvioMedia, on github.com. Free software (GPL-3.0). What's different inside Lumen: github.com/FugaRuy/lumen, in the folder android. Stremio is its own website, web.stremio.com.");
 
+/// A picture that's more see-through than a circle would be, such as a mark by itself: it gets something light behind it, or its own colours on the panel hide it.
+fn loose(rgba: &[u8]) -> bool { let n = rgba.len() / 4; n > 0 && rgba.chunks_exact(4).filter(|p| p[3] > 128).count() * 100 / n < 68 }
+
 /// Limusic and Aeri are in this Lumen. (Not in the preview, and not on Android 8.)
 pub fn have() -> bool {
     static HAVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -241,11 +244,12 @@ fn fill(ui: &AppWindow) {
             crate::rt().spawn_blocking(move || {
                 let (there, inside) = (there(&id), id == "stremio" || id == "nuvio");
                 let icon = there.then(|| crate::jvm::app_icon(&id)).flatten().and_then(|p| std::fs::read(p).ok()).and_then(|b| images::prepare(&b, 288, 288, Slot::Square));
-                let colours = icon.as_ref().and_then(|p| crate::look::cover(p.pixels()));
+                // (Stremio and Nuvio have colours of their own here: by their pictures both would be purple)
+                let colours = icon.as_ref().filter(|_| !inside).and_then(|p| crate::look::cover(p.pixels()));
                 let _ = w.upgrade_in_event_loop(move |ui| change(&ui, gen, i, |d| {
                     d.line = if id == "nuvio" { "Its own app, inside Lumen" } else if inside { "Your add-ons, account and library" } else if there { "On your phone" } else { "Not on your phone any more" }.into();
                     if let Some(p) = colours { paint(d, p); }
-                    if let Some(p) = icon { d.a = p.to_image(); d.n = 1; } else { d.n = 0; }
+                    if let Some(p) = icon { d.n = if loose(p.pixels()) { 2 } else { 1 }; d.a = p.to_image(); } else { d.n = 0; }
                 }));
             });
             continue;

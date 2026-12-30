@@ -116,7 +116,8 @@ component Emblem inherits Rectangle {
     }
     Rectangle {
         x: root.width - root.s * 1.28; y: (parent.height - self.height) / 2; width: root.s; height: root.s;
-        if root.door.n > 0: Image { source: root.door.a; width: 100%; height: 100%; image-fit: contain; }
+        if root.door.n > 1: Rectangle { border-radius: self.width * 0.28; background: root.door.ink; }
+        if root.door.n > 0: Image { source: root.door.a; width: root.door.n > 1 ? 84% : 100%; height: self.width; image-fit: contain; }
         if root.door.n == 0: Rectangle { border-radius: self.width * 0.28; background: root.door.ink; Image { source: root.door.id == "stremio" ? Icons.play-arrow-fill : Icons.open-in-new; width: 42%; height: 42%; colorize: root.door.on-ink; } }
     }
 }
