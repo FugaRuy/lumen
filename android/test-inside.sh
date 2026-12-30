@@ -131,4 +131,9 @@ import zipfile
 z = zipfile.ZipFile("/tmp/backup.zip"); n = [x for x in z.namelist() if x.startswith("nuvio/")]; print(n)
 assert b"/addon/manifest.json" in z.read("nuvio/nuvio.nuvio_addons.xml")
 P
+  # And they come back from it: everything of Nuvio's away, the backup opened with Lumen.
+  timeout 30 adb root >/dev/null 2>&1 ; sleep 3
+  timeout 30 adb shell "kill \$(pidof $PKG:nuvio) 2>/dev/null; rm -rf /data/data/$PKG/shared_prefs/nuvio.* /data/data/$PKG/nuvio; ls /data/data/$PKG/shared_prefs | tr '\n' ' '" ; echo
+  I=$(timeout 30 adb shell "content query --uri content://media/external/file --projection _id:_display_name" | tr -d '\r' | grep -i "Lumen backup" | tail -1 | sed 's/.*_id=\([0-9]*\).*/\1/') ; echo "the backup is number ${I:-?}"
+  timeout 60 adb shell "am start -W -a android.intent.action.VIEW -t application/zip -d content://media/external/file/$I --grant-read-uri-permission $PKG" | tail -3 ; sleep 6 ; shot in-nuvio-restore
 }
