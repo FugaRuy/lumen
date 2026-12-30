@@ -57,11 +57,11 @@ for m in re.finditer(r"<node [^>]*>", open("/tmp/ui.xml", errors="replace").read
     if re.fullmatch(sys.argv[1], g("text") or g("content-desc"), re.I): b = [int(x) for x in re.findall(r"\d+", g("bounds"))]; print((b[0] + b[2]) // 2, (b[1] + b[3]) // 2); break
 P
 }
-# (further down too, when it isn't there)
+# (further down too, when it isn't there; not over the keyboard, which writes a word then)
 press() {
   for n in 1 2 3; do
     P=$(find_words "$1") ; [ -n "$P" ] && { echo "presses $1 at $P" ; tap $P ; return 0 ; }
-    [ $n = 3 ] || { timeout 30 adb shell input touchscreen swipe $((W / 2)) $((H * 70 / 100)) $((W / 2)) $((H * 30 / 100)) 400 ; sleep 2 ; screen >/dev/null ; }
+    [ $n = 3 ] || { timeout 30 adb shell input touchscreen swipe $((W / 2)) $((H * 52 / 100)) $((W / 2)) $((H * 22 / 100)) 400 ; sleep 2 ; screen >/dev/null ; }
   done
   echo "not on the screen: $1" ; return 1
 }
@@ -88,7 +88,7 @@ nuvio_test() {
   sleep 10 ; shot in-nuvio-2 ; screen
   # (without an account there's nobody yet: that's how Nuvio begins)
   press "Manage Profiles" ; sleep 2 ; screen ; press "Add Profile" ; sleep 4 ; shot in-nuvio-3 ; screen
-  press "Profile name" ; sleep 2 ; timeout 30 adb shell input text Harbour ; sleep 2 ; screen ; press "Create Profile|Save|Create|Save Profile" ; sleep 5 ; shot in-nuvio-3b ; screen
+  press "Profile name" ; sleep 2 ; timeout 30 adb shell input text Harbour ; sleep 2 ; screen ; press "Add Profile" ; sleep 5 ; shot in-nuvio-3b ; screen
   press "Done" ; sleep 2 ; screen ; press "Harbour" ; sleep 12 ; shot in-nuvio-3c ; screen
   press "Settings|Profile" ; sleep 4 ; shot in-nuvio-4 ; screen
   press "Content & Discovery" ; sleep 3 ; shot in-nuvio-5 ; screen
