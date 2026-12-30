@@ -51,7 +51,7 @@ pub fn put(data: &Path, from: &Path) {
     let _ = std::fs::remove_dir_all(&old);
     let _ = std::fs::create_dir_all(&old);
     let _ = std::fs::create_dir_all(&d);
-    for n in KEPT { let n = format!("nuvio.{n}.xml"); let _ = std::fs::rename(d.join(&n), old.join(&n)); }
+    for n in KEPT { let n = format!("nuvio.{n}.xml"); let _ = std::fs::rename(d.join(&n), old.join(&n)); let _ = std::fs::remove_file(d.join(format!("{n}.bak"))); } // (.bak: Android takes that one, when it was interrupted)
     for (n, t) in new { if let Err(e) = std::fs::write(d.join(&n), t) { eprintln!("restore: {n}: {e}"); } }
 }
 

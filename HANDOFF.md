@@ -904,5 +904,8 @@ Nuvio is open source (github.com/NuvioMedia/NuvioMobile, GPL-3.0). `android/nuvi
   look there first. That was it the first time: a part for "is the app on the screen" said no.
 - **No account**: signing in to Nuvio, Trakt and Simkl need keys that only its maker has. He chooses "Continue Without Account".
 - **Lumen's backup** has Nuvio's settings files (`src/others.rs`, a list of names; keys of connected services are left out). Not what was downloaded with Nuvio.
-- **Check**: `nuvio_test` in `android/test-inside.sh`, which goes through it by the words on its screen, to a film from a made-up add-on.
+- **First time**: "Continue Without Account", "Manage Profiles", "Add Profile", a name, "Create Profile" (at the bottom). That's how Nuvio begins without an account; its backup in Lumen's brings it back.
+- **Check**: `nuvio_test` in `android/test-inside.sh`, which goes through it by the words on its screen: a made-up add-on, a film, leaving, opening it again, Lumen's backup. In build.yml it's a step of its
+  own, on a pretend phone with `-gpu swangle_indirect`: the usual kind (swiftshader_indirect) itself stopped or hung in three of six tries while Nuvio was drawn.
+- **Quick test without building**: the number of an earlier Quick run in `android/quick-again`, then push to `quick` or `quick2`: 6 minutes. Empty: everything is built.
 
