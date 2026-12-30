@@ -508,6 +508,41 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: bash android/emulator-test.sh "$RUNNER_TEMP/Lumen-test.apk"
 
+      - name: Nuvio, on a fresh one that draws another way (the first kind stops now and then while Nuvio is drawn)
+        id: nuvio
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL: 5
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          disable-animations: true
+          disk-size: 3000M
+          ram-size: 3072M
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash android/quick-test.sh "$RUNNER_TEMP/Lumen-test.apk" nuvio
+
+      - name: Nuvio, once more
+        if: steps.nuvio.outcome == 'failure'
+        timeout-minutes: 20
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL: 5
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          disable-animations: true
+          disk-size: 3000M
+          ram-size: 3072M
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash android/quick-test.sh "$RUNNER_TEMP/Lumen-test.apk" nuvio
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

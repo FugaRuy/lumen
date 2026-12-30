@@ -163,7 +163,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        gpu: [swiftshader_indirect, swangle_indirect]
+        gpu: [swangle_indirect] # (or swiftshader_indirect, as the big test: Nuvio makes that kind stop now and then)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -199,7 +199,7 @@ jobs:
         with:
           api-level: 34
           arch: x86_64
-          target: google_apis # (with a newer web page viewer than the bare one)
+          target: default
           disable-animations: true
           disk-size: 3000M
           ram-size: 3072M

@@ -195,6 +195,7 @@ bad() { fail "$*" ; }
 mkdir -p /tmp/film && ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=1280x720:rate=24:duration=150 -f lavfi -i sine=duration=150 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac /tmp/film/film.mkv
 python3 android/range_server.py 9958 /tmp/film >/dev/null 2>&1 </dev/null & FILMS=$!
 stremio_test http://10.0.2.2:9958/film.mkv
+kill $FILMS 2>/dev/null
 music ; sleep 3 ; shot 3-music-tab
 part 2 ; sleep 2
 
@@ -849,10 +850,6 @@ DONE=""
 for i in $(seq 1 30); do curl -s -m 10 "$B/api/items/$(cat /tmp/night-id)" | grep -q '"status":"done"' && { DONE=1; break; } ; sleep 3; done
 timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E | tail -12
 if [ -n "$DONE" ]; then ok "it downloaded at night while Lumen was closed"; else warn "nothing was downloaded at night (see above)"; fi
-# Nuvio, inside too. (Near the end: this kind of pretend phone sometimes stops by itself while it's drawn.)
-bad() { if [ "$(timeout 10 adb get-state 2>/dev/null)" = device ]; then fail "$*" ; else warn "the pretend phone itself stopped, in Nuvio: $*" ; echo "ALL GOOD (without the last part)" ; exit 0 ; fi ; }
-nuvio_test http://10.0.2.2:9958 /tmp/film
-kill $FILMS 2>/dev/null
 # Without that switch, as on your phone: nobody but Lumen itself gets an answer.
 timeout 30 adb shell "setprop debug.lumen.open ''" ; timeout 30 adb shell am force-stop $PKG ; sleep 2 ; timeout 60 adb shell am start -n $MAIN >/dev/null
 SHUT=""

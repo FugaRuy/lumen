@@ -79,6 +79,16 @@ addon() {
   echo '{"streams":[{"name":"Lantern","title":"Lantern 720p","url":"'$1'/film.mkv"}]}' > $D/addon/stream/movie/lt1.json
 }
 
+# Back, until Lumen is there.
+leave_nuvio() {
+  # (its first page asks whether you really want to go)
+  for n in 1 2 3 4 5 6 7 8; do
+    case "$(top)" in *LumenActivity*) break ;; esac
+    key KEYCODE_BACK ; sleep 2 ; screen >/dev/null ; P=$(find_words "Yes") ; [ -n "$P" ] && { shot in-nuvio-leave ; tap $P ; sleep 3 ; }
+  done
+  case "$(top)" in *LumenActivity*) ok "Back goes from Nuvio to Lumen" ;; *) bad "Back from Nuvio ends at: $(top)" ;; esac
+}
+
 # Nuvio (Nuvio.java, nuvio-in-lumen): opens from its own file in a process of its own, with its own texts and pictures, and plays a film with its own player.
 # $1, $2: as for addon.
 nuvio_test() {
@@ -107,13 +117,8 @@ nuvio_test() {
   timeout 30 adb shell dumpsys media_session | grep -E "state=PlaybackState" | head -4 | cut -c1-160
   timeout 30 adb logcat -d | grep -iE "$PKG:nuvio|nuvio" | grep -E " [EF] " | tail -30 | cut -c1-240
   timeout 30 adb logcat -d -s AndroidRuntime:E | tail -40 | cut -c1-240
-  # (its first page asks whether you really want to go)
-  for n in 1 2 3 4 5 6 7 8; do
-    case "$(top)" in *LumenActivity*) break ;; esac
-    key KEYCODE_BACK ; sleep 2 ; screen >/dev/null ; P=$(find_words "Yes") ; [ -n "$P" ] && { shot in-nuvio-leave ; tap $P ; sleep 3 ; }
-  done
-  case "$(top)" in *LumenActivity*) ok "Back goes from Nuvio to Lumen" ;; *) bad "Back from Nuvio ends at: $(top)" ;; esac
+  leave_nuvio
   shot in-nuvio-after ; tap $((W / 4)) $((H * 77 / 100)) ; sleep 10 ; shot in-nuvio-again ; screen
   [ -n "$(find_words "Quiet Harbour")" ] && ok "open again: everything is still there" || bad "open again: it isn't as it was"
-  back_to_lumen "Nuvio, open again" >/dev/null
+  leave_nuvio
 }
