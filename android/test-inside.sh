@@ -135,5 +135,10 @@ P
   timeout 30 adb root >/dev/null 2>&1 ; sleep 3
   timeout 30 adb shell "kill \$(pidof $PKG:nuvio) 2>/dev/null; rm -rf /data/data/$PKG/shared_prefs/nuvio.* /data/data/$PKG/nuvio; ls /data/data/$PKG/shared_prefs | tr '\n' ' '" ; echo
   I=$(timeout 30 adb shell "content query --uri content://media/external/file --projection _id:_display_name" | tr -d '\r' | grep -i "Lumen backup" | tail -1 | sed 's/.*_id=\([0-9]*\).*/\1/') ; echo "the backup is number ${I:-?}"
-  timeout 60 adb shell "am start -W -n $MAIN -a android.intent.action.VIEW -t application/zip -d content://media/external/file/$I --grant-read-uri-permission" | tail -3 ; sleep 6 ; shot in-nuvio-restore
+  timeout 60 adb shell "am start -W -n $MAIN -a android.intent.action.VIEW -t application/zip -d content://media/external/file/$I --grant-read-uri-permission" | tail -1 ; sleep 6 ; shot in-nuvio-restore
+  tap $((W * 745 / 1000)) $((H * 63 / 100)) ; sleep 16 ; shot in-nuvio-restored   # ("Restore")
+  timeout 30 adb shell "ls /data/data/$PKG/shared_prefs | tr '\n' ' '" ; echo
+  part 6 ; sleep 8 ; tap $((W / 4)) $((H * 77 / 100)) ; sleep 14 ; shot in-nuvio-back-again ; screen
+  [ -n "$(find_words "Quiet Harbour")" ] && ok "Nuvio is back from the backup, with its add-on" || bad "Nuvio isn't back from the backup"
+  leave_nuvio
 }
