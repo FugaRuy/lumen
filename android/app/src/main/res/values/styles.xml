@@ -10,6 +10,13 @@
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
         <item name="android:colorAccent">@color/accent</item>
     </style>
+    <!-- While Nuvio opens: its own dark (its own look comes from its own file, Nuvio.java). -->
+    <style name="NuvioOpens" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/nuvio_opens</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <color name="nuvio_opens">#020404</color>
     <!-- Material 3 surface and primary from the app's colour scheme (android/DESIGN.md). -->
     <color name="bg">#130D09</color>
     <color name="accent">#F2BC8F</color>

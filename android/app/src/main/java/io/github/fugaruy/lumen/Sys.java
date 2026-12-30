@@ -275,16 +275,17 @@ public final class Sys {
         for (java.util.Map.Entry<String, String> e : l.entrySet()) s.append(e.getKey()).append('\t').append(e.getValue()).append('\t').append(music.contains(e.getKey()) ? "music" : "").append('\n');
         return s.toString();
     }
-    /** Which of these (a line each) are there. Stremio (Stremio.java), and Limusic and Aeri from Android 9 on, are in Lumen itself (android/music, android/aeri-in-lumen). */
+    /** Which of these (a line each) are there. Stremio (Stremio.java), Nuvio from Android 11 on (Nuvio.java), and Limusic and Aeri from Android 9 on, are in Lumen itself (android/music, android/aeri-in-lumen). */
     public static String present(Activity a, String ids) {
         StringBuilder s = new StringBuilder();
-        for (String id : ids.split("\n")) if (id.equals("stremio") || (id.equals("limusic") || id.equals("aeri") ? Build.VERSION.SDK_INT >= 28 : a.getPackageManager().getLaunchIntentForPackage(id) != null)) s.append(id).append('\n');
+        for (String id : ids.split("\n")) if (id.equals("stremio") || id.equals("nuvio") && Nuvio.can() || (id.equals("limusic") || id.equals("aeri") ? Build.VERSION.SDK_INT >= 28 : a.getPackageManager().getLaunchIntentForPackage(id) != null)) s.append(id).append('\n');
         return s.toString();
     }
     /** An app's icon as a PNG file; "" when it has none. */
     public static String appIcon(Activity a, String id) {
         try {
-            android.graphics.drawable.Drawable d = a.getPackageManager().getApplicationIcon(id);
+            android.graphics.drawable.Drawable d = id.equals("nuvio") ? Nuvio.icon(a) : a.getPackageManager().getApplicationIcon(id);
+            if (d == null) return "";
             int n = 288;
             android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888);
             d.setBounds(0, 0, n, n); d.draw(new android.graphics.Canvas(b));
@@ -295,10 +296,11 @@ public final class Sys {
     }
     /** Opens another app, as from the home screen. 0: it isn't there. */
     public static float openApp(Activity a, String id) {
-        String here = id.equals("limusic") ? "com.simohypers.limusic.MainActivity" : id.equals("aeri") ? Room.MAIN : id.equals("stremio") ? Stremio.class.getName() : null;
-        if (here != null && !id.equals("stremio")) HeadsetButtons.opened(a, id);
-        Intent i = here != null ? new Intent().setClassName(a, here).addFlags(id.equals("stremio") ? Intent.FLAG_ACTIVITY_NEW_TASK : 0) : a.getPackageManager().getLaunchIntentForPackage(id);
+        String here = id.equals("limusic") ? "com.simohypers.limusic.MainActivity" : id.equals("aeri") ? Room.MAIN : id.equals("stremio") ? Stremio.class.getName() : id.equals("nuvio") ? Nuvio.MAIN : null;
+        if (id.equals("limusic") || id.equals("aeri")) HeadsetButtons.opened(a, id);
+        Intent i = here != null ? new Intent().setClassName(a, here).addFlags(id.equals("stremio") || id.equals("nuvio") ? Intent.FLAG_ACTIVITY_NEW_TASK : 0) : a.getPackageManager().getLaunchIntentForPackage(id);
         if (i == null) return 0f;
+        if (id.equals("nuvio")) i.setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER); // (as from a home screen: one that's open comes back as it was)
         try { a.startActivity(i); return 1f; } catch (android.content.ActivityNotFoundException | SecurityException e) { return 0f; }
     }
 
@@ -610,6 +612,9 @@ public final class Sys {
     public static void restart(Activity a) {
         a.runOnUiThread(() -> {
             Intent i = a.getPackageManager().getLaunchIntentForPackage(a.getPackageName());
+            // (Nuvio too: a backup may put its settings back, and it would write its own over them)
+            java.util.List<android.app.ActivityManager.RunningAppProcessInfo> l = ((android.app.ActivityManager) a.getSystemService(Context.ACTIVITY_SERVICE)).getRunningAppProcesses();
+            if (l != null) for (android.app.ActivityManager.RunningAppProcessInfo p : l) if (p.processName.endsWith(":nuvio")) android.os.Process.killProcess(p.pid);
             if (i != null && i.getComponent() != null) a.startActivity(Intent.makeRestartActivityTask(i.getComponent()));
             Runtime.getRuntime().exit(0);
         });

@@ -148,6 +148,8 @@ fn make(data: &Path, db: &Connection, dir: &Path, private: Option<(Vec<u8>, Vec<
         z.write_all(&b)?;
     }
     if books {
+        // Nuvio's things (not from the private space: it isn't in there)
+        for (n, t) in crate::others::pack(data) { z.start_file(format!("nuvio/{n}"), opt)?; z.write_all(t.as_bytes())?; }
         // (books are packed already)
         let stored = opt.compression_method(zip::CompressionMethod::Stored);
         for (n, f, _) in own_books(&read_settings(db).media_dir).0 {
@@ -225,6 +227,8 @@ pub(crate) fn stage_into(data: &Path, db: &Db, cur: &Settings, file: &Path) -> R
             if let Some(d) = t.parent() { std::fs::create_dir_all(d)?; }
             room = room.saturating_sub(std::io::copy(&mut e.take(room), &mut File::create(&t)?)?);
         }
+        let names: Vec<String> = z.file_names().filter(|n| n.strip_prefix("nuvio/").is_some_and(crate::others::file)).map(String::from).collect();
+        for n in names { let (Ok(e), t) = (z.by_name(&n), dir.join(&n)) else { continue }; std::fs::create_dir_all(dir.join("nuvio"))?; std::io::copy(&mut e.take(64 << 20), &mut File::create(&t)?)?; }
         // Your own books: back in Lumen's folder. One that's there already stays.
         let names: Vec<String> = z.file_names().filter(|n| n.strip_prefix("files/").is_some_and(book_name)).map(String::from).collect();
         let mut room = MAX_BOOKS;
@@ -345,6 +349,7 @@ pub fn stage_undo(app: &App) -> Result<()> {
     Connection::open(&old)?.execute("VACUUM INTO ?1", params![dir.join("library.db").to_string_lossy()])?;
     if let Ok(b) = std::fs::read(app.data.join("before-restore.json")) { std::fs::write(dir.join(APP_SETTINGS), b)?; }
     put_own(&app.data.join(OLD_OWN), &dir.join("own"), false);
+    if let Ok(l) = std::fs::read_dir(app.data.join(crate::others::OLD)) { std::fs::create_dir_all(dir.join("nuvio"))?; for e in l.flatten() { std::fs::copy(e.path(), dir.join("nuvio").join(e.file_name()))?; } }
     std::fs::write(dir.join("ready"), b"undo")?;
     Ok(())
 }
@@ -382,6 +387,7 @@ pub fn apply_pending(data: &Path) {
         let _ = std::fs::rename(data.join(APP_SETTINGS), data.join("before-restore.json"));
         let _ = std::fs::rename(dir.join(APP_SETTINGS), data.join(APP_SETTINGS));
     }
+    if !crate::space::is_private(data) { crate::others::put(data, &dir.join("nuvio")); }
     crate::space::arrive(data, &dir);
     let _ = std::fs::remove_dir_all(&dir);
     if !undo && !crate::space::is_private(data) { let _ = std::fs::write(data.join("welcome-back"), b"1"); } // (the app shows what's back)
@@ -398,7 +404,7 @@ mod tests {
 
     #[tokio::test]
     async fn backup_and_restore() {
-        let (a_dir, b_dir) = (tmp("a"), tmp("b"));
+        let (a_dir, b_dir) = (tmp("a").join("files/lumen"), tmp("b").join("files/lumen")); // (as on a phone)
         let a = app(&a_dir).await;
         let src = a.db.upsert_source("https://example.org/show", "Show", "show", "").unwrap();
         let add = |u: &str| a.db.insert_item(src, &Entry { url: u.into(), title: u.into(), ..Default::default() }).unwrap().0;
@@ -415,7 +421,7 @@ mod tests {
         std::fs::write(a_dir.join(APP_SETTINGS), br#"{"oled":true}"#).unwrap();
         // A cover you chose and subtitles the phone wrote go along; what's made again by itself doesn't.
         let put = |d: &Path, n: &str, t: &str| { let f = d.join(n); std::fs::create_dir_all(f.parent().unwrap()).unwrap(); std::fs::write(f, t).unwrap(); };
-        for (n, t) in [("covers/own/3.img", "mine"), ("covers/7.jpg", "again"), ("subs/heard-1.srt", "heard"), ("subs/1-e0.v2.vtt", "again")] { put(&a_dir, n, t); }
+        for (n, t) in [("../../shared_prefs/nuvio.nuvio_addons.xml", "<?xml ?><map><string name=\"a\">mine</string><string name=\"b_api_key_1\">SECRET-KEY</string></map>"), ("../../shared_prefs/nuvio.nuvio_simkl_auth.xml", "<?xml ?><map>SECRET-X</map>"), ("covers/own/3.img", "mine"), ("covers/7.jpg", "again"), ("subs/heard-1.srt", "heard"), ("subs/1-e0.v2.vtt", "again")] { put(&a_dir, n, t); }
         // So do books you copied in.
         std::fs::create_dir_all(format!("{media}/My files/Books")).unwrap();
         std::fs::write(format!("{media}/My files/Books/Mine.txt"), "a book").unwrap();
@@ -442,6 +448,7 @@ mod tests {
         std::fs::write(format!("{b_media}/Show/2.mp4"), b"x").unwrap();
         assert_eq!(about(&made.path).unwrap().items, made.items);
         put(&b_dir, "covers/own/1.img", "of before");
+        put(&b_dir, "../../shared_prefs/nuvio.nuvio_addons.xml", "<?xml ?><map>before</map>");
         stage(&b, &made.path).unwrap();
         assert!(b.db.sources().unwrap().iter().any(|s| s.title == "Before"), "nothing changes before the restart");
         apply_pending(&b_dir);
@@ -462,6 +469,7 @@ mod tests {
         assert!(["My files/../x", "/x", "My files//x", "Other/x", "My files/..", "My files/a\\..\\b"].iter().all(|n| !book_name(n)) && book_name("My files/Comics/One Piece/1.cbz"));
         let has = |n: &str| std::fs::read_to_string(b_dir.join(n)).ok();
         assert_eq!((has("covers/own/3.img").as_deref(), has("subs/heard-1.srt").as_deref()), (Some("mine"), Some("heard")));
+        assert_eq!(has("../../shared_prefs/nuvio.nuvio_addons.xml").as_deref(), Some("<?xml ?><map><string name=\"a\">mine</string></map>"));
         assert!(has("covers/7.jpg").is_none() && has("subs/1-e0.v2.vtt").is_none() && has("covers/own/1.img").is_none());
         assert!(["covers/own/../../x.img", "covers/x.img", "subs/1.srt", "/etc/x", "covers/own/.."].iter().all(|n| !own_name(n)));
 
@@ -474,9 +482,10 @@ mod tests {
         apply_pending(&b_dir);
         let d = app(&b_dir).await;
         assert!(d.db.sources().unwrap().iter().any(|s| s.title == "Before"));
+        assert_eq!(has("../../shared_prefs/nuvio.nuvio_addons.xml").as_deref(), Some("<?xml ?><map>before</map>"));
         assert!(has("covers/own/1.img").as_deref() == Some("of before") && has("covers/own/3.img").is_none());
         assert!(!b_dir.join("welcome-back").exists(), "going back isn't a new start");
-        for d in [a_dir, b_dir] { let _ = std::fs::remove_dir_all(d); }
+        for d in ["a", "b"] { tmp(d); }
     }
 
     /// A backup from the very first Lumen (20 December 2026): fewer columns, fewer tables, other settings.

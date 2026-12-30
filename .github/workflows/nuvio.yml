@@ -1,0 +1,52 @@
+# Nuvio, built by its own build (android/nuvio-in-lumen). It takes a quarter of an hour, so what came out is kept until Nuvio itself or
+# something in that folder changes. build.yml and quick.yml use it; by itself: push to the branch "nuvio".
+name: Nuvio
+
+on:
+  push:
+    branches: [nuvio]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nuvio:
+    name: Nuvio by itself
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Which Nuvio
+        id: which
+        run: echo "commit=$(git rev-parse HEAD:android/nuvio)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: kept
+        with:
+          path: android/nuvio-in-lumen/build/out
+          key: nuvio-${{ steps.which.outputs.commit }}-${{ hashFiles('android/nuvio-in-lumen/**') }}
+      - uses: actions/setup-java@v4
+        if: steps.kept.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.kept.outputs.cache-hit != 'true'
+      - name: Build
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          git submodule update --init --depth 1 android/nuvio
+          bash android/nuvio-in-lumen/build.sh
+          grep -vE "^ *N: |lineNo|^$" android/nuvio-in-lumen/build/manifest.txt | cut -c1-220
+      - name: Everything of it has its place in Lumen's manifest
+        run: |
+          python3 -I android/nuvio-in-lumen/manifest.py android/nuvio-in-lumen/build/out/manifest.txt android/app/src/main/AndroidManifest.xml /tmp/start.txt
+          cmp /tmp/start.txt android/nuvio-in-lumen/build/out/assets/nuvio-start.txt
+          ls -laR android/nuvio-in-lumen/build/out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nuvio
+          path: android/nuvio-in-lumen/build/out/
+          compression-level: 1
+          retention-days: 1

@@ -42,6 +42,8 @@ android {
             signingConfig signingConfigs.release
         }
     }
+    // Nuvio, as its own build made it (nuvio-in-lumen/build.sh)
+    sourceSets.main { jniLibs.srcDir '../nuvio-in-lumen/build/out/jniLibs'; assets.srcDir '../nuvio-in-lumen/build/out/assets' }
     // The engine and its tools are programs, not libraries: they must be unpacked to run.
     packaging {
         jniLibs { useLegacyPackaging true; pickFirsts += ['**/libc++_shared.so'] }
@@ -55,7 +57,7 @@ android {
     }
 }
 
-/** Everything that isn't Lumen's own runs in a process of its own: Aeri in ":aeri", Limusic and what it brings along (WorkManager, its
+/** Everything that isn't Lumen's own runs in a process of its own: Aeri in ":aeri", Nuvio in ":nuvio", Limusic and what it brings along (WorkManager, its
  *  player, its widget, ...) in ":music". So none of it starts with Lumen, and when one stops working the rest goes on. */
 abstract class MusicApart extends DefaultTask {
     @InputFile abstract RegularFileProperty getFrom()
@@ -69,11 +71,11 @@ abstract class MusicApart extends DefaultTask {
             for (int i = 0; i < l.length; i++) {
                 def name = l.item(i).getAttributeNS(ns, 'name')
                 if (name.startsWith('io.github.fugaruy.lumen.') || name.startsWith('android.app.')) continue
-                def place = name.startsWith('io.github.grapedjuice.') ? ':aeri' : ':music'
+                def place = name.startsWith('io.github.grapedjuice.') ? ':aeri' : name.startsWith('com.nuvio.') ? ':nuvio' : ':music'
                 l.item(i).setAttributeNS(ns, 'android:process', place); apart << "$place $name".toString()
             }
         }
-        for (a in [':music com.simohypers.limusic.MainActivity', ':aeri io.github.grapedjuice.ytmrs.MainActivity']) if (!apart.contains(a)) throw new GradleException("Not in the manifest: $a")
+        for (a in [':music com.simohypers.limusic.MainActivity', ':aeri io.github.grapedjuice.ytmrs.MainActivity', ':nuvio com.nuvio.app.MainActivity']) if (!apart.contains(a)) throw new GradleException("Not in the manifest: $a")
         println "Apart: ${apart.sort().join(', ')}"
         to.get().asFile.withOutputStream { javax.xml.transform.TransformerFactory.newInstance().newTransformer().transform(new javax.xml.transform.dom.DOMSource(doc), new javax.xml.transform.stream.StreamResult(it)) }
     }

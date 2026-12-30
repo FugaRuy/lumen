@@ -893,3 +893,19 @@ it that plays the video with mpv (stremio-shell-ng). So here Lumen is that progr
 - **Links** `stremio://…` from a browser come here, as the site's own addresses. An add-on for Lumen's own Movies and shows is still added in Settings, Add a source.
 - **Checks**: `tests/stremio.py SITE PREVIEW` (the real site, built from github.com/Stremio/stremio-web, with a made-up add-on and torrents, in a browser on a computer); on the test phone
   `stremio_test` in `android/test-inside.sh`: part of emulator-test.sh, and by itself with a push to the branch `quick` (35 minutes; what's in it: `android/quick-parts`).
+
+## 30 Dec, night: Nuvio inside Lumen (version after 127)
+Nuvio is open source (github.com/NuvioMedia/NuvioMobile, GPL-3.0). `android/nuvio-in-lumen/README.md` says how it's made and what differs; in short:
+- **Why it isn't among Lumen's own code, as Limusic and Aeri are**: it has newer versions of much that Limusic has. So it's a complete app of its own, `assets/nuvio.apk` in Lumen, and its
+  process (`:nuvio`) gets its classes from there: `Parts.instantiateClassLoader`, `Nuvio.java`. The first time (and after every update) that file is copied out: under half a second. Android 11 or newer.
+- **Its build is a workflow of its own** (`nuvio.yml`, 17 minutes), used by `build.yml` and `quick.yml`; what comes out is kept until something in `android/nuvio-in-lumen` or the commit of
+  `android/nuvio` changes.
+- **What Android starts by itself for an installed app** (content providers, androidx.startup) is started by `NuvioApp`, from a list its build makes (`manifest.py`). When its loading screen stays:
+  look there first. That was it the first time: a part for "is the app on the screen" said no.
+- **No account**: signing in to Nuvio, Trakt and Simkl need keys that only its maker has. He chooses "Continue Without Account".
+- **Lumen's backup** has Nuvio's settings files (`src/others.rs`, a list of names; keys of connected services are left out). Not what was downloaded with Nuvio.
+- **First time**: "Continue Without Account", "Manage Profiles", "Add Profile", a name, "Create Profile" (at the bottom). That's how Nuvio begins without an account; its backup in Lumen's brings it back.
+- **Check**: `nuvio_test` in `android/test-inside.sh`, which goes through it by the words on its screen: a made-up add-on, a film, leaving, opening it again, Lumen's backup. In build.yml it's a step of its
+  own, on a pretend phone with `-gpu swangle_indirect`: the usual kind (swiftshader_indirect) itself stopped or hung in three of six tries while Nuvio was drawn.
+- **Quick test without building**: the number of an earlier Quick run in `android/quick-again`, then push to `quick` or `quick2`: 6 minutes. Empty: everything is built.
+

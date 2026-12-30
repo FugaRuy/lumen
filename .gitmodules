@@ -4,3 +4,6 @@
 [submodule "android/aeri"]
 	path = android/aeri
 	url = https://github.com/grapedjuice/aeri-mobile.git
+[submodule "android/nuvio"]
+	path = android/nuvio
+	url = https://github.com/NuvioMedia/NuvioMobile.git
