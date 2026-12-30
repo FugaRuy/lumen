@@ -88,8 +88,8 @@ nuvio_test() {
   sleep 10 ; shot in-nuvio-2 ; screen
   # (without an account there's nobody yet: that's how Nuvio begins)
   press "Manage Profiles" ; sleep 2 ; screen ; press "Add Profile" ; sleep 4 ; shot in-nuvio-3 ; screen
-  press "Profile name" ; sleep 2 ; timeout 30 adb shell input text Harbour ; sleep 2 ; screen ; press "Add Profile" ; sleep 5 ; shot in-nuvio-3b ; screen
-  press "Done" ; sleep 2 ; screen ; press "Harbour" ; sleep 12 ; shot in-nuvio-3c ; screen
+  press "Profile name" ; sleep 2 ; timeout 30 adb shell input text Harbour ; sleep 2 ; screen ; press "Create Profile" ; sleep 5 ; shot in-nuvio-3b ; screen
+  press "Harbour" ; sleep 12 ; shot in-nuvio-3c ; screen
   press "Settings|Profile" ; sleep 4 ; shot in-nuvio-4 ; screen
   press "Content & Discovery" ; sleep 3 ; shot in-nuvio-5 ; screen
   press "Addons" ; sleep 4 ; shot in-nuvio-6 ; screen
