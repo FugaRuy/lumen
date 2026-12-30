@@ -121,4 +121,13 @@ nuvio_test() {
   shot in-nuvio-after ; tap $((W / 4)) $((H * 77 / 100)) ; sleep 10 ; shot in-nuvio-again ; screen
   [ -n "$(find_words "Quiet Harbour")" ] && ok "open again: everything is still there" || bad "open again: it isn't as it was"
   leave_nuvio
+  # Its add-ons go along in Lumen's backup.
+  timeout 60 adb shell "am start -W -n $MAIN -a news --es news '{\"to\":\"settings\",\"page\":\"backup\"}'" >/dev/null ; sleep 4
+  tap $((W - 39 * DPI / 160)) $((142 * DPI / 160)) ; sleep 10 ; shot in-nuvio-backup
+  Z=$(timeout 30 adb shell 'ls /sdcard/Download/Lumen/*backup*.zip' | tr -d '\r' | tail -1) ; timeout 60 adb pull "$Z" /tmp/backup.zip >/dev/null
+  python3 -I - <<'P' && ok "Nuvio's add-ons are in Lumen's backup" || bad "Nuvio isn't in Lumen's backup"
+import zipfile
+z = zipfile.ZipFile("/tmp/backup.zip"); n = [x for x in z.namelist() if x.startswith("nuvio/")]; print(n)
+assert b"/addon/manifest.json" in z.read("nuvio/nuvio.nuvio_addons.xml")
+P
 }
