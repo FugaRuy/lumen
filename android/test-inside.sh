@@ -57,6 +57,8 @@ for m in re.finditer(r"<node [^>]*>", open("/tmp/ui.xml", errors="replace").read
     if re.fullmatch(sys.argv[1], g("text") or g("content-desc"), re.I): b = [int(x) for x in re.findall(r"\d+", g("bounds"))]; print((b[0] + b[2]) // 2, (b[1] + b[3]) // 2); break
 P
 }
+# The keyboard away, when it's there.
+keys_away() { timeout 30 adb shell dumpsys input_method | grep -q 'mInputShown=true' && key KEYCODE_BACK ; sleep 2 ; }
 # (further down too, when it isn't there; not over the keyboard, which writes a word then)
 press() {
   for n in 1 2 3; do
@@ -88,12 +90,12 @@ nuvio_test() {
   sleep 10 ; shot in-nuvio-2 ; screen
   # (without an account there's nobody yet: that's how Nuvio begins)
   press "Manage Profiles" ; sleep 2 ; screen ; press "Add Profile" ; sleep 4 ; shot in-nuvio-3 ; screen
-  press "Profile name" ; sleep 2 ; timeout 30 adb shell input text Harbour ; sleep 2 ; screen ; press "Create Profile" ; sleep 5 ; shot in-nuvio-3b ; screen
+  press "Profile name" ; sleep 2 ; timeout 30 adb shell input text Harbour ; sleep 1 ; keys_away ; screen ; press "Create Profile" ; sleep 5 ; shot in-nuvio-3b ; screen
   press "Harbour" ; sleep 12 ; shot in-nuvio-3c ; screen
   press "Settings|Profile" ; sleep 4 ; shot in-nuvio-4 ; screen
   press "Content & Discovery" ; sleep 3 ; shot in-nuvio-5 ; screen
   press "Addons" ; sleep 4 ; shot in-nuvio-6 ; screen
-  press "Addon URL|.*manifest.*|https://.*|Enter.*URL.*" ; sleep 2 ; timeout 30 adb shell input text "$1/addon/manifest.json" ; sleep 2 ; shot in-nuvio-7 ; screen
+  press "Addon URL|.*manifest.*|https://.*|Enter.*URL.*" ; sleep 2 ; timeout 30 adb shell input text "$1/addon/manifest.json" ; sleep 1 ; keys_away ; shot in-nuvio-7 ; screen
   press "Install Addon|Install|Add" ; sleep 6 ; shot in-nuvio-8 ; screen
   timeout 30 adb shell am start -W -n $PKG/com.nuvio.app.launcher.AppIconDefault -a android.intent.action.MAIN -c android.intent.category.LAUNCHER >/dev/null ; sleep 2
   key KEYCODE_BACK ; sleep 2 ; key KEYCODE_BACK ; sleep 2 ; screen ; press "Home" ; sleep 5 ; shot in-nuvio-9 ; screen
