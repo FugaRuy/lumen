@@ -905,7 +905,10 @@ Nuvio is open source (github.com/NuvioMedia/NuvioMobile, GPL-3.0). `android/nuvi
 - **No account**: signing in to Nuvio, Trakt and Simkl need keys that only its maker has. He chooses "Continue Without Account".
 - **Lumen's backup** has Nuvio's settings files (`src/others.rs`, a list of names; keys of connected services are left out). Not what was downloaded with Nuvio.
 - **First time**: "Continue Without Account", "Manage Profiles", "Add Profile", a name, "Create Profile" (at the bottom). That's how Nuvio begins without an account; its backup in Lumen's brings it back.
-- **Check**: `nuvio_test` in `android/test-inside.sh`, which goes through it by the words on its screen: a made-up add-on, a film, leaving, opening it again, Lumen's backup. In build.yml it's a step of its
-  own, on a pretend phone with `-gpu swangle_indirect`: the usual kind (swiftshader_indirect) itself stopped or hung in three of six tries while Nuvio was drawn.
+- **Check**: `nuvio_test` in `android/test-inside.sh`, which goes through it by the words on its screen: a made-up add-on, a film, leaving, opening it again, away and back from Lumen's backup. Also done on
+  Android 15 and 16 (quick.yml), with Stremio's.
+- **build.yml has building and testing apart now** (30 Dec): `android` builds, `phone` tests Lumen on two kinds of pretend phone at once, `phone-nuvio` does Nuvio, `publish` puts it on the download page
+  when Nuvio's passed and at least one of the two got to the end. These pretend phones stop by themselves now and then ("Failed to find ColorBuffer", then "device not found"): build 128 was lost that way.
+  Always look why the other one didn't get there. A test alone can be done again: `gh run rerun RUN --failed`.
 - **Quick test without building**: the number of an earlier Quick run in `android/quick-again`, then push to `quick` or `quick2`: 6 minutes. Empty: everything is built.
 

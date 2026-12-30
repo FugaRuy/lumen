@@ -155,7 +155,7 @@ jobs:
           retention-days: 3
 
   phone:
-    name: One part on a test phone (${{ matrix.gpu }})
+    name: One part on a test phone (${{ matrix.gpu }}, API ${{ matrix.android }})
     needs: [which, android]
     if: ${{ !cancelled() && (needs.android.result == 'success' || needs.which.outputs.run != '') }}
     runs-on: ubuntu-latest
@@ -163,6 +163,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        android: [35, 36] # (34 is what the big test has)
         gpu: [swangle_indirect] # (or swiftshader_indirect, as the big test: Nuvio makes that kind stop now and then)
     steps:
       - uses: actions/checkout@v4
@@ -197,9 +198,9 @@ jobs:
         env:
           ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL: 5
         with:
-          api-level: 34
+          api-level: ${{ matrix.android }}
           arch: x86_64
-          target: default
+          target: ${{ matrix.android >= 36 && 'google_apis' || 'default' }}
           disable-animations: true
           disk-size: 3000M
           ram-size: 3072M
@@ -209,6 +210,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: quick-${{ matrix.gpu }}
+          name: quick-${{ matrix.gpu }}-${{ matrix.android }}
           path: dist/shots/
           retention-days: 3

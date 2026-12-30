@@ -469,9 +469,38 @@ jobs:
           case "$B" in *"versionCode='$LUMEN_VERSION_CODE'"*) ;; *) echo "::error::The APK doesn't have this build's number"; exit 1 ;; esac
           cp android/app/build/outputs/apk/release/app-universal-release.apk "$RUNNER_TEMP/Lumen-test.apk"
           cp android/testsource/build/outputs/apk/release/testsource-release.apk "$RUNNER_TEMP/testsource.apk"
-          echo "TEST_SOURCE=$RUNNER_TEMP/testsource.apk" >> "$GITHUB_ENV"
-          echo "TEST_SOURCE_KEY=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android 2>/dev/null | sed -n 's/^.*SHA256: //p' | head -1 | tr -d ': ' | tr A-F a-f)" >> "$GITHUB_ENV"
+          echo "TEST_SOURCE_KEY=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android 2>/dev/null | sed -n 's/^.*SHA256: //p' | head -1 | tr -d ': ' | tr A-F a-f)" > "$RUNNER_TEMP/test-key.txt"
+          mv "$RUNNER_TEMP/Lumen-test.apk" "$RUNNER_TEMP/testsource.apk" "$RUNNER_TEMP/test-key.txt" dist/
           ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: dist/
+          compression-level: 0
+          retention-days: 3
+
+  # On two kinds of test phone at the same time: these phones stop by themselves now and then (30 Dec), and one that got to the end is enough. Look at
+  # the other one's log all the same: HANDOFF.md.
+  phone:
+    name: Lumen on a test phone (${{ matrix.gpu }})
+    runs-on: ubuntu-latest
+    needs: android
+    strategy:
+      fail-fast: false
+      matrix:
+        gpu: [swiftshader_indirect, swangle_indirect]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+          path: ${{ runner.temp }}/app
+
+      - name: What the test needs beside it
+        run: |
+          cat "$RUNNER_TEMP/app/test-key.txt" >> "$GITHUB_ENV"
+          echo "TEST_SOURCE=$RUNNER_TEMP/app/testsource.apk" >> "$GITHUB_ENV"
 
       - name: Enable the emulator's fast mode (KVM)
         timeout-minutes: 16
@@ -491,7 +520,7 @@ jobs:
           fi
           command -v ffmpeg
 
-      - name: Test on an Android emulator
+      - name: Test
         timeout-minutes: 60
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -505,55 +534,115 @@ jobs:
           disk-size: 3000M
           ram-size: 3072M
           emulator-boot-timeout: 900
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash android/emulator-test.sh "$RUNNER_TEMP/Lumen-test.apk"
-
-      - name: Nuvio, on a fresh one that draws another way (the first kind stops now and then while Nuvio is drawn)
-        id: nuvio
-        continue-on-error: true
-        timeout-minutes: 20
-        uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL: 5
-        with:
-          api-level: 34
-          arch: x86_64
-          target: default
-          disable-animations: true
-          disk-size: 3000M
-          ram-size: 3072M
-          emulator-boot-timeout: 900
-          emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash android/quick-test.sh "$RUNNER_TEMP/Lumen-test.apk" nuvio
-
-      - name: Nuvio, once more
-        if: steps.nuvio.outcome == 'failure'
-        timeout-minutes: 20
-        uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL: 5
-        with:
-          api-level: 34
-          arch: x86_64
-          target: default
-          disable-animations: true
-          disk-size: 3000M
-          ram-size: 3072M
-          emulator-boot-timeout: 900
-          emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash android/quick-test.sh "$RUNNER_TEMP/Lumen-test.apk" nuvio
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -no-snapshot
+          script: bash android/emulator-test.sh "$RUNNER_TEMP/app/Lumen-test.apk"
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Lumen-android
-          path: |
-            dist/Lumen.apk
-            dist/shots/
+          name: shots-${{ matrix.gpu }}
+          path: dist/shots/
+          retention-days: 7
+      - run: echo yes > passed
+      - uses: actions/upload-artifact@v4
+        with:
+          name: passed-${{ matrix.gpu }}
+          path: passed
+          retention-days: 1
+
+  phone-nuvio:
+    name: Nuvio on a test phone
+    runs-on: ubuntu-latest
+    needs: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+          path: ${{ runner.temp }}/app
+
+      - name: Enable the emulator's fast mode (KVM)
+        timeout-minutes: 16
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          # The package server sometimes hangs (20+ minutes on 23 Dec): give up and try again.
+          for n in 1 2 3; do
+            command -v ffmpeg >/dev/null && command -v aria2c >/dev/null && break
+            sudo timeout -k 10 150 apt-get install -y -qq ffmpeg aria2 >/dev/null || { sudo dpkg --configure -a || true; sudo timeout -k 10 90 apt-get update -qq || true; }
+          done
+          # Still nothing (24 Dec): ffmpeg from Python's package server. Without aria2 the torrent part of the test is left out.
+          if ! command -v ffmpeg >/dev/null; then
+            timeout 120 python3 -m pip install -q --break-system-packages imageio-ffmpeg
+            sudo ln -sf "$(python3 -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" /usr/local/bin/ffmpeg
+          fi
+          command -v ffmpeg
+
+      - name: Test
+        id: first
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # The emulator sometimes never exits after the test; don't wait for it.
+          ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL: 5
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          disable-animations: true
+          disk-size: 3000M
+          ram-size: 3072M
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash android/quick-test.sh "$RUNNER_TEMP/app/Lumen-test.apk" nuvio
+
+      - name: Once more, on a fresh one
+        if: steps.first.outcome == 'failure'
+        timeout-minutes: 20
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # The emulator sometimes never exits after the test; don't wait for it.
+          ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL: 5
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          disable-animations: true
+          disk-size: 3000M
+          ram-size: 3072M
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash android/quick-test.sh "$RUNNER_TEMP/app/Lumen-test.apk" nuvio
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-nuvio
+          path: dist/shots/
           retention-days: 7
 
+  publish:
+    name: To the download page
+    runs-on: ubuntu-latest
+    needs: [phone, phone-nuvio]
+    if: ${{ !cancelled() && needs.phone-nuvio.result == 'success' && github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+          path: dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: passed-*
+          path: passed
+      - name: One of the test phones got to the end
+        run: ls passed/*/passed
+
       - name: Publish to the "android-latest" release
-        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -1,5 +1,6 @@
 # The apps inside Lumen on the test phone: part of quick-test.sh and emulator-test.sh, which have ok, bad, shot, tap, top, part and W, H, DPI, PKG, MAIN.
 CODE=io.github.fugaruy.lumen
+timeout 30 adb shell settings put secure immersive_mode_confirmations confirmed # (Android's own "Viewing full screen", once for every phone)
 said() { timeout 30 adb logcat -d -s Lumen:* AndroidRuntime:E chromium:* | grep -E "$1"; }
 bright() { ffmpeg -loglevel error -i "$SHOTS/$1.png" -vf "crop=iw*0.4:ih*0.4,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-" -f null - 2>/dev/null | sed -n 's/.*YAVG=\([0-9]*\).*/\1/p' | head -1; }
 key() { timeout 30 adb shell input keyevent "$1"; }
@@ -54,7 +55,7 @@ find_words() { python3 -I - "$1" <<'P'
 import re, sys, html
 for m in re.finditer(r"<node [^>]*>", open("/tmp/ui.xml", errors="replace").read()):
     g = lambda k: html.unescape((re.search(k + r'="([^"]*)"', m[0]) or [0, ""])[1])
-    if re.fullmatch(sys.argv[1], g("text") or g("content-desc"), re.I): b = [int(x) for x in re.findall(r"\d+", g("bounds"))]; print((b[0] + b[2]) // 2, (b[1] + b[3]) // 2); break
+    if re.fullmatch(sys.argv[1], g("text") or g("content-desc")): b = [int(x) for x in re.findall(r"\d+", g("bounds"))]; print((b[0] + b[2]) // 2, (b[1] + b[3]) // 2); break
 P
 }
 # The keyboard away, when it's there.
@@ -113,7 +114,7 @@ nuvio_test() {
   press "Quiet Harbour" ; sleep 5 ; shot in-nuvio-10 ; screen
   press "Play|Watch|Watch now" ; sleep 6 ; shot in-nuvio-11 ; screen
   press "Lantern|.*Lantern 720p.*" ; sleep 14 ; shot in-nuvio-film
-  b=$(bright in-nuvio-film); echo "brightness: ${b:-?}"; [ "${b:-0}" -gt 40 ] && ok "a film plays in Nuvio" || bad "no film in Nuvio"
+  b=$(bright in-nuvio-film); echo "brightness: ${b:-?}"; [ "${b:-0}" -gt 40 ] && timeout 30 adb shell dumpsys media_session | grep -qE "state=PlaybackState \{state=(PLAYING|3)" && ok "a film plays in Nuvio" || bad "no film in Nuvio"
   timeout 30 adb shell dumpsys media_session | grep -E "state=PlaybackState" | head -4 | cut -c1-160
   timeout 30 adb logcat -d | grep -iE "$PKG:nuvio|nuvio" | grep -E " [EF] " | tail -30 | cut -c1-240
   timeout 30 adb logcat -d -s AndroidRuntime:E | tail -40 | cut -c1-240
@@ -130,4 +131,14 @@ import zipfile
 z = zipfile.ZipFile("/tmp/backup.zip"); n = [x for x in z.namelist() if x.startswith("nuvio/")]; print(n)
 assert b"/addon/manifest.json" in z.read("nuvio/nuvio.nuvio_addons.xml")
 P
+  # And they come back from it: everything of Nuvio's away, the backup opened with Lumen.
+  timeout 30 adb root >/dev/null 2>&1 ; sleep 3
+  timeout 30 adb shell "kill \$(pidof $PKG:nuvio) 2>/dev/null; rm -rf /data/data/$PKG/shared_prefs/nuvio.* /data/data/$PKG/nuvio; ls /data/data/$PKG/shared_prefs | tr '\n' ' '" ; echo
+  I=$(timeout 30 adb shell "content query --uri content://media/external/file --projection _id:_display_name" | tr -d '\r' | grep -i "Lumen backup" | tail -1 | sed 's/.*_id=\([0-9]*\).*/\1/') ; echo "the backup is number ${I:-?}"
+  timeout 60 adb shell "am start -W -n $MAIN -a android.intent.action.VIEW -t application/zip -d content://media/external/file/$I --grant-read-uri-permission" | tail -1 ; sleep 6 ; shot in-nuvio-restore
+  tap $((W * 745 / 1000)) $((H * 63 / 100)) ; sleep 16 ; shot in-nuvio-restored   # ("Restore")
+  timeout 30 adb shell "ls /data/data/$PKG/shared_prefs | tr '\n' ' '" ; echo
+  part 6 ; sleep 8 ; tap $((W / 4)) $((H * 77 / 100)) ; sleep 14 ; shot in-nuvio-back-again ; screen
+  [ -n "$(find_words "Quiet Harbour")" ] && ok "Nuvio is back from the backup, with its add-on" || bad "Nuvio isn't back from the backup"
+  leave_nuvio
 }
